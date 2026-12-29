@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Activity, useRef, type ReactNode } from "react";
+import { Activity, useMemo, useRef, type ReactNode } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { useSelectedTabInStrip } from "../../hooks/use-selected-tab-in-strip";
 import { PanelBand } from "./panel-band";
-import { usePanelFrame } from "./panel-frame";
+import { usePanelFrame, usePanelWide } from "./panel-frame";
 import type { PanelNav } from "./panel-page";
 import type { StackedPage } from "./stacked-page";
 import { usePageFocus } from "./use-page-focus";
@@ -62,6 +62,7 @@ export function PanelContent<T extends string, P>({
   children,
   pages,
   pageKey,
+  besideList,
   renderPage,
   onBack,
 }: {
@@ -76,19 +77,27 @@ export function PanelContent<T extends string, P>({
   pages: readonly StackedPage<P>[];
   /** The same for two pages: one turns into the other, its band as it was. */
   pageKey: (page: P) => string;
+  /** What is under it draws it at its side where the panel is wide (`PanelColumns`): no page then. */
+  besideList: (page: P) => boolean;
   renderPage: (page: P, at: { nav: PanelNav; shown: boolean }) => ReactNode;
-  onBack: () => void;
+  /** To the first `left` pages: a list goes with the line read beside it. */
+  onBack: (left: number) => void;
 }) {
   const shownTab = tabs.find(({ id }) => id === tab);
   const layers = useRef<HTMLDivElement>(null);
   const { enlarged, onEnlargedChange } = usePanelFrame();
-  usePageFocus(layers, pages, tab, !!onEnlargedChange && !enlarged);
+  const wide = usePanelWide();
+  const over = useMemo(
+    () => (wide ? pages.filter(({ page }) => !besideList(page)) : pages),
+    [wide, pages, besideList],
+  );
+  usePageFocus(layers, over, tab, !!onEnlargedChange && !enlarged);
   const tabLabel = (shownTab ?? tabs[0]!).label;
 
   return (
     // `isolate`: what sticks inside stays under the panel's edge.
     <div ref={layers} className={`isolate ${LAYER_CLASS}`}>
-      <Activity mode={pages.length === 0 ? "visible" : "hidden"}>
+      <Activity mode={over.length === 0 ? "visible" : "hidden"}>
         <Tabs value={tab} onValueChange={(next) => onTabChange(next as T)} className={LAYER_CLASS}>
           <PanelBand>
             <PanelTabs tabs={tabs} label={label} />
@@ -102,12 +111,14 @@ export function PanelContent<T extends string, P>({
           )}
         </Tabs>
       </Activity>
-      {pages.map(({ page, back = tabLabel }, index) => {
-        const shown = index === pages.length - 1;
+      {pages.map((entry, index) => {
+        if (!over.includes(entry)) return null;
+        const { page, back = tabLabel } = entry;
+        const shown = entry === over[over.length - 1];
         return (
           <Activity key={`${index}:${pageKey(page)}`} mode={shown ? "visible" : "hidden"}>
             <div className={LAYER_CLASS}>
-              {renderPage(page, { nav: { label: back, onClick: onBack }, shown })}
+              {renderPage(page, { nav: { label: back, onClick: () => onBack(index) }, shown })}
             </div>
           </Activity>
         );

@@ -3,7 +3,7 @@
 /** Which click on a table row opens the row, and which one a control inside it keeps. */
 
 import { describe, expect, it } from "bun:test";
-import { handOver } from "../row-click.ts";
+import { handOver } from "../src/row-click.ts";
 
 // No DOM here: a row and what a click lands on are stubs that answer `contains` and `closest`.
 describe("a row's click", () => {

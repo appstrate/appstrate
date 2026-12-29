@@ -35,7 +35,7 @@ export type PanelPage =
   | { kind: "agent"; id: string }
   | { kind: "file"; file: PanelFile }
   /**
-   * A line of the Trace of run `runId`, or of the conversation's own (null). A call leads to the
+   * A line of the Trace of run `runId`, or of the conversation's own (null). It leads to the
    * others, or to those of `among` alone.
    */
   | { kind: "line"; runId: string | null; id: string; among?: readonly string[] | undefined }
@@ -60,15 +60,17 @@ export type ConversationSidebarAction =
   | { type: "close" }
   | { type: "enlarge"; enlarged: boolean }
   | { type: "select-tab"; tab: ConversationSidebarTab }
-  /** From inside the panel: over what it shows, whose title is `back`. */
+  /**
+   * From inside the panel: over what it shows, whose title is `back`; a line in the place of another
+   * of its Trace.
+   */
   | ({ type: "open-page" } & StackedPage<PanelPage>)
   /** From the thread: over its own tab. */
   | { type: "show-page"; page: PanelPage }
-  /** In the place of the page shown. */
-  | { type: "turn-page"; page: PanelPage }
   /** The conversation's Trace, on the reply of message `reply`. */
   | { type: "open-trace"; reply: string }
-  | { type: "back" }
+  /** To the first `left` pages; by default, the page shown alone goes. */
+  | { type: "back"; left?: number }
   | { type: "revealed"; item: ThreadItem; found: boolean }
   | { type: "conversation-change" };
 
@@ -154,14 +156,15 @@ export function conversationSidebarReducer(
       return { ...state, enlarged: action.enlarged };
     case "select-tab":
       return { ...state, ...ON_TAB, reply: null, open: true, activeTab: action.tab };
-    case "open-page":
+    case "open-page": {
+      const { page, back } = action;
+      const turns = page.kind === "line" && lineOver(state, page.runId) !== null;
       return {
         ...state,
-        pages: [...state.pages, { page: action.page, back: action.back }],
+        pages: turns ? turnedTo(state.pages, page) : [...state.pages, { page, back }],
         revealMissed: false,
       };
-    case "turn-page":
-      return { ...state, pages: turnedTo(state.pages, action.page), revealMissed: false };
+    }
     case "open-trace":
       return {
         ...state,
@@ -173,7 +176,7 @@ export function conversationSidebarReducer(
     case "show-page":
       return showPage(state, action.page);
     case "back":
-      return { ...state, pages: state.pages.slice(0, -1), revealMissed: false };
+      return { ...state, pages: state.pages.slice(0, action.left ?? -1), revealMissed: false };
     case "revealed": {
       if (action.found) return { ...state, revealMissed: false };
       const page = threadItemPage(action.item);

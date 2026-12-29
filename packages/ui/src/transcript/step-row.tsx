@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import {
   AlertTriangleIcon,
   BellRingIcon,
@@ -15,7 +16,7 @@ import {
   RocketIcon,
   type LucideIcon,
 } from "lucide-react";
-import { ActivityChevron, ActivityLabel, ActivityLine, ActivityTrigger } from "./activity-line.tsx";
+import { ActivityLabel, ActivityLine, ActivityOpening } from "./activity-line.tsx";
 import { Said, TextBlock } from "./message-block.tsx";
 import { stepText, type StepItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
@@ -38,10 +39,13 @@ const STEP_ICONS: Record<string, LucideIcon> = {
 export function StepRow({
   item,
   onOpen,
+  trailing,
 }: {
   item: StepItem;
   /** What it says opens elsewhere: the line is a button calling it. */
   onOpen?: (() => void) | undefined;
+  /** At its line's end; a sentence read whole has none. */
+  trailing?: ReactNode;
 }) {
   const { t } = useTranscriptText();
   const { type, level } = item.step;
@@ -61,32 +65,33 @@ export function StepRow({
     return (
       <TextBlock icon={Icon} className={tone} iconClassName={tone}>
         {type === "warning" ? (
-          <Said label={label}>{text}</Said>
+          <Said label={label} onOpen={onOpen}>
+            {text}
+          </Said>
         ) : (
           <div className="min-w-0">
-            <p className="font-medium">{label}</p>
+            <p className="font-medium">
+              {onOpen ? (
+                <button type="button" onClick={onOpen}>
+                  {label}
+                </button>
+              ) : (
+                label
+              )}
+            </p>
             {text}
           </div>
         )}
       </TextBlock>
     );
   }
-  const said = (
-    <>
-      <ActivityLabel className={detail && "shrink-0"}>{label}</ActivityLabel>
-      {detail ? <span className="min-w-0 truncate text-xs">{detail}</span> : null}
-    </>
-  );
   return (
     <ActivityLine lead={<Icon aria-hidden />} className={tone}>
-      {onOpen ? (
-        <ActivityTrigger onClick={onOpen}>
-          {said}
-          <ActivityChevron />
-        </ActivityTrigger>
-      ) : (
-        said
-      )}
+      <ActivityOpening onOpen={onOpen}>
+        <ActivityLabel className={detail && "shrink-0"}>{label}</ActivityLabel>
+        {detail ? <span className="min-w-0 truncate text-xs">{detail}</span> : null}
+      </ActivityOpening>
+      {trailing}
     </ActivityLine>
   );
 }

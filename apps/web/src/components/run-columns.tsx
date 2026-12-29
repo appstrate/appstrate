@@ -86,6 +86,7 @@ export function useRunColumns({
       hideHeader: true,
       // The 16px icon plus the cell's padding (12px each side), which the unread dot overflows into.
       width: 40,
+      resizable: false,
       cell: ({ run }) => <RunStatusMark status={shownRunStatus(run)} unread={isLineUnread(run)} />,
       placeholder: <Skeleton className="size-4 shrink-0 rounded-full" />,
     },

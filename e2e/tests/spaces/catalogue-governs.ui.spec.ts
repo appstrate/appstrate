@@ -44,10 +44,10 @@ test("a package page leads to its sheet, which switches it off and moves its hom
     await page.keyboard.press("Escape");
 
     // The audience, read-only, and the way to the sheet.
-    const audience = page.getByTestId("package-audience-row");
+    const audience = page.getByTestId("package-audience");
     await expect(audience).toBeVisible();
     await expect(audience.getByRole("button")).toHaveCount(0);
-    await page.getByRole("link", { name: "Gérer l'accès sur la fiche du package" }).click();
+    await page.getByRole("link", { name: "Gérer l'accès", exact: true }).click();
     await expect(page).toHaveURL(atPath(`${at.packageSheet(`${scope}/${name}`)}#access`));
 
     // Switched off in Sales from the sheet's « Accès » tab, which the link opened.

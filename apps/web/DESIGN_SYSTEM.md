@@ -211,9 +211,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   accessible name says them, and it carries the unread dot of the Runs entry it hides, that of an
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
-  - Then the trail (the last segment alone on a phone; where it lacks room, the parents are cut
-    first), the page's controls and, from `md` up, the
-    notification bell.
+  - Then the trail (the last segment alone on a phone, or once a docked panel leaves the header
+    under 576 px, after the tile of a run's agent; where it lacks room, the parents are cut first,
+    never below 32 px), the page's controls and, from `md` up, the notification bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
     44 px on touch.
@@ -223,18 +223,22 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     panel. For a writer the « … »
     is the same menu as its row (its spaces, Renommer, Supprimer); a reader's « … » opens a small
     panel listing the conversation's spaces.
-- A detail page that draws its title in the header (the agent, skill, run, schedule and integration
-  pages of the Work shell, a package's sheet in the Organization shell, through `DetailBar`,
-  `components/detail-bar.tsx`) fills three slots the header exposes
-  (`components/shell-header-slots.tsx`): the **lead** (identity tile, title and its pills, then the
-  id), the **actions** (the right end of the lead's row) and the **tabs** (`HeaderTabBar`,
-  underlined, on the band's rule). The slots are portals: the page keeps its context, so the tab bar
-  still answers the page's own `<DetailTabs>`, which therefore wraps the whole page, header
-  included. The header's first row is the same on every page, a detail page included: the shell's
-  leading control, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
-  ancestors, then its title) like any page, and the lead, its actions and the tabs are rows under
-  it.
-- A fourth slot, `panel`, stands beside the page and its header (`ShellPanel`, the Work shell
+- **One row, `h-header` (56 px)**, the height of the sidebar's organization row and of a side
+  panel's band, so that the three rules under them make one line. On a run's page, which has no tabs,
+  it is the whole header (measured in `e2e/tests/runs/runs-tree.ui.spec.ts`).
+- A detail page (the agent, skill, run, schedule and integration pages of the Work shell, a package's
+  sheet in the Organization shell, through `DetailBar`, `components/detail-bar.tsx`) closes the trail
+  with its own title: its last entry is a `slot` (`stores/breadcrumb-store.ts`) that
+  `ShellTrailContent` fills with the identity tile, the `<h1>` and its pill. Its controls take the
+  **actions** slot, left of the bell, and its tabs the **tabs** slot, a second row on the band's rule
+  (`HeaderTabBar`), drawn only when there is a tab to choose. All are portals: the page keeps its
+  context, so the tab bar still answers the page's own `<DetailTabs>`, which therefore wraps the
+  whole page, header included.
+- The **lead** slot is a row under the trail for the heading of a page with no detail bar
+  (`ShellPageHeading`: an onboarding step, a sign-in form).
+- The header is the container `bar`: what stands in it folds with its own width, which a docked panel
+  narrows, and not with the window's (`TOOLBAR_PHONE_ICON`, `BAR_SPACE`).
+- The last slot, `panel`, stands beside the page and its header (`ShellPanel`, the Work shell
   alone): the page's side panel, never filled but through `SidePanel` (§13 « Context panel »).
 - Outside that, the header's right end stays personal (the notification bell, from `md` up). A
   page's controls reach it only through a slot, never by drawing in it.
@@ -371,42 +375,41 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
 Top to bottom, every detail page (agent, run, schedule, integration in the Work shell, a package's
 sheet in the Organization shell). The sheet fills the same header slots through `DetailBar`
 (`SheetHeader`, `components/package-sheet/sheet-header.tsx`): its trail « Catalogue › <kind> ›
-<package> [› <version>] », its identity (icon, title, type · version · provenance badges, id), its
-actions (« Actions ») and its tabs; its page column holds only the open tab's panel.
+<package> », its version beside the name, its actions (« Actions ») and its tabs; its page column
+holds only the open tab's panel. A past version reads « / v1.2.0 » and « Lecture seule », and the name
+leads back to the sheet.
 
 ### Header
 
-- **A detail page has no `PageHeader`**: its title, pills, actions and tabs are in the shell header
-  (section 2). What would sit under the title opens the overview tab: a package's description
-  (`DefinitionCard`). A run's page has no tabs there: it is its Journal, and what else there is to
+- **A detail page has no `PageHeader`**: its title, pill, actions and tabs are in the shell header
+  (section 2), which says which page this is and nothing more. What describes the resource is in the
+  overview: a package's description (`DefinitionCard`), its id, owner, spaces and access
+  (`PackageCard`). A run's page has no tabs there: it is its Journal, and what else there is to
   know of the run is in the side panel (« A run's page », §7).
   - A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page
     with `ContentTabBar`.
-- **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon` (`PackageIcon`), the
-  `title`, its pills in `badge` (only what the reader would not assume: a draft or « Modifié », an
-  older version read-only, an availability other than « active in its home space » — never the
-  current version), the line under the title, the page's ancestors in `trail`, the `tabs`, and in
-  `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`), so a caller
-  passes siblings and never wraps them.
+- **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon` (28 px: `PackageIcon`,
+  or `BAR_TILE_CLASS` for what is no package) of what the title names, the `title`, one pill in `badge` (a run's status, a
+  sheet's version, a state other than « active in its home space »), the page's ancestors in `trail`,
+  the `tabs`, and in `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
+  a thin rule between them and the bell, so a caller passes siblings and never wraps them.
+  - A tile stands before the name it draws. The title of a run is its number, so its agent's tile is
+    on the agent's crumb (`useAgentCrumb`, `agent` of a `BreadcrumbEntry`): « Agents / [tile] Veille /
+    Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
+  - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
+    none; the header narrow, their tiles alone (`BAR_SPACE`). A row's page (a run, a schedule, a file)
+    says the space it reads in there by itself.
   - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
   - Every one is `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
     `HeaderActionButton` (`components/header-action-button.tsx`), `AgentPageButton` given that class,
     or the menu's own trigger. Never a bare `<Button size="sm">`, which is 36 px. The bar's one
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
-    its own `className` (`text-primary`, `text-destructive`). A link that loses its label under `lg`
-    becomes a square icon (`max-lg:w-8 max-lg:px-0`).
-  - The line under the title (`DetailBarLine`) has one order on every package page
-    (`PackageDetailBar`): the package's id (`packageId`), « · dans » and the resource's `spaces`
-    (only when spaces follow), then the rest of `meta` (« Intégré », « Appartient à … »).
-  - The id is the door to the package's sheet: for a reader the sheet opens for (`useSheetOpens`),
-    `DetailBarId` draws it as a chip linking to the sheet (neutral fill, border, book icon, the id
-    in mono truncating inside, a chevron; named « Voir dans le catalogue : @scope/name »; 44 px tall
-    on touch, 20 px under `desktop-pointer:`), its copy button beside it and never inside the link.
-  - For anyone else the id is plain mono text with its copy button: no dead link.
-  - A page with no package (a run, a schedule, a file) opens the line with its spaces, a dot, then
-    its `meta`. `DetailBarSkeleton` draws the same line, a chip-shaped block first when `packageId`
-    is set.
+    its own `className` (`text-primary`, `text-destructive`). Where the header has no
+    room for words, a control is its icon alone (`TOOLBAR_PHONE_ICON`, `TOOLBAR_PHONE_LABEL`), its
+    label still its accessible name.
+  - `DetailBarSkeleton` holds the same places: a tile, the title when a cached row names it, a block
+    per pill (`badges`) and per control (`actions`).
 - `PageHeading` with `variant="collection"` titles a level-one page: a list, the dashboard, a
   settings page (`SettingsPane`). Title and actions, then the toolbar at the same spacing on every
   list. `description` is a status line (the dashboard's date and running count), never an
@@ -444,7 +447,7 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   - « Accès » is one place, the package sheet's tab (`components/package-sheet/sheet-access.tsx`,
     framed like « Définition », a draft with its save bar, read-only with a `RoleLimitNotice` for a
     reader holding no deed on it): every door to it (a catalogue card or row, the sheet's overview,
-    the Studio's availability card) is a link there, never a dialog or a menu entry.
+    the Studio's « Package » card) is a link there, never a dialog or a menu entry.
   - A Studio « Activer » that must widen the access first leads there with the working space ticked
     (`?activate=<spaceId>`, read once); switching an agent on there asks about the integrations the
     space does not run (`useActivationClosure`), as the catalogue's bulk activation does.
@@ -487,6 +490,13 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
 
 ### Overview and configuration
 
+- **The « Package » card** (`PackageCard`, `components/package-detail/package-card.tsx`) stands beside
+  « Définition » at the head of every package page of the Studio, two columns from `lg`: Identifiant
+  (mono, with its copy button), Propriétaire, Espaces, « Dans cet espace » (outside « Tous les
+  espaces »), Type for an agent made to be talked to, and Accès with « Gérer l'accès ». It is
+  read-only: its arrow leads to the package's sheet, for a reader the sheet opens for
+  (`useSheetOpens`). The page's « Actions » menu holds « Voir le package » and « Copier l'identifiant »
+  (`usePackageEntries`), for every tab.
 - **Aperçu** (a run's and a schedule's « Vue d'ensemble »): a schedule's is a grid of
   `DetailSectionCard` (`components/detail-section-card.tsx`), each with an icon, a title and, when
   it summarises a settings section, a header arrow that opens it (`headerAction`). A run's, in its
@@ -505,9 +515,9 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
     The runs launched through MCP stand under a heading of their own, out of the count and the
     total.
   - A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté »
-    links to that one); a phone's header keeps the last segment alone, so « Lancé par » stands
-    beside the title there. A chat message's link to the chat (`RunChatLink`) stands there
-    at every width. « Relancer » is refused before the press,
+    links to that one). The panel's « Exécution » names the run that launched it, linked
+    (`RunParentFact`), for a header too narrow to show the trail. A chat message's way to its
+    conversation is a button of the header. « Relancer » is refused before the press,
     with its reason, when the server is sure to refuse the turn (`turnReplayRefusal`).
   - **A run served by another model than the one chosen** is told after the launch, never as a band
     (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's overview (the
@@ -878,7 +888,10 @@ picks a model uses this component.
   3. **Columns resize.** Drag the right edge of a head; a double-click gives the column back its
      declared width. The width is kept per table (its `tableId`) in `localStorage`, never goes under
      the declared one, and the table works without it (`stores/column-widths-store.ts`). Fixed-size
-     ticks and the row's end have no handle.
+     ticks, the row's end, a column of icons (`resizable: false`, a run's status) and the table's
+     last column (its right edge is the table's) have no handle. When the widths the reader chose
+     leave no elastic column, the last one with a head takes the room left: every other column keeps
+     its width.
 - **List state lives in the URL** (`lib/list-params.ts`: `useListParams` on a page,
   `useLocalListParams` in a panel over or beside a page): filters are pushed, the search is
   replaced, a reset is one update. Runs and schedules are tables; files, integrations and the
@@ -1018,30 +1031,33 @@ picks a model uses this component.
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
   platform wrote to the agent and the system's steps included. What it was launched with comes
   before them: the run it continues (`PreviousRunLine`), a link to that run's Trace, then its input,
-  values as the overview draws them (`FoldedLine`, `RunInput`), whether or not the agent names a
-  message field; a search or a filter leaves it out, and finds it in the message received. What the
-  model was given, the system instructions and that message, is verbatim, in the box of a tool's
-  values (`JsonView`), which scrolls past 320 px; what the agent wrote is in `TRACE_PROSE_CLASS`,
-  its titles at the text's size. The toolbar: search, « Type », « Tout déplier », copy, export.
-  - **A text unfolds under its line, a call opens as a page of the panel**, at every width, so that the
-    list stays a list. The message received opens unfolded, the other texts, the input included, at a
-    click; « Tout déplier » acts on the texts alone. A call that launched a run keeps the run's work
-    under its line, and an external tool's call its frame.
-  - The page of a call has arrows and its place among the calls, « 9 / 31 » (`CallSteps`): all those of
-    the run, or those a search or a filter kept. An arrow with nowhere to go is `aria-disabled`, so
-    that it keeps the focus. Back in the Trace, the line of the last call read is marked, and brought
-    into view when it is not. Opened from the Journal, from the thread of a chat or from a Trace, it is
-    one page (`LinePage`).
+  whether or not the agent names a message field; a search or a filter leaves it out, and finds it in
+  the message received. The toolbar: search, « Type », copy, export.
+  - **Every line opens what it holds, pressed anywhere on it** (`TranscriptLine`): a call, a
+    reasoning, a text, a step, the input. A wide panel reads it at the right of the list, whose line
+    is marked; narrower, it is a page over the list (§13 « A list and its detail »). No icon stands at
+    its end for it. The line holds one button of its own for the keyboard, its text can be selected,
+    and a link in it keeps its click. What is still being written opens nothing yet.
+  - Nothing unfolds in the list. What the agent wrote, an error and an external tool's frame are read
+    whole there; what the model was given (the system instructions, the message received) and its
+    reasoning are one line each. A run it launched is the one exception: its chevron, and it alone,
+    unfolds the run's work under its line.
+  - The page of a line (`LinePage`) holds a call's values, else its text: what the model was given
+    verbatim, in the box of a tool's values (`JsonView`), what it wrote in `TRACE_PROSE_CLASS`, its
+    titles at the text's size; a step is its entry as it is stored, which « Copier l'entrée » copies
+    from every page. The input is drawn as the overview does (`RunInput`).
+  - It has arrows and its place among the lines, « 9 / 31 » (`LineSteps`): all those of the run, or
+    those a search or a filter kept. An arrow with nowhere to go is `aria-disabled`, so that it keeps
+    the focus. The line read is marked in the list, and brought into view when it is not. A wide panel
+    where none was opened reads the first line of where the Trace opens.
+  - An action pressed in the Journal, or in the thread of a chat, leads there: to the Trace of its run,
+    on that line, no filter hiding it.
   - The chat's is the same component (`TraceView`, `run-detail/trace-view.tsx`), a heading over each
     reply (§13 « Context panel »).
-  - A search reads what is folded and what the calls hold: it unfolds the text it finds, and says « dans
-    le contenu » on the line of a call.
-  - A count of the overview opens it on its filter. The address of a line (`entryLink`) marks it: a text
-    is unfolded, a call has its page over the Trace. From where that call is read already (« Voir dans la
-    Trace », « Voir dans le run »), the link leads to its line alone (`IN_PLACE`).
-  - « Détails », at the end of the lines that do not open as a page, opens the entry as it is stored.
-    Under a mouse it lies over the line's end, so that it takes no width from the text; on touch it is
-    always there.
+  - A search reads what the pages hold too, and says « dans le contenu » on a line found by it.
+  - A count of the overview opens it on its filter. The address of a line (`entryLink`) opens its page
+    over the Trace. From where that line is read already (« Voir dans le run »), the link leads to it
+    alone, marked (`IN_PLACE`).
 
 ### Model configurations
 
@@ -1571,20 +1587,19 @@ The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it ca
 
 What one shows of a thread, the other shows, but for this list:
 
-| Difference                                                                                  | Where          | Why                                                                                               |
-| ------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
-| « sous-run » / « sous-agent »                                                               | Journal / chat | Each page's own word                                                                              |
-| The line « Run #58, status, duration », in an exchange of several runs                      | Journal        | A thread there is made of runs                                                                    |
-| An agent's answer in a frame                                                                | Chat           | In a run, the parent agent reads it, not the person                                               |
-| The line saying what the conversation waits for, under the last reply                       | Chat           | A run does not end before its sub-runs                                                            |
-| The cards that take the conversation up again: a connection to make, a settings proposal    | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
-| « Épingler » on a skill read                                                                | Chat           | A skill is pinned to a conversation                                                               |
-| The tint of the action whose page is open                                                   | Journal        | The page beside it holds several runs; the chat's panel leads back with « Voir dans le fil »      |
-| The way to the Trace: « Trace » under a reply, the panel's tab                              | Chat / Journal | The chat's Trace holds every reply, a run's its own                                               |
-| In the Trace, a launched run on one line that opens its page, in place of its work under it | Chat           | The panel has a page for each agent                                                               |
-| In the Trace, the message received folded                                                   | Chat           | The heading of the reply quotes it already                                                        |
-| In the Trace, the system instructions                                                       | Journal        | A message's run records none                                                                      |
-| « Supprimer » on a memory written                                                           | Chat           | The memory is the person's own; a run's is its agent's, managed on the agent's page               |
+| Difference                                                                                | Where          | Why                                                                                               |
+| ----------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
+| « sous-run » / « sous-agent »                                                             | Journal / chat | Each page's own word                                                                              |
+| The line « Run #58, status, duration », in an exchange of several runs                    | Journal        | A thread there is made of runs                                                                    |
+| An agent's answer in a frame                                                              | Chat           | In a run, the parent agent reads it, not the person                                               |
+| The line saying what the conversation waits for, under the last reply                     | Chat           | A run does not end before its sub-runs                                                            |
+| The cards that take the conversation up again: a connection to make, a settings proposal  | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
+| « Épingler » on a skill read                                                              | Chat           | A skill is pinned to a conversation                                                               |
+| The tint of the action whose page is open                                                 | Journal        | The page beside it holds several runs; the chat's panel leads back with « Voir dans le fil »      |
+| The way to the Trace: « Trace » under a reply, the panel's tab                            | Chat / Journal | The chat's Trace holds every reply, a run's its own                                               |
+| In the Trace, a launched run on a line that opens the agent's page, its work not under it | Chat           | The panel has a page for each agent                                                               |
+| In the Trace, the system instructions                                                     | Journal        | A message's run records none                                                                      |
+| « Supprimer » on a memory written                                                         | Chat           | The memory is the person's own; a run's is its agent's, managed on the agent's page               |
 
 ### The thread
 
@@ -1775,7 +1790,8 @@ and its state, never a frame of its own.
   actions; then Enlarge and Close. Past the panel's width the tabs scroll sideways.
 - **Enlarged**, it covers the whole page beside the sidebar, header included. The page keeps its
   layout and its scroll under it and is `inert`; the band first says what the panel is about, since
-  it covers the page's title; Enlarge becomes « Réduire ». It is never remembered.
+  it covers the page's title (a run: its agent's tile and name, its number, its status,
+  `RunPanelSubject`); Enlarge becomes « Réduire ». It is never remembered.
 - **One left edge**, 16 px in, at every width: the tabs' text, the way back, titles, sections, lines,
   a table's first cell. Rules, lines, tables and files run edge to edge; what is read as text stops
   at a width of its own (`PANEL_TEXT_CLASS`), never centred. Room is spent on columns: a section lays
@@ -1795,6 +1811,13 @@ and the scroll as they were. The focus goes to a page's way back as it opens, th
 opened it, in the panel or beside it, else to the shown tab, which also takes it when another run's
 content replaces the control that had it (`usePageFocus`).
 
+**A list and its detail** (`PanelColumns`): from 680 px, enlarged or not, the panel holds a list and
+what is read of its active line side by side, the list on the left. Narrower, the same thing is a page
+over the list. The state is one, a page of the stack in both: `besideList` says which pages stand
+beside their list, and crossing the width moves nothing else. The detail is the page's own component
+without a way back (`PanelPage` with no `nav`): its title stays in view, its actions at the end of the
+title. Never choose between the two by hand (`usePanelWide` is for what the list itself does).
+
 A link drawn by a package, which knows no router, is a plain `<a href>`: `useInAppLinks`, on the root
 of the run's page and of the chat's, follows it without a reload.
 
@@ -1802,10 +1825,10 @@ The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address
 (no hash), « Résultats » (`#results`), « Trace » (`#trace`, `?entry=`). It opens as the reader last
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
 without changing that choice, and once it has slid out the address names none. Its pages are a line
-of the Trace and a file; the address of a call opens its page, unless the link asks for its
-line alone (`RunPageState`). The page of a line turns into that of another (`turn-page`): the band stays,
-with the focus. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first
-frame when it will be open, with the blocks of the tab it opens on.
+of the Trace and a file; the address of a line opens its page, unless the link asks for the
+line alone (`RunPageState`). A line takes the place of the one shown: the band stays, with the focus.
+`RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first frame when it
+will be open, with the blocks of the tab it opens on.
 
 The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has four tabs, each named by
 its text: Agents (how many, and how many of them go) and Files (how many), then « Infos » and
@@ -1845,9 +1868,9 @@ was asked, how long it took, in the order of the thread, a rule between two. The
 chat holds them, the turn in flight included, else as stored
 (`@appstrate/module-chat/conversation-trace`, `live-conversation`). It opens on the reply whose
 « Trace » was pressed, else on the last one, at its end while that one is written. An agent the assistant launched is one line, its calls and its
-duration, which opens the agent's page: its own lines are in its own Trace. The page of a call is that
+duration, which opens the agent's page: its own lines are in its own Trace. The page of a line is that
 of a run's (`LinePage`, `run-detail/line-page.tsx`), its reply and its date for facts, « Voir dans le
-fil » in its band and the agent it launched under its title; its arrows go through every reply.
+fil » in the band of a call and the agent it launched under its title; its arrows go through every reply.
 
 The panel's width is one for every tab and page, from 360 px, which holds the tabs of a run and of the
 chat, to 60% of what is beside the sidebar, 480 px of it left to the page (`PAGE_WIDTH`) while the
@@ -1911,9 +1934,8 @@ Every screen at 390 px:
   », « Retour à Catalogue », a kind's view and filters riding along as the list's links carry them),
   and from a list, a package's sheet or an onboarding step back to Work. No page draws a phone bar
   or a row of kind chips of its own.
-- Below `md` a page's title block takes the header's full width and its controls go to a row of
-  their own under it, from its start and wrapping (`ShellHeader`); from `md` up they stand at the
-  title's row end.
+- A page's title and its controls share the header's one row at every width: the title is cut, the
+  controls fold to their icons.
 - A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
   (`PhoneNavigation`).
 - Tabs tighten to `px-2` below `sm` (`UnderlineTabList`) so four of them fit 390 px.

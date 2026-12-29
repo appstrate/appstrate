@@ -7,6 +7,7 @@
  * `createProposal`: `run-tools-mcp.test.ts`.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq, ne } from "drizzle-orm";
 import { parseManifestIntegrations, parseManifestSkills } from "@appstrate/core/dependencies";
@@ -381,17 +382,26 @@ describe("the click", () => {
     expect((await decided(card.id, "refuse")).status).toBe("applied");
   });
 
-  /** Accepts `id`, `change` made between the last check of the acceptance and its writes. */
+  /**
+   * Accepts `id`, `change` made between the last check of the acceptance and its writes. Only a
+   * transaction of this request is held: the message an answered card opens has its own, at any
+   * moment.
+   */
   async function acceptWhile(id: string, change: () => Promise<unknown>) {
     const transaction = db.transaction.bind(db);
-    const held = spyOn(db, "transaction").mockImplementationOnce((async (
+    const accepting = new AsyncLocalStorage<true>();
+    let changed = false;
+    const held = spyOn(db, "transaction").mockImplementation((async (
       ...args: Parameters<typeof transaction>
     ) => {
-      await change();
+      if (accepting.getStore() && !changed) {
+        changed = true;
+        await change();
+      }
       return transaction(...args);
     }) as typeof db.transaction);
     try {
-      return await decide(id, "accept");
+      return await accepting.run(true, () => decide(id, "accept"));
     } finally {
       held.mockRestore();
     }

@@ -110,7 +110,7 @@ function OpenPage({
         id,
         among,
         nav,
-        onTurn: (next: string) => dispatch({ type: "turn-page", page: { ...page, id: next } }),
+        onTurn: (next: string) => dispatch({ type: "open-page", page: { ...page, id: next } }),
       };
       return runId === null ? (
         <ConversationLinePage
@@ -123,7 +123,13 @@ function OpenPage({
           }
         />
       ) : (
-        <ConversationAgentLinePage {...line} runId={runId} />
+        <ConversationAgentLinePage
+          {...line}
+          runId={runId}
+          onOpenFile={(file) =>
+            dispatch({ type: "open-page", page: { kind: "file", file }, back: nav.label })
+          }
+        />
       );
     }
     case "access":
@@ -144,6 +150,8 @@ function pageKey(page: Page): string {
       return page.kind;
   }
 }
+
+const isLine = (page: Page) => page.kind === "line";
 
 /** What the panel holds, docked or in the phone's sheet: its tabs, and the pages over them. */
 export function ConversationContext({ conversationId, state, dispatch }: ConversationContextProps) {
@@ -180,7 +188,8 @@ export function ConversationContext({ conversationId, state, dispatch }: Convers
         onTabChange={(next) => dispatch({ type: "select-tab", tab: next })}
         pages={state.pages}
         pageKey={pageKey}
-        onBack={() => dispatch({ type: "back" })}
+        besideList={isLine}
+        onBack={(left) => dispatch({ type: "back", left })}
         renderPage={(page, { nav, shown }) => (
           <OpenPage
             page={page}
@@ -199,7 +208,7 @@ export function ConversationContext({ conversationId, state, dispatch }: Convers
         ) : tab.id === "files" ? (
           <ConversationFiles {...tabProps} />
         ) : tab.id === "trace" ? (
-          <ConversationTrace state={state} {...tabProps} />
+          <ConversationTrace state={state} onShowInThread={showInThread} {...tabProps} />
         ) : (
           <ConversationOverview {...tabProps} />
         )}

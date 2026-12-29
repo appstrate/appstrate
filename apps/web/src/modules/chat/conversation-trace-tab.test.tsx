@@ -38,6 +38,7 @@ const { inPanel } = await import("../../test/panel-frame.tsx");
 const { makeRun, STARTED_AT } = await import("../../test/run-fixture.ts");
 const { failRead, memberSpaceClient, renderInSpace, testSpace } =
   await import("../../test/space-context.ts");
+const { PanelWideProvider } = await import("../../components/side-panel/panel-frame.ts");
 const { TraceView } = await import("../../components/run-detail/trace-view.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
@@ -134,7 +135,7 @@ beforeEach(() => {
 });
 
 /** The panel on `queryClient`, after `actions`. */
-async function open(queryClient: QueryClient, actions = [ON_TRACE]) {
+async function open(queryClient: QueryClient, actions = [ON_TRACE], wide = false) {
   function Panel() {
     const [state, dispatch] = useReducer(conversationSidebarReducer, stateAfter(actions));
     return <ConversationContext conversationId="chs_1" state={state} dispatch={dispatch} />;
@@ -142,7 +143,9 @@ async function open(queryClient: QueryClient, actions = [ON_TRACE]) {
   const panel = await mountPanel(
     mount,
     <QueryClientProvider client={queryClient}>
-      <Panel />
+      <PanelWideProvider value={wide}>
+        <Panel />
+      </PanelWideProvider>
     </QueryClientProvider>,
     SPACES,
   );
@@ -154,12 +157,19 @@ async function open(queryClient: QueryClient, actions = [ON_TRACE]) {
       panel
         .elements()
         .flatMap(
-          ({ attributes }) => attributes.get("aria-label")?.match(/^Appel (\d.*)$/)?.[1] ?? [],
+          ({ attributes }) => attributes.get("aria-label")?.match(/^Ligne (\d.*)$/)?.[1] ?? [],
         )[0],
     links: () =>
       panel.propsOf(CopyButton).flatMap((props) => ("getValue" in props ? props.getValue!() : [])),
   };
 }
+
+/** The lines drawn as the one read. */
+const marked = (panel: Awaited<ReturnType<typeof open>>) =>
+  panel
+    .elements()
+    .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"))
+    .map(({ attributes }) => attributes.get("data-item-id"));
 
 describe("the Trace of a conversation", () => {
   const TURNS: Turns = [
@@ -175,11 +185,9 @@ describe("the Trace of a conversation", () => {
       `Réponse 1Fais un inventaire${formatDuration(1000)}`,
       `Réponse 2Refais-le${formatDuration(2000)}`,
     ]);
-    // What was asked is the first line of each, folded; its answer reads whole.
+    // What was asked is the first line of each, read on its page; its answer reads whole.
     expect(text.split(RECEIVED)).toHaveLength(3);
     expect(text).not.toContain("Fais\nun inventaire");
-    await panel.press(RECEIVED);
-    expect(panel.text()).toContain("Fais\nun inventaire");
     const calls = panel.propsOf(ToolCallLine).map(({ item }) => item.id);
     expect(calls).toEqual(["2:1", "2:2", "6:1"]);
   });
@@ -198,20 +206,20 @@ describe("the Trace of a conversation", () => {
     expect(headings()).toEqual(["Réponse 1", "Réponse 2"]);
   });
 
-  it("opens a call as a page, one leading to the next through every reply", async () => {
+  it("opens a line as a page, one leading to the next through every reply", async () => {
     const panel = await open(conversation(TURNS, [wrote(0), wrote(1)]));
-    await panel.press(i18n.t("chat:tool.name.invoke_operation"));
-    expect(panel.position()).toBe("1 sur 3");
+    const all = panel.lines();
+    await panel.press(RECEIVED);
+    expect(panel.text()).toContain("Fais\nun inventaire");
+    expect(panel.position()).toBe(`1 sur ${all.length}`);
     expect(panel.text()).toContain("Réponse 1");
-    await panel.press("Appel suivant");
-    await panel.press("Appel suivant");
-    expect(panel.position()).toBe("3 sur 3");
+    // A message is no call of the thread.
+    expect(panel.names()).not.toContain(i18n.t("chat:context.showInThread"));
+    for (let at = 0; at < all.indexOf("6:1"); at += 1) await panel.press("Ligne suivante");
+    expect(panel.position()).toBe(`${all.indexOf("6:1") + 1} sur ${all.length}`);
     expect(panel.text()).toContain("Réponse 2");
     await panel.press("Retour : Trace");
-    const current = panel
-      .elements()
-      .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"));
-    expect(current.map(({ attributes }) => attributes.get("data-item-id"))).toEqual(["6:1"]);
+    expect(marked(panel)).toEqual(["6:1"]);
   });
 
   it("opens each of two calls that bear the same id on its own page", async () => {
@@ -220,27 +228,49 @@ describe("the Trace of a conversation", () => {
       calls: [toolPart("call_1", { args: { marker }, response: { found: `${marker} found` } })],
     });
     const twice = [turn("first", "ONLY_FIRST"), turn("second", "ONLY_SECOND")];
-    const panel = await open(conversation(twice, [wrote(0), wrote(1)]));
-    const calls = panel.propsOf(ToolCallLine);
-    expect(calls).toHaveLength(2);
-    await act(async () => calls[1]!.onOpen!());
-    expect(panel.text()).toContain("ONLY_SECOND found");
-    expect(panel.text()).not.toContain("ONLY_FIRST");
-    expect(panel.position()).toBe("2 sur 2");
-    // Looked for in the thread, it is the second too.
-    const looked: string[] = [];
-    const thread = { querySelector: (selector: string) => void looked.push(selector) };
-    spies.push(
-      spyOn(document, "querySelector").mockImplementation((selector: string) =>
+    // As a page over the list, then beside it.
+    for (const wide of [false, true]) {
+      const panel = await open(conversation(twice, [wrote(0), wrote(1)]), [ON_TRACE], wide);
+      const all = panel.lines();
+      const [first, second] = [all.indexOf("2:1"), all.indexOf("6:1")];
+      const calls = panel.propsOf(ToolCallLine);
+      expect(calls).toHaveLength(2);
+      await act(async () => calls[1]!.onOpen!());
+      expect(panel.text()).toContain("ONLY_SECOND found");
+      expect(panel.text()).not.toContain("ONLY_FIRST");
+      expect(panel.position()).toBe(`${second + 1} sur ${all.length}`);
+      // Looked for in the thread, it is the second too.
+      const looked: string[] = [];
+      const thread = { querySelector: (selector: string) => void looked.push(selector) };
+      const query = spyOn(document, "querySelector").mockImplementation((selector: string) =>
         selector === "[data-chat-thread]" ? thread : null,
-      ),
-    );
-    await panel.press(i18n.t("chat:context.showInThread"));
-    expect(looked).toEqual(['[data-thread-item-id="6:1"]']);
-    await panel.press("Appel précédent");
-    expect(panel.text()).toContain("ONLY_FIRST found");
-    expect(panel.text()).not.toContain("ONLY_SECOND");
-    expect(panel.position()).toBe("1 sur 2");
+      );
+      await panel.press(i18n.t("chat:context.showInThread"));
+      query.mockRestore();
+      expect(looked).toEqual(['[data-thread-item-id="6:1"]']);
+      for (let at = second; at > first; at -= 1) await panel.press("Ligne précédente");
+      expect(panel.text()).toContain("ONLY_FIRST found");
+      expect(panel.text()).not.toContain("ONLY_SECOND");
+      expect(panel.position()).toBe(`${first + 1} sur ${all.length}`);
+      for (let at = first; at < second; at += 1) await panel.press("Ligne suivante");
+      expect(panel.text()).toContain("ONLY_SECOND found");
+      expect(marked(panel)).toEqual(wide ? ["6:1"] : []);
+      unmount();
+    }
+  });
+
+  it("reads its active line at its right in a wide panel, from the last reply's first", async () => {
+    const panel = await open(conversation(TURNS, [wrote(0), wrote(1)]), [ON_TRACE], true);
+    const all = panel.lines();
+    // What was asked, first under the heading.
+    const asked = all.indexOf("2:2") + 1;
+    expect(panel.position()).toBe(`${asked + 1} sur ${all.length}`);
+    expect(panel.text()).toContain("Réponse 2 · ");
+    for (let at = asked; at < all.indexOf("6:1"); at += 1) await panel.press("Ligne suivante");
+    expect(panel.names()).not.toContain("Retour : Trace");
+    expect(panel.names()).toContain(i18n.t("chat:context.showInThread"));
+    expect(panel.lines()).toEqual(all);
+    expect(marked(panel)).toEqual(["6:1"]);
   });
 
   it("opens at the head of the last reply, or of the one asked for", async () => {
@@ -476,7 +506,7 @@ describe("the page of a call of the assistant", () => {
     expect(panel.text()).toContain("Compte ventes");
     expect(reads()).toBe(1);
     recorded.unshift(sent(2, "get_me", "Compte moi"));
-    await panel.press("Appel suivant");
+    await panel.press("Ligne suivante");
     expect(panel.text()).toContain("Compte moi");
     expect(panel.text()).not.toContain("Compte ventes");
     expect(reads()).toBe(2);

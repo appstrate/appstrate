@@ -27,6 +27,7 @@ const { mountNode, nameOf } = await import("../../../test/mount-node.tsx");
 const { usePageCovered } = await import("../../../hooks/use-page-covered.ts");
 const { HeaderSlotOutlet, ShellFrameProvider, ShellHeaderActions } =
   await import("../../shell-header-slots.tsx");
+const { PanelColumns } = await import("../panel-columns.tsx");
 const { PanelContent } = await import("../panel-content.tsx");
 const { PanelPage } = await import("../panel-page.tsx");
 const { PanelFrameProvider, usePanelFrame } = await import("../panel-frame.ts");
@@ -154,13 +155,21 @@ interface ContentOf {
   pages?: object[];
   onBack?: () => void;
   onTurn?: () => void;
+  /** Its pages are read beside the list they are opened from, where there is room. */
+  beside?: boolean;
   children?: ReactNode;
 }
 
 const NO_PAGES: object[] = [];
 const noop = () => {};
 
-function Content({ pages = NO_PAGES, onBack = noop, onTurn = noop, children }: ContentOf) {
+function Content({
+  pages = NO_PAGES,
+  onBack = noop,
+  onTurn = noop,
+  beside = false,
+  children,
+}: ContentOf) {
   const frame = usePanelFrame();
   return (
     <>
@@ -174,6 +183,7 @@ function Content({ pages = NO_PAGES, onBack = noop, onTurn = noop, children }: C
         onTabChange={() => {}}
         pages={pages as { page: string }[]}
         pageKey={String}
+        besideList={() => beside}
         renderPage={(_, { nav }) => (
           <PanelPage nav={nav} actions={<button onClick={onTurn}>Page suivante</button>}>
             <button onClick={onBack}>Voir dans un onglet</button>
@@ -181,7 +191,13 @@ function Content({ pages = NO_PAGES, onBack = noop, onTurn = noop, children }: C
         )}
         onBack={onBack}
       >
-        <p>Contenu</p>
+        {beside ? (
+          <PanelColumns label="Détail" detail={<p>Lu à droite</p>}>
+            <p>Liste</p>
+          </PanelColumns>
+        ) : (
+          <p>Contenu</p>
+        )}
         {children}
       </PanelContent>
       <button onClick={() => frame.reachPage(() => seen.reached.push(!pageInert()))}>Voir</button>
@@ -226,7 +242,7 @@ function Harness({ initiallyOpen }: { initiallyOpen: boolean }) {
 }
 
 /** A page of the application whose button opens a page of the panel, and a run to go to. */
-function Journal() {
+function Journal({ beside }: { beside?: boolean }) {
   const [open, setOpen] = useState(true);
   const [enlarged, setEnlarged] = useState(false);
   const [pages, setPages] = useState(NO_PAGES);
@@ -257,6 +273,7 @@ function Journal() {
           pages={pages}
           onBack={() => setPages(NO_PAGES)}
           onTurn={() => setPages([{ page: "page" }])}
+          beside={beside}
         >
           <button onClick={() => setRun(run + 1)}>Run suivant</button>
         </Content>
@@ -488,6 +505,37 @@ describe("a page", () => {
     await page.press("Agrandir le panneau");
     await page.press("Retour : Un");
     expect(nameOf(focused!)).toBe("Un3");
+  });
+});
+
+describe("a page read beside its list", () => {
+  const read = (page: Awaited<ReturnType<typeof mount>>) => ({
+    beside: page.text().includes("Lu à droite"),
+    page: page.names().includes("Retour : Un"),
+  });
+
+  it("is over it in a narrow panel, at its right in a wide one, the list left as it is", async () => {
+    const page = await mount(true, <Journal beside />);
+    expect(read(page)).toEqual({ beside: false, page: false });
+    await page.press("Mémoire");
+    expect(read(page)).toEqual({ beside: false, page: true });
+    const list = page.elements().find(({ textContent }) => textContent === "Liste");
+    act(() => width.store.getState().commit(700));
+    expect(read(page)).toEqual({ beside: true, page: false });
+    expect(page.elements()).toContain(list!);
+    act(() => width.store.getState().commit(600));
+    expect(read(page)).toEqual({ beside: false, page: true });
+  });
+
+  it("is at its right once enlarged, the focus left where it was pressed", async () => {
+    const page = await mount(true, <Journal beside />);
+    await page.press("Agrandir le panneau");
+    expect(read(page)).toEqual({ beside: true, page: false });
+    await page.press("Réduire");
+    act(() => width.store.getState().commit(700));
+    await page.press("Mémoire");
+    expect(read(page)).toEqual({ beside: true, page: false });
+    expect(nameOf(focused!)).toBe("Mémoire");
   });
 });
 

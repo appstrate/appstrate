@@ -109,14 +109,18 @@ async function expectErased(before: string[]): Promise<void> {
     theirs.assistantId,
     ...theirs.erasedFiles,
   ]) {
-    // Named by nothing but the journals and the outbox.
+    // Named by nothing but the journals, the outbox and the filter of a webhook that followed it.
     const left = holding(after, id).map((row) => row.split(" ")[0]);
     expect(
       left.filter(
         (table) =>
-          !["storage_deletion_jobs", "connection_calls", "audit_events", "llm_usage"].includes(
-            table!,
-          ),
+          ![
+            "storage_deletion_jobs",
+            "connection_calls",
+            "audit_events",
+            "llm_usage",
+            "webhooks",
+          ].includes(table!),
       ),
       id,
     ).toEqual([]);
@@ -152,7 +156,7 @@ async function expectErased(before: string[]): Promise<void> {
     [0.25, null],
   ]);
   const [webhook] = await db.select().from(webhooks).where(eq(webhooks.id, "wh_leaver"));
-  expect(webhook).toMatchObject({ enabled: false, packageId: null });
+  expect(webhook).toMatchObject({ enabled: false, packageId: theirs.assistantId });
 }
 
 describe("a departure", () => {

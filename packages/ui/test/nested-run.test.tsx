@@ -521,6 +521,26 @@ describe("NestedRunBlock", () => {
     );
   });
 
+  it("where its line opens elsewhere, unfolds by its chevron alone", () => {
+    const item = launched("success");
+    const html = render(
+      <NestedRunBlock
+        item={item}
+        call={runCallOf(item)!}
+        open={undefined}
+        onOpenChange={() => {}}
+        onOpen={() => {}}
+        aroundRunning={false}
+      />,
+    );
+    const [name, chevron, ...others] = html.match(/<button.*?<\/button>/gs)!;
+    expect(others).toEqual([]);
+    expect(name).toContain("@acme/digest");
+    expect(name).not.toContain("aria-expanded");
+    expect(chevron).toContain('aria-expanded="false"');
+    expect(chevron).toContain('aria-label="transcript.run.unfold"');
+  });
+
   it("does not call a launch « en cours » once nothing says it goes", () => {
     const pending = render(block(launched("pending")));
     expect(pending).not.toContain("common:status.running");

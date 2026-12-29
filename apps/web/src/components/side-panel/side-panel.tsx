@@ -9,7 +9,7 @@ import { useMediaQuery } from "../../hooks/use-media-query";
 import { usePageCovered } from "../../hooks/use-page-covered";
 import { PanelResizeHandle } from "../panel-resize";
 import { ShellPanel } from "../shell-header-slots";
-import { PanelFrameProvider, sidePanelToggleId } from "./panel-frame";
+import { PanelFrameProvider, PanelWideProvider, sidePanelToggleId } from "./panel-frame";
 import { PANEL_DOCKS, usePanelWidth, type PanelWidth } from "./panel-width";
 
 interface SidePanelProps {
@@ -83,7 +83,7 @@ function DockedFrame({
 }: Omit<SidePanelProps, "onClose" | "onEnlargedChange" | "subject">) {
   const { t } = useTranslation("common");
   const panel = useRef<HTMLElement>(null);
-  const size = usePanelWidth(width, panel);
+  const size = usePanelWidth(width, panel, enlarged);
   const covered = usePageCovered();
   const wasOpen = useRef(open);
   const [drawn, setDrawn] = useState(open);
@@ -145,7 +145,7 @@ function DockedFrame({
         )}
         style={{ width: enlarged ? "100%" : size.width }}
       >
-        {drawn && children}
+        <PanelWideProvider value={size.wide}>{drawn && children}</PanelWideProvider>
         {enlarged || size.width === undefined ? null : (
           // After the content, so the separator is not the panel's first tab stop.
           <PanelResizeHandle

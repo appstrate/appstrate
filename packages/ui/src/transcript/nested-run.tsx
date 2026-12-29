@@ -66,6 +66,8 @@ export interface NestedRunBlockProps {
   /** What the reader chose; `undefined` until they toggle it. */
   open: boolean | undefined;
   onOpenChange: (open: boolean) => void;
+  /** Its line opens elsewhere: its name is a button calling it, its chevron alone unfolds the run. */
+  onOpen?: (() => void) | undefined;
   /** The transcript around the call still runs. */
   aroundRunning: boolean;
   slot?: NestedRunSlot | undefined;
@@ -75,6 +77,7 @@ export interface NestedRunBlockProps {
   agentGlyph?: AgentGlyph | undefined;
 }
 
+const RUN_NAME_CLASS = "h-auto items-start @max-xl/run:grow";
 const RUN_LINES: TranscriptSlots = { activityIcon: true };
 
 /** The link to the page of a run of `agent`, as a run's header draws it. */
@@ -121,6 +124,7 @@ export function NestedRunBlock({
   call,
   open,
   onOpenChange,
+  onOpen,
   aroundRunning,
   slot,
   breakout,
@@ -210,6 +214,16 @@ export function NestedRunBlock({
       ) : null}
     </span>
   );
+  const unfold = (
+    <span className={RUN_HEAD_ROW_CLASS}>
+      <ActivityChevron />
+    </span>
+  );
+  const opening = onOpen ? (
+    <ActivityTrigger className={RUN_NAME_CLASS} onClick={onOpen}>
+      {name}
+    </ActivityTrigger>
+  ) : null;
   const lead = slot?.lead === undefined ? <BotIcon aria-hidden /> : slot.lead;
   const trailing = slot?.trailing === undefined ? link : slot.trailing;
   const controls =
@@ -230,14 +244,22 @@ export function NestedRunBlock({
       {canOpen ? (
         <Collapsible open={shown} onOpenChange={onOpenChange}>
           <RunHead lead={lead} controls={controls}>
-            <CollapsibleTrigger
-              render={<ActivityTrigger className="h-auto items-start @max-xl/run:grow" />}
-            >
-              {name}
-              <span className={RUN_HEAD_ROW_CLASS}>
-                <ActivityChevron />
-              </span>
-            </CollapsibleTrigger>
+            {opening}
+            {opening ? (
+              <CollapsibleTrigger
+                aria-label={t("transcript.run.unfold", { agent: title })}
+                render={
+                  <ActivityTrigger className="desktop-pointer:min-w-0 h-auto min-w-11 items-start justify-center px-1" />
+                }
+              >
+                {unfold}
+              </CollapsibleTrigger>
+            ) : (
+              <CollapsibleTrigger render={<ActivityTrigger className={RUN_NAME_CLASS} />}>
+                {name}
+                {unfold}
+              </CollapsibleTrigger>
+            )}
           </RunHead>
           <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
             <ActivityRail>
@@ -252,7 +274,7 @@ export function NestedRunBlock({
         </Collapsible>
       ) : (
         <RunHead lead={lead} controls={controls}>
-          {name}
+          {opening ?? name}
         </RunHead>
       )}
       {slot?.under}

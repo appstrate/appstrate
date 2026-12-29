@@ -13,10 +13,11 @@
 
 import { useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import { SearchX, ShieldAlert } from "lucide-react";
+import { ArrowUpRight, SearchX, ShieldAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { MimeIcon } from "@appstrate/ui/components/mime-icon";
 import { DetailBar } from "../components/detail-bar";
+import { BAR_SPACE, BAR_TILE_CLASS } from "../lib/detail-bar";
 import { FileArtifact } from "../components/file-artifact";
 import { HeaderActionButton } from "../components/header-action-button";
 import { EmptyState } from "../components/page-states";
@@ -25,6 +26,7 @@ import { SpaceNameOf } from "../components/space-name";
 import { useHereSpaceId } from "../hooks/use-spans-spaces";
 import { useFile } from "../hooks/use-files";
 import { useOrgSlug, useStudioPath } from "../hooks/use-scope";
+import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../lib/toolbar-button";
 import { fileRest, isSpaceId, studioPath } from "../lib/addresses";
 
 export function FileReaderPage() {
@@ -55,19 +57,22 @@ export function FileReaderPage() {
       <DetailBar
         title={file.name}
         icon={
-          <span className="bg-muted text-muted-foreground flex size-10 shrink-0 items-center justify-center rounded-[10px]">
-            <MimeIcon mime={file.mime} name={file.name} className="size-5" />
+          <span className={BAR_TILE_CLASS}>
+            <MimeIcon mime={file.mime} name={file.name} className="size-4" />
           </span>
         }
         trail={[{ label: t("common:nav.files"), href: studio("files") }]}
-        spaces={
-          elsewhere ? (
-            <SpaceNameOf spaceId={file.spaceId} size="sm" className="shrink-0" />
-          ) : undefined
-        }
+        spaces={elsewhere ? <SpaceNameOf spaceId={file.spaceId} {...BAR_SPACE} /> : undefined}
         actions={
           elsewhere && (
-            <HeaderActionButton onClick={openInSpace}>{t("reader.openInSpace")}</HeaderActionButton>
+            <HeaderActionButton
+              className={TOOLBAR_PHONE_ICON}
+              onClick={openInSpace}
+              title={t("reader.openInSpace")}
+            >
+              <ArrowUpRight />
+              <span className={TOOLBAR_PHONE_LABEL}>{t("reader.openInSpace")}</span>
+            </HeaderActionButton>
           )
         }
       />

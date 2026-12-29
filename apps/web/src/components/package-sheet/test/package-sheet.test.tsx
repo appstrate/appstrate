@@ -162,7 +162,7 @@ describe("the sheet's tabs", () => {
     );
   });
 
-  // The tabs, like the title block, are the Organization shell header's (`DetailBar` portals
+  // The tabs, like the title, are the Organization shell header's (`DetailBar` portals
   // them): the page's own column draws neither, only the open tab's panel.
   it("are drawn in the header, not in the page", () => {
     const skill = renderSheet(
@@ -171,7 +171,6 @@ describe("the sheet's tabs", () => {
     );
     expect(skill).not.toContain(`>${t("packages.usedBy")}<`);
     expect(skill).not.toContain("<h1");
-    expect(skill).not.toContain('data-testid="sheet-badges"');
     // CONTROL: the open tab's panel is in the page.
     expect(skill).toContain('role="tabpanel"');
   });
@@ -197,29 +196,10 @@ describe("the sheet's trail", () => {
   >[0]["t"];
 
   it("leads back to its kind's list, under the catalogue", () => {
-    expect(
-      sheetTrail({ t: ft, org: "acme", type: "agent", title: "Rapporteur", sheetHref: "/x" }),
-    ).toEqual([
+    expect(sheetTrail({ t: ft, org: "acme", type: "agent" })).toEqual([
       { label: "Catalogue" },
       { label: ft("packages.type.agents", { ns: "settings" }), href: "/o/acme/catalogue/agent" },
     ]);
-  });
-
-  it("names the package as a link back to its sheet before a version", () => {
-    const trail = sheetTrail({
-      t: ft,
-      org: "acme",
-      type: "skill",
-      title: "Notes",
-      sheetHref: `/o/acme/packages/${SKILL_ID}`,
-      version: "1.0.0",
-    });
-    expect(trail.map((entry) => entry.href)).toEqual([
-      undefined,
-      "/o/acme/catalogue/skill",
-      `/o/acme/packages/${SKILL_ID}`,
-    ]);
-    expect(trail[trail.length - 1]?.label).toBe("Notes");
   });
 });
 
@@ -243,7 +223,7 @@ describe("a system package's read-only notice", () => {
     );
     expect(html).not.toContain(readOnly);
     // CONTROL: the page itself is drawn, not its skeleton.
-    expect(html).toContain('role="tabpanel"');
+    expect(html).toContain(`${SKILL_ID}</code>`);
   });
 });
 

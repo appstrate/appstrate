@@ -177,7 +177,7 @@ describe("an agent's page", () => {
     expect(items(tab)).toEqual(["1:0", "1:1", "1:2"]);
     await tab.press("read_page");
     expect(tab.text()).toContain("@acme/reporter #42");
-    await tab.press("Appel suivant");
+    await tab.press("Ligne suivante");
     expect(tab.text()).toContain("note_page");
     expect(tab.names()).toContain("Retour : @acme/reporter #42");
     await tab.press("Retour");

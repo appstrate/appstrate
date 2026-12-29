@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeEach } from "bun:test";
+import { and, eq } from "drizzle-orm";
+import { auditEvents } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
-import { truncateAll } from "../../../../../../test/helpers/db.ts";
+import { db, truncateAll } from "../../../../../../test/helpers/db.ts";
 import {
   createTestContext,
   memberContext,
@@ -12,9 +14,11 @@ import {
 } from "../../../../../../test/helpers/auth.ts";
 import {
   seedApiKey,
+  seedPackage,
   seedSpace,
   seedUnreachableSpace,
 } from "../../../../../../test/helpers/seed.ts";
+import { ensurePersonalSpaceFor } from "../../../../../../test/helpers/personal-space.ts";
 
 const app = getTestApp();
 
@@ -261,6 +265,88 @@ describe("Webhooks API", () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as any;
       expect(body.url).toBe("https://example.com/updated");
+    });
+  });
+
+  describe("a package filter", () => {
+    const AGENT = "@testorg/followed";
+
+    beforeEach(async () => {
+      await seedPackage({ id: AGENT, orgId: ctx.orgId });
+    });
+
+    const write = (path: string, method: string, body?: Record<string, unknown>) =>
+      app.request(path, {
+        method,
+        headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+
+    it("survives the deletion of its package, which switches the webhook off", async () => {
+      await seedPackage({ id: "@testorg/other", orgId: ctx.orgId });
+      const following = [
+        await createWebhook({ packageId: AGENT }),
+        await createWebhook({ level: "org", spaceId: undefined, packageId: AGENT }),
+      ];
+      const untouched = [
+        await createWebhook({ packageId: "@testorg/other" }),
+        await createWebhook(),
+      ];
+
+      expect((await write(`/api/packages/agents/${AGENT}`, "DELETE")).status).toBe(204);
+
+      const read = async (wh: { id: string }) =>
+        (await app.request(`/api/webhooks/${wh.id}`, { headers: authHeaders(ctx) })).json();
+      for (const wh of following)
+        expect(await read(wh)).toMatchObject({ packageId: AGENT, enabled: false });
+      expect(await read(untouched[0]!)).toMatchObject({
+        packageId: "@testorg/other",
+        enabled: true,
+      });
+      expect(await read(untouched[1]!)).toMatchObject({ packageId: null, enabled: true });
+
+      // A client that sends the whole webhook back sends the filter it read.
+      const reenabled = await write(`/api/webhooks/${following[0]!.id}`, "PATCH", {
+        packageId: AGENT,
+        enabled: true,
+      });
+      expect(await reenabled.json()).toMatchObject({ packageId: AGENT, enabled: true });
+    });
+
+    it("names a package of the organization or of the system, and is removed with null", async () => {
+      await seedPackage({ id: "@appstrate/shipped", orgId: null, source: "system" });
+      const wh = await createWebhook({ packageId: "@appstrate/shipped" });
+      expect(wh.packageId).toBe("@appstrate/shipped");
+      const [created] = await db
+        .select({ after: auditEvents.after })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.action, "webhook.created"), eq(auditEvents.resourceId, wh.id)));
+      expect(created!.after).toMatchObject({ packageId: "@appstrate/shipped" });
+
+      for (const packageId of [AGENT, null]) {
+        const res = await write(`/api/webhooks/${wh.id}`, "PATCH", { packageId });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ packageId });
+      }
+    });
+
+    it("answers a package the caller cannot see like one that does not exist", async () => {
+      const elsewhere = await createTestContext({ orgSlug: "elsewhere" });
+      await seedPackage({ id: "@elsewhere/agent", orgId: elsewhere.orgId });
+      const member = await memberContext(ctx, "member");
+      const { id: homeSpaceId } = await ensurePersonalSpaceFor(ctx.orgId, member.user.id);
+      await seedPackage({ id: "@testorg/private", orgId: ctx.orgId, homeSpaceId });
+      const wh = await createWebhook({ packageId: AGENT });
+
+      for (const packageId of ["@elsewhere/agent", "@testorg/private", "@testorg/missing", ""]) {
+        for (const res of [
+          await write("/api/webhooks", "POST", webhookPayload({ packageId })),
+          await write(`/api/webhooks/${wh.id}`, "PATCH", { packageId }),
+        ]) {
+          expect(res.status).toBe(404);
+          expect(await res.json()).toMatchObject({ detail: `Package '${packageId}' not found` });
+        }
+      }
     });
   });
 

@@ -16,12 +16,14 @@ import { runCallOf } from "./run-call.ts";
 import { RunsTogether } from "./runs-together.tsx";
 import { StepRow } from "./step-row.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
-import { InstructionsBlock } from "./instructions-block.tsx";
+import { InstructionsLine } from "./instructions-block.tsx";
+import { TranscriptLine } from "./transcript-line.tsx";
 import { PreparingCallsLine, ToolCallLine, type ToolCallLineProps } from "./tool-call-line.tsx";
 import {
   activityRunning,
   blockInHand,
   isAgentLog,
+  isUnwritten,
   openBlocks,
   type ClientResultItem,
   type MessageItem,
@@ -64,7 +66,13 @@ export interface BlockRendering {
   loader?: React.ReactNode;
   /** The item a link names: its line is marked, and open. */
   focusItemId?: TranscriptItem["id"] | null | undefined;
-  itemActions?: ((item: TranscriptItem) => React.ReactNode) | undefined;
+  /**
+   * A list whose items open elsewhere (a Trace, its pages): each is pressed anywhere on its line, and
+   * no text unfolds under it. What is still being written opens nothing.
+   */
+  onOpenItem?: ((item: TranscriptItem) => void) | undefined;
+  /** With `onOpenItem`: at the end of an item's line, before a call's duration. */
+  trailing?: ((item: TranscriptItem) => React.ReactNode) | undefined;
   /** What the host knows of an external tool's call or result, or of an answer; without it, its block says none of it. */
   externalTool?: ((item: ToolCallItem | ClientResultItem) => ExternalToolFacts) | undefined;
   agentGlyph?: AgentGlyph | undefined;
@@ -80,60 +88,52 @@ export function blockRenderer(
   state: BlockRendering,
   autoOpen: boolean,
 ): (block: TranscriptBlock) => React.ReactNode {
-  const { open, onOpenChange, running, focusItemId, itemActions, externalTool } = state;
+  const { open, onOpenChange, running, focusItemId, onOpenItem, trailing, externalTool } = state;
   const { loader, agentGlyph, slots } = state;
   const opened = openBlocks(blocks, { open, running, autoOpen, focusItemId });
   const inHand = running ? blockInHand(blocks).block : undefined;
 
   const itemOpen = (item: TranscriptItem) => open[item.id] ?? item.id === focusItemId;
 
-  const line = (item: TranscriptItem, body: React.ReactNode) => {
-    const actions = itemActions?.(item);
-    return (
-      <div
-        data-item-id={item.id}
-        aria-current={item.id === focusItemId || undefined}
-        tabIndex={item.id === focusItemId ? -1 : undefined}
-        className="group/line aria-[current]:bg-accent/60 relative flex min-w-0 items-start gap-2 rounded-md outline-none aria-[current]:-mx-1.5 aria-[current]:px-1.5"
-      >
-        <div className="min-w-0 flex-1">{body}</div>
-        {actions ? (
-          // Over the line's end under a mouse, which alone shows them: they take no room from the text.
-          <div className="desktop-pointer:absolute desktop-pointer:top-0 desktop-pointer:right-0 desktop-pointer:bg-card desktop-pointer:opacity-0 desktop-pointer:group-hover/line:opacity-100 desktop-pointer:group-focus-within/line:opacity-100 flex shrink-0 items-center rounded-md">
-            {actions}
-          </div>
-        ) : null}
-      </div>
-    );
-  };
+  const opening = (item: TranscriptItem) =>
+    onOpenItem && !isUnwritten(item) ? () => onOpenItem(item) : undefined;
+
+  const line = (item: TranscriptItem, body: React.ReactNode) => (
+    <TranscriptLine id={item.id} current={item.id === focusItemId} onOpen={opening(item)}>
+      {body}
+    </TranscriptLine>
+  );
 
   const toolLine = (item: ToolCallItem) => {
     const props: ToolCallLineProps = {
       item,
       open: itemOpen(item),
       onOpenChange: (next) => onOpenChange(item.id, next),
+      onOpen: opening(item),
+      inList: onOpenItem !== undefined,
+      trailing: trailing?.(item),
       agentGlyph,
     };
     return slots?.toolLine ? slots.toolLine(props) : <ToolCallLine {...props} />;
   };
 
   const externalToolLine = (item: ToolCallItem | ClientResultItem) =>
-    line(item, <ExternalToolBlock item={item} {...externalTool?.(item)} />);
+    line(item, <ExternalToolBlock item={item} onOpen={opening(item)} {...externalTool?.(item)} />);
 
   const renderItem = (item: TranscriptItem): React.ReactNode => {
+    const onOpen = opening(item);
     switch (item.kind) {
       case "message":
         if (item.role !== "assistant") {
           return line(
             item,
-            <InstructionsBlock
-              item={item}
-              open={itemOpen(item)}
-              onOpenChange={(next) => onOpenChange(item.id, next)}
-            />,
+            <InstructionsLine item={item} onOpen={onOpen} trailing={trailing?.(item)} />,
           );
         }
-        return line(item, slots?.text ? slots.text(item) : <MessageBlock item={item} />);
+        return line(
+          item,
+          slots?.text ? slots.text(item) : <MessageBlock item={item} onOpen={onOpen} />,
+        );
       case "reasoning":
         return line(
           item,
@@ -141,6 +141,8 @@ export function blockRenderer(
             item={item}
             open={itemOpen(item)}
             onOpenChange={(next) => onOpenChange(item.id, next)}
+            onOpen={onOpen}
+            trailing={trailing?.(item)}
           />,
         );
       case "client_result":
@@ -155,6 +157,7 @@ export function blockRenderer(
           call,
           open: open[item.id],
           onOpenChange: (next) => onOpenChange(item.id, next),
+          onOpen: onOpen,
           aroundRunning: running,
           breakout: slots?.breakout?.(item),
           agentGlyph,
@@ -164,12 +167,13 @@ export function blockRenderer(
       case "preparing":
         return line(item, <PreparingCallsLine item={item} />);
       case "step":
-        if (isAgentLog(item)) return line(item, <LogBlock item={item} />);
+        if (isAgentLog(item)) return line(item, <LogBlock item={item} onOpen={onOpen} />);
         return line(
           item,
           <StepRow
             item={item}
-            onOpen={item.step.type === "output" ? slots?.onOpenOutput : undefined}
+            onOpen={onOpen ?? (item.step.type === "output" ? slots?.onOpenOutput : undefined)}
+            trailing={trailing?.(item)}
           />,
         );
     }

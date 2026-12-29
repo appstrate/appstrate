@@ -78,7 +78,7 @@ export type StepEntry = Extract<PublicTranscriptEntry, { kind: "step" }>;
 
 /**
  * A text the model wrote, a run of consecutive text parts; or what the run was given to read, drawn
- * folded (`instructions-block.tsx`).
+ * as one line (`instructions-block.tsx`).
  */
 export interface MessageItem {
   kind: "message";
@@ -179,6 +179,10 @@ export type TranscriptItem =
   MessageItem | ReasoningItem | ToolCallItem | ClientResultItem | PreparingCallsItem | StepItem;
 
 export type ActivityItem = ReasoningItem | ToolCallItem | PreparingCallsItem;
+
+/** The model still writes it: once stored, it is an item of another id. */
+export const isUnwritten = (item: TranscriptItem): boolean =>
+  item.kind === "preparing" || ("live" in item && item.live);
 
 /** Reasoning and tool calls between two texts. */
 export interface ActivityBlock {
@@ -990,6 +994,19 @@ export function agentAnswerText({ reply }: Extract<UserPart, { type: "agent_answ
     .join("\n");
 }
 
+/** Who a message is from, or what the run was given to read. */
+export function messageText({ role, toAssistant }: MessageItem, t: TranscriptTranslate): string {
+  if (role === "system") return t("transcript.system.label");
+  if (role === "assistant") return t("transcript.role.assistant");
+  return t(toAssistant ? "transcript.role.toAssistant" : "transcript.role.user");
+}
+
+/** The line of a reasoning: its title. */
+export function reasoningText({ redacted, content }: ReasoningItem, t: TranscriptTranslate) {
+  if (redacted) return t("transcript.reasoning.redacted");
+  return reasoningTitle(content) || t("reasoning.done");
+}
+
 /** The line of the calls being written. */
 export function preparingText(item: PreparingCallsItem, t: TranscriptTranslate): string {
   return t("tool.preparing", { count: item.count });
@@ -1041,13 +1058,13 @@ function responseText(item: ToolCallItem | ClientResultItem, locale: string): st
   return text;
 }
 
-/** What an item's line says while folded, lower-cased; a call by every name it goes by. */
+/** What an item's line says, lower-cased; a call by every name it goes by. */
 function shownText(item: TranscriptItem, { locale, t }: Search): string {
   switch (item.kind) {
     case "message":
-      return item.role === "system"
-        ? lowered(locale, t("transcript.system.label"))
-        : lowered(locale, ...item.parts.map(userPartText));
+      return item.role === "assistant"
+        ? lowered(locale, ...item.parts.map(userPartText))
+        : lowered(locale, messageText(item, t));
     case "reasoning":
       return lowered(locale, reasoningTitle(item.content));
     case "tool": {
@@ -1069,7 +1086,7 @@ function shownText(item: TranscriptItem, { locale, t }: Search): string {
 function heldText(item: TranscriptItem, { locale }: Search): string {
   switch (item.kind) {
     case "message":
-      return item.role === "system" ? lowered(locale, ...item.parts.map(userPartText)) : "";
+      return item.role === "assistant" ? "" : lowered(locale, ...item.parts.map(userPartText));
     case "reasoning":
       return lowered(locale, item.content);
     case "tool":
@@ -1082,12 +1099,13 @@ function heldText(item: TranscriptItem, { locale }: Search): string {
 }
 
 /**
- * Whether opening an item shows a query its line does not: a call's arguments, response or error, a
- * reasoning, the system instructions. Never a call drawn as its run, which opens onto the run's work.
+ * Whether an item holds a query its line does not say: a call's arguments, response or error, a
+ * reasoning, what the run was given to read, a step's data. Never a call drawn as its run, whose line
+ * is the run's.
  */
 export function foundInside(item: TranscriptItem, search: Search): boolean {
   const { query } = search;
-  if (!query || item.kind === "step" || (item.kind === "tool" && isRunCall(item))) return false;
+  if (!query || (item.kind === "tool" && isRunCall(item))) return false;
   return !shownText(item, search).includes(query) && heldText(item, search).includes(query);
 }
 

@@ -9,7 +9,7 @@ import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
-import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { useChatPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import { gaveAnswer, replayLaunch } from "../../lib/run-launch";
 import { turnReplayRefusal } from "../../lib/run-turns";
 import { authStore } from "../../stores/auth-store";
@@ -19,7 +19,8 @@ import { DeedSkeleton } from "../skeleton-line";
 import { RunHeaderActions } from "./run-header-actions";
 
 /**
- * What the reader does to a run from the head of its page: reply, re-run, cancel. Keyed by the run:
+ * What the reader does to a run from the head of its page: open its conversation, reply, re-run,
+ * cancel. Keyed by the run:
  * what one was asked for, or refused, is not the next one's.
  */
 export function RunActions({
@@ -45,6 +46,7 @@ export function RunActions({
   const launcher = useRunLauncher(packageId);
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
+  const chat = useChatPath();
   const isRunning = !isTerminalRunStatus(run.status);
   const reviewsInput = canReadAgent && !gaveAnswer(run);
 
@@ -70,6 +72,7 @@ export function RunActions({
   return (
     <>
       <RunHeaderActions
+        conversationHref={run.message_session_id ? chat(run.message_session_id, "all") : undefined}
         onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}
         canRerun={canRerun}
@@ -87,7 +90,7 @@ export function RunActions({
         }}
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}
       />
-      {mayRerun && agentLoading && <DeedSkeleton className="w-28" />}
+      {mayRerun && agentLoading && <DeedSkeleton className="w-28 max-sm:w-8 @max-xl/bar:w-8" />}
       {agent && reviewsInput && (
         <RunModal
           open={rerunRequested && canRerun && !rerunRefusal}

@@ -44,6 +44,7 @@
     "./transcript/*": "./src/transcript/*.tsx",
     "./local-storage": "./src/local-storage.ts",
     "./lucide-names": "./src/lucide-names.ts",
+    "./row-click": "./src/row-click.ts",
     "./use-copy-to-clipboard": "./src/use-copy-to-clipboard.ts",
     "./use-live-elapsed-ms": "./src/use-live-elapsed-ms.ts",
     "./use-now-tick": "./src/use-now-tick.ts",

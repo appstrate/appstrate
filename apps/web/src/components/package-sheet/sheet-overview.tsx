@@ -26,6 +26,7 @@ import { SettingsGroup } from "../settings/setting-row";
 import { ManifestOverview } from "../package-manifest/manifest-overview";
 import { PackageOverview } from "../package-detail/package-overview";
 import { getResourceEntries } from "../agent-editor/utils";
+import { PackageIdValue } from "../package-id-value";
 import { PropertyRow } from "./property-row";
 
 /** The input fields an input wrapper asks for, in form order (`getOrderedKeys`), by their title. */
@@ -110,14 +111,20 @@ export function SheetOverview({
 
       <SettingsGroup title={t("orgSettings.tabGeneral")}>
         <dl className="divide-border divide-y border-t">
-          {home && (
-            <PropertyRow
-              icon={House}
-              label={t("catalogue.homeSpace")}
-              hint={t("catalogue.sheet.homeHint")}
-            >
-              {packageOwnerName(home, t)}
+          {row.source === "system" ? (
+            <PropertyRow icon={House} label={t("catalogue.homeSpace")}>
+              {t("catalogue.sourceSystem")}
             </PropertyRow>
+          ) : (
+            home && (
+              <PropertyRow
+                icon={House}
+                label={t("catalogue.homeSpace")}
+                hint={t("catalogue.sheet.homeHint")}
+              >
+                {packageOwnerName(home, t)}
+              </PropertyRow>
+            )
           )}
           {updatedAt && (
             <PropertyRow icon={Clock} label={t("catalogue.sheet.updated")}>
@@ -125,7 +132,7 @@ export function SheetOverview({
             </PropertyRow>
           )}
           <PropertyRow icon={Hash} label={t("catalogue.identifier")}>
-            <span className="font-mono text-xs break-all">{row.id}</span>
+            <PackageIdValue id={row.id} />
           </PropertyRow>
           {agentInputs.length > 0 && (
             <PropertyRow icon={TextCursorInput} label={t("catalogue.sheet.inputs")}>

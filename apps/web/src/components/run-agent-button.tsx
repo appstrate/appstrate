@@ -14,6 +14,8 @@ export interface AgentButtonLook extends Pick<
   "variant" | "size" | "className"
 > {
   showLabel?: boolean;
+  /** The label's own: a header folds it (`TOOLBAR_PHONE_LABEL`). */
+  labelClassName?: string;
 }
 
 export function RunAgentButton({
@@ -21,6 +23,7 @@ export function RunAgentButton({
   size = "default",
   className,
   showLabel = false,
+  labelClassName,
   ...launch
 }: AgentLaunch & AgentButtonLook) {
   const { t } = useTranslation("agents");
@@ -45,7 +48,7 @@ export function RunAgentButton({
           {!run.pending && (
             <Play className={cn(showLabel && variant === "outline" && "text-primary")} />
           )}
-          {showLabel && runLabel}
+          {showLabel && <span className={labelClassName}>{runLabel}</span>}
           {/* Integration connections aren't ready: a warning, the button stays clickable and the
               click recovers through the modal. */}
           {launch.knownRefusal && (

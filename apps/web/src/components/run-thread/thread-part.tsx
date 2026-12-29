@@ -41,7 +41,7 @@ import { useNearScreen } from "../../hooks/use-near-screen";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
-import { isModifiedPress } from "../../lib/row-click";
+import { isModifiedPress } from "@appstrate/ui/row-click";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
 import { shownRunNumber } from "../../lib/run-title";

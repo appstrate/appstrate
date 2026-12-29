@@ -18,7 +18,7 @@ A webhook is attached to one of two levels:
 
 Each level also has `read` and `delete` permissions. An API key works with the webhooks of its own space only, and cannot create or read org-level webhooks.
 
-An optional `packageId` narrows a webhook to one agent. Each space, and the organization itself, holds at most 20 webhooks (`400` `webhook_limit_reached`).
+An optional `packageId` narrows a webhook to one agent. Deleting that agent switches the webhook off; the webhook stays limited to that agent. Each space, and the organization itself, holds at most 20 webhooks (`400` `webhook_limit_reached`).
 
 ## Creating a webhook
 
@@ -42,7 +42,7 @@ curl -X POST https://your-instance/api/webhooks \
 | `spaceId`     | Required for `level: "space"`.                                                                                                                          |
 | `url`         | HTTPS only. A URL that points at a private, loopback or reserved address is refused (`blocked_url`), `localhost` and every `*.localhost` name included. |
 | `events`      | At least one value from the list below. No wildcards.                                                                                                   |
-| `packageId`   | Optional agent filter. `null` or absent means every agent in scope.                                                                                     |
+| `packageId`   | Optional agent filter: `404` if you cannot see it. `null` or absent means every agent in scope.                                                         |
 | `payloadMode` | `full` (default) or `summary`.                                                                                                                          |
 | `enabled`     | `true` by default.                                                                                                                                      |
 

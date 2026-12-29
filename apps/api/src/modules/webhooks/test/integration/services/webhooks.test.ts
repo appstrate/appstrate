@@ -19,6 +19,7 @@ import {
   createWebhook,
   listWebhooks,
   getWebhook,
+  updateWebhook,
   deleteWebhook,
   rotateSecret,
   listDeliveries,
@@ -30,6 +31,8 @@ import {
 } from "../../../service.ts";
 import { webhookDeliveries, webhooks } from "@appstrate/db/schema";
 import { PermanentJobError } from "../../../../../infra/queue/index.ts";
+import { deleteOrgItem } from "../../../../../services/package-items/crud.ts";
+import { CONFIG_BY_TYPE } from "../../../../../services/package-items/config.ts";
 
 setDefaultTimeout(30_000);
 
@@ -509,6 +512,28 @@ describe("webhooks service", () => {
       });
 
       expect((await firstDelivery(orgWh.id)).eventType).toBe("run.success");
+    });
+
+    it("a webhook limited to a deleted package delivers nothing once switched back on", async () => {
+      await seedPackage({ id: "@testorg/followed", orgId });
+      const url = "https://no-such-domain-xyz123.test/hook";
+      const limited = await createWebhook(appLevel({ url, packageId: "@testorg/followed" }));
+      const open = await createWebhook(appLevel({ url }));
+      expect(await deleteOrgItem(orgId, "@testorg/followed", CONFIG_BY_TYPE.agent)).toEqual({
+        ok: true,
+      });
+      await updateWebhook({ orgId }, limited.id, { enabled: true });
+
+      await dispatchWebhookEvents({ orgId, spaceId: defaultSpaceId }, "run.success", {
+        id: "run_of_another_agent",
+        packageId: "@testorg/another",
+        status: "success",
+      });
+
+      // Jobs are queued in one pass: once the open webhook's is delivered, the other had its turn.
+      await firstDelivery(open.id);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(await deliveriesOf(limited.id)).toEqual([]);
     });
 
     it("a DNS miss is retryable on attempts 1 and 2, final from attempt 3", async () => {

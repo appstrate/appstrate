@@ -648,7 +648,7 @@ export async function dispatchWebhookEvents(
 
   for (const wh of rows) {
     if (!wh.events?.includes(eventType)) continue;
-    if (wh.packageId && wh.packageId !== subject.packageId) continue;
+    if (wh.packageId !== null && wh.packageId !== subject.packageId) continue;
 
     const { eventId, payload } = buildEventEnvelope({
       eventType,

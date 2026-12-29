@@ -55,7 +55,9 @@ export function usePageFocus(
   useEffect(() => {
     const previous = before.current;
     before.current = pages;
-    if (previous === pages) return;
+    if (previous?.length === pages.length && pages.every((page, at) => page === previous[at])) {
+      return;
+    }
     const active = document.activeElement as HTMLElement | null;
     const focused = active === document.body ? null : active;
     const shown = pages[pages.length - 1];

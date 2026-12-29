@@ -3,7 +3,14 @@
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
-import { addressedCall, entryLink, lineOf, traceOpening, transcriptExport } from "../run-trace";
+import {
+  addressedLine,
+  entryLink,
+  lineAt,
+  lineOf,
+  traceOpening,
+  transcriptExport,
+} from "../run-trace";
 
 describe("traceOpening", () => {
   it("reads a filter the Trace offers, nothing else", () => {
@@ -65,11 +72,33 @@ describe("lineOf", () => {
   });
 });
 
-describe("addressedCall", () => {
-  it("is the line of the call an address names, none for another entry", () => {
-    const link = entryLink("/run", { kind: "tool", id: "42:3", entryId: "42" });
-    expect(addressedCall(new URL(link, "http://localhost").search)).toBe("42:3");
-    expect(addressedCall("?entry=42")).toBeUndefined();
+describe("addressedLine", () => {
+  const items = [
+    { kind: "message", id: "7:0", entryId: "7" },
+    { kind: "message", id: "42:0", entryId: "42" },
+    { kind: "tool", id: "42:3", entryId: "42", responseEntryId: "43" },
+  ] as TranscriptItem[];
+  const addressed = (item: TranscriptItem | undefined) => {
+    const link = entryLink("/run", { ...item!, entryId: item!.entryId! });
+    return addressedLine(new URL(link, "http://localhost").search);
+  };
+
+  it("is the action an address names, else the first line of its entry", () => {
+    expect(addressed(items[2])).toBe("42:3");
+    expect(addressed(items[0])).toBe("7");
+    expect(addressedLine("?traceFilter=errors")).toBeUndefined();
+    expect(addressedLine("?action=3")).toBeUndefined();
+  });
+
+  it("is found by its own id, by its entry's or by that of its response", () => {
+    expect(lineAt(items, "42:3")).toBe(items[2]);
+    expect(lineAt(items, "42")).toBe(items[1]);
+    expect(lineAt(items, "43")).toBe(items[2]);
+  });
+
+  it("is none for an entry or an action that is not there", () => {
+    expect(lineAt(items, "gone")).toBeUndefined();
+    expect(lineAt(items, addressedLine("?entry=42&action=9")!)).toBeUndefined();
   });
 });
 

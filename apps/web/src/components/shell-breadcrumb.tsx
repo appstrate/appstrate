@@ -7,7 +7,9 @@ import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { breadcrumbStore } from "@/stores/breadcrumb-store";
+import { breadcrumbStore, type BreadcrumbEntry } from "@/stores/breadcrumb-store";
+import { PackageIcon } from "@/components/package-icon";
+import { SkeletonLine } from "@/components/skeleton-line";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useCanReach } from "@/hooks/use-can-reach";
 import { cn } from "@appstrate/ui/cn";
@@ -19,6 +21,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@appstrate/ui/components/breadcrumb";
+import { Skeleton } from "@appstrate/ui/components/skeleton";
 
 /** The header's slot element, which `ShellTrailContent` fills. */
 const trailSlot = createStore<{ element: HTMLElement | null }>(() => ({ element: null }));
@@ -43,14 +46,41 @@ export function ShellTrailContent({ children }: { children: ReactNode }) {
  * component so the reach check (an organization's permissions) is asked only of a trail that
  * links somewhere: the Instance shell's pages, signed out included, link nowhere.
  */
-function CrumbLink({ href, label }: { href: string; label: string }) {
+function CrumbLink({ href, crumb }: { href: string; crumb: BreadcrumbEntry }) {
   const canReach = useCanReach();
   return canReach(href) ? (
-    <BreadcrumbLink className="truncate" render={<Link to={href} />}>
-      {label}
+    <BreadcrumbLink
+      className={crumbClass(crumb)}
+      title={crumb.agent ? crumb.label : undefined}
+      render={<Link to={href} />}
+    >
+      <CrumbName crumb={crumb} />
     </BreadcrumbLink>
   ) : (
-    <span className="truncate">{label}</span>
+    <span className={crumbClass(crumb)}>
+      <CrumbName crumb={crumb} />
+    </span>
+  );
+}
+
+const crumbClass = (crumb: BreadcrumbEntry) =>
+  crumb.agent === undefined ? "truncate" : "flex min-w-0 items-center gap-2";
+
+/** An ancestor's name, after its tile when it is an agent; the tile alone in a narrow header. */
+export function CrumbName({ crumb: { agent, label } }: { crumb: BreadcrumbEntry }) {
+  if (agent === undefined) return label;
+  if (agent === null)
+    return (
+      <>
+        <Skeleton className="size-7 shrink-0 rounded-md" />
+        <SkeletonLine className="w-28 max-md:hidden @max-xl/bar:hidden" />
+      </>
+    );
+  return (
+    <>
+      <PackageIcon type="agent" {...agent} size="sm" className="shrink-0" />
+      <span className="truncate max-md:sr-only @max-xl/bar:sr-only">{label}</span>
+    </>
   );
 }
 
@@ -68,24 +98,33 @@ export function ShellBreadcrumb() {
     >
       <BreadcrumbList className="min-w-0 flex-nowrap gap-1.5 sm:gap-1.5">
         {entries.map((crumb, i) => (
-          // A phone's header has room for where you are: the last segment alone.
+          // A phone's header, or one a docked panel narrows, has room for where you are: the last
+          // segment, after the tile of the agent it belongs to.
           <Fragment key={i}>
             {i > 0 && (
-              <BreadcrumbSeparator className="text-border shrink-0 select-none max-md:hidden">
+              <BreadcrumbSeparator
+                className={cn(
+                  "text-border shrink-0 select-none",
+                  entries[i - 1]!.agent === undefined && "max-md:hidden @max-xl/bar:hidden",
+                )}
+              >
                 /
               </BreadcrumbSeparator>
             )}
             <BreadcrumbItem
               className={cn(
-                "min-w-0",
-                // The parents give way first: where you are keeps its name until they have none left.
-                i < entries.length - 1 && "shrink-[999999] max-md:hidden",
+                // The parents give way first, down to a first letter or two: never a bare separator.
+                i === entries.length - 1
+                  ? "min-w-0"
+                  : crumb.agent === undefined
+                    ? "min-w-8 shrink-[999999] max-md:hidden @max-xl/bar:hidden"
+                    : "min-w-14 shrink-[999999] max-md:min-w-7 @max-xl/bar:min-w-7",
               )}
             >
               {crumb.slot ? (
-                <span ref={registerTrailSlot} className="flex min-w-0" />
+                <div ref={registerTrailSlot} className="flex min-w-0 items-center gap-2" />
               ) : crumb.href ? (
-                <CrumbLink href={crumb.href} label={crumb.label} />
+                <CrumbLink href={crumb.href} crumb={crumb} />
               ) : i < entries.length - 1 ? (
                 // A parent with no page left to open.
                 <span className="truncate">{crumb.label}</span>

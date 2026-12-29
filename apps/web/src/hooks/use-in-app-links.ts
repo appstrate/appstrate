@@ -2,7 +2,7 @@
 
 import type { MouseEvent } from "react";
 import { useNavigate } from "react-router";
-import { isModifiedPress } from "../lib/row-click";
+import { isModifiedPress } from "@appstrate/ui/row-click";
 
 /**
  * The `onClick` of a page's root: a plain press on one of the application's own addresses follows

@@ -24,10 +24,9 @@ import { PageCoveredContext, SetPageCoveredContext } from "../hooks/use-page-cov
  * content down to it: it portals it into one of these slots, and it leaves with
  * the page.
  *
- * - `actions`: the page's controls, left of the notification bell, or at the
- *   right end of the title block's row when the page draws one
+ * - `actions`: the page's controls, left of the notification bell
  *   (`ShellHeaderActions`).
- * - `lead`: the page's own title block, in a row under the breadcrumb
+ * - `lead`: the heading of a page with no detail bar, in a row under the trail
  *   (`ShellHeaderLead`).
  * - `tabs`: the page's tab bar, a second row inside the same band
  *   (`ShellHeaderTabs`).
@@ -75,7 +74,7 @@ export function ShellHeaderActions({ children }: { children: ReactNode }) {
   return <ShellSlotPortal slot="actions">{children}</ShellSlotPortal>;
 }
 
-/** A page's title block, in the row under the trail. */
+/** A page's heading, in the row under the trail. */
 export function ShellHeaderLead({ children }: { children: ReactNode }) {
   return <ShellSlotPortal slot="lead">{children}</ShellSlotPortal>;
 }
