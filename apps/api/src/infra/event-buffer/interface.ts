@@ -7,9 +7,9 @@
  * (single-instance / Tier 0). Both expose the exact same contract —
  * callers cannot tell which backing store they are talking to.
  *
- * Ordering contract: `pollLowest` returns the pending event with the
+ * Ordering contract: `peekLowest` returns the pending event with the
  * smallest sequence, never advancing past gaps — the caller decides
- * whether to drain on a gap (terminal finalize) or wait for the missing
+ * whether to drain on a gap (given up, or the run ends) or wait for the missing
  * sequence to arrive.
  */
 
@@ -17,8 +17,8 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 
 /**
  * Hard cap on buffered events per run. A pathological runner that
- * permanently skips a sequence would otherwise accumulate every later
- * event in the buffer until the watchdog finalises the run — sized 100×
+ * skips a sequence while its clock stands still would accumulate every
+ * later event in the buffer until its run ends — sized 100×
  * above any realistic burst so the happy path never trips this. When
  * it does trip, we drop the LOWEST-sequenced entries (the stale ones
  * waiting on the missing gap) so the most recent events are kept.

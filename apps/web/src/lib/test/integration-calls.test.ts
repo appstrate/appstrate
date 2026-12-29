@@ -94,5 +94,10 @@ describe("actionsOfCall", () => {
     expect(of({}, ...twice, "acme_crm__get_me")).toEqual(twice);
     expect(of({ tool_name: null }, "acme_crm__api_call", "x__y")).toEqual(["acme_crm__api_call"]);
     expect(of({ tool_name: "gone" }, ...twice)).toEqual(twice);
+    // `list_deals` and `list.deals` are written alike: only the first one the run held kept that name.
+    const plain = "acme_crm__list_deals";
+    const renamed = allocateMcpToolName("acme_crm", "list.deals", (name) => name === plain);
+    const both = [plain, renamed];
+    expect(of({ tool_name: "list.deals" }, ...both, "acme_crm__get_me")).toEqual(both);
   });
 });

@@ -81,6 +81,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { logger } from "../../../src/lib/logger.ts";
+import * as ingestion from "../../../src/services/run-event-ingestion.ts";
 import {
   seedPackage,
   seedAgent,
@@ -715,6 +716,52 @@ describe("in-process run", () => {
     });
   }
 
+  it("tries its end again when the database refused it, and leaves the shared sandbox after it", async () => {
+    const runId = await seedPendingRun();
+    const { plan } = throwing["before the executor"]!(new Error());
+    const steps: string[] = [];
+    const { synthesiseFinalize } = ingestion;
+    const finalize = spyOn(ingestion, "synthesiseFinalize")
+      .mockImplementation(async (...end) => {
+        const closed = await synthesiseFinalize(...end);
+        steps.push("ended");
+        return closed;
+      })
+      .mockImplementationOnce(() => Promise.reject(new Error("connection reset")));
+    try {
+      await launch(runId, buildPlan(plan), {
+        sharedSandbox: {
+          join: async () => () => void steps.push("left"),
+        } as unknown as SharedSandbox,
+      });
+      expect(finalize).toHaveBeenCalledTimes(2);
+    } finally {
+      finalize.mockRestore();
+    }
+    expect(steps).toEqual(["ended", "left"]);
+    // Its own error, of an instance without a sandbox backend, not the database's.
+    expect(await statusOf(runId)).toEqual({
+      status: "failed",
+      error: expect.stringContaining("SANDBOX_ADAPTER"),
+    });
+    expectReleased(runId);
+  });
+
+  it("leaves the terminal to who stopped it when it throws once stopped", async () => {
+    const runId = await seedPendingRun();
+    const { plan } = throwing["before the executor"]!(new Error());
+    await launch(runId, buildPlan(plan), {
+      sharedSandbox: {
+        join: () => {
+          abortRun(runId);
+          return Promise.reject(new Error("no such image"));
+        },
+      } as unknown as SharedSandbox,
+    });
+    expect((await statusOf(runId))?.status).toBe("pending");
+    expectReleased(runId);
+  });
+
   it("writes exactly one runner usage row on the subscription route, with the token in memory", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
     await launch(runId, subscriptionPlan());
@@ -733,6 +780,24 @@ describe("in-process run", () => {
     await launch(runId, buildPlan({ timeout: 1 }), { timeoutBootGraceMs: 2_000 });
     expect((await statusOf(runId))?.status).toBe("timeout");
     expectReleased(runId);
+  });
+
+  it("ends timeout all the same when the database first refuses that end", async () => {
+    const runId = await seedPendingRun();
+    const { synthesiseFinalize } = ingestion;
+    const finalize = spyOn(ingestion, "synthesiseFinalize")
+      .mockImplementation(synthesiseFinalize)
+      .mockImplementationOnce(() => Promise.reject(new Error("connection reset")));
+    try {
+      await launch(runId, buildPlan(), { deadlineAt: Date.now() });
+      expect(finalize).toHaveBeenCalledTimes(2);
+    } finally {
+      finalize.mockRestore();
+    }
+    expect(await statusOf(runId)).toEqual({
+      status: "timeout",
+      error: expect.stringContaining("timed out before it started"),
+    });
   });
 
   it("stops on cancel while running, leaving the terminal to the canceller", async () => {

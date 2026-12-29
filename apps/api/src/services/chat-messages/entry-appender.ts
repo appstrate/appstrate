@@ -16,10 +16,8 @@ export interface EntryAppender {
 
 /**
  * The turn's entries given to `store` in the order they are handed over, none waiting for the one
- * before to be stored: the sink keeps the order. An entry may be handed as a promise of its body (a
- * compaction waits for the position of the entry its summary keeps history from): its place is
- * reserved at the call, so an entry handed meanwhile is stored after it, never before. `endedRunId`
- * goes to `store` with the entry.
+ * before to be stored. One handed as a promise of its body (a compaction waits for the position of
+ * the entry its summary keeps history from) keeps its place: what is handed meanwhile goes after it.
  */
 export function createEntryAppender(
   store: (entry: TranscriptEntryBody, endedRunId?: string) => Promise<Receipt>,

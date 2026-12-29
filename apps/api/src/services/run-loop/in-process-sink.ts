@@ -2,14 +2,12 @@
 
 /**
  * The event sink of a run whose loop this process hosts: its events handed to the ingestion service
- * behind the HTTP routes (`ingestHostedEvent`, `finalizeRun`), which needs the database alone here.
+ * (`ingestHostedEvent`, `finalizeRun`), which needs the database alone here.
  *
- * The guarantees are the routes' and the `HttpSink`'s: one sequence per event starting after the
- * run's last persisted one, the run's current row judged before each attempt at one (as the route
- * re-reads it per request), a transient failure retried with the `HttpSink` schedule on the same
- * sequence, and a finalize that closes the sink once (the ingestion CAS on `sink_closed_at`).
- * Events are ingested one at a time in emission order, so a retried event holds the ones behind it.
- * One refused for good holds nothing: the next event, or the run's end, records how many are missing.
+ * The guarantees are the routes' and the `HttpSink`'s: the run's current row judged before each
+ * attempt, a transient failure retried on the same sequence, a finalize that closes the sink once.
+ * Events go one at a time in emission order: one refused for good is counted by the next, or by the
+ * run's end.
  */
 
 import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
@@ -21,7 +19,7 @@ import type { RuntimeEventEmitter } from "@appstrate/runner-pi";
 import { ApiError, gone, notFound } from "@appstrate/core/api-errors";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { bounded } from "../../lib/bounded.ts";
-import { writeFailure } from "../../lib/db-helpers.ts";
+import { failureMessage } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import type { RunSinkContext } from "../../types/run-sink.ts";
 import { assertSinkOpen } from "../../lib/run-signature.ts";
@@ -33,7 +31,7 @@ import {
 } from "../run-event-ingestion.ts";
 import { registerHostedSink } from "../run-tracker.ts";
 
-/** What a run closed from outside its loop waits for its events: every attempt at one of them. */
+/** What a close from outside the loop waits for the queue: every attempt at one event. */
 const SETTLE_MS = 5_000;
 
 export interface InProcessEventSink extends EventSink {
@@ -41,7 +39,7 @@ export interface InProcessEventSink extends EventSink {
   handle(event: RunEvent, beforeEntry?: BeforeEntry): Promise<EventReceipt | void>;
   /** `closing`: the entry a chat message's transcript ends on (`FinalizeRunInput.closing`). */
   finalize(result: TerminalRunResult, closing?: TranscriptEntryBody): Promise<void>;
-  /** Fire-and-forget form for the runner's tools: never throws. */
+  /** Fire-and-forget form for the runner's tools; a failed event is logged, never thrown. */
   readonly emit: RuntimeEventEmitter;
   /** Resolves once every event handed to the sink so far was delivered or refused. */
   drain(): Promise<void>;
@@ -52,7 +50,6 @@ interface InProcessEventSinkOptions {
   readonly ingest?: typeof ingestHostedEvent;
   /** Injection seam for tests: the wait between two attempts. */
   readonly sleep?: (ms: number) => Promise<void>;
-  /** Injection seam for tests. Defaults to {@link SETTLE_MS}. */
   readonly settleMs?: number;
 }
 
@@ -76,7 +73,6 @@ export async function withSinkRetry<T>(
   }
 }
 
-/** Closed, whoever closed it, or deleted. */
 export const isRunGone = (err: unknown): boolean =>
   err instanceof ApiError && (err.status === 410 || err.status === 404);
 
@@ -85,7 +81,7 @@ function reportLost(runId: string, eventType: string, sequence: number, err: unk
     runId,
     eventType,
     sequence,
-    error: writeFailure(err),
+    error: failureMessage(err),
   });
 }
 
@@ -131,7 +127,6 @@ export async function openInProcessEventSink(
     }, options.sleep);
   };
 
-  /** From here on, an event comes after the run's end: refused, and no loss. */
   const close = (): number => {
     closed = true;
     return nextSequence - 1;

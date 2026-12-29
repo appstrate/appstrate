@@ -39,7 +39,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { runNamed, sendTogether, writeFailure, type DbOrTx } from "../../lib/db-helpers.ts";
+import { runNamed, sendTogether, failureMessage, type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
@@ -85,7 +85,6 @@ export function eventRejectedStep(eventType: string, message: string): Transcrip
   return warningStep("event_rejected", message, { event_type: eventType });
 }
 
-/** Stands where `count` consecutive events are missing, transcript entries or not. */
 export function eventsLostStep(count: number): TranscriptStep {
   return warningStep(
     "events_lost",
@@ -229,7 +228,7 @@ export async function recordRunStep(
     logger.warn("failed to record a run's transcript step", {
       runId,
       type: step.type,
-      error: writeFailure(err),
+      error: failureMessage(err),
     });
   }
 }
@@ -313,9 +312,8 @@ function holdsToolCall(id: string): SQL {
 /**
  * The entries of `owner` after position `afterId`, in order, at most `limit`; with `toolCallId`,
  * only those holding that tool call ({@link holdsToolCall}). A conversation that replies to a run
- * opens on the entries of the whole exchange that run ends ({@link repliedExchange}), the runs'
- * instructions left out, and what the person asked of each in place of its task message, which the
- * platform wrote around it for the model; nothing when they asked nothing.
+ * opens on {@link repliedExchange}, the instructions left out, and what the person asked in place of
+ * each task message, which the platform wrote around it for the model; nothing when they asked nothing.
  * Of a conversation, `afterId` is the last entry its reader holds, and one that is not on the current
  * path is refused (`chat_head_moved`): the rest would not follow what they hold.
  */
@@ -369,9 +367,8 @@ export async function listTranscriptEntries(
     withheldFilter(new Set([...withheld, "system"])),
     or(isNull(roleOf), not(eq(roleOf, "user")), not(isNull(askedOfRun))),
   ).as("of_run");
-  // Its cost is a page of each run of the exchange, by the run's index: under one `ANY`, the planner
-  // may look for the first entries by walking the whole table in order, for a conversation that
-  // replies to nothing as well.
+  // One page per run, by the run's index: under one `ANY`, the planner may walk the whole table in
+  // order for the first entries, even for a conversation that replies to nothing.
   const replied = db
     .select({ id: ofRun.id, turnId: ofRun.turnId, entry: ofRun.entry, question: ofRun.question })
     .from(sql`${repliedExchange(scope.orgId, owner.chatSessionId)} exchange`)
@@ -411,10 +408,7 @@ const repliedRun = (orgId: string, chatSessionId: string): SQL => sql`(
   )) LIMIT 1
 )`;
 
-/**
- * The run a conversation replies to and every run that one goes on from: what its model reads before
- * its messages, and what its reader is served there.
- */
+/** The run a conversation replies to and every run that one goes on from. */
 const repliedExchange = (orgId: string, chatSessionId: string): SQL =>
   pathTo(orgId, repliedRun(orgId, chatSessionId));
 

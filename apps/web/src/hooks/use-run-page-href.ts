@@ -5,7 +5,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { runRest } from "../lib/addresses";
 import { tabHash, type RunPanelTab } from "../lib/run-panel";
-import { entryLink } from "../lib/run-trace";
+import { lineLink } from "../lib/run-trace";
 import { useReachableSpaceLink } from "./use-can-reach";
 import { useChatPath, useStudioPath } from "./use-scope";
 
@@ -51,10 +51,9 @@ export function useRunPageHref(run: RunPageTarget): string | undefined {
 export function useTraceLink(): (run: RunPageTarget, line: TranscriptItem) => string | undefined {
   const runPage = useRunPageLink();
   return useCallback(
-    (run, line) => {
-      const { id, entryId } = line;
+    (run, { id, entryId }) => {
       const page = entryId && runPage(run, "overview");
-      return page ? entryLink(page, { id, entryId }) : undefined;
+      return page ? lineLink(page, id) : undefined;
     },
     [runPage],
   );

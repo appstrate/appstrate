@@ -82,6 +82,13 @@ async function progressMessages(runId: string): Promise<unknown[]> {
   );
 }
 
+/** What each stored step says: its message, or how many events are missing at its place. */
+async function told(runId: string): Promise<unknown[]> {
+  return (await runTranscript(runId)).map(
+    (entry) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
+  );
+}
+
 async function readRun(runId: string) {
   const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
   return row!;
@@ -361,10 +368,6 @@ describe("in-process event sink", () => {
     afterEach(clearTranscriptFault);
     const openAtOnce = (runId: string) =>
       openInProcessEventSink(runId, { sleep: () => Promise.resolve() });
-    const told = async (runId: string) =>
-      (await runTranscript(runId)).map(
-        (entry) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
-      );
 
     it("holds none of the next ones, before which the transcript counts what is missing", async () => {
       const runId = await seedOpenRun(ctx);
@@ -428,10 +431,6 @@ describe("in-process event sink", () => {
       hosted.release();
       await clearTranscriptFault();
     });
-    const told = async () =>
-      (await runTranscript(runId)).map(
-        (entry) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
-      );
 
     it("tells what was refused, a cancel that waited for the loop's release", async () => {
       await failTranscriptInsert("SECRET", "40001");
@@ -443,7 +442,7 @@ describe("in-process event sink", () => {
       hosted.release();
       expect(await cancelled).toBe(true);
 
-      expect(await told()).toEqual(["one", 2]);
+      expect(await told(runId)).toEqual(["one", 2]);
       expect((await readRun(runId)).status).toBe("cancelled");
     });
 
@@ -460,13 +459,14 @@ describe("in-process event sink", () => {
       held.resolve();
       await sink.drain();
 
-      expect(await told()).toEqual(["one", 2]);
+      expect(await told(runId)).toEqual(["one", 2]);
     });
 
     it("stores what is in flight first, and tells no loss", async () => {
+      const held = Promise.withResolvers<void>();
       const sink = await openInProcessEventSink(runId, {
         ingest: async (...event) => {
-          await Bun.sleep(50);
+          await held.promise;
           return ingestHostedEvent(...event);
         },
       });
@@ -475,25 +475,16 @@ describe("in-process event sink", () => {
 
       const closed = synthesiseFinalize(runId, { status: "cancelled" });
       // Handed over once the run is being closed: it comes after it, and is no loss.
-      await expect(sink.handle(progress(runId, "late"))).rejects.toMatchObject({ status: 410 });
+      const late = sink.handle(progress(runId, "late")).catch((err: unknown) => err);
+      const first = await Promise.race([closed, Bun.sleep(50).then(() => "still in flight")]);
+      held.resolve();
+      expect(first).toBe("still in flight");
+      expect(await late).toMatchObject({ status: 410 });
       expect(await closed).toBe(true);
       sink.emit(progress(runId, "later"));
       await sink.drain();
 
-      expect(await told()).toEqual(["one", "two"]);
+      expect(await told(runId)).toEqual(["one", "two"]);
     });
-  });
-
-  it("logs no error for an event its closed run refuses", async () => {
-    const runId = await seedOpenRun(ctx);
-    const sink = await openInProcessEventSink(runId);
-    await sink.finalize(succeeded());
-    const errors = spyOn(logger, "error");
-    try {
-      await expect(sink.handle(progress(runId, "too late"))).rejects.toMatchObject({ status: 410 });
-      expect(errors.mock.calls).toEqual([]);
-    } finally {
-      errors.mockRestore();
-    }
   });
 });

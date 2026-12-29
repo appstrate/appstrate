@@ -53,8 +53,8 @@ import {
 } from "@appstrate/core/connect-handshake";
 import { Button } from "@appstrate/ui/components/button";
 import { Spinner } from "@appstrate/ui/components/spinner";
+import { sentenceWithName } from "@appstrate/ui/transcript/sentence-with-name";
 import { useCanIn, useChatHost, useChatTransport } from "./runtime-context.ts";
-import { sentenceWithName } from "./sentence-with-name.tsx";
 import { orgSpaceFromHeaders, requestInSpace } from "./run-events.ts";
 import {
   claimResume,

@@ -3,10 +3,10 @@
 /**
  * A tool call that launched a run, read off the call, the platform's record of the launch and the
  * call's response: pure. A call launching a run by its name and arguments (`start_run`,
- * `continue_run`, `invoke_operation` of `runAgent` / `runInline`) is a run from its first chunk; any
- * call the platform recorded launching one (`ToolCallItem.launched`, a `run_launched` step) is one
- * too. A call that only reads a run is an ordinary call. The renderer draws such a call as that run
- * (`nested-run.tsx`).
+ * `continue_run`, `invoke_operation` of `runAgent` / `runInline` / `answerRun`) is a run from its
+ * first chunk; any call the platform recorded launching one (`ToolCallItem.launched`, a
+ * `run_launched` step) is one too. A call that only reads a run is an ordinary call. The renderer
+ * draws such a call as that run (`nested-run.tsx`).
  */
 
 import {
@@ -24,7 +24,7 @@ import type { ToolCallItem } from "./transcript-rows.ts";
 import type { TranscriptText, TranscriptTranslate } from "./transcript-text.ts";
 
 const RUN_LAUNCH_TOOLS: ReadonlySet<string> = new Set(["start_run", "continue_run"]);
-const RUN_LAUNCH_OPERATIONS: ReadonlySet<string> = new Set(["runAgent", "runInline"]);
+const RUN_LAUNCH_OPERATIONS: ReadonlySet<string> = new Set(["runAgent", "runInline", "answerRun"]);
 const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
 
 /**

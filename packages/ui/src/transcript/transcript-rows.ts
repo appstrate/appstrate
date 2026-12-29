@@ -117,8 +117,7 @@ export interface ReasoningItem extends OfMessage {
 export type ToolCallState = "running" | "success" | "error" | "interrupted" | "handed_over";
 
 /** The id of what part `index` of entry `entryId` holds. */
-export const partItemId = (entryId: string, index: number | string): string =>
-  `${entryId}:${index}`;
+const partItemId = (entryId: string, index: number): string => `${entryId}:${index}`;
 
 export interface ToolCallItem extends OfMessage {
   kind: "tool";
@@ -285,8 +284,10 @@ interface HeldCall {
   launches: boolean;
   at: number;
   /**
-   * Between which entries a launch may be its own: from its message on, or earlier when it launches,
-   * for the record may be stored first; until its answer, or the next message bearing its id.
+   * Between which entries a launch may be its own, even before its message, for the record may be
+   * stored first: after the last call of its id, or the last that launches nothing when it launches,
+   * or the end of that last call for a response alone; until its answer, or the next message bearing
+   * its id.
    */
   from: number;
   until: number;
@@ -296,23 +297,19 @@ interface HeldCall {
 
 const namedRun = ({ answered }: HeldCall) => answered && namedRunId(answered.part.response);
 
+const mayHold = (call: HeldCall, at: number) =>
+  !namedRun(call) && call.from < at && at < call.until;
+
 /**
- * What tells the call that launched `runId`, recorded at entry `at`, the surest first: a call that
- * only reads that run names it too.
+ * What tells the call that launched `runId`, recorded at entry `at`, the surest first. A call that
+ * only reads that run names it too: one whose name launches comes before.
  */
-const LAUNCHED: readonly ((
-  call: HeldCall,
-  runId: string,
-  at: number,
-  /** No other call bears its id. */
-  alone: boolean,
-) => boolean)[] = [
+const LAUNCHED: readonly ((call: HeldCall, runId: string, at: number) => boolean)[] = [
   (call, runId) => call.launches && namedRun(call) === runId,
-  (call, _, at) => call.launches && call.from < at && at < call.until && !namedRun(call),
+  (call, _, at) => call.launches && mayHold(call, at),
   (call, runId) => namedRun(call) === runId,
-  (call, _, at) => !call.launches && call.from < at && at < call.until,
-  // Recorded before the call's message, and nothing else tells: one answered already launched nothing.
-  (call, _, at, alone) => alone && !namedRun(call) && at < call.until,
+  (call, _, at) => call.at < at && mayHold(call, at),
+  (call, _, at) => mayHold(call, at),
 ];
 
 /** The items of a transcript, in order: the stored entries, then the messages in progress. */
@@ -345,20 +342,21 @@ export function transcriptItems(
         // A named one answers a call of the run before.
         if (part.name !== undefined) return;
         const answer = { answered: { part, entryId: entry.id }, until: at };
-        const call = bearers.get(part.id)?.find(({ until }) => until === Infinity);
+        const before = bearers.get(part.id) ?? [];
+        const call = before.find(({ until }) => until === Infinity);
+        const from = Math.max(-1, ...before.map(({ until }) => until));
         if (call) Object.assign(call, answer);
-        else
-          hold(part.id, partItemId(entry.id, index), { launches: true, at, from: -1, ...answer });
+        else hold(part.id, partItemId(entry.id, index), { launches: true, at, from, ...answer });
       });
     } else if (entry.role === "assistant") {
       entry.parts.forEach((part, index) => {
         if (part.type !== "tool_call") return;
         const launches = isRunLaunchCall(part.name.split("__").pop()!, part.arguments);
-        let from = launches ? -1 : at;
+        let from = -1;
         for (const call of bearers.get(part.id) ?? []) {
           if (call.at === at) continue;
           call.until = Math.min(call.until, at);
-          if (launches && !call.launches) from = call.at;
+          if (!launches || !call.launches) from = call.at;
         }
         hold(part.id, partItemId(entry.id, index), { launches, at, from, until: Infinity });
       });
@@ -366,10 +364,9 @@ export function transcriptItems(
   });
   for (const isIts of LAUNCHED) {
     launches = launches.filter(({ data, at }) => {
-      const calls = bearers.get(data.tool_call_id) ?? [];
-      const call = calls.find(
-        (held) => !held.launched && isIts(held, data.runId, at, calls.length === 1),
-      );
+      const call = bearers
+        .get(data.tool_call_id)
+        ?.find((held) => !held.launched && isIts(held, data.runId, at));
       if (call) call.launched = data;
       return !call;
     });

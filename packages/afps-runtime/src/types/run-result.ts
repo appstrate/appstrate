@@ -74,8 +74,8 @@ export interface TerminalRunResult extends RunResult {
    */
   cutAtDeadline?: true;
   /**
-   * The last event the sink numbered, stored or not: the platform counts as lost those between the
-   * last one it stored and this. Absent from an emitter that does not know it.
+   * The last event the sink numbered, stored or not, stamped by the sink. Left out by who holds none:
+   * the platform closing a run whose sink another process opened, a result read back from its record.
    */
   lastSequence?: number;
 }

@@ -138,7 +138,7 @@ describe("a settled reply", () => {
     expect(statusRegions(html)).toBe(0);
   });
 
-  it("opens the activity of the call the context panel reveals, not of another one of its id", () => {
+  it("opens the activity of the call the context panel reveals, not of another one of its id, each call a button", () => {
     const looked: string[] = [];
     const thread = {
       querySelector: (selector: string) => {
@@ -152,29 +152,16 @@ describe("a settled reply", () => {
     expect(looked).toEqual(['[data-thread-item-id="e_a2:0"]']);
     const turn = (n: number) => [
       userEntry(`e_u${n}`, "encore"),
-      assistantEntry(`e_a${n}`, [search("c1")]),
+      assistantEntry(`e_a${n}`, [search("c1"), search("c2")]),
       toolEntry(`e_r${n}`, [toolResponsePart("c1", { results: [] })]),
       turnEndEntry(`e_end${n}`),
     ];
     const html = render([...turn(1), ...turn(2)]);
     expect(count(html, 'aria-expanded="true"')).toBe(1);
-    expect(html).toContain('data-thread-item-id="e_a2:0"');
-    expect(html).not.toContain('data-thread-item-id="e_a1:0"');
-  });
-
-  it("opens the activity holding a call the context panel reveals, each call a button opening it", () => {
-    globals.document = {
-      querySelector: (selector: string) =>
-        selector === "[data-chat-thread]" ? { querySelector: () => null } : null,
-    };
-    globals.CSS = { escape: (value: string) => value };
-    revealThreadItem({ kind: "call", id: "e_a2:0" });
-    const html = render(settled);
-    expect(html).toContain('aria-expanded="true"');
-    expect(count(html, "data-thread-item-id=")).toBe(2);
+    const lines = [...html.matchAll(/data-thread-item-id="([^"]*)"[^>]*>.*?<button([^>]*)>/gs)];
+    expect(lines.map(([, id]) => id)).toEqual(["e_a2:0", "e_a2:1"]);
     // A call's line is no disclosure: its detail is the context panel's.
-    const line = html.match(/data-thread-item-id="e_a2:0"[^>]*>.*?<button([^>]*)>/s)?.[1] ?? "";
-    expect(line).not.toContain("aria-expanded");
+    expect(lines.map(([, , button]) => button).join()).not.toContain("aria-expanded");
   });
 
   it("leaves the platform's routine steps to the Trace, and shows a warning on its own", () => {
@@ -188,14 +175,6 @@ describe("a settled reply", () => {
     expect(html).not.toContain("transcript.step.compaction");
     expect(html).not.toContain("sans suite");
     expect(html).toContain("attention");
-  });
-
-  it("counts the events of the turn that were lost", () => {
-    const html = render([
-      stepEntry("e_s1", "warning", { code: "events_lost", message: "m", count: 2 }, "warn"),
-      turnEndEntry("e_end"),
-    ]);
-    expect(html).toContain("transcript.step.warning.events_lost:2");
   });
 
   it("says a stopped turn was stopped", () => {

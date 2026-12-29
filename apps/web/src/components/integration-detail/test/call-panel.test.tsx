@@ -177,7 +177,7 @@ describe("a call of a run", () => {
   it("opens the one action of the message it was made for, and links to it", () => {
     const { html } = open(CALL, { entries: ENTRIES });
     expect(html).not.toContain("autre");
-    expect(html).toContain(`href="${RUN}?entry=12&amp;action=1#trace"`);
+    expect(html).toContain(`href="${RUN}?entry=12%3A1#trace"`);
     expect(html).toContain("Voir dans le run");
   });
 
@@ -194,7 +194,7 @@ describe("a call of a run", () => {
     const { html } = open(CALL, { entries });
     expect(html).toContain("premier");
     expect(html).not.toMatch(/second|autre/);
-    expect(html).toContain(`href="${RUN}?entry=20&amp;action=0#trace"`);
+    expect(html).toContain(`href="${RUN}?entry=20%3A0#trace"`);
     for (const { html } of [
       open(CALL, { entries: [...entries, asked("23", "acme_crm__list_deals", "dernier")] }),
       // The plain request of an action names no tool.
@@ -254,7 +254,7 @@ describe("two calls of a run that goes on, their actions under one id", () => {
     const get = spyOn(client, "GET").mockImplementation((async () => {
       const data = [...stored];
       await answers;
-      return { data: { object: "list", data, hasMore: false } };
+      return { data: { object: "list", data, hasMore: false }, response: new Response() };
     }) as never);
     spies.push(get);
     let turnTo: (call: IntegrationCall) => void;

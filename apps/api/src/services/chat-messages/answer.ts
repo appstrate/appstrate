@@ -9,12 +9,11 @@
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
-import { ApiError } from "@appstrate/core/api-errors";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { injectedSkills } from "@appstrate/shared-types/chat/skills";
-import { writeFailure } from "../../lib/db-helpers.ts";
+import { failureMessage } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { openConversationBearer } from "../../lib/run-bearer.ts";
 import { writtenBy } from "../run-launcher/run-history.ts";
@@ -25,7 +24,7 @@ import {
   withSinkRetry,
   type InProcessEventSink,
 } from "../run-loop/in-process-sink.ts";
-import { synthesiseFinalize } from "../run-event-ingestion.ts";
+import { finalizeCutRun } from "../run-loop/platform-stop.ts";
 import type { RunToolHost } from "../run-loop/tool-sources/index.ts";
 import { holdRunTreeScope, specApiAccess, specTools } from "../run-tree.ts";
 import { abortLocalRun, trackRun, untrackRun } from "../run-tracker.ts";
@@ -171,7 +170,7 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
     live = await openTranscriptLive({ chatSessionId: sessionId }, runId);
     const sink = messageSink(input, live, await openInProcessEventSink(runId));
     if (picked.passedOver && lastModel(input.history) !== picked.model.id) {
-      // Not waited for: the sink keeps its place, and says it when it is lost.
+      // Not waited for: the sink keeps its place, and records it when it is lost.
       void sink
         .append(
           warningStep(
@@ -222,13 +221,11 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       abortSignal: hosted.signal,
     });
   } catch (err) {
-    logger.error("chat message loop failed", { runId, err: writeFailure(err) });
+    logger.error("chat message loop failed", { runId, err: failureMessage(err) });
     await hosted.quiet();
     // Failing that, the watchdog: nothing beats for the run any more.
-    await withSinkRetry(() =>
-      synthesiseFinalize(runId, { status: "failed", error: { message: "The answer failed." } }),
-    ).catch((err: unknown) => {
-      logger.error("chat message left open", { runId, err: writeFailure(err) });
+    await withSinkRetry(() => finalizeCutRun(runId, "The answer failed.")).catch((err: unknown) => {
+      logger.error("chat message left open", { runId, err: failureMessage(err) });
     });
     return undefined;
   } finally {
@@ -283,7 +280,7 @@ function messageSink(
         logger.error("runs told by a chat message are still owed", {
           runId,
           toldRunIds,
-          error: writeFailure(err),
+          error: failureMessage(err),
         });
       });
       await hosted.quiet();
@@ -299,7 +296,7 @@ function messageSink(
         await events.finalize(result, step);
       } catch (err) {
         // Deleted with its conversation while it answered: no run is left to end.
-        if (!(err instanceof ApiError && err.status === 404)) throw err;
+        if (!isRunGone(err)) throw err;
       }
     },
     live,
