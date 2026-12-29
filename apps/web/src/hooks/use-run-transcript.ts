@@ -99,10 +99,12 @@ export type ActionReading =
 export function useCallAction({
   runId,
   tool_call_id: toolCallId,
+  tool_name: toolName,
   spaceId,
 }: {
   runId: string | null;
   tool_call_id: string | null;
+  tool_name: string | null;
   spaceId: string;
 }): ActionReading | undefined {
   const known = runId !== null && toolCallId !== null;
@@ -117,10 +119,13 @@ export function useCallAction({
   if (!enabled) return { state: "unavailable" };
   if (read.data) {
     // Whether the run still runs is not known here: an action without an answer says nothing of it.
-    const item = transcriptItems(read.data.data, [], { running: true }).find(
-      (candidate) => candidate.kind === "tool" && candidate.callId === toolCallId,
+    const bearers = transcriptItems(read.data.data, [], { running: true }).filter(
+      (item): item is ToolCallItem => item.kind === "tool" && item.callId === toolCallId,
     );
-    return item?.kind === "tool" ? { state: "read", item } : { state: "unavailable" };
+    // Several actions of a run may bear one id: the call's tool tells them apart, else the latest.
+    const named = bearers.filter(({ name }) => toolName !== null && name.endsWith(`__${toolName}`));
+    const [item] = (named.length > 0 ? named : bearers).slice(-1);
+    return item ? { state: "read", item } : { state: "unavailable" };
   }
   const error: unknown = read.error;
   if (!error) return { state: "reading" };

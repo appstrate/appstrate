@@ -69,7 +69,7 @@ export function ConversationLinePage({
       actions={
         call && (
           <ShowInThreadAction
-            onShowInThread={() => onShowInThread({ kind: "call", id: call.callId })}
+            onShowInThread={() => onShowInThread({ kind: "call", id: call.id })}
           />
         )
       }

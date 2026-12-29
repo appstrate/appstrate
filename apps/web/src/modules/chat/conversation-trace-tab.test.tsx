@@ -29,7 +29,6 @@ const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { formatDateField } = await import("../../lib/format-date.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
-const { entryLink } = await import("../../lib/run-trace.ts");
 const { entriesOf, storedConversation, toolPart, TRANSCRIPT_KEY, withLiveConversation } =
   await import("../../test/conversation-fixture.ts");
 const { inAcme } = await import("../../test/mount-node.tsx");
@@ -95,9 +94,10 @@ const launch = (id: string, runId: string) =>
   });
 
 const ON_TRACE: ConversationSidebarAction = { type: "select-tab", tab: "trace" };
+/** On the page of the line `id`: the first call of the first turn is "2:1". */
 const line = (id: string): ConversationSidebarAction => ({
   type: "open-page",
-  page: { kind: "line", runId: null, id: `tool:${id}` },
+  page: { kind: "line", runId: null, id },
 });
 const stateAfter = (actions: ConversationSidebarAction[]) =>
   actions.reduce(conversationSidebarReducer, INITIAL_CONVERSATION_SIDEBAR_STATE);
@@ -179,11 +179,8 @@ describe("the Trace of a conversation", () => {
     expect(text).not.toContain("Fais\nun inventaire");
     await panel.press(RECEIVED);
     expect(panel.text()).toContain("Fais\nun inventaire");
-    expect(panel.lines().filter((id) => id.startsWith("tool:"))).toEqual([
-      "tool:a",
-      "tool:b",
-      "tool:c",
-    ]);
+    const calls = panel.propsOf(ToolCallLine).map(({ item }) => item.id);
+    expect(calls).toEqual(["2:1", "2:2", "6:1"]);
   });
 
   it("keeps the headings of the replies a search finds something in", async () => {
@@ -195,7 +192,7 @@ describe("the Trace of a conversation", () => {
         .map(({ textContent }) => textContent);
     await panel.search("boom");
     expect(headings()).toEqual(["Réponse 1"]);
-    expect(panel.lines()).toEqual(["tool:b"]);
+    expect(panel.lines()).toEqual(["2:2"]);
     await panel.search("");
     expect(headings()).toEqual(["Réponse 1", "Réponse 2"]);
   });
@@ -213,7 +210,36 @@ describe("the Trace of a conversation", () => {
     const current = panel
       .elements()
       .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"));
-    expect(current.map(({ attributes }) => attributes.get("data-item-id"))).toEqual(["tool:c"]);
+    expect(current.map(({ attributes }) => attributes.get("data-item-id"))).toEqual(["6:1"]);
+  });
+
+  it("opens each of two calls that bear the same id on its own page", async () => {
+    const turn = (asked: string, marker: string) => ({
+      asked,
+      calls: [toolPart("call_1", { args: { marker }, response: { found: `${marker} found` } })],
+    });
+    const twice = [turn("first", "ONLY_FIRST"), turn("second", "ONLY_SECOND")];
+    const panel = await open(conversation(twice, [wrote(0), wrote(1)]));
+    const calls = panel.propsOf(ToolCallLine);
+    expect(calls).toHaveLength(2);
+    await act(async () => calls[1]!.onOpen!());
+    expect(panel.text()).toContain("ONLY_SECOND found");
+    expect(panel.text()).not.toContain("ONLY_FIRST");
+    expect(panel.position()).toBe("2 sur 2");
+    // Looked for in the thread, it is the second too.
+    const looked: string[] = [];
+    const thread = { querySelector: (selector: string) => void looked.push(selector) };
+    spies.push(
+      spyOn(document, "querySelector").mockImplementation((selector: string) =>
+        selector === "[data-chat-thread]" ? thread : null,
+      ),
+    );
+    await panel.press(i18n.t("chat:context.showInThread"));
+    expect(looked).toEqual(['[data-thread-item-id="6:1"]']);
+    await panel.press("Appel précédent");
+    expect(panel.text()).toContain("ONLY_FIRST found");
+    expect(panel.text()).not.toContain("ONLY_SECOND");
+    expect(panel.position()).toBe("1 sur 2");
   });
 
   it("opens at the head of the last reply, or of the one asked for", async () => {
@@ -357,7 +383,7 @@ describe("the page of a call of the assistant", () => {
 
   it("is placed by its reply, its date and its duration, over what it was given and answered", () => {
     const turns: Turns = [{}, { calls: [toolPart("a", { durationMs: 2500 })] }];
-    const text = page("a", turns, [wrote(0), wrote(1)]);
+    const text = page("5:1", turns, [wrote(0), wrote(1)]);
     const lasted = formatDuration(2500).replace(/\s+/g, " ");
     expect(text).toContain(`Réponse 2 · ${formatDateField(STARTED_AT)} · ${lasted} `);
     expect(text).toContain(i18n.t("chat:tool.detail.input"));
@@ -365,32 +391,32 @@ describe("the page of a call of the assistant", () => {
     expect(text).not.toContain(i18n.t("chat:context.trace.notInThread"));
     expect(text).not.toContain(i18n.t("chat:context.trace.agent"));
     // Its reply's run unread, the rest is said.
-    expect(page("a", turns)).toContain(`Réponse 2 · ${lasted} `);
+    expect(page("5:1", turns)).toContain(`Réponse 2 · ${lasted} `);
   });
 
   it("copies its address in the Trace of the run that made it, while its agent exists", async () => {
     const turns: Turns = [{}, { calls: [toolPart("a")] }];
     const links = async (runs?: EnrichedRun[]) => {
-      const panel = await open(conversation(turns, runs), [ON_TRACE, line("a")]);
+      const panel = await open(conversation(turns, runs), [ON_TRACE, line("5:1")]);
       const copied = panel.links();
       unmount();
       return copied;
     };
     // The assistant's message of the second turn is the fifth entry.
     expect(await links([wrote(0), wrote(1)])).toEqual([
-      `http://localhost${entryLink("/o/acme/s/spc_a/agents/@acme/assistant-1/runs/trn_1", "5", "a")}`,
+      "http://localhost/o/acme/s/spc_a/agents/@acme/assistant-1/runs/trn_1?entry=5&action=1#trace",
     ]);
     expect(await links([wrote(0), wrote(1, { packageId: null })])).toEqual([]);
     expect(await links()).toEqual([]);
   });
 
   it("says why a call failed, that one was cut before its answer, and nothing yet of one that runs", () => {
-    expect(page("x", [{ calls: [toolPart("x", { state: "failed" })] }])).toContain("boom");
+    expect(page("2:1", [{ calls: [toolPart("x", { state: "failed" })] }])).toContain("boom");
     const cut = i18n.t("chat:transcript.tool.interrupted");
     const unanswered = [{ calls: [toolPart("x", { state: "unanswered" })] }];
-    expect(page("x", unanswered)).toContain(cut);
+    expect(page("2:1", unanswered)).toContain(cut);
     withLiveConversation(unanswered, () => {
-      const text = said(memberSpaceClient(SPACES), [ON_TRACE, line("x")]);
+      const text = said(memberSpaceClient(SPACES), [ON_TRACE, line("2:1")]);
       expect(text).toContain("Réponse 1");
       expect(text).not.toContain(cut);
     });
@@ -398,7 +424,7 @@ describe("the page of a call of the assistant", () => {
 
   it("leads to its line in the thread, and says when there is none", async () => {
     const queryClient = conversation([{ calls: [toolPart("a")] }]);
-    const panel = await open(queryClient, [ON_TRACE, line("a")]);
+    const panel = await open(queryClient, [ON_TRACE, line("2:1")]);
     expect(panel.text()).not.toContain(i18n.t("chat:context.trace.notInThread"));
     // The plain document holds no thread.
     await panel.press(i18n.t("chat:context.showInThread"));
@@ -412,7 +438,7 @@ describe("the page of a call of the assistant", () => {
         testSpace("spc_a", grants),
         testSpace("spc_b", grants),
       ]);
-      const panel = await open(queryClient, [ON_TRACE, line("a")]);
+      const panel = await open(queryClient, [ON_TRACE, line("2:1")]);
       expect(panel.text()).toContain("Réponse 1");
       unmount();
       return (get.mock.calls as unknown as [string, { params: { header: object } }][])
@@ -434,7 +460,7 @@ describe("the page of a call of the assistant", () => {
   it("holds the agent it launched, as the list draws it", async () => {
     const runs = [wrote(0), launched({ id: "run_1", agent_name: "Relire le plan" })];
     const queryClient = conversation([{ calls: [launch("run", "run_1")] }], runs);
-    const panel = await open(queryClient, [ON_TRACE, line("run")]);
+    const panel = await open(queryClient, [ON_TRACE, line("2:1")]);
     expect(panel.text()).toContain(i18n.t("chat:context.trace.agent"));
     await panel.press("Relire le plan");
     expect(panel.names()).toContain(i18n.t("agents:run.tabOverview"));

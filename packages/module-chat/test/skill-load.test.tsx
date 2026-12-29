@@ -78,7 +78,7 @@ function render(
 ): string {
   const item: ToolCallItem = {
     kind: "tool",
-    id: "tool:call_1",
+    id: "e_call:0",
     entryId: "e_call",
     responseEntryId: part.result === undefined ? null : "e_response",
     callId: "call_1",

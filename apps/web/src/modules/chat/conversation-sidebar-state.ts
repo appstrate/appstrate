@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
-import { toolItemId } from "@appstrate/ui/transcript/rows";
 import type { PanelFile } from "../../components/side-panel/file-page";
 import { shownPage, turnedTo, type StackedPage } from "../../components/side-panel/stacked-page";
 
@@ -112,7 +111,7 @@ export function firstTab(
 
 /** The page of something the thread draws. */
 export function threadItemPage({ kind, id }: ThreadItem): PanelPage {
-  return kind === "run" ? { kind: "agent", id } : { kind: "line", runId: null, id: toolItemId(id) };
+  return kind === "run" ? { kind: "agent", id } : { kind: "line", runId: null, id };
 }
 
 /** The line whose page shows, of the Trace of run `runId`, or of the conversation's own (null). */

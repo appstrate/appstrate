@@ -32,7 +32,7 @@ export function TranscriptBlocks({
         />
       ) : (
         // Keyed by place: blocks only grow at the tail, and a block's id changes when its first
-        // item is stored (a streamed reasoning), which must not remount the cards it keeps.
+        // item is stored (a streamed text), which must not remount the cards it keeps.
         blocks.map((block, index) => <React.Fragment key={index}>{render(block)}</React.Fragment>)
       )}
     </div>

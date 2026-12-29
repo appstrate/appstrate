@@ -164,8 +164,26 @@ describe("a call of a run", () => {
   it("opens the one action of the message it was made for, and links to it", () => {
     const { html } = open(CALL, { entries: ENTRIES });
     expect(html).not.toContain("autre");
-    expect(html).toContain(`href="${RUN}?entry=12&amp;action=call_1#trace"`);
+    expect(html).toContain(`href="${RUN}?entry=12&amp;action=1#trace"`);
     expect(html).toContain("Voir dans le run");
+  });
+
+  it("is told from the others of its id by its tool, else is the latest", () => {
+    const asked = (id: string, name: string, stage: string): PublicTranscriptEntry => ({
+      ...{ id, turn_id: "trn_1", kind: "message", role: "assistant" },
+      parts: [{ type: "tool_call", id: "call_1", name, arguments: { stage } }],
+    });
+    const entries = [
+      asked("20", "crm__list_deals", "premier"),
+      asked("21", "crm__list_deals", "second"),
+      asked("22", "crm__get_me", "autre"),
+    ];
+    const { html } = open(CALL, { entries });
+    expect(html).toContain("second");
+    expect(html).not.toMatch(/premier|autre/);
+    expect(html).toContain(`href="${RUN}?entry=21&amp;action=0#trace"`);
+    // The plain request of an action names no tool.
+    expect(open({ ...CALL, tool_name: null }, { entries }).html).toContain("autre");
   });
 
   it("leads to an inline run's page, which no agent names", () => {

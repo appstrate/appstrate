@@ -53,8 +53,8 @@ describe("CallStep", () => {
   });
 
   it("passes what the root is given to it (an anchor, a class)", () => {
-    const html = step({ className: "rounded-sm", "data-tool-call-id": "call_1" } as never);
-    expect(html).toContain('data-tool-call-id="call_1"');
+    const html = step({ className: "rounded-sm", "data-thread-item-id": "1:0" } as never);
+    expect(html).toContain('data-thread-item-id="1:0"');
     expect(html).toContain('class="rounded-sm"');
   });
 });
@@ -89,7 +89,7 @@ describe("CallLine", () => {
 
 describe("ToolCallLine", () => {
   const item: ToolCallItem = {
-    ...{ kind: "tool", id: "tool:c1", entryId: "1", responseEntryId: null, callId: "c1" },
+    ...{ kind: "tool", id: "1:0", entryId: "1", responseEntryId: null, callId: "c1" },
     ...{ name: "crm__find", arguments: {}, state: "running", lookup: true },
   };
   const line = (props: Partial<ToolCallLineProps>) =>

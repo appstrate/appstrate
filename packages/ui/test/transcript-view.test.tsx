@@ -137,13 +137,13 @@ describe("TranscriptBlocks", () => {
   });
 
   it("opens the block holding the linked item, and marks its line, open", () => {
-    const html = render({ focusItemId: "tool:c1" });
+    const html = render({ focusItemId: "2:0" });
     expect(html.split('aria-current="true"')).toHaveLength(2);
-    expect(html).toContain('data-item-id="tool:c1" aria-current="true"');
+    expect(html).toContain('data-item-id="2:0" aria-current="true"');
     // What the call answered.
     expect(html).toContain("boom");
     expect(render()).not.toContain("boom");
-    expect(render({ focusItemId: "tool:c1", open: { "tool:c1": false } })).not.toContain("boom");
+    expect(render({ focusItemId: "2:0", open: { "2:0": false } })).not.toContain("boom");
   });
 
   it("names a line by its item, whatever entries it stands for", () => {
@@ -278,7 +278,7 @@ describe("TranscriptBlocks", () => {
     const html = render({ blocks: items, itemActions });
     expect(html).toContain("hello");
     expect(html).toContain("inspect 5");
-    expect(html).toContain("inspect tool:c1");
+    expect(html).toContain("inspect 2:0");
   });
 
   it("draws a run's system instructions as one folded line, opening to their text", () => {

@@ -52,10 +52,9 @@ export function useTraceLink(): (run: RunPageTarget, line: TranscriptItem) => st
   const runPage = useRunPageLink();
   return useCallback(
     (run, line) => {
-      const { entryId } = line;
+      const { kind, id, entryId } = line;
       const page = entryId && runPage(run, "overview");
-      if (!page) return undefined;
-      return entryLink(page, entryId, line.kind === "tool" ? line.callId : undefined);
+      return page ? entryLink(page, { kind, id, entryId }) : undefined;
     },
     [runPage],
   );

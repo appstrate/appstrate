@@ -100,6 +100,11 @@ const unfolded = (page: Page) =>
     .buttons()
     .filter(({ attributes }) => attributes.get("aria-expanded") === "true")
     .map(nameOf);
+/** Where the call whose page is open stands among those it leads to, as it is named. */
+const at = (page: Page) =>
+  page
+    .elements()
+    .flatMap(({ attributes }) => attributes.get("aria-label")?.match(/^Appel \d.*/)?.[0] ?? []);
 /** Whether a line is open over the Trace. */
 const detailed = (page: Page) => page.names().includes("Retour : Trace");
 /** Presses « Détails » of the line `at`. */
@@ -280,12 +285,12 @@ describe("a search of the Trace", () => {
   it("says of a call that what it holds is what was found, and leaves it to its page", async () => {
     const page = await trace();
     await page.type("quarante");
-    expect(lines(page)).toEqual(["tool:c1"]);
+    expect(lines(page)).toEqual(["5:0"]);
     expect(page.said()).toContain("dans le contenu");
     expect(page.said()).not.toContain(ANSWERED);
     // One found by its name says it already.
     await page.type("crm__find");
-    expect(lines(page)).toEqual(["tool:c1"]);
+    expect(lines(page)).toEqual(["5:0"]);
     expect(page.said()).not.toContain("dans le contenu");
   });
 
@@ -338,19 +343,35 @@ describe("the line an address names", () => {
   });
 
   it("is that of a call under its page, which opens", async () => {
-    // Named by its response too.
-    for (const entry of [5, 6]) {
-      const page = await trace(`?entry=${entry}&action=c1`);
-      expect(detailed(page)).toBe(true);
-      expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
-      await page.press("Retour : Trace");
-      expect(detailed(page)).toBe(false);
-      expect(marked(page)).toEqual(["tool:c1"]);
-    }
-    const gone = await trace("?entry=5&action=gone");
+    const page = await trace("?entry=5&action=0");
+    expect(detailed(page)).toBe(true);
+    expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
+    await page.press("Retour : Trace");
+    expect(detailed(page)).toBe(false);
+    expect(marked(page)).toEqual(["5:0"]);
+    // Named by its response, it is marked too.
+    expect(marked(await trace("?entry=6"))).toEqual(["5:0"]);
+    const gone = await trace("?entry=5&action=7");
     expect(gone.text()).toContain("Cette entrée n’est pas dans la Trace");
     await gone.press("Retour : Trace");
     expect(lines(gone)).toHaveLength(8);
+  });
+
+  it("is that of the second of two calls that bear one id, opened directly", async () => {
+    const calls = [
+      called("1", "call_1", "crm__find", { q: "premier" }),
+      answered("2", "call_1", "un"),
+      called("3", "call_1", "crm__find", { q: "second" }),
+      answered("4", "call_1", "deux"),
+    ];
+    const page = await trace("?entry=3&action=0", {}, calls);
+    expect(page.propsOf(RunActionDetail)[0]!.action).toMatchObject({
+      arguments: { q: "second" },
+      response: { response: "deux" },
+    });
+    expect(at(page)).toEqual(["Appel 2 sur 2"]);
+    await page.press("Retour : Trace");
+    expect(marked(page)).toEqual(["3:0"]);
   });
 
   it("waits on its page for the transcript, says that it could not be read, and reads it again", async () => {
@@ -358,7 +379,7 @@ describe("the line an address names", () => {
     let answers = false;
     const page = inPanel(
       await view([message(1, null, { input: null })], {
-        rest: "?entry=5&action=c1#trace",
+        rest: "?entry=5&action=0#trace",
         held: { run_1: new Promise<void>((resolve) => (answer = resolve)) },
         transcripts: {
           run_1: () => {
@@ -381,27 +402,27 @@ describe("the line an address names", () => {
 
   it("is that of a call alone when it is read already where the link is", async () => {
     const page = await trace();
-    await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1?entry=5&action=c1#trace", {
+    await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1?entry=5&action=0#trace", {
       inPlace: true,
     });
     expect(detailed(page)).toBe(false);
-    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(marked(page)).toEqual(["5:0"]);
   });
 
   it("is that of a run it launched, opened", async () => {
-    const page = await trace("?entry=7&action=c2");
+    const page = await trace("?entry=7&action=0");
     // Its page is that of the call: the run's work is under the line.
     expect(detailed(page)).toBe(true);
     await page.press("Retour : Trace");
     await page.settle();
-    expect(marked(page)).toEqual(["tool:c2"]);
+    expect(marked(page)).toEqual(["7:0"]);
     expect(page.said()).toContain(LAUNCHED);
   });
 
   it("is hidden by no filter, and follows the address", async () => {
-    const page = await trace("?entry=5&action=c1&traceFilter=errors");
+    const page = await trace("?entry=5&action=0&traceFilter=errors");
     await page.press("Retour : Trace");
-    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(marked(page)).toEqual(["5:0"]);
     const at = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1";
     await page.type("Fini");
     await page.go(`${at}?entry=4#trace`);
@@ -422,7 +443,7 @@ describe("the detail of a line", () => {
     expect(detailed(page)).toBe(true);
     expect(page.text()).toContain("crm__findRun #1");
     expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
-    expect(link()).toMatch(/\/runs\/run_1\?entry=5&action=c1#trace$/);
+    expect(link()).toMatch(/\/runs\/run_1\?entry=5&action=0#trace$/);
     await page.press("Retour : Trace");
     expect(detailed(page)).toBe(false);
     // The Trace is as it was left.
@@ -444,16 +465,12 @@ describe("the detail of a line", () => {
     called("4", "c3", "crm__find", { q: "clients" }),
   ];
   const shownCall = (page: Page) => page.propsOf(RunActionDetail)[0]!.action.callId;
-  const at = (page: Page) =>
-    page
-      .elements()
-      .flatMap(({ attributes }) => attributes.get("aria-label")?.match(/^Appel \d.*/)?.[0] ?? []);
 
   it("goes from a call to the next, the last one read marked on the way back", async () => {
     const page = await trace("", {}, CALLS);
     const brought = () => page.propsOf(ThreadScroller).find(({ inPanel }) => inPanel)!.itemId;
     await page.press("crm__note");
-    expect(brought()).toBe("tool:c2");
+    expect(brought()).toBe("3:0");
     expect([shownCall(page), ...at(page)]).toEqual(["c2", "Appel 2 sur 3"]);
     await page.press("Appel suivant");
     expect([shownCall(page), ...at(page)]).toEqual(["c3", "Appel 3 sur 3"]);
@@ -463,10 +480,10 @@ describe("the detail of a line", () => {
     await page.press("Appel précédent");
     await page.press("Appel précédent");
     expect([shownCall(page), ...at(page)]).toEqual(["c1", "Appel 1 sur 3"]);
-    expect(brought()).toBe("tool:c1");
+    expect(brought()).toBe("1:0");
     await page.press("Retour : Trace");
     expect(detailed(page)).toBe(false);
-    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(marked(page)).toEqual(["1:0"]);
   });
 
   it("says that a call goes until it is answered", async () => {
@@ -488,7 +505,7 @@ describe("the detail of a line", () => {
       ],
     };
     const page = await trace("", {}, [answer, said("Fini.", "4")]);
-    await detailOf(page, "client_result:c0");
+    await detailOf(page, "3:0");
     const [copied] = page
       .propsOf(CopyButton)
       .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));

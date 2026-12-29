@@ -26,7 +26,7 @@ import { useExternalToolFacts } from "./use-external-tool-facts";
 export function RunTrace({
   run,
   transcript,
-  opening: { filter, entryId = null, callId = null },
+  opening: { filter, entryId = null, action = null },
   over,
   onOpenLine,
   onOpenRun,
@@ -69,7 +69,7 @@ export function RunTrace({
         groups={groups}
         opensOn={{ id: run.id, start: running ? "end" : "top" }}
         filter={filter}
-        focus={lineOf(items, entryId, callId)}
+        focus={lineOf(items, entryId, action)}
         over={over}
         lead={{
           unfolds: inputCount > 0,

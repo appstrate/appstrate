@@ -4,8 +4,8 @@
 
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
+  partItemId,
   toolCallText,
-  toolItemId,
   TRANSCRIPT_FILTERS,
   type ToolCallItem,
   type TranscriptFilter,
@@ -17,7 +17,7 @@ import { RUN_TRACE_HASH } from "./addresses";
 /** The search parameter naming an entry: the Trace opens on its line. */
 export const ENTRY_PARAM = "entry";
 
-/** Qualifies {@link ENTRY_PARAM}: which of the entry's actions, by its tool call id. */
+/** Qualifies {@link ENTRY_PARAM}: which of the entry's actions, by its place among its parts. */
 export const ACTION_PARAM = "action";
 
 /** The search parameter a run's overview opens the Trace on (`?traceFilter=errors`). */
@@ -27,14 +27,14 @@ export const TRACE_FILTER_PARAM = "traceFilter";
 export interface TraceOpening {
   filter?: TranscriptFilter | undefined;
   entryId?: string | null;
-  callId?: string | null;
+  action?: string | null;
 }
 
 /** What an address opens the Trace on. A line it names is never hidden by a filter it also carries. */
 export function traceOpening(search: string): TraceOpening {
   const params = new URLSearchParams(search);
   const entryId = params.get(ENTRY_PARAM);
-  if (entryId !== null) return { entryId, callId: params.get(ACTION_PARAM) };
+  if (entryId !== null) return { entryId, action: params.get(ACTION_PARAM) };
   const filter = params.get(TRACE_FILTER_PARAM);
   return {
     filter: (TRANSCRIPT_FILTERS as readonly string[]).includes(filter ?? "")
@@ -67,31 +67,34 @@ export function transcriptExport(
   return { filename: `run-${runId}-transcript.json`, content: { runId, entries } };
 }
 
-/** The line of entry `entryId` among `items`, the one of its action `callId` when it holds it. */
+/** The line of entry `entryId` among `items`, the one of its action at `action` when it holds it. */
 export function lineOf(
   items: readonly TranscriptItem[],
   entryId: string | null,
-  callId: string | null,
+  action: string | null,
 ): TranscriptItem | undefined {
   if (entryId === null) return undefined;
   const held = items.filter(
     (item) =>
       item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId),
   );
-  return held.find((item) => item.kind === "tool" && item.callId === callId) ?? held[0];
+  return held.find((item) => action !== null && item.id === partItemId(entryId, action)) ?? held[0];
 }
 
 /** The line of the call an address names: its page opens. Any other entry is read on its line. */
 export function addressedCall(search: string): string | undefined {
-  const callId = new URLSearchParams(search).get(ACTION_PARAM);
-  return callId === null ? undefined : toolItemId(callId);
+  const { entryId = null, action = null } = traceOpening(search);
+  return entryId === null || action === null ? undefined : partItemId(entryId, action);
 }
 
-/** The Trace of the run page at `path`, open on entry `entryId`, or on its action `toolCallId`. */
-export function entryLink(path: string, entryId: string, toolCallId?: string): string {
+/** The Trace of the run page at `path`, open on an entry's line, or on that of one of its actions. */
+export function entryLink(
+  path: string,
+  { kind, id, entryId }: Pick<TranscriptItem, "kind" | "id"> & { entryId: string },
+): string {
   const params = new URLSearchParams({
     [ENTRY_PARAM]: entryId,
-    ...(toolCallId !== undefined && { [ACTION_PARAM]: toolCallId }),
+    ...(kind === "tool" && { [ACTION_PARAM]: id.slice(partItemId(entryId, "").length) }),
   });
   return `${path}?${params}${RUN_TRACE_HASH}`;
 }

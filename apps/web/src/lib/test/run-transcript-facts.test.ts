@@ -169,6 +169,17 @@ describe("runLaunches", () => {
     expect(runLaunches([launch("gone", "run_x")])).toEqual({ subRuns: 0, mcpRuns: ["run_x"] });
   });
 
+  it("tells apart two launches made under one id, by the call each went to", () => {
+    expect(
+      runLaunches([
+        call("call_1", "appstrate_platform__start_run"),
+        launch("call_1", "run_sub"),
+        { ...call("call_1", "appstrate__start_run"), id: "later" },
+        launch("call_1", "run_mcp"),
+      ]),
+    ).toEqual({ subRuns: 1, mcpRuns: ["run_mcp"] });
+  });
+
   it("counts neither a call that launched nothing nor the ends told to the run", () => {
     const ended: PublicTranscriptEntry = {
       id: "end",

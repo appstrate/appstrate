@@ -126,7 +126,7 @@ export function OAuthConnectCard({
   authUrl,
   state,
   packageId,
-  toolCallId,
+  callItemId,
   anchorsCall = false,
   runStarted = false,
   expiresAt,
@@ -138,11 +138,11 @@ export function OAuthConnectCard({
   state?: string;
   packageId?: string;
   /**
-   * Tool call this card was rendered from. Several cards share one when a
+   * The item of the tool call this card was rendered from. Several cards share one when a
    * run-kickoff 409 lists several integrations to connect; it is the second
    * axis of the resume claim (see {@link claimResume}).
    */
-  toolCallId?: string;
+  callItemId?: string;
   /** The call's own card, revealed by the context panel; not one drawn under its run's. */
   anchorsCall?: boolean;
   /** The offer came from a run that started without the integration. */
@@ -154,7 +154,7 @@ export function OAuthConnectCard({
   /** The space the call acted in (the call names one): the card reads there. */
   spaceId?: string;
 }) {
-  const anchor = useRevealAnchor(anchorsCall ? toolCallId : undefined);
+  const anchor = useRevealAnchor(anchorsCall ? callItemId : undefined);
   const aui = useAui();
   const transport = useChatTransport();
   // The scoping headers alone: the host keeps this function across a list-filter change, which
@@ -235,7 +235,7 @@ export function OAuthConnectCard({
       // Another card already appended the resume for this burst (same package, or a sibling
       // card from the same tool call): a second append would fork the conversation into two
       // concurrent turns.
-      if (!claimResume({ packageId, toolCallId })) return;
+      if (!claimResume({ packageId, callItemId })) return;
       // The typed resume metadata makes the thread draw this turn as a discreet connected line
       // rather than a raw user bubble; the instruction is what the model acts on.
       aui
@@ -247,7 +247,7 @@ export function OAuthConnectCard({
           ),
         );
     },
-    [aui, label, meta, packageId, runStarted, t, toolCallId],
+    [aui, label, meta, packageId, runStarted, t, callItemId],
   );
 
   // One waiter for the card's lifetime: an SSE hit parked until the popup

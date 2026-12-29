@@ -40,14 +40,14 @@ function ConnectBreakout({ item }: { item: ToolCallItem }) {
       authUrl={offer?.authUrl}
       state={offer?.state}
       packageId={packageId}
-      toolCallId={item.callId}
+      callItemId={item.id}
       expiresAt={offer?.expiresAt}
       offeredAt={offer?.offeredAt}
     />
   );
 }
 
-/** Tool calls whose package write the host was already told about, this page life. */
+/** The item ids of the calls whose package write the host was already told about, this page life. */
 const announcedPackageWrites = new Set<string>();
 
 /** The package a call created, one click away; drawing it tells the host once per call. */
@@ -59,12 +59,12 @@ function CreatedPackageBreakout({
   created: CreatedPackage;
 }) {
   const { onPackagesChanged, packageHref } = useChatHost();
-  const { callId } = item;
+  const { id } = item;
   React.useEffect(() => {
-    if (announcedPackageWrites.has(callId)) return;
-    announcedPackageWrites.add(callId);
+    if (announcedPackageWrites.has(id)) return;
+    announcedPackageWrites.add(id);
     onPackagesChanged();
-  }, [callId, onPackagesChanged]);
+  }, [id, onPackagesChanged]);
   const href = packageHref(type, packageId, callSpaceOf(item));
   return href ? <CreatedPackageLine packageId={packageId} href={href} /> : null;
 }
@@ -85,7 +85,7 @@ function RunConnectOffers({ item }: { item: ToolCallItem }) {
       authUrl={offer.authUrl}
       state={offer.state}
       packageId={offer.packageId}
-      toolCallId={item.callId}
+      callItemId={item.id}
       runStarted={isStartedRunResult(result)}
       expiresAt={offer.expiresAt}
       offeredAt={offer.offeredAt}

@@ -60,7 +60,7 @@ function call(
 ): ToolCallItem {
   return {
     kind: "tool",
-    id: "tool:c1",
+    id: "e1:0",
     entryId: "e1",
     responseEntryId: response ? "e2" : null,
     callId: "c1",
@@ -750,7 +750,7 @@ describe("NestedRunBlock", () => {
     const html = render(
       <TranscriptBlocks
         blocks={transcriptBlocks(items)}
-        open={{ "tool:c1": true }}
+        open={{ "1:0": true }}
         onOpenChange={() => {}}
         running={false}
       />,
@@ -805,10 +805,10 @@ describe("NestedRunBlock", () => {
         />,
       );
     expect(view({}, true)).toContain('aria-expanded="false"');
-    expect(view({ "tool:c1": true }, true)).toContain('aria-expanded="true"');
+    expect(view({ "1:0": true }, true)).toContain('aria-expanded="true"');
     setActivityAutoOpenEnabled(true);
     expect(view({}, true)).toContain('aria-expanded="true"');
-    expect(view({ "tool:c1": false }, true)).toContain('aria-expanded="false"');
+    expect(view({ "1:0": false }, true)).toContain('aria-expanded="false"');
     expect(view({}, false)).toContain('aria-expanded="false"');
   });
 });

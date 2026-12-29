@@ -6,6 +6,7 @@ import {
   chatSourceOf,
   convertChatMessage,
   createChatThread,
+  questionsWaiting,
   replyItems,
   resumedBy,
   turnEndOf,
@@ -170,7 +171,7 @@ describe("createChatThread", () => {
   it("draws the reply in flight running, its live message after what it stored", () => {
     const live = [
       {
-        key: "k1",
+        message: "k1",
         seq: 1,
         parts: [
           { index: 1, type: "tool_call" as const, content: '{"q":', id: "c2", name: "search" },
@@ -187,7 +188,7 @@ describe("createChatThread", () => {
     expect(contentOf(messages, 1)).toEqual([
       { type: "text", text: "d'abord" },
       { type: "text", text: "je cherche" },
-      { type: "data-item", data: { id: "tool:c2" } },
+      { type: "data-item", data: { id: "live:k1:1" } },
     ]);
     expect(replyItems(reply(messages, 1)).at(-1)).toMatchObject({ kind: "preparing", count: 1 });
   });
@@ -263,7 +264,7 @@ describe("convertChatMessage", () => {
     expect(items.map((item) => item.kind)).toEqual(["reasoning", "tool", "message"]);
     expect(contentOf(messages, 1)).toEqual([
       { type: "data-item", data: { id: "2:0" } },
-      { type: "data-item", data: { id: "tool:c1" } },
+      { type: "data-item", data: { id: "2:1" } },
       { type: "text", text: "fait" },
     ]);
     const tool = items[1];
@@ -411,6 +412,21 @@ describe("a question asked by a run that is no message", () => {
     expect(steps.map((messages) => reply(messages, 3).running)).toEqual([true, true, true, false]);
     // One reply from the stored answer on: another id would mount it again.
     expect(new Set(steps.slice(1).map((messages) => reply(messages, 3).id)).size).toBe(1);
+  });
+
+  it("waits on through the answer to another call of its message that bears its id", () => {
+    const entries = inTurn(
+      "run_1",
+      assistantEntry("2", [toolCallPart("c1", "search"), questionPart("c1", FORMAT)]),
+      toolEntry("3", [toolResponsePart("c1", "found")]),
+    );
+    const messages = threadOf(entries);
+    expect(questions(messages)).toEqual([{ runId: "run_1", phase: "open" }]);
+    expect(questionsWaiting(messages)).toBe(1);
+    expect(replyItems(reply(messages, 0))).toMatchObject([
+      { id: "2:0", state: "success" },
+      { id: "2:1", question: true, state: "handed_over" },
+    ]);
   });
 
   it("answered, keeps the same messages while the reply is written", () => {

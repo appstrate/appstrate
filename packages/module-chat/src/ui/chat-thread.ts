@@ -165,18 +165,20 @@ const cameFirst = (
     new Set(),
   ) !== null;
 
+const holdsQuestion = (entry: PublicTranscriptEntry) =>
+  entry.kind === "message" &&
+  entry.role === "assistant" &&
+  entry.parts.some((part) => part.type === "tool_call" && part.question);
+
 /** The question `entries`, of one message, end on: one refused in the same message was never asked. */
 function askedCall(
   entries: readonly PublicTranscriptEntry[],
 ): { callId: string; questions: AskedQuestion[] } | undefined {
+  if (!entries.some(holdsQuestion)) return undefined;
   let asked: ReturnType<typeof askedCall>;
-  for (const entry of entries) {
-    if (entry.kind !== "message" || entry.role === "user") continue;
-    for (const part of entry.parts) {
-      if (part.type === "tool_call" && part.question)
-        asked = { callId: part.id, questions: askedQuestions(part.arguments) };
-      if (part.type === "tool_call_response" && part.id === asked?.callId) asked = undefined;
-    }
+  for (const item of transcriptItems(entries, [], { running: false })) {
+    if (item.kind !== "tool" || !item.question || item.response) continue;
+    asked = { callId: item.callId, questions: askedQuestions(item.arguments) };
   }
   return asked;
 }

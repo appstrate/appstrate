@@ -121,7 +121,7 @@ describe("the runs a message launched", () => {
   it("are found by the item a link names", () => {
     const blocks = fold([launching("1", [["s0", "search"], run("a"), run("b")])]);
     const holding = (id: string) => blocks.map((block) => blockHoldsItem(block, id));
-    expect(holding("tool:b")).toEqual([false, true]);
+    expect(holding("1:2")).toEqual([false, true]);
     expect(holding("nope")).toEqual([false, false]);
   });
 

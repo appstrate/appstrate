@@ -112,7 +112,7 @@ const runCall = (id: string, args: Record<string, unknown> = { scope: "@acme", n
 
 const globals = globalThis as { document?: unknown; CSS?: unknown };
 afterEach(() => {
-  forgetRevealedToolCalls(["c1"]);
+  forgetRevealedToolCalls(["e_a2:0"]);
   setActivityAutoOpenEnabled(false);
   delete globals.document;
   delete globals.CSS;
@@ -138,18 +138,42 @@ describe("a settled reply", () => {
     expect(statusRegions(html)).toBe(0);
   });
 
+  it("opens the activity of the call the context panel reveals, not of another one of its id", () => {
+    const looked: string[] = [];
+    const thread = {
+      querySelector: (selector: string) => {
+        looked.push(selector);
+        return null;
+      },
+    };
+    globals.document = { querySelector: () => thread };
+    globals.CSS = { escape: (value: string) => value };
+    revealThreadItem({ kind: "call", id: "e_a2:0" });
+    expect(looked).toEqual(['[data-thread-item-id="e_a2:0"]']);
+    const turn = (n: number) => [
+      userEntry(`e_u${n}`, "encore"),
+      assistantEntry(`e_a${n}`, [search("c1")]),
+      toolEntry(`e_r${n}`, [toolResponsePart("c1", { results: [] })]),
+      turnEndEntry(`e_end${n}`),
+    ];
+    const html = render([...turn(1), ...turn(2)]);
+    expect(count(html, 'aria-expanded="true"')).toBe(1);
+    expect(html).toContain('data-thread-item-id="e_a2:0"');
+    expect(html).not.toContain('data-thread-item-id="e_a1:0"');
+  });
+
   it("opens the activity holding a call the context panel reveals, each call a button opening it", () => {
     globals.document = {
       querySelector: (selector: string) =>
         selector === "[data-chat-thread]" ? { querySelector: () => null } : null,
     };
     globals.CSS = { escape: (value: string) => value };
-    revealThreadItem({ kind: "call", id: "c1" });
+    revealThreadItem({ kind: "call", id: "e_a2:0" });
     const html = render(settled);
     expect(html).toContain('aria-expanded="true"');
-    expect(count(html, "data-tool-call-id=")).toBe(2);
+    expect(count(html, "data-thread-item-id=")).toBe(2);
     // A call's line is no disclosure: its detail is the context panel's.
-    const line = html.match(/data-tool-call-id="c1"[^>]*>.*?<button([^>]*)>/s)?.[1] ?? "";
+    const line = html.match(/data-thread-item-id="e_a2:0"[^>]*>.*?<button([^>]*)>/s)?.[1] ?? "";
     expect(line).not.toContain("aria-expanded");
   });
 
@@ -345,7 +369,7 @@ describe("a running reply", () => {
     setActivityAutoOpenEnabled(true);
     const html = render([assistantEntry("e_a", [search("c1")])], { running: true });
     expect(html).toContain('aria-expanded="true"');
-    expect(count(html, "data-tool-call-id=")).toBe(1);
+    expect(count(html, "data-thread-item-id=")).toBe(1);
   });
 
   it("keeps a reasoning folded on its line while it is written, as once it is", () => {
@@ -446,7 +470,9 @@ describe("a run the reply launched", () => {
     expect(html).toContain("transcript.runs.finished:1");
     expect(html).toContain("transcript.run.failures:1");
     // The context panel finds each of them.
-    for (const id of ["c_1", "c_2", "c_3"]) expect(html).toContain(`data-tool-call-id="${id}"`);
+    for (const index of [0, 1, 2]) {
+      expect(html).toContain(`data-thread-item-id="e_a:${index}"`);
+    }
   });
 
   it("says a launch cut before its answer was interrupted, on its line and aloud", () => {
@@ -528,7 +554,7 @@ describe("an agent's answer shown to the person", () => {
     // The files stand in the frame alone.
     expect(count(html, ">bilan.pdf<")).toBe(1);
     // The context panel finds it by its call.
-    expect(html).toContain('data-tool-call-id="c_1"');
+    expect(html).toContain('data-thread-item-id="e_a:0"');
   });
 
   it("is signed by no model, and is what the reply copies", () => {
@@ -601,7 +627,7 @@ describe("an agent's answer shown to the person", () => {
     expect(count(html, FRAME)).toBe(1);
     expect(html).toContain("transcript.runs.finished:2");
     expect(html).toContain("transcript.run.failures:1");
-    expect(html.slice(html.indexOf('data-tool-call-id="c_2"'))).toContain("aria-expanded");
+    expect(html.slice(html.indexOf('data-thread-item-id="e_a:1"'))).toContain("aria-expanded");
     expect(count(html, SIGNATURE)).toBe(1);
   });
 

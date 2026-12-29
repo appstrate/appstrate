@@ -225,7 +225,7 @@ The **Trace** tab reads one run from end to end, for whoever wants to know exact
 - A click on a tool call, here or in the Journal, opens its page: its arguments and its response, to copy. The arrows at the top lead to the previous and the next call of the run, or to those your filter or search kept. Back in the list, the last call you read is marked.
 - You can filter by kind and search. The search also reads the arguments and the responses of the tools: a call found there says **in the content** on its line. A response too long to be stored whole is searched as far as it was kept.
 - You can copy the transcript or export it as JSON. **Details** at the end of any other line opens its raw entry, to copy.
-- `?entry=<id>` links to one entry, and `?entry=<id>&action=<tool call id>` to one tool call: the Trace opens on that line, with the text unfolded or the page of the call open.
+- `?entry=<id>` links to one entry, and `?entry=<id>&action=<n>` to the tool call at place `n` of that entry, counted from 0 among its texts, reasoning and calls: the Trace opens on that line, with the text unfolded or the page of the call open.
 
 Whoever holds `integrations:configure` in the run's space also sees the calls a tool call made to the service, here and in the Journal. For an integration that runs in the sandbox, those calls name the run only.
 

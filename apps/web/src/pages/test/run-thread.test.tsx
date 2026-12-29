@@ -584,7 +584,7 @@ describe("the side panel of the page", () => {
     await page.follow("Voir le JSON");
     await page.settle();
     expect(page.address()).toBe("PUSH run_1#trace");
-    expect(window.location.search).toBe("?entry=4&action=c9");
+    expect(window.location.search).toBe("?entry=4&action=0");
     expect(shows(page)).toEqual(["trace", "line"]);
     await page.press("Retour : Trace");
     expect(shows(page)).toEqual(["trace", null]);

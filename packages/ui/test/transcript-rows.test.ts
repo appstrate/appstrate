@@ -97,7 +97,7 @@ describe("a call of the platform's log tool", () => {
       [],
       { running: true },
     );
-    expect(drawn(items)).toEqual(["2", "activity:tool:c2"]);
+    expect(drawn(items)).toEqual(["2", "activity:4:0"]);
     // Counted, filtered or searched, it is a call like another.
     expect(transcriptCounts(items).tools).toBe(2);
   });
@@ -118,7 +118,7 @@ describe("a call of the platform's log tool", () => {
       [],
       { running: false },
     );
-    expect(drawn(items)).toEqual(["activity:tool:c1", "3", "activity:tool:c2"]);
+    expect(drawn(items)).toEqual(["activity:1:0", "3", "activity:4:0"]);
   });
 });
 
@@ -143,15 +143,15 @@ describe("a call of the runner that writes its own step", () => {
 
   it("is drawn while it runs, and once it failed", () => {
     const running = call("2", "c1", "publish_file");
-    expect(blocks([running], true)).toEqual(["activity:tool:c1"]);
-    expect(blocks([running, response("3", "c1", true)])).toEqual(["activity:tool:c1"]);
+    expect(blocks([running], true)).toEqual(["activity:2:0"]);
+    expect(blocks([running, response("3", "c1", true)])).toEqual(["activity:2:0"]);
   });
 
   it("is a frame when the tool is the application's own", () => {
     const own = assistant("1", [
       { type: "tool_call", id: "c1", name: "output", arguments: {}, client: true },
     ]);
-    expect(blocks([own, response("2", "c1")])).toEqual(["tool:c1"]);
+    expect(blocks([own, response("2", "c1")])).toEqual(["1:0"]);
   });
 
   it("keeps each file in view, a line each", () => {
@@ -189,7 +189,7 @@ describe("transcriptItems", () => {
     // Retried, the work goes on in the last activity, not in the one cut short.
     const blocks = transcriptBlocks(items);
     expect([...openBlocks(blocks, { open: {}, running: true, autoOpen: true })]).toEqual([
-      "activity:tool:c2",
+      "activity:3:0",
     ]);
   });
 
@@ -248,12 +248,169 @@ describe("transcriptItems", () => {
       { running: true },
     );
     expect(items.map((item) => `${item.kind}:${item.id}`)).toEqual([
-      "tool:tool:c1",
+      "tool:1:0",
       "reasoning:live:m:0",
       "message:live:m:3",
-      "preparing:tool:c2",
+      "preparing:live:m:1",
     ]);
-    expect(items[3]).toEqual({ kind: "preparing", id: "tool:c2", entryId: null, count: 2 });
+    expect(items[3]).toMatchObject({ entryId: null, count: 3 });
+  });
+});
+
+describe("calls that bear the same id", () => {
+  const made = (id: string, ...calls: { id: string; name?: string; q: string }[]) =>
+    assistant(
+      id,
+      calls.map(({ id: callId, name = "search", q }) => ({
+        type: "tool_call",
+        id: callId,
+        name,
+        arguments: { q },
+      })),
+    );
+  const answers = (id: string, callId: string, words: string, is_error = false) =>
+    response(id, callId, is_error, { response: words });
+  const launched = (id: string, runId: string) =>
+    step(id, "run_launched", "info", {
+      tool_call_id: "call_1",
+      runId,
+      spaceId: "spc_1",
+      packageId: "@acme/digest",
+    });
+  const read = (entries: PublicTranscriptEntry[], running = false) =>
+    transcriptItems(entries, [], { running }).flatMap((item) =>
+      item.kind === "tool"
+        ? [[item.id, item.arguments, item.response?.response, item.state, item.launched?.runId]]
+        : [],
+    );
+
+  it("each keep their arguments, their response, their run and how it ended", () => {
+    const entries = [
+      made("1", { id: "call_1", name: "start_run", q: "A" }),
+      launched("2", "run_a"),
+      answers("3", "call_1", "answer A"),
+      made("4", { id: "call_1", name: "start_run", q: "B" }),
+      launched("5", "run_b"),
+      answers("6", "call_1", "refused", true),
+      step("7", "child_run_ended", "info", { runs: [{ id: "run_a", status: "failed" }] }),
+    ];
+    expect(read(entries)).toEqual([
+      ["1:0", { q: "A" }, "answer A", "success", "run_a"],
+      ["4:0", { q: "B" }, "refused", "error", "run_b"],
+    ]);
+    const items = transcriptItems(entries, [], { running: false }) as ToolCallItem[];
+    expect(items.slice(0, 2).map((item) => [item.runEnded, item.responseEntryId])).toEqual([
+      ["failed", "3"],
+      [undefined, "6"],
+    ]);
+  });
+
+  it("are told apart while the second still runs", () => {
+    const entries = [
+      made("1", { id: "call_1", q: "A" }),
+      answers("2", "call_1", "answer A"),
+      made("3", { id: "call_1", q: "B" }),
+    ];
+    expect(read(entries, true)).toEqual([
+      ["1:0", { q: "A" }, "answer A", "success", undefined],
+      ["3:0", { q: "B" }, undefined, "running", undefined],
+    ]);
+  });
+
+  it("leave without a response the one that got none", () => {
+    const entries = [
+      made("1", { id: "call_1", q: "A" }),
+      made("2", { id: "call_1", q: "B" }),
+      answers("3", "call_1", "answer B"),
+    ];
+    expect(read(entries)).toEqual([
+      ["1:0", { q: "A" }, undefined, "interrupted", undefined],
+      ["2:0", { q: "B" }, "answer B", "success", undefined],
+    ]);
+  });
+
+  it("are answered in order when one message holds both", () => {
+    const entries = [
+      made("1", { id: "call_1", q: "A" }, { id: "call_2", q: "C" }, { id: "call_1", q: "B" }),
+      answers("2", "call_1", "answer A"),
+      answers("3", "call_1", "answer B"),
+      answers("4", "call_1", "one too many"),
+    ];
+    expect(read(entries).map(([id, , words]) => [id, words])).toEqual([
+      ["1:0", "answer A"],
+      ["1:1", undefined],
+      ["1:2", "answer B"],
+      // Nothing is left for it to answer.
+      ["4:0", "one too many"],
+    ]);
+  });
+
+  it("have a run recorded before its call was stored go to that call, never to one answered", () => {
+    const start = (id: string) => made(id, { id: "call_1", name: "start_run", q: id });
+    const runs = (entries: PublicTranscriptEntry[]) =>
+      read(entries, true).map(([id, , words, , runId]) => [id, words, runId]);
+    expect(
+      runs([
+        made("1", { id: "call_1", q: "A" }),
+        answers("2", "call_1", "found"),
+        launched("3", "run_a"),
+        start("4"),
+        answers("5", "call_1", "launched"),
+      ]),
+    ).toEqual([
+      ["1:0", "found", undefined],
+      ["4:0", "launched", "run_a"],
+    ]);
+    // Two are held, the calls in one message or in two.
+    const both = [launched("1", "run_a"), launched("2", "run_b")];
+    const twice = made("3", { id: "call_1", q: "A" }, { id: "call_1", q: "B" });
+    expect(runs([...both, twice])).toEqual([
+      ["3:0", undefined, "run_a"],
+      ["3:1", undefined, "run_b"],
+    ]);
+    expect(runs([...both, start("3"), answers("4", "call_1", "A"), start("5")])).toEqual([
+      ["3:0", "A", "run_a"],
+      ["5:0", undefined, "run_b"],
+    ]);
+  });
+
+  it("have each its run when one message launches both, whichever is answered first", () => {
+    const both = made("1", { id: "call_1", q: "A" }, { id: "call_1", q: "B" });
+    const runs = (...after: PublicTranscriptEntry[]) =>
+      read([both, ...after]).map(([, , words, , runId]) => [words, runId]);
+    const [a, b] = [answers("4", "call_1", "A"), answers("5", "call_1", "B")];
+    const expected = [
+      ["A", "run_a"],
+      ["B", "run_b"],
+    ];
+    expect(runs(launched("2", "run_a"), launched("3", "run_b"), a, b)).toEqual(expected);
+    expect(runs(launched("2", "run_a"), a, launched("3", "run_b"), b)).toEqual(expected);
+  });
+
+  it("take nothing meant for a later one when their own response is lost", () => {
+    const entries = [
+      made("1", { id: "call_1", q: "A" }),
+      made("2", { id: "call_1", q: "B" }),
+      launched("3", "run_b"),
+      launched("4", "run_c"),
+      answers("5", "call_1", "B"),
+      made("6", { id: "call_1", q: "C" }),
+    ];
+    expect(read(entries).map(([id, , words, , runId]) => [id, words, runId])).toEqual([
+      ["1:0", undefined, undefined],
+      ["2:0", "B", "run_b"],
+      ["6:0", undefined, "run_c"],
+    ]);
+  });
+
+  it("are results of the run before under a line each", () => {
+    const given = { name: "ask_question" };
+    const items = transcriptItems(
+      [response("1", "call_1", false, given), response("2", "call_1", false, given)],
+      [],
+      { running: true },
+    );
+    expect(items.map((item) => item.id)).toEqual(["1:0", "2:0"]);
   });
 });
 
@@ -271,18 +428,55 @@ describe("the calls a message in progress holds", () => {
   const c = (id: string, name = "search") => ({ type: "tool_call" as const, id, name });
 
   it("are a step of the activity in hand, which keeps its id once they are stored", () => {
-    const [before] = transcriptBlocks(
-      transcriptItems([], writing(c("c1"), c("c2")), { running: true }),
-    ) as [ActivityBlock];
-    const [after] = transcriptBlocks(
-      transcriptItems([call("1", "c1", "search"), call("2", "c2", "search")], [], {
-        running: true,
-      }),
-    ) as [ActivityBlock];
-    expect(before.items.map((item) => item.kind)).toEqual(["preparing"]);
-    expect(after.id).toBe(before.id);
-    expect(activityRunning(before.items)).toBe(true);
-    expect(activityStep(before.items, t)).toEqual({ label: "tool.preparing:2" });
+    const thought = { type: "reasoning" as const, content: "Look for" };
+    const stored = (...calls: string[]) =>
+      calls.map((id) => ({ type: "tool_call" as const, id, name: "search", arguments: {} }));
+    // The calls of an earlier message bear the same ids.
+    const earlier = [
+      assistant("1", stored("c1", "c2")),
+      response("2", "c1"),
+      response("3", "c2"),
+      user("4", "again"),
+    ];
+    for (const before of [[], [thought]]) {
+      const [writes] = transcriptBlocks(
+        transcriptItems(earlier, writing(...before, c("c1"), c("c2")), { running: true }),
+      ).slice(-1) as [ActivityBlock];
+      const entry = { ...assistant("5", [...before, ...stored("c1", "c2")]), message: "m" };
+      const blocks = transcriptBlocks(transcriptItems([...earlier, entry], [], { running: true }));
+      expect(writes.items.map((item) => item.kind)).toEqual([
+        ...before.map(({ type }) => type),
+        "preparing",
+      ]);
+      expect(blocks.at(-1)!.id).toBe(writes.id);
+      expect(new Set(blocks.map((block) => block.id)).size).toBe(3);
+      expect(activityRunning(writes.items)).toBe(true);
+      expect(activityStep(writes.items, t)).toEqual({ label: "tool.preparing:2" });
+    }
+  });
+
+  it("keep one activity from another of the same message", () => {
+    const parts = [
+      { type: "reasoning" as const, content: "First" },
+      { type: "text" as const, content: "Here" },
+      { type: "reasoning" as const, content: "Then" },
+    ];
+    const ids = (...read: Parameters<typeof transcriptItems>) =>
+      transcriptBlocks(transcriptItems(...read)).flatMap((block) =>
+        block.kind === "activity" ? [block.id] : [],
+      );
+    const live = [
+      {
+        turn_id: "trn_1",
+        message: "m",
+        seq: 1,
+        parts: parts.map((part, index) => ({ index, ...part })),
+      },
+    ];
+    const writes = ids([], live, { running: true });
+    expect(new Set(writes).size).toBe(2);
+    const entry = { ...assistant("1", parts), message: "m" };
+    expect(ids([entry], [], { running: true })).toEqual(writes);
   });
 
   it("are named by the last one in progress, whichever ended", () => {
@@ -311,7 +505,7 @@ describe("the calls a message in progress holds", () => {
     const items = transcriptItems([], writing(log!, question!, c("c2", "start_run")), {
       running: true,
     });
-    expect(items).toEqual([{ kind: "preparing", id: "tool:c2", entryId: null, count: 1 }]);
+    expect(items).toMatchObject([{ kind: "preparing", id: "live:m:2", entryId: null, count: 1 }]);
     expect(transcriptBlocks(items).map((block) => block.kind)).toEqual(["activity"]);
   });
 });
@@ -456,8 +650,8 @@ describe("transcriptBlocks", () => {
     );
     expect(drawn).toHaveLength(8);
     const blocks = transcriptBlocks(drawn);
-    expect(blocks.map((block) => block.id)).toEqual(["activity:tool:a", "8", "9"]);
-    expect((blocks[0] as ActivityBlock).items.map((item) => item.id)).toEqual(["tool:a", "tool:b"]);
+    expect(blocks.map((block) => block.id)).toEqual(["activity:2:0", "8", "9"]);
+    expect((blocks[0] as ActivityBlock).items.map((item) => item.id)).toEqual(["2:0", "7:0"]);
   });
 
   it("draws what the agent told its user, a line each", () => {
@@ -500,7 +694,7 @@ describe("transcriptBlocks", () => {
     const settled = { open: {}, running: false, autoOpen: true };
     expect([...openBlocks(blocks, settled)]).toEqual([]);
     expect([...openBlocks(blocks, { ...settled, open: { [activity]: true } })]).toEqual([activity]);
-    expect([...openBlocks(blocks, { ...settled, focusItemId: "tool:a" })]).toEqual([activity]);
+    expect([...openBlocks(blocks, { ...settled, focusItemId: "2:1" })]).toEqual([activity]);
     // A block that does not fold is none to open.
     expect([...openBlocks(blocks, { ...settled, focusItemId: "7" })]).toEqual([]);
   });
@@ -618,13 +812,7 @@ describe("the result of an external tool the run before called", () => {
   const items = transcriptItems(entries, [], { running: false, handsOver: true });
 
   it("follows the instructions under its tool's name, never as a call nor its answer", () => {
-    expect(items.map((item) => item.id)).toEqual([
-      "3",
-      "client_result:c1",
-      "client_result:c2",
-      "4",
-      "tool:c1",
-    ]);
+    expect(items.map((item) => item.id)).toEqual(["3", "1:0", "2:0", "4", "5:0"]);
     expect(items[1]).toMatchObject({ name: "ask_question", callId: "c1", entryId: "1" });
     expect(items[4]).toMatchObject({ state: "interrupted", responseEntryId: null });
     expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
@@ -650,8 +838,8 @@ describe("the result of an external tool the run before called", () => {
   it("is found by its tool and its content, and copied with both", () => {
     const found = (query: string) =>
       filterTranscriptItems(items, { filters: [], query, locale: "en", t }).map((item) => item.id);
-    expect(found("ask_question")).toEqual(["client_result:c1", "client_result:c2"]);
-    expect(found("blue")).toEqual(["client_result:c1"]);
+    expect(found("ask_question")).toEqual(["1:0", "2:0"]);
+    expect(found("blue")).toEqual(["1:0"]);
     expect(itemAsText(items[1]!, t)).toBe("[external_tool:result] ask_question\n  → Blue");
   });
 
@@ -731,8 +919,8 @@ describe("filters, search, counts, text", () => {
       filterTranscriptItems(items, { filters, query, locale: "en", t }).map((item) => item.id);
     expect(keep([])).toHaveLength(items.length);
     expect(keep(["messages"])).toEqual(["1"]);
-    expect(keep(["tools"])).toEqual(["tool:c1"]);
-    expect(keep(["errors"])).toEqual(["tool:c1", "5"]);
+    expect(keep(["tools"])).toEqual(["2:0"]);
+    expect(keep(["errors"])).toEqual(["2:0", "5"]);
     expect(keep(["warnings", "steps"])).toEqual(["4", "5", "6"]);
     expect(keep([], "invoice")).toEqual(["1"]);
     expect(keep([], "report.pdf")).toEqual(["6"]);
@@ -772,25 +960,25 @@ describe("filters, search, counts, text", () => {
       held.filter((item) => foundInside(item, search(query))).map((item) => item.id);
 
     it("reads what a tool answered, in any case, and why it failed", () => {
-      expect(kept("oslo")).toEqual(["1", "tool:c1"]);
-      expect(kept("quota exhausted")).toEqual(["tool:c2"]);
-      expect(kept("bergen")).toEqual(["tool:c3"]);
+      expect(kept("oslo")).toEqual(["1", "3:0"]);
+      expect(kept("quota exhausted")).toEqual(["5:0"]);
+      expect(kept("bergen")).toEqual(["7:0"]);
     });
 
     it("says which lines are to open to show it: not those that say it", () => {
-      expect(inside("oslo")).toEqual(["tool:c1"]);
-      expect(inside("quota exhausted")).toEqual(["tool:c2"]);
-      expect(inside('"q":"c1"')).toEqual(["tool:c1"]);
+      expect(inside("oslo")).toEqual(["3:0"]);
+      expect(inside("quota exhausted")).toEqual(["5:0"]);
+      expect(inside('"q":"c1"')).toEqual(["3:0"]);
       expect(inside("verse")).toEqual(["0"]);
       expect(inside("archive")).toEqual(["2:0"]);
       expect(inside("search first")).toEqual([]);
-      expect(kept("lookup_tool")).toEqual(["tool:c1", "tool:c2"]);
+      expect(kept("lookup_tool")).toEqual(["3:0", "5:0"]);
       expect(inside("lookup_tool")).toEqual([]);
       expect(inside("")).toEqual([]);
     });
 
     it("opens neither a run, which shows its own work, nor a step, which holds nothing", () => {
-      expect([kept("bergen"), inside("bergen")]).toEqual([["tool:c3"], []]);
+      expect([kept("bergen"), inside("bergen")]).toEqual([["7:0"], []]);
       expect([kept("slow_tool"), inside("slow_tool")]).toEqual([["9"], []]);
     });
 

@@ -14,9 +14,9 @@ describe("traceOpening", () => {
   });
 
   it("reads a line, which no filter hides", () => {
-    expect(traceOpening("?entry=3&action=call_1&traceFilter=errors")).toEqual({
+    expect(traceOpening("?entry=3&action=1&traceFilter=errors")).toEqual({
       entryId: "3",
-      callId: "call_1",
+      action: "1",
     });
   });
 });
@@ -43,28 +43,32 @@ describe("transcriptExport", () => {
 describe("lineOf", () => {
   const items = [
     { kind: "message", id: "6:0", entryId: "6" },
-    { kind: "tool", id: "tool:c0", callId: "c0", entryId: "6", responseEntryId: null },
-    { kind: "tool", id: "tool:c1", callId: "c1", entryId: "6", responseEntryId: "7" },
+    { kind: "tool", id: "6:1", callId: "call_1", entryId: "6", responseEntryId: null },
+    { kind: "tool", id: "6:2", callId: "call_1", entryId: "6", responseEntryId: "7" },
   ] as unknown as TranscriptItem[];
-  const of = (entryId: string | null, callId: string | null) => lineOf(items, entryId, callId)?.id;
+  const of = (entryId: string | null, action: string | null) => lineOf(items, entryId, action)?.id;
 
-  it("is the action named among those of the entry, asked or answered by it", () => {
-    expect(of("6", "c1")).toBe("tool:c1");
-    expect(of("7", "c1")).toBe("tool:c1");
+  it("is the action at the place named in the entry, whatever id its provider gave it", () => {
+    expect(of("6", "1")).toBe("6:1");
+    expect(of("6", "2")).toBe("6:2");
+  });
+
+  it("is the action an entry answers", () => {
+    expect(of("7", null)).toBe("6:2");
   });
 
   it("is the entry's first line without one, or for an action it does not hold", () => {
     expect(of("6", null)).toBe("6:0");
     expect(of("6", "gone")).toBe("6:0");
-    expect(of("8", "c1")).toBeUndefined();
-    expect(of(null, "c1")).toBeUndefined();
+    expect(of("8", "1")).toBeUndefined();
+    expect(of(null, "1")).toBeUndefined();
   });
 });
 
 describe("addressedCall", () => {
   it("is the line of the call an address names, none for another entry", () => {
-    const link = entryLink("/run", "42", "call_a|fc&b");
-    expect(addressedCall(new URL(link, "http://localhost").search)).toBe("tool:call_a|fc&b");
+    const link = entryLink("/run", { kind: "tool", id: "42:3", entryId: "42" });
+    expect(addressedCall(new URL(link, "http://localhost").search)).toBe("42:3");
     expect(addressedCall("?entry=42")).toBeUndefined();
   });
 });
@@ -73,11 +77,12 @@ describe("entryLink", () => {
   const RUN = "/o/acme/s/spc_a/runs/run_1";
 
   it("names the entry on the run page's Trace", () => {
-    expect(entryLink(RUN, "42")).toBe(`${RUN}?entry=42#trace`);
+    const line = { kind: "message", id: "42:0", entryId: "42" } as const;
+    expect(entryLink(RUN, line)).toBe(`${RUN}?entry=42#trace`);
   });
 
-  it("names which of the entry's actions, whatever its id holds", () => {
-    const link = entryLink(RUN, "42", "call_a|fc&b");
-    expect(link).toBe(`${RUN}?entry=42&action=call_a%7Cfc%26b#trace`);
+  it("names which of the entry's actions by its place in it", () => {
+    const link = entryLink(RUN, { kind: "tool", id: "42:3", entryId: "42" });
+    expect(link).toBe(`${RUN}?entry=42&action=3#trace`);
   });
 });

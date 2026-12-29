@@ -7,7 +7,7 @@ import type { ToolCallItem } from "../src/transcript/transcript-rows.ts";
 
 const ITEM: ToolCallItem = {
   kind: "tool",
-  id: "tool:c1",
+  id: "2:0",
   entryId: "2",
   responseEntryId: null,
   callId: "c1",
