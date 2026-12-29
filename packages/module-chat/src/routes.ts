@@ -55,9 +55,9 @@ import { listResponse, parseListLimit, parseStrictQuery } from "@appstrate/core/
 import { readJsonBody } from "@appstrate/core/request-body";
 import { setCursorLinkHeader } from "@appstrate/core/pagination-link";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
-import { mintSessionId, SESSION_ID_PATTERN } from "./session-id.ts";
+import { mintSessionId, SESSION_ID_PATTERN } from "@appstrate/shared-types/chat/session-id";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
-import { sessionVisible } from "@appstrate/db/conversation-spaces";
+import { sessionVisible, withAssistant } from "@appstrate/db/conversation-spaces";
 import { listSessionIntegrations } from "./session-integrations.ts";
 import {
   createSession,
@@ -267,6 +267,7 @@ const openableBy = (scope: SessionScope): SQL =>
   and(
     eq(chatSessions.orgId, scope.orgId),
     eq(chatSessions.userId, scope.userId),
+    withAssistant,
     sessionVisible(scope.readable),
   )!;
 

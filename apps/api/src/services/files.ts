@@ -44,6 +44,7 @@ import {
 import { db } from "@appstrate/db/client";
 import { likeContains } from "@appstrate/db/like-pattern";
 import { conversationRunIds } from "@appstrate/db/conversation-runs";
+import { withAssistant } from "@appstrate/db/conversation-spaces";
 import {
   files,
   fileLinks,
@@ -1237,7 +1238,9 @@ async function loadContainerOwners(
       : await db
           .select({ id: chatSessions.id, userId: chatSessions.userId })
           .from(chatSessions)
-          .where(and(eq(chatSessions.orgId, orgId), inArray(chatSessions.id, sessionIds)));
+          .where(
+            and(eq(chatSessions.orgId, orgId), inArray(chatSessions.id, sessionIds), withAssistant),
+          );
   return {
     runs: new Map(runRows.map((run) => [run.id, run])),
     messages: await readableMessages(runRows, actor, messageReader),

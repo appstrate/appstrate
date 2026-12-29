@@ -149,6 +149,17 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
     reason: erase,
   });
 
+  // The name of an exchange with a team's agent.
+  const named = `chs_named_${person}`;
+  await db.insert(chatSessions).values({
+    id: named,
+    orgId,
+    userId,
+    spaceId: teamId,
+    exchangeId: `run_exchange_${person}`,
+    title: erase,
+  });
+
   // Runs of the assistant that are no message, one deleted since included.
   const scheduled = await seedRun({
     ...personal,
@@ -260,7 +271,7 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
   return {
     spaceId: scope.spaceId,
     assistantId,
-    conversations,
+    conversations: [...conversations, named],
     erasedRuns: erased.map((run) => run.id),
     keptRuns: kept.map((run) => run.id),
     erasedFiles,

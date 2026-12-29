@@ -10,7 +10,7 @@ import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-or
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
-import { sessionVisible, touchedSpaces } from "@appstrate/db/conversation-spaces";
+import { sessionVisible, touchedSpaces, withAssistant } from "@appstrate/db/conversation-spaces";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { chatSessions, files, runs } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -47,7 +47,7 @@ export async function lockIdle(
   tx: Tx,
   { orgId, sessionId }: ConversationRef,
 ): Promise<{ headRunId: string | null; userId: string; idle: boolean } | null> {
-  const mine = and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId));
+  const mine = and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), withAssistant);
   const [row] = await tx
     .select({ headRunId: chatSessions.headRunId, userId: chatSessions.userId })
     .from(chatSessions)
@@ -223,6 +223,7 @@ async function findSession(
         eq(chatSessions.id, id),
         eq(chatSessions.orgId, orgId),
         eq(chatSessions.userId, userId),
+        withAssistant,
         sessionVisible(readable),
       ),
     )

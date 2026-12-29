@@ -31,6 +31,8 @@ export interface RunSinkContext {
   endUserId: string | null;
   /** The conversation the run is a message of (`isChatMessage`). */
   messageSessionId: string | null;
+  /** The run that opened the exchange it continues (`runs.conversation_id`). */
+  conversationId: string | null;
   /** The agent was its owner's assistant at launch (`runs.of_assistant`): its memory is theirs alone. */
   ofAssistant: boolean;
   runOrigin: "platform" | "remote";

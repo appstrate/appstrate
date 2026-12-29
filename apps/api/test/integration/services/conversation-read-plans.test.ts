@@ -12,7 +12,8 @@ import {
   listConversationEntries,
   listTranscriptEntries,
 } from "../../../src/services/state/transcript.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { rowsRead } from "../../helpers/query-plans.ts";
@@ -78,5 +79,38 @@ describe("the reads of a conversation on an instance that holds many", () => {
       WHERE id IN ('msg_1', 'run_3', 'run_2')`);
     expect(await read()).toHaveLength(LIMIT);
     expect(await rowsRead("transcript_entries", read)).toBeLessThanOrEqual(4 * LIMIT);
+  });
+});
+
+describe("a page of runs, on an instance that names many conversations", () => {
+  it("reads the names of its own exchanges, and no other", async () => {
+    await truncateAll();
+    const ctx = await createTestContext();
+    await db.execute(sql`INSERT INTO runs (id, org_id, space_id, user_id, status, started_at)
+      SELECT 'run_' || n, ${ctx.orgId}::uuid, ${ctx.defaultSpaceId}, ${ctx.user.id}, 'success',
+        now() - n * interval '1 minute'
+      FROM generate_series(1, ${ELSEWHERE}::int) n`);
+    await db.execute(sql`INSERT INTO runs
+        (id, org_id, space_id, user_id, status, started_at, previous_run_id, conversation_id)
+      SELECT 'reply_' || n, ${ctx.orgId}::uuid, ${ctx.defaultSpaceId}, ${ctx.user.id}, 'success',
+        now() - n * interval '1 minute', 'run_' || n, 'run_' || n
+      FROM generate_series(1, ${ELSEWHERE}::int) n`);
+    await db.execute(sql`INSERT INTO chat_sessions (id, org_id, user_id, space_id, exchange_id, title)
+      SELECT 'chs_' || n, ${ctx.orgId}::uuid, ${ctx.user.id}, ${ctx.defaultSpaceId}, 'run_' || n,
+        'Exchange ' || n
+      FROM generate_series(1, ${ELSEWHERE}::int) n`);
+    const LIMIT = 20;
+    const app = getTestApp();
+    let page: { data: { conversation: { title: string } }[] } = { data: [] };
+    const read = async () => {
+      const path = `/api/runs?limit=${2 * LIMIT}&fields=status,conversation`;
+      const res = await app.request(path, { headers: authHeaders(ctx) });
+      page = (await res.json()) as typeof page;
+    };
+    await read();
+    expect(page.data.map((run) => run.conversation.title)).toEqual(
+      Array.from({ length: 2 * LIMIT }, (_, n) => `Exchange ${Math.floor(n / 2) + 1}`),
+    );
+    expect(await rowsRead("chat_sessions", read)).toBe(LIMIT);
   });
 });

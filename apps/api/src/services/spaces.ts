@@ -18,6 +18,11 @@ import { conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { lockOrganizationRow, scopedWhere, type Tx } from "../lib/db-helpers.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
+import {
+  announceConversations,
+  deleteNamedConversations,
+  type NamedConversation,
+} from "./named-conversations.ts";
 import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
@@ -223,13 +228,14 @@ export async function deleteSpace(
   orgId: string,
   spaceId: string,
 ): Promise<{ removedShares: ConnectionShare[] }> {
-  const deletion = await db.transaction(async (tx) => {
+  const { conversations, ...deletion } = await db.transaction(async (tx) => {
     // Before the organization row, as an erasure (`eraseAssistant`) takes it: both then write
-    // conversations, this one to detach those opened here.
+    // conversations, this one to delete or detach those opened here.
     await lockRunAdmission(tx, orgId);
     const space = await lockSpaceForDeletion(tx, orgId, spaceId);
     return deleteLockedSpace(tx, orgId, space, "request");
   });
+  announceConversations(conversations);
   await settleToolReviews({ orgId });
   return deletion;
 }
@@ -280,7 +286,7 @@ async function deleteLockedSpace(
   orgId: string,
   space: SpaceToDelete,
   actor: "request" | "sweeper",
-): Promise<{ removedShares: ConnectionShare[] }> {
+): Promise<{ removedShares: ConnectionShare[]; conversations: NamedConversation[] }> {
   const spaceId = space.id;
   if (space.isDefault) {
     throw conflict(
@@ -327,10 +333,10 @@ async function deleteLockedSpace(
   // detached here (the FK has no delete action), and its limit, which needs an origin
   // (`chat_sessions_restricted_needs_space`), falls in the same statement. What it holds in
   // this space leaves with the space, like any file here; what it holds elsewhere stays with it.
-  await tx
-    .update(chatSessions)
-    .set({ spaceId: null, restricted: false })
-    .where(and(eq(chatSessions.orgId, orgId), eq(chatSessions.spaceId, spaceId)));
+  // A named conversation goes with its runs.
+  const openedHere = and(eq(chatSessions.orgId, orgId), eq(chatSessions.spaceId, spaceId))!;
+  const conversations = await deleteNamedConversations(tx, openedHere);
+  await tx.update(chatSessions).set({ spaceId: null, restricted: false }).where(openedHere);
 
   const docRows = await tx
     .select({ storageKey: files.storageKey, size: files.size })
@@ -390,7 +396,7 @@ async function deleteLockedSpace(
     .where(scopedWhere(spaces, { orgId, extra: [eq(spaces.id, spaceId)] }))
     .returning({ id: spaces.id });
   if (deleted.length === 0) throw notFound("Space not found");
-  return { removedShares };
+  return { removedShares, conversations };
 }
 
 // ─── Personal spaces: the two administrative acts and the sweeper ───────

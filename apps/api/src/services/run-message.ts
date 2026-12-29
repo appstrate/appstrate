@@ -12,9 +12,10 @@ import {
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
-import { actorOwns, getActor } from "../lib/actor.ts";
+import { getActor } from "../lib/actor.ts";
 import { ApiError } from "../lib/errors.ts";
 import { agentExecutionBlock, assertDraftSelectorAllowed } from "../lib/package-access.ts";
+import { takesMessages } from "../lib/run-conversation.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import { recordedAgentManifest } from "./agent-version-resolver.ts";
 import { inputInForce, readSettingLevels } from "./package-settings.ts";
@@ -32,23 +33,9 @@ export async function canMessage(
   question: RunQuestion | null,
   permissions: ReadonlySet<string>,
 ): Promise<boolean> {
-  const { message_field: field, packageId: agentId } = run;
   const actor = getActor(c);
-  if (
-    field === null ||
-    agentId === null ||
-    run.package_ephemeral ||
-    run.runOrigin === "remote" ||
-    run.client_tools !== null ||
-    run.of_assistant ||
-    run.root_run_id !== null ||
-    run.origin_chat_session_id !== null ||
-    run.message_session_id !== null ||
-    !permissions.has("agents:run") ||
-    !actorOwns(actor, run)
-  ) {
-    return false;
-  }
+  if (!takesMessages(actor, run) || !permissions.has("agents:run")) return false;
+  const { message_field: field, packageId: agentId } = run;
   if (run.answered && run.answered_by_run_id === null) return false;
   if (run.status === "input_required" && !run.answered && !question?.can_answer) return false;
 

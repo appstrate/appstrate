@@ -7,7 +7,7 @@
  */
 
 import { catalogueSources } from "@appstrate/shared-types/chat/commands";
-import { SESSION_ID_PATTERN } from "./session-id.ts";
+import { SESSION_ID_PATTERN } from "@appstrate/shared-types/chat/session-id";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { chatSkillStatusValues } from "@appstrate/db/schema";

@@ -51,6 +51,7 @@ import { createIntegrationsRouter } from "./routes/integrations.ts";
 import { createOrgIntegrationsRouter } from "./routes/org-integrations.ts";
 import { createOrgPackagesRouter } from "./routes/org-packages.ts";
 import { createConnectionRequestsRouter } from "./routes/connection-requests.ts";
+import { createConversationsRouter } from "./routes/conversations.ts";
 import { createCrossSpaceReadsRouter } from "./routes/cross-space-reads.ts";
 import { createAssistantRouter } from "./routes/assistant.ts";
 import { createCredentialProxyRouter } from "./routes/credential-proxy.ts";
@@ -392,6 +393,7 @@ app.route("/api/integrations", createIntegrationsRouter());
 app.route("/api/org-integrations", createOrgIntegrationsRouter());
 app.route("/api/org-packages", createOrgPackagesRouter());
 app.route("/api/connection-requests", createConnectionRequestsRouter());
+app.route("/api/conversations", createConversationsRouter());
 app.route("/api/credential-proxy", createCredentialProxyRouter());
 app.route(LLM_PROXY_MOUNT, createLlmProxyRouter());
 

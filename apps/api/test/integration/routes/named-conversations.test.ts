@@ -1,0 +1,600 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The named conversations: which reply gives an exchange of runs a name, what that name says and to
+ * whom, how its person changes it, and what takes it away (what erases a person's data takes theirs:
+ * `integration/services/assistant-erase.test.ts`). Two at once:
+ * `integration/services/named-conversation-concurrency.test.ts`; the chat's own routes:
+ * `packages/module-chat/test/named-conversations-closed.test.ts`.
+ */
+
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { asc, eq, type SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { chatSessions, runs } from "@appstrate/db/schema";
+import { overrideJwks } from "../../../src/modules/oidc/services/enduser-token.ts";
+import { ensureCliClient } from "../../../src/modules/oidc/services/ensure-cli-client.ts";
+import { resetOidcGuardsLimiters } from "../../../src/modules/oidc/auth/guards.ts";
+import { mintCliToken } from "../../../src/modules/oidc/test/helpers/cli-token.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import { assistantOf, chatHeaders, runHeaders } from "../../helpers/assistant.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  memberHolding,
+  orgOnlyHeaders,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
+import { seedConversation } from "../../helpers/message-fixtures.ts";
+import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
+import { flushRedis } from "../../helpers/redis.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
+import { waitForRunPipelineSettled, waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import {
+  created,
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
+import { seedApiKey, seedSchedule, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+
+const app = getTestApp();
+await registerTestPlatformApp();
+
+type Headers = Record<string, string>;
+interface Summary {
+  id: string | null;
+  title: string | null;
+  total: number;
+}
+type Turn = NonNullable<Parameters<typeof seedTurn>[2]>;
+
+describe("named conversations", () => {
+  let ctx: TestContext;
+  let agent: string;
+  let minute: number;
+  scriptedRuns();
+
+  beforeEach(async () => {
+    await truncateAll();
+    await flushRedis();
+    ctx = await createTestContext({ orgSlug: "named" });
+    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+    scriptModel(async () => "Done.");
+    agent = await seedServedAgent(ctx, "agent");
+    minute = 0;
+  });
+
+  /** A finished run of the agent, a minute after the one before; its person wrote `message`. */
+  const wrote = (message: string, overrides: Turn = {}) =>
+    seedTurn(ctx, agent, {
+      messageField: "message",
+      input: { message },
+      authoredFields: ["message"],
+      startedAt: new Date(Date.now() - 3_600_000 + 60_000 * minute++),
+      ...overrides,
+    });
+  /** The same, with a message nobody is known to have written. */
+  const given = (message: string, overrides: Turn = {}) =>
+    wrote(message, { authoredFields: null, ...overrides });
+
+  const post = (path: string, body: object, headers: Headers = authHeaders(ctx), env?: object) =>
+    app.request(
+      path,
+      {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+      env,
+    );
+  const launch = (body: object, headers?: Headers, env?: object) =>
+    post(`/api/agents/${agent}/run`, body, headers, env);
+  /** The run that replies `message` to the run `to`. */
+  const reply = async (to: { id: string }, message = "Go on", headers?: Headers, env?: object) => {
+    const body = { input: { message }, previous_response_id: to.id };
+    return created(await launch(body, headers, env));
+  };
+  const answer = (id: string, body: object) => post(`/api/runs/${id}/answer`, body);
+
+  const stored = (which?: SQL) =>
+    db.select().from(chatSessions).where(which).orderBy(asc(chatSessions.createdAt));
+  const conversationOf = async (id: string, who = ctx) => {
+    const res = await app.request(`/api/runs/${id}`, { headers: authHeaders(who) });
+    expect(res.status, await res.clone().text()).toBe(200);
+    return ((await res.json()) as { conversation: Summary | null }).conversation;
+  };
+  const rename = (id: string, body: object, headers: Headers = authHeaders(ctx)) =>
+    app.request(`/api/conversations/${id}`, {
+      method: "PATCH",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const refusal = async (res: Response) =>
+    `${res.status} ${((await res.json()) as { code: string }).code}`;
+
+  describe("the reply that names an exchange", () => {
+    it("is its person's from the dashboard, by the words they first wrote", async () => {
+      const opener = await wrote("Sort the invoices of November");
+      expect(await stored()).toEqual([]);
+      const second = await reply(opener, "And those of December");
+      const [row, ...others] = await stored();
+      expect(others).toEqual([]);
+      expect(row).toMatchObject({
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        exchangeId: opener.id,
+        unlisted: false,
+        title: "Sort the invoices of November",
+      });
+      for (const { id } of [opener, second]) {
+        expect(await conversationOf(id)).toMatchObject({
+          id: row!.id,
+          title: row!.title,
+          total: 2,
+        });
+      }
+    });
+
+    const others: [string, () => Promise<Headers>][] = [
+      [
+        "an API key",
+        async () => {
+          const { rawKey } = await seedApiKey({
+            orgId: ctx.orgId,
+            spaceId: ctx.defaultSpaceId,
+            createdBy: ctx.user.id,
+            scopes: ["agents:run", "agents:read", "runs:read"],
+          });
+          return { Authorization: `Bearer ${rawKey}` };
+        },
+      ],
+      [
+        "an MCP token",
+        async () => ({
+          ...(await mcpInstanceDispatchHeaders(app, ctx)),
+          "X-Space-Id": ctx.defaultSpaceId,
+        }),
+      ],
+      [
+        "the CLI",
+        async () => {
+          resetOidcGuardsLimiters();
+          overrideJwks(null);
+          await ensureCliClient();
+          return {
+            Authorization: `Bearer ${await mintCliToken(app, ctx)}`,
+            "X-Org-Id": ctx.orgId,
+            "X-Space-Id": ctx.defaultSpaceId,
+          };
+        },
+      ],
+      ["another run of theirs", async () => runHeaders(ctx, (await wrote("Elsewhere")).id)],
+      ["a message of their chat", async () => chatHeaders(ctx, await seedConversation(ctx))],
+    ];
+    it.each(others)("is none of %s, which may neither rename one", async (_, headersOf) => {
+      const headers = await headersOf();
+      const first = await wrote("Hello");
+      await reply(first, "Go on", headers);
+      const isNamed = eq(chatSessions.exchangeId, first.id);
+      expect(await stored(isNamed)).toEqual([]);
+      // The same exchange, once its person replies: that credential then changes nothing of it.
+      await reply(first);
+      const [row] = await stored(isNamed);
+      await waitForRunPipelineSettled();
+      expect(await refusal(await rename(row!.id, { title: "Mine" }, headers))).toBe(
+        "403 dashboard_session_required",
+      );
+      expect((await stored(isNamed))[0]!.title).toBe("Hello");
+    });
+
+    it("is none of the Responses API, even signed in at the dashboard", async () => {
+      const first = await wrote("Hello");
+      const body = { model: agent, input: "Go on", previous_response_id: first.id };
+      const res = await post("/api/responses", body);
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect(await stored()).toEqual([]);
+    });
+
+    it("is none of a launch that continues nothing", async () => {
+      await created(await launch({ input: { message: "Hello" } }));
+      expect(await stored()).toEqual([]);
+    });
+
+    it("may continue a run that another launched through MCP, not a sub-run", async () => {
+      const parent = await wrote("Parent");
+      const beside = await given("Beside", { originRunId: parent.id });
+      await reply(beside);
+      expect(await stored()).toMatchObject([{ exchangeId: beside.id }]);
+      await reply(await given("Below", { originRunId: parent.id, rootRunId: parent.id }));
+      expect(await stored()).toHaveLength(1);
+    });
+
+    it("may continue a scheduled run", async () => {
+      const schedule = await seedSchedule({
+        packageId: agent,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+      });
+      await reply(await given("Every morning", { scheduleId: schedule.id }), "And yesterday?");
+      expect(await stored()).toMatchObject([{ title: "And yesterday?" }]);
+    });
+
+    it("is none to an exchange held through an application's own tools, or from a chat", async () => {
+      for (const overrides of [
+        { clientTools: [] },
+        { originChatSessionId: await seedConversation(ctx) },
+        { messageField: null, authoredFields: null },
+      ]) {
+        const opener = await wrote("Hello", overrides);
+        await reply(opener);
+        expect(await stored(eq(chatSessions.exchangeId, opener.id))).toEqual([]);
+      }
+    });
+
+    it("is none to a run of their assistant", async () => {
+      const { packageId } = await assistantOf(ctx);
+      const opener = await seedTurn(ctx, packageId, {
+        messageField: "message",
+        input: { message: "Hello" },
+        ofAssistant: true,
+      });
+      const res = await post(`/api/agents/${packageId}/run`, {
+        input: { message: "Go on" },
+        previous_response_id: opener.id,
+      });
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(await stored()).toEqual([]);
+    });
+
+    it("cannot be made once the run that opened the exchange is gone", async () => {
+      const opener = await wrote("Hello");
+      const second = await wrote("Go on", { previous: opener });
+      await db.delete(runs).where(eq(runs.id, opener.id));
+      const body = { input: { message: "Still there?" }, previous_response_id: second.id };
+      expect(await refusal(await launch(body))).toBe("409 previous_run_context_unavailable");
+      expect(await stored()).toEqual([]);
+    });
+  });
+
+  describe("a colleague's run in the exchange", () => {
+    let colleague: TestContext;
+    beforeEach(async () => {
+      colleague = await memberContext(ctx, "admin");
+    });
+
+    it("names nothing, nor does the reply of that colleague to their own run", async () => {
+      const opener = await wrote("Hello");
+      const theirs = await reply(opener, "Let me", authHeaders(colleague));
+      await runEnded(theirs.id);
+      await reply(theirs, "Again", authHeaders(colleague));
+      expect(await stored()).toEqual([]);
+    });
+
+    it("leaves the conversation as it was, unlisted or not", async () => {
+      const opener = await wrote("Hello");
+      await reply(opener);
+      await waitForRunPipelineSettled();
+      const kept = await db
+        .update(chatSessions)
+        .set({ unlisted: true, updatedAt: new Date(Date.UTC(2026, 0, 1)) })
+        .returning();
+      const theirs = await reply(opener, "Let me", authHeaders(colleague));
+      await runEnded(theirs.id);
+      await reply(theirs, "Again", authHeaders(colleague));
+      await waitForRunPipelineSettled();
+      expect(await stored()).toEqual(kept);
+    });
+  });
+
+  describe("the next replies", () => {
+    it("move it up, bring it back, and change no name", async () => {
+      const opener = await wrote("Hello");
+      const second = await reply(opener);
+      await runEnded(second.id);
+      const [first] = await stored();
+      const long = new Date(Date.UTC(2026, 0, 1));
+      await db.update(chatSessions).set({ unlisted: true, updatedAt: long });
+      await reply(second, "And then?");
+      const [row, ...others] = await stored();
+      expect(others).toEqual([]);
+      expect(row).toMatchObject({ id: first!.id, title: "Hello", unlisted: false });
+      expect(row!.updatedAt.getTime()).toBeGreaterThan(long.getTime());
+    });
+
+    it("count a relaunch of one, its message changed or not", async () => {
+      const opener = await wrote("Hello");
+      const second = await wrote("Go on", { previous: opener });
+      const relaunches = [
+        { rerun_from: second.id },
+        { input: { message: "Otherwise" }, previous_response_id: opener.id },
+      ];
+      for (const body of relaunches) {
+        await created(await launch(body));
+        expect(await stored()).toMatchObject([
+          { exchangeId: opener.id, title: "Hello", unlisted: false },
+        ]);
+        await db.update(chatSessions).set({ unlisted: true });
+      }
+    });
+
+    it("count no relaunch of the run that opened it", async () => {
+      const opener = await wrote("Hello");
+      await created(await launch({ rerun_from: opener.id }));
+      expect(await stored()).toEqual([]);
+    });
+
+    it("are followed by the end of the run, which moves it up and tells its person", async () => {
+      const gate = Promise.withResolvers<void>();
+      scriptModel(async () => {
+        await gate.promise;
+        return "Done.";
+      });
+      const statements = spyOn(db, "execute");
+      try {
+        const run = await reply(await wrote("Hello"));
+        const [row] = await stored();
+        const long = new Date(Date.UTC(2026, 0, 1));
+        await db.update(chatSessions).set({ updatedAt: long });
+        const told = () =>
+          statements.mock.calls.filter(([query]) => {
+            const { sql, params } = new PgDialect().sqlToQuery(query as SQL);
+            return sql.includes("chat_session_update") && String(params[0]).includes(row!.id);
+          }).length;
+        const before = told();
+        expect(before).toBe(1);
+        gate.resolve();
+        await runEnded(run.id);
+        await waitUntil("the conversation told", async () => told() > before);
+        expect((await stored())[0]!.updatedAt.getTime()).toBeGreaterThan(long.getTime());
+      } finally {
+        statements.mockRestore();
+      }
+    });
+
+    it("are followed by a cancellation, which moves it up too", async () => {
+      const opener = await wrote("Hello");
+      const running = await wrote("Go on", { previous: opener, status: "running" });
+      const long = new Date(Date.UTC(2026, 0, 1));
+      const named = { id: `chs_${"0".repeat(32)}`, orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      await db
+        .insert(chatSessions)
+        .values({ ...named, userId: ctx.user.id, exchangeId: opener.id, updatedAt: long });
+      const cancelled = await app.request(`/api/runs/${running.id}/cancel`, {
+        method: "POST",
+        headers: authHeaders(ctx),
+      });
+      expect(cancelled.status).toBe(200);
+      await waitForRunPipelineSettled();
+      expect((await stored())[0]!.updatedAt.getTime()).toBeGreaterThan(long.getTime());
+    });
+  });
+
+  describe("its name", () => {
+    it("is the first message its person wrote, whoever else spoke before", async () => {
+      const colleague = await memberContext(ctx, "admin");
+      const opener = await given("Set by a schedule");
+      const theirs = await wrote("A colleague's", {
+        previous: opener,
+        userId: colleague.user.id,
+      });
+      const blank = await wrote("  ", { previous: theirs });
+      const mine = await wrote("Mine", { previous: blank });
+      await reply(mine, "Later");
+      expect(await stored()).toMatchObject([{ title: "Mine" }]);
+    });
+
+    it("is the reply itself when they wrote nothing before, cut to its first words", async () => {
+      await reply(await given("Hidden"), `Summarize ${"everything ".repeat(30)}`);
+      const [row] = await stored();
+      expect(row!.title).toStartWith("Summarize everything");
+      expect(row!.title!.length).toBeLessThanOrEqual(80);
+    });
+
+    it("never holds a value its person did not write", async () => {
+      const colleague = await memberContext(ctx, "admin");
+      // Relaunched as it was, the message stays its author's: nobody wrote it again.
+      const opener = await given("Hidden");
+      const theirs = await wrote("A colleague's secret", {
+        previous: opener,
+        userId: colleague.user.id,
+      });
+      const replay = await created<{ id: string }>(await launch({ rerun_from: theirs.id }));
+      const [row] = await stored();
+      expect(row).toMatchObject({ exchangeId: opener.id, title: null });
+      // The first words that come later are no name either: it is told by no one but them.
+      await runEnded(replay.id);
+      await reply(replay, "Now mine");
+      expect(await stored()).toMatchObject([{ title: null }]);
+      expect(await conversationOf(opener.id)).toMatchObject({ id: row!.id, title: null });
+    });
+
+    it.each([
+      [
+        "what they wrote",
+        { answers: [{ choices: ["Monthly"], text: "From January" }] },
+        "From January",
+      ],
+      ["nothing, by a choice the agent offered", { answers: [{ choices: ["Monthly"] }] }, null],
+      ["nothing, by a question skipped", { skipped: true }, null],
+    ])("is, of an answer, %s", async (_, body, title) => {
+      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      await created(await answer(asking.id, body));
+      expect(await stored()).toMatchObject([{ exchangeId: asking.id, title }]);
+    });
+
+    it("is told to its person and to who reads the runs' input, its id to its person alone", async () => {
+      const opener = await wrote("Between us");
+      await reply(opener);
+      const [row] = await stored();
+      const reader = await memberContext(ctx, "admin");
+      const counting = await memberHolding(ctx, ["runs:read", "runs:read-all"]);
+      const lists = ["/api/runs", `/api/orgs/${ctx.orgId}/runs`, `/api/agents/${agent}/runs`];
+      for (const [who, says] of [
+        [ctx, { id: row!.id, title: "Between us" }],
+        [reader, { id: null, title: "Between us" }],
+        [counting, { id: null, title: null }],
+      ] as const) {
+        expect(await conversationOf(opener.id, who)).toMatchObject({ ...says, total: 2 });
+        for (const path of who === counting ? lists.slice(0, 2) : lists) {
+          const res = await app.request(path, { headers: authHeaders(who) });
+          const { data } = (await res.json()) as { data: { conversation: Summary }[] };
+          expect(data.map((run) => run.conversation)).toMatchObject([says, says]);
+        }
+      }
+      // An exchange without a name reads as one whose name is kept.
+      await db.delete(chatSessions);
+      expect(await conversationOf(opener.id)).toMatchObject({ id: null, title: null, total: 2 });
+    });
+  });
+
+  describe("PATCH /api/conversations/{id}", () => {
+    let id: string;
+    let opener: { id: string };
+    beforeEach(async () => {
+      opener = await wrote("Hello");
+      await reply(opener);
+      await waitForRunPipelineSettled();
+      id = (await stored())[0]!.id;
+    });
+
+    it("renames it, and leaves it in its place", async () => {
+      const [before] = await stored();
+      const res = await rename(id, { title: "  Invoices\u0000 " });
+      expect(res.status, await res.clone().text()).toBe(204);
+      const [after] = await stored();
+      expect(after!.title).toStartWith("Invoices");
+      expect(after).toEqual({ ...before!, title: after!.title });
+      expect(await conversationOf(opener.id)).toMatchObject({ title: after!.title });
+    });
+
+    it("takes a title, and nothing else", async () => {
+      for (const body of [{}, { title: "" }, { title: "   " }, { title: "a".repeat(201) }]) {
+        expect(await refusal(await rename(id, body))).toBe("400 validation_failed");
+      }
+      expect((await rename(id, { title: "a", modelId: "b" })).status).toBe(400);
+      expect((await stored())[0]!.title).toBe("Hello");
+    });
+
+    it("finds none for a colleague, in another space, nor of the assistant", async () => {
+      const colleague = await memberContext(ctx, "admin");
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+      const unknown = await rename(`chs_${"f".repeat(32)}`, { title: "Mine" });
+      const missing = (await unknown.json()) as { detail: string };
+      expect(unknown.status).toBe(404);
+      for (const [target, headers] of [
+        [id, authHeaders(colleague)],
+        [id, { ...authHeaders(ctx), "X-Space-Id": elsewhere.id }],
+        [await seedConversation(ctx), authHeaders(ctx)],
+      ] as const) {
+        const res = await rename(target, { title: "Mine" }, headers);
+        expect(res.status).toBe(404);
+        expect(((await res.json()) as { detail: string }).detail).toBe(missing.detail);
+      }
+      expect((await stored()).map((row) => row.title)).not.toContain("Mine");
+    });
+  });
+
+  describe("goes", () => {
+    const remove = async (path: string, headers: Headers = authHeaders(ctx)) => {
+      const res = await app.request(path, { method: "DELETE", headers });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+    };
+    const settled = async (opener: { id: string }) => {
+      await reply(opener);
+      await waitForRunPipelineSettled();
+    };
+
+    it("with the runs of its agent, and no other", async () => {
+      await settled(await wrote("Hello"));
+      const other = await seedServedAgent(ctx, "other");
+      const kept = await seedTurn(ctx, other, { messageField: "message" });
+      const body = { input: { message: "Go on" }, previous_response_id: kept.id };
+      await created(await post(`/api/agents/${other}/run`, body));
+      const chat = await seedConversation(ctx);
+      await waitForRunPipelineSettled();
+      await remove(`/api/agents/${agent}/runs`);
+      const left = (await stored()).map((row) => row.exchangeId ?? row.id);
+      expect(left.toSorted()).toEqual([kept.id, chat].toSorted());
+    });
+
+    it("with its space, where the chat's are only detached", async () => {
+      const space = await seedSpace({ orgId: ctx.orgId, name: "Second" });
+      await seedSpacePackage(space.id, agent);
+      const headers = { ...authHeaders(ctx), "X-Space-Id": space.id };
+      const opener = await wrote("Hello", { spaceId: space.id });
+      const body = { input: { message: "Go on" }, previous_response_id: opener.id };
+      await created(await post(`/api/agents/${agent}/run`, body, headers));
+      await waitForRunPipelineSettled();
+      const chat = await seedConversation(ctx, { spaceId: space.id });
+      expect(await stored()).toHaveLength(2);
+      await remove(`/api/spaces/${space.id}`, orgOnlyHeaders(ctx));
+      expect(await stored()).toMatchObject([{ id: chat, spaceId: null }]);
+    });
+
+    it("not with its agent, whose runs stay", async () => {
+      const opener = await wrote("Hello");
+      await settled(opener);
+      await remove(`/api/packages/agents/${agent}`);
+      expect(await stored()).toMatchObject([{ exchangeId: opener.id, title: "Hello" }]);
+      expect(await conversationOf(opener.id)).toMatchObject({ title: "Hello", total: 2 });
+    });
+  });
+
+  describe("in the table", () => {
+    const named = () => ({
+      id: `chs_${crypto.randomUUID().replaceAll("-", "")}`,
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      spaceId: ctx.defaultSpaceId,
+      exchangeId: `run_${crypto.randomUUID()}`,
+    });
+    const insert = async (values: Partial<typeof chatSessions.$inferInsert>) => {
+      await db.insert(chatSessions).values({ ...named(), ...values });
+    };
+    /** The constraint the row breaks. */
+    const broken = async (values: Partial<typeof chatSessions.$inferInsert>) => {
+      const refused = await insert(values).then(
+        () => undefined,
+        (error: Error) => error,
+      );
+      return `${refused?.message} ${(refused?.cause as Error | undefined)?.message}`;
+    };
+
+    it("holds nothing but a name", async () => {
+      await insert({ title: "Hello", unlisted: true });
+      const run = await wrote("Hello");
+      for (const held of [
+        { spaceId: null },
+        { restricted: true },
+        { headRunId: run.id },
+        { modelId: "model" },
+        { generation: { temperature: 1 } },
+        { lastReadEntryId: 1 },
+        { lastAnswerEntryId: 1 },
+        { pinnedSkills: ["@named/skill"] },
+        { skillDiscovery: false },
+        // One of the chat has no place to be taken out of.
+        { exchangeId: null, unlisted: true },
+      ] as Partial<typeof chatSessions.$inferInsert>[]) {
+        expect(await broken(held), JSON.stringify(held)).toContain(
+          "chat_sessions_named_holds_nothing",
+        );
+      }
+    });
+
+    it("names an exchange once", async () => {
+      const exchangeId = "run_once";
+      await insert({ exchangeId });
+      expect(await broken({ exchangeId })).toContain("uq_chat_sessions_exchange");
+    });
+  });
+});

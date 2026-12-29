@@ -230,6 +230,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     authoredFields: application ? null : authoredFields(c, input, replayed),
     continuation,
     answer: answer ?? opening.answer ?? replayed?.answer,
+    fromDashboard: !application && isDashboardSession(c) ? { answer } : undefined,
     launchedBy,
     // Empty for one that only answers calls: it is the application's to send again all the same.
     clientTools:

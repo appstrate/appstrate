@@ -110,6 +110,9 @@ const PENDING_INVITATIONS_PATHS: ReadonlySet<string> = new Set([
   "/api/me/invitations/{id}/decline",
 ]);
 
+/** What a person does with the name of their exchange with an agent. */
+const CONVERSATIONS_PATH_PREFIX = "/api/conversations/";
+
 /** The served-skill routes of the package API, which `appstrate code sync` reads. */
 const SERVED_SKILLS_PATHS: ReadonlySet<string> = new Set([
   "/api/packages/skills/served",
@@ -134,9 +137,9 @@ const CHAT_PATH_PREFIX = "/api/orgs/{orgId}/chat";
  * already serves piecewise, and the credential proxy and its tool routes, which
  * `call_integration_tool` and the `integration_tool` kind of `search` and `describe`
  * alone reach (`integration-tools.ts`), and the writes of a space's or the organization's tool policy,
- * the page of a person's own assistant and their conversations with it,
- * and the creation and cancellation of connection requests and the listing of an account's pending
- * invitations and their decline, which only the dashboard's own session makes
+ * the page of a person's own assistant and their conversations with it, the naming of those they hold
+ * with agents, and the creation and cancellation of connection requests and the listing of an
+ * account's pending invitations and their decline, which only the dashboard's own session makes
  * (`requireDashboardSession` refuses them here regardless; kept out of the catalog for
  * discoverability).
  */
@@ -157,6 +160,7 @@ function isExcludedOperation(method: string, pathTemplate: string): boolean {
     PENDING_INVITATIONS_PATHS.has(pathTemplate) ||
     pathTemplate.startsWith(ASSISTANT_PATH_PREFIX) ||
     pathTemplate.startsWith(CHAT_PATH_PREFIX) ||
+    pathTemplate.startsWith(CONVERSATIONS_PATH_PREFIX) ||
     TOOL_POLICY_WRITE_PREFIXES.some((prefix) => pathTemplate.startsWith(prefix))
   );
 }

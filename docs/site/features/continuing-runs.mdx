@@ -160,7 +160,7 @@ An agent that selects the [`run_context`](/features/tools#run-context) tool gets
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
-A run belongs to a conversation when it continues a run, when a run you may read continues it, when its agent names a [message field](/features/agents#an-agent-people-talk-to), or when it is a message of your chat, listed with `include_messages`. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
+A run belongs to a conversation when it continues a run, when a run you may read continues it, or when it is a message of your chat, listed with `include_messages`. A run nobody has continued yet belongs to none, even when its agent names a [message field](/features/agents#an-agent-people-talk-to). Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
 
 The `conversation` field of a run (Preview) describes the whole conversation, whatever the list is filtered on. It covers the runs you may read:
 
@@ -168,6 +168,8 @@ The `conversation` field of a run (Preview) describes the whole conversation, wh
 - `active` and `failed`: those still in progress, and those that failed or timed out.
 - `unread`: whether you have not read one of them (see [Unread runs](/features/notifications#unread-runs)).
 - `cost` and `cost_pricing_status`: what they cost with every run below them, each run counted once.
+- `title`: its name, or `null`. A conversation gets one when you reply to your own run from the web app: the first message you wrote in it. You see it, and so does whoever may read the input of its runs.
+- `id`: what you rename it by, `null` for anyone else and until you reply from the web app. `PATCH /api/conversations/{id}` takes a `title` of 1 to 200 characters, from your signed-in session alone: an API key, the CLI, an MCP client or a run gets `403 dashboard_session_required`.
 
 It is `null` for a run that belongs to no conversation. The runs a chat launched are not messages of it: they are listed with `chat_session_id`.
 

@@ -128,8 +128,8 @@ The key of a run's conversation is `coalesce(conversation_id, id)`. The opener i
 its conversation, so a later one always carries `conversation_id`. The conditions are in
 `lib/run-conversation.ts`, and mean nothing to a chat session (`chat_session_id`).
 
-- **A message** is a run whose version named a message field (`runs.message_field`), that continues
-  another, or that a run the caller may read continues (`inConversation`).
+- **A message** is a run that continues another, or that a run the caller may read continues
+  (`inConversation`). A run alone is none, whether or not its agent names a message field.
   `in_conversation=true|false` splits any list in two on it; `conversation_id=<key>` keeps one
   conversation. Both also filter the summary.
 - **`fold=conversation`** keeps a run when no later run of its conversation passes the same filter
@@ -143,13 +143,39 @@ its conversation, so a later one always carries `conversation_id`. The condition
   `total`, `active`, `failed`, `unread`. `cost` and `cost_pricing_status` also cover the runs below
   them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
   `services/state/run-conversations.ts`), from the keys of its rows, over the trees `sub_runs` reads
-  (`subRunsOf`); none when `?fields=` leaves it out.
+  (`subRunsOf`); none when `?fields=` leaves it out. `id` and `title` are the exchange's name
+  ([below](#the-name-of-a-conversation)), joined in the same query.
 - **Read state.** A message reads the ones before it, in the order of the lists
   (`earlierMessages`, `services/state/run-reads.ts`): when it finishes, for its own recipients, and
   when its reader opens it. A run launched by a chat session does so though it records no read state
   of its own; a child run does not, as its parent alone is told its end. No failure notice is
   acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
   says so on the folded row.
+
+### The name of a conversation
+
+An exchange its person goes on with from the dashboard has a name: a row of `chat_sessions` whose
+`exchange_id` is the key above, and nothing else. It stores no message and no setting (the CHECK
+`chat_sessions_named_holds_nothing`): all it says of the exchange is read from the runs.
+`apps/api/src/services/named-conversations.ts` writes it.
+
+- **It is made with the run that replies**, in its transaction (`nameExchange`): launched by the
+  person's own session at the dashboard (`fromDashboard`, decided at the door), with a message, an
+  answer or a relaunch. No other credential makes one, the Responses API neither. The run that opened
+  the exchange and the one continued must both take that person's messages, by the rule `can_message`
+  reads (`takesMessages`, `lib/run-conversation.ts`).
+- **One for an exchange**, by a unique index: the next reply finds it, puts it back in its person's list
+  (`unlisted`) and moves its `updated_at`, as the end of a run of theirs does (`recordExchangeEnd`).
+- **Its first name is the person's own words**: the first message `runs.authored_fields` says they
+  wrote, else the text they reply with. Never what a schedule, a colleague or the agent wrote; with
+  none, it has no name. `PATCH /api/conversations/{id}` renames it, from the dashboard alone.
+- **The name is shown to its person and to whoever reads the input of the runs** it may come from;
+  `id` to its person alone. An exchange without a name and one whose name is kept read the same.
+- **The chat does not know it.** Every reader of a conversation with the assistant asks for
+  `withAssistant` (`@appstrate/db/conversation-spaces`): on a named one, each route of the chat answers
+  as for an unknown id.
+- **It goes with its runs**, its space or its person ([ASSISTANT.md](ASSISTANT.md#when-its-owner-leaves)),
+  and stays when its agent is deleted, as the runs do.
 
 ### A conversation in the Journal
 

@@ -277,6 +277,10 @@ export interface ConversationSummary extends Pick<
 > {
   /** One of them is unread by the caller. */
   unread: boolean;
+  /** Its named conversation, for the person who holds it alone: null for anyone else, and without one. */
+  id: string | null;
+  /** The name of it, for that person and whoever reads the input of its runs. Null when it has none too. */
+  title: string | null;
 }
 
 /**

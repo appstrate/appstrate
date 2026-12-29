@@ -103,7 +103,7 @@ export const parameters = {
     in: "query" as const,
     required: false,
     description:
-      "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+      "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
     schema: { type: "boolean" },
   },
   RunConversationId: {

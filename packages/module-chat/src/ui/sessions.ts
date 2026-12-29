@@ -23,7 +23,7 @@ import { errorStatus, jsonInit, type ChatTransport } from "./runtime-context.ts"
 import { chatPath } from "./chat-route.ts";
 
 /** Fresh session id, minted client-side (`chs_` shape) — re-exported from the shared module. */
-export { mintSessionId } from "../session-id.ts";
+export { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 
 export interface SessionSummary extends ModelChoice {
   id: string;

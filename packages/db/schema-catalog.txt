@@ -56,6 +56,7 @@ column chat_session_spaces.session_id text not null
 column chat_session_spaces.space_id text not null
 column chat_sessions.active_stream_id text
 column chat_sessions.created_at timestamp with time zone not null default now()
+column chat_sessions.exchange_id text
 column chat_sessions.generation jsonb
 column chat_sessions.head_run_id text
 column chat_sessions.id text not null
@@ -70,6 +71,7 @@ column chat_sessions.skill_status jsonb not null default '{}'::jsonb
 column chat_sessions.space_id text
 column chat_sessions.title text
 column chat_sessions.turn_choices jsonb
+column chat_sessions.unlisted boolean not null default false
 column chat_sessions.updated_at timestamp with time zone not null default now()
 column chat_sessions.user_id text not null
 column cli_refresh_tokens.client_id text not null
@@ -876,6 +878,7 @@ constraint chat_session_spaces chat_session_spaces_session_id_space_id_pk PRIMAR
 constraint chat_session_spaces chat_session_spaces_session_org_fk FOREIGN KEY (session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
 constraint chat_session_spaces chat_session_spaces_space_org_fk FOREIGN KEY (space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE CASCADE
 constraint chat_sessions chat_sessions_head_run_id_org_id_fk FOREIGN KEY (head_run_id, org_id) REFERENCES runs(id, org_id) ON DELETE SET NULL (head_run_id)
+constraint chat_sessions chat_sessions_named_holds_nothing CHECK ((((exchange_id IS NULL) AND (NOT unlisted)) OR ((exchange_id IS NOT NULL) AND (space_id IS NOT NULL) AND (NOT restricted) AND (head_run_id IS NULL) AND (model_id IS NULL) AND (generation IS NULL) AND (last_answer_entry_id IS NULL) AND (last_read_entry_id IS NULL) AND skill_discovery AND (pinned_skills = '{}'::text[]) AND (active_stream_id IS NULL) AND (skill_status = '{}'::jsonb) AND (turn_choices IS NULL))))
 constraint chat_sessions chat_sessions_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint chat_sessions chat_sessions_pkey PRIMARY KEY (id)
 constraint chat_sessions chat_sessions_restricted_needs_space CHECK (((restricted = false) OR (space_id IS NOT NULL)))
@@ -1531,6 +1534,7 @@ index CREATE UNIQUE INDEX storage_deletion_jobs_pkey ON public.storage_deletion_
 index CREATE UNIQUE INDEX transcript_entries_pkey ON public.transcript_entries USING btree (id)
 index CREATE UNIQUE INDEX uploads_pkey ON public.uploads USING btree (id)
 index CREATE UNIQUE INDEX uq_chat_messages_session_message ON public.chat_messages USING btree (session_id, message_id)
+index CREATE UNIQUE INDEX uq_chat_sessions_exchange ON public.chat_sessions USING btree (exchange_id) WHERE (exchange_id IS NOT NULL)
 index CREATE UNIQUE INDEX uq_chat_sessions_id_org_id ON public.chat_sessions USING btree (id, org_id)
 index CREATE UNIQUE INDEX uq_connection_calls_run_call ON public.connection_calls USING btree (run_id, call_id) WHERE (call_id IS NOT NULL)
 index CREATE UNIQUE INDEX uq_files_id_org_id ON public.files USING btree (id, org_id)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { notifySessionUpdate } from "./conversation-signal.ts";
 import { chatSessions, chatSessionSpaces } from "./schema/index.ts";
@@ -17,6 +17,13 @@ export const touchedSpaces = sql`(
   SELECT ${chatSessionSpaces.spaceId}, ${chatSessionSpaces.createdAt}
     FROM ${chatSessionSpaces} WHERE ${chatSessionSpaces.sessionId} = ${chatSessions.id}
 )`;
+
+/**
+ * The outer `chat_sessions` row is a conversation with the assistant, not the name of an exchange of
+ * an agent's runs. Every read or write that takes a conversation's id from a client, or lists them,
+ * carries it: a named conversation answers there as an id that does not exist.
+ */
+export const withAssistant: SQL = isNull(chatSessions.exchangeId);
 
 /**
  * A conversation is visible while every space of its touched set is readable: none outside

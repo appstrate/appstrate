@@ -113,6 +113,8 @@ export function makeConversation(
   overrides: Partial<ConversationSummary> = {},
 ): ConversationSummary {
   return {
+    id: null,
+    title: null,
     total: 2,
     active: 0,
     failed: 0,

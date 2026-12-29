@@ -21,6 +21,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db, toRows } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
+import { withAssistant } from "@appstrate/db/conversation-spaces";
 import {
   chatSessions,
   type RunMessageChoices,
@@ -211,7 +212,14 @@ async function openMessage(
   const [session] = await db
     .select({ userId: chatSessions.userId, headRunId: chatSessions.headRunId })
     .from(chatSessions)
-    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), idleConversation));
+    .where(
+      and(
+        eq(chatSessions.id, sessionId),
+        eq(chatSessions.orgId, orgId),
+        withAssistant,
+        idleConversation,
+      ),
+    );
   if (!session) return {};
   const [ended, cards] = await Promise.all([owedRuns(conversation), owedCards(conversation)]);
   if (ended.length + cards.length === 0) return {};

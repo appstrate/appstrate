@@ -1118,3 +1118,112 @@ describe("touchSessionSpaces", () => {
     expect(dto.space_ids).toEqual([ctx.defaultSpaceId, other]);
   });
 });
+
+describe("a named conversation, the name of an exchange with an agent", () => {
+  const NAMED = `chs_${"a".repeat(32)}`;
+  const UNKNOWN = `chs_${"b".repeat(32)}`;
+  let ctx: TestContext;
+  let theirs: string;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "namedclosed" });
+    const run = await seedRun({
+      packageId: null,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      status: "success",
+    });
+    await db.insert(chatSessions).values({
+      id: NAMED,
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      spaceId: ctx.defaultSpaceId,
+      exchangeId: run.id,
+      title: "Invoices",
+    });
+    const colleague = await memberContext(ctx, "member", "operator");
+    theirs = (await createSession(colleague, { spaceId: ctx.defaultSpaceId })).id;
+  });
+
+  /** What each request of the chat that names a conversation sends, for the routes that read a body. */
+  const BODIES: Record<string, object> = {
+    "PATCH /": { title: "Mine" },
+    "PATCH /skills": { skill_discovery: false },
+    "PUT /head": { turn_id: "run_a", head_turn_id: "run_b" },
+  };
+  /** An answer, less what names the request or the conversation asked for. */
+  const said = async (res: Response, id: string) => ({
+    status: res.status,
+    body: (await res.text())
+      .replaceAll(id, "ID")
+      .replaceAll(/req_[\w-]+/g, "REQUEST")
+      .replaceAll(ctx.orgId, "ORG"),
+  });
+
+  it("is no conversation of any chat route: each answers as for an unknown id", async () => {
+    const prefix = "/api/orgs/:orgId/chat/sessions/:id";
+    const routes = new Set(
+      app.routes
+        .filter(({ path, method }) => path.startsWith(prefix) && method !== "ALL")
+        .map(({ path, method }) => `${method} ${path.slice(prefix.length) || "/"}`),
+    );
+    expect(routes.size).toBeGreaterThanOrEqual(9);
+    const before = await db.select().from(chatSessions);
+    for (const route of routes) {
+      const [method, path] = route.split(" ") as [string, string];
+      const ask = async (id: string) => {
+        const body = BODIES[route] ?? (method === "GET" ? undefined : {});
+        const res = await orgCall(ctx, `/sessions/${id}${path === "/" ? "" : path}`, {
+          method,
+          ...(body && { body: JSON.stringify(body) }),
+        });
+        return said(res, id);
+      };
+      const named = await ask(NAMED);
+      expect(named.status, route).toBe(404);
+      expect(named, route).toEqual(await ask(UNKNOWN));
+    }
+    expect(await db.select().from(chatSessions)).toEqual(before);
+  });
+
+  it("takes no message, as someone else's conversation", async () => {
+    const send = async (id: string, body: object) =>
+      said(await orgCall(ctx, "", { method: "POST", body: JSON.stringify({ id, ...body }) }), id);
+    for (const body of [
+      {
+        message: { id: "msg_1", role: "user", parts: [{ type: "text", text: "Hello" }] },
+        spaceId: ctx.defaultSpaceId,
+      },
+      { answer: { runId: "run_a", skipped: true }, head_turn_id: "run_a" },
+      { replaces_turn_id: "run_a", head_turn_id: "run_a" },
+    ]) {
+      const refused = await send(NAMED, body);
+      expect(refused.status, refused.body).toBe(404);
+      expect(refused).toEqual(await send(theirs, body));
+    }
+    expect(await db.$count(runs)).toBe(1);
+  });
+
+  it("is in no list, no place in one, and no filter or stream", async () => {
+    const mine = await createSession(ctx, { spaceId: ctx.defaultSpaceId, title: "Invoices" });
+    expect(await listSessionIds(ctx)).toEqual([mine.id]);
+    expect(await listSessionIds(ctx, "?q=Invoices")).toEqual([mine.id]);
+    expect(await listSessionIds(ctx, `?spaceId=${ctx.defaultSpaceId}`)).toEqual([mine.id]);
+    const place = `orgId=${ctx.orgId}&spaceId=${ctx.defaultSpaceId}`;
+    for (const path of [
+      (id: string) => `/api/orgs/${ctx.orgId}/chat/sessions?startingAfter=${id}`,
+      (id: string) => `/api/realtime/transcript?chat_session_id=${id}&${place}`,
+      ...["runs", "files"].flatMap((list) =>
+        ["chat_session_id", "context_chat_session_id"].map(
+          (filter) => (id: string) => `/api/${list}?${filter}=${id}`,
+        ),
+      ),
+    ]) {
+      const ask = async (id: string) =>
+        said(await app.request(path(id), { headers: authHeaders(ctx) }), id);
+      expect(await ask(NAMED), path("ID")).toEqual(await ask(UNKNOWN));
+    }
+  });
+});

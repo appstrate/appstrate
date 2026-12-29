@@ -30,6 +30,13 @@ import { runs } from "./runs.ts";
 // module is loaded in `MODULES`. Behavior (routes, RBAC, UI) lives in
 // `packages/module-chat`.
 
+/**
+ * The conversations of a person, of two kinds told apart by `exchange_id`: those held with their
+ * assistant (NULL), and the named ones, each the name of an exchange of an agent's runs they replied
+ * to. What the first kind alone holds stays at its default on the second
+ * (`chat_sessions_named_holds_nothing`), and its readers and writers leave the second out
+ * (`withAssistant`, `conversation-spaces.ts`).
+ */
 export const chatSessions = pgTable(
   "chat_sessions",
   {
@@ -53,8 +60,16 @@ export const chatSessions = pgTable(
      * depend on it. It gives the default space of a request naming none, and the space a
      * limited conversation is confined to. Deleting the space detaches the
      * conversation (NULL, and `restricted` false: `deleteSpace` writes both in its transaction).
+     * A named conversation's is that of its runs, and it is deleted with it.
      */
     spaceId: text("space_id"),
+    /**
+     * The exchange it names: the id of the run that opened it (`runs.conversation_id`). No FK: the
+     * exchange outlives that run.
+     */
+    exchangeId: text("exchange_id"),
+    /** A named conversation its person took off the chat list; their next reply puts it back. */
+    unlisted: boolean("unlisted").notNull().default(false),
     /** Confined to its origin space (its turns' allowlist is that space alone); needs an origin space. */
     restricted: boolean("restricted").notNull().default(false),
     title: text("title"),
@@ -103,7 +118,21 @@ export const chatSessions = pgTable(
     index("idx_chat_sessions_head_run")
       .on(table.headRunId)
       .where(sql`${table.headRunId} IS NOT NULL`),
+    // One name per exchange, its forks included.
+    uniqueIndex("uq_chat_sessions_exchange")
+      .on(table.exchangeId)
+      .where(sql`${table.exchangeId} IS NOT NULL`),
     check("chat_sessions_restricted_needs_space", sql`restricted = false OR space_id IS NOT NULL`),
+    check(
+      "chat_sessions_named_holds_nothing",
+      sql`(exchange_id IS NULL AND NOT unlisted) OR (
+        exchange_id IS NOT NULL AND space_id IS NOT NULL AND NOT restricted
+        AND head_run_id IS NULL AND model_id IS NULL AND generation IS NULL
+        AND last_answer_entry_id IS NULL AND last_read_entry_id IS NULL
+        AND skill_discovery AND pinned_skills = '{}'::text[]
+        AND active_stream_id IS NULL AND skill_status = '{}'::jsonb AND turn_choices IS NULL
+      )`,
+    ),
     // Referenced target of the composite tenant-integrity FK on
     // `llm_usage(chat_session_id, org_id)`: Postgres needs a unique index
     // covering exactly these columns for the FK to attach. Trivially valid —

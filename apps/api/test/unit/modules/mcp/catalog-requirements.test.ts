@@ -1037,3 +1037,10 @@ describe("connection requests in the catalog", () => {
     );
   });
 });
+
+describe("named conversations in the catalog", () => {
+  it("keeps out their renaming, which only their person does, from the dashboard", () => {
+    const ids = [...getCatalog().operations.values()].map(key);
+    expect(ids.filter((id) => id.includes("/api/conversations"))).toEqual([]);
+  });
+});

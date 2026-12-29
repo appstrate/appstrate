@@ -154,6 +154,7 @@ import {
 } from "../routes/org-integrations.ts";
 import { patchAssistantMemorySchema, patchAssistantSchema } from "../routes/assistant.ts";
 import { connectionRequestCreateSchema } from "../routes/connection-requests.ts";
+import { updateConversationSchema } from "../routes/conversations.ts";
 
 // ---------------------------------------------------------------------------
 // Registry type and entries
@@ -833,6 +834,14 @@ const coreSchemas: OpenApiSchemaEntry[] = [
     path: "/api/connection-requests",
     jsonSchema: toJsonSchema(connectionRequestCreateSchema),
     description: "Ask members of the space to connect an integration auth with a scope set",
+  },
+
+  // ─── Named conversations (routes/conversations.ts) ──────────────────────
+  {
+    method: "PATCH",
+    path: "/api/conversations/{id}",
+    jsonSchema: toJsonSchema(updateConversationSchema),
+    description: "Rename a conversation held with an agent",
   },
 
   // ─── My assistant (routes/assistant.ts) ─────────────────────────────────

@@ -12,6 +12,7 @@
 
 import { and, asc, eq, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { withAssistant } from "@appstrate/db/conversation-spaces";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   chatSessions,
@@ -135,6 +136,7 @@ async function lockConversation(
           eq(chatSessions.id, claim.chatSessionId),
           eq(chatSessions.orgId, claim.scope.orgId),
           eq(chatSessions.userId, claim.userId),
+          withAssistant,
         ),
       )
       .for("update"),

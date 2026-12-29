@@ -2525,9 +2525,28 @@ export const schemas = {
       conversation: {
         type: ["object", "null"],
         description:
-          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
-        required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
+          "The run conversation this run is a message of: an exchange in which a run continues another, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: it continues no run, no run the caller may read continues it, and it is no chat message (`message_session_id`). Chat messages are added up only where `include_messages` lists them.",
+        required: [
+          "id",
+          "title",
+          "total",
+          "active",
+          "failed",
+          "unread",
+          "cost",
+          "cost_pricing_status",
+        ],
         properties: {
+          id: {
+            type: ["string", "null"],
+            description:
+              "The conversation as its person keeps it, which `PATCH /api/conversations/{id}` renames: made when they reply, from the dashboard, in an exchange one of their own runs opened. Null for anyone else, and for an exchange held otherwise, through the API for one.",
+          },
+          title: {
+            type: ["string", "null"],
+            description:
+              "The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads the runs' `input` with `agents:read`. Null for anyone else, and when it has none.",
+          },
           total: {
             ...RUN_SUMS_PROPERTIES.total,
             minimum: 1,
