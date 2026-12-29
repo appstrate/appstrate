@@ -25,8 +25,8 @@
  *   its own, never a step of an activity; so is the result of one that opened the run
  *   ({@link ClientResultItem}): what this run was given, never a call it made;
  * - a question the agent asks is a block of its own too, and the step opening the run its answer
- *   starts is no line: the answer says it. One refused in its own message was never asked, and is
- *   nothing.
+ *   starts is no line: the answer says it. One refused in its own message, or cut with it, was
+ *   never asked, and is nothing.
  *
  * A run's Trace draws the items themselves, each a block of its own.
  */
@@ -488,8 +488,10 @@ export function transcriptItems(
               return;
             case "tool_call": {
               const item = toolItem(part, entry.id, index);
-              // An error cut its message short: the call was never made, nothing will answer it.
-              const cut = entry.finish_reason === "error" && !item.response;
+              // An error or a stop cut its message short: the call was never made, nothing will
+              // answer it.
+              const ended = entry.finish_reason;
+              const cut = (ended === "error" || ended === "cancelled") && !item.response;
               items.push({
                 ...item,
                 message: entry.message,
@@ -612,9 +614,11 @@ function isRoutineStep(item: TranscriptItem): boolean {
   );
 }
 
-/** A question its own message answers: refused, since a person's answer opens the next one. */
-function neverAsked(item: TranscriptItem): boolean {
-  return item.kind === "tool" && !!item.question && !!item.response;
+/** A question refused (its own message answers it: a person's answer opens the next one) or cut. */
+export function neverAsked(item: TranscriptItem): boolean {
+  return (
+    item.kind === "tool" && !!item.question && (!!item.response || item.state === "interrupted")
+  );
 }
 
 /** What a thread draws of `items` (the module's rule). */

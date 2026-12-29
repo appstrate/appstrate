@@ -194,6 +194,20 @@ describe("transcriptItems", () => {
     ]);
   });
 
+  it("draws no block for a question whose message was cut, and keeps its call", () => {
+    const question = { type: "tool_call", id: "q", name: "ask_user", arguments: {} } as const;
+    const asks = assistant("1", [{ ...question, question: true }]);
+    const text = assistant("2", [{ type: "text", content: "Done." }]);
+    for (const finish_reason of ["error", "cancelled"]) {
+      const cut = { ...asks, finish_reason } as PublicTranscriptEntry;
+      for (const running of [true, false]) {
+        const items = transcriptItems([cut, text], [], { running });
+        expect(items).toMatchObject([{ id: "1:0", question: true, state: "interrupted" }, {}]);
+        expect(transcriptBlocks(items).map(({ id }) => id)).toEqual(["2:0"]);
+      }
+    }
+  });
+
   it("marks a failed response an error", () => {
     const [item] = transcriptItems([call("1", "c", "x"), response("2", "c", true)], [], {
       running: false,

@@ -35,6 +35,7 @@ import { AGENT_PROMPT_PART_TYPE } from "@appstrate/core/chat-message";
 import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
   agentAnswerText,
+  neverAsked,
   transcriptItems,
   type StepEntry,
   type TranscriptItem,
@@ -170,7 +171,7 @@ const questionIds = (entry: PublicTranscriptEntry): string[] =>
     ? entry.parts.flatMap((part) => (part.type === "tool_call" && part.question ? part.id : []))
     : [];
 
-/** The question `entries`, of one message, end on: one refused in the same message was never asked. */
+/** The question `entries`, of one message, end on: one refused or cut in it was never asked. */
 function askedCall(
   entries: readonly PublicTranscriptEntry[],
 ): { callId: string; questions: AskedQuestion[] } | undefined {
@@ -183,7 +184,7 @@ function askedCall(
   );
   let asked: ReturnType<typeof askedCall>;
   for (const item of transcriptItems(about, [], { running: false })) {
-    if (item.kind !== "tool" || !item.question || item.response) continue;
+    if (item.kind !== "tool" || !item.question || neverAsked(item)) continue;
     asked = { callId: item.callId, questions: askedQuestions(item.arguments) };
   }
   return asked;
