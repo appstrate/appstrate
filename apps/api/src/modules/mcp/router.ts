@@ -81,7 +81,11 @@ import { logger } from "../../lib/logger.ts";
 import { getPublicAppOrigin } from "../../lib/public-url.ts";
 import { registerAuthChallenge } from "../../lib/auth-challenges.ts";
 import { registerProtectedResourceFamily } from "../../lib/protected-resources.ts";
-import { recordAuditFromContext, trackAudit } from "../../services/audit.ts";
+import {
+  recordAuditFromContext,
+  trackAudit,
+  type ContextAuditInput,
+} from "../../services/audit.ts";
 import type { AppEnv } from "../../types/index.ts";
 import { dispatchInProcess } from "../../lib/platform-app.ts";
 import { dispatchOrigin, type DispatchPin } from "../../lib/internal-dispatch.ts";
@@ -894,6 +898,8 @@ export function createMcpRouter(deps: McpRouterDeps = {}): Hono<AppEnv> {
       authorizeBundle: (bundle: Bundle) => authorizeBundlePackages(c, bundle),
       placeRootAs: (packageId: string, record?: (ids: readonly string[]) => Promise<boolean>) =>
         heldPlacementAuthority(c, packageId, scope.spaceId, record),
+      recordAudit: (event: ContextAuditInput, spaceId: string) =>
+        recordAudit(c, { ...event, spaceIdOverride: spaceId }),
       requestId: c.get("requestId"),
       followRunTranscript: (runId: string, onEntry: (entry: PublicTranscriptEntry) => void) =>
         followRunTranscript(

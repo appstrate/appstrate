@@ -179,6 +179,7 @@ function makeStartRun(opts: {
     fileAccess: async () => ({ grants: [] }),
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
+    recordAudit: async () => {},
     requestId: "req_test",
     followRunTranscript: (runId, onEntry) => {
       logFollow.runIds.push(runId);
