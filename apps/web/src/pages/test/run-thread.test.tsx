@@ -34,6 +34,7 @@ afterEach(() => {
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { paginatedRunsKeys, runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
+const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { makeConversation } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
@@ -64,6 +65,8 @@ const WRITER = ["runs:read", "agents:read", "agents:run"];
 /** A task agent's run, given values and told nothing. */
 const TASK: Partial<EnrichedRun> = { message_field: null, input: { sujet: "Les baleines" } };
 const detailOf = (id: string) => runKeys.detail("org_1", "spc_a", id);
+/** The end of the row of a run that ended. */
+const ofRun = (number: number) => `succèsRun #${number}4,2 s`;
 /** What a launch answers of the run it created: nothing of what the run's own read adds. */
 const launched = ({ can_message: _may, ...run }: EnrichedRun) => ({
   ...structuredClone(run),
@@ -135,20 +138,22 @@ describe("the parts of a thread", () => {
     async (at) => {
       const runs = [message(1, null), message(2, 1), message(3, 2), message(4, 3)];
       const page = await view(runs, { at });
-      expect(page.said()).toMatch(
-        /^Run #1succès.*Question 1.*Réponse 1TraceRun #2.*Réponse 2TraceRun #3.*Réponse 3TraceRun #4.*Réponse 4Trace$/,
+      const said = [1, 2, 3, 4].map(
+        (n) => `Question ${n}Message de l’agentRéponse ${n}Trace${ofRun(n)}`,
       );
+      expect(page.said()).toBe(said.join(""));
+      expect(page.parts().map(nameOf)).toEqual(["Run #1", "Run #2", "Run #3", "Run #4"]);
       const marks = page
         .parts()
         .filter(({ attributes }) => attributes.get("aria-current") === "true");
       expect(marks.map(({ attributes }) => attributes.get("id"))).toEqual([`part-${at}`]);
-      const tinted = page
-        .parts()
-        .filter(({ attributes }) => /before:bg-primary/.test(attributes.get("class")!));
-      expect(tinted).toEqual(marks);
+      const coloured = page
+        .elements()
+        .filter(({ attributes }) => attributes.get("class") === "text-primary");
+      expect(coloured.map(nameOf)).toEqual([`Run #${at.slice(-1)}`]);
       // The one marked links to its Trace alone.
       expect(page.hrefs()).toEqual(
-        runs.flatMap(({ id }) => (id === at ? [traceOf(id)] : [agentPage(id), traceOf(id)])),
+        runs.flatMap(({ id }) => (id === at ? [traceOf(id)] : [traceOf(id), agentPage(id)])),
       );
     },
   );
@@ -167,15 +172,26 @@ describe("the parts of a thread", () => {
     }
   });
 
-  it("start on their run's line, which one alone in its exchange goes without", async () => {
-    const alone = await view([message(1, null, { conversation: makeConversation({ total: 1 }) })]);
-    expect(alone.said()).toBe("Question 1Message de l’agentRéponse 1Trace");
-    expect(alone.parts()[0]!.attributes.get("class")).not.toContain("before:bg-primary");
-    // Its own read says that others go on from it, whatever becomes of theirs.
-    const opening = await view([message(1, null, { conversation: makeConversation() })], {
-      exchange: "failed",
+  it("end on which run they are, one alone in its exchange as any other", async () => {
+    const runs = [message(1, null, { conversation: makeConversation({ total: 1 }) })];
+    const page = await view(runs);
+    const alone = `Question 1Message de l’agentRéponse 1Trace${ofRun(1)}`;
+    expect(page.said()).toBe(alone);
+    const [part] = page.parts();
+    await page.moves(() => runs.push(message(2, 1)));
+    expect(page.said()).toStartWith(alone);
+    expect(page.parts()).toHaveLength(2);
+    expect(page.parts()[0]).toBe(part);
+  });
+
+  it("copy what each side said, the person's words as they wrote them", async () => {
+    const runs = [message(1, null), message(2, 1, { input: { message: "" } })];
+    const page = await view(runs, {
+      transcripts: { run_1: [said("Je cherche."), ...ACTS, said("Voilà.", "4")] },
     });
-    expect(opening.said()).toContain("Run #1succès4,2 sQuestion 1");
+    const copied = page.propsOf(CopyButton).map(({ getValue }) => getValue?.());
+    // The second one's person wrote nothing.
+    expect(copied).toEqual(["Question 1", "Je cherche.\n\nVoilà.", "Réponse 2"]);
   });
 
   it("hold their place for the run a plain press opens, not for one opened in another tab", async () => {
@@ -183,8 +199,8 @@ describe("the parts of a thread", () => {
     const pick = spyOn(page.propsOf(ThreadScroller)[0]!.scroll, "pick");
     const links = page.links().slice(0, 2);
     expect(links.map(({ attributes }) => attributes.get("href"))).toEqual([
-      agentPage("run_1"),
       traceOf("run_1"),
+      agentPage("run_1"),
     ]);
     for (const link of links) {
       for (const held of ["metaKey", "ctrlKey", "shiftKey", "altKey"]) {
@@ -207,7 +223,7 @@ describe("the parts of a thread", () => {
 
   it("are the agent's side alone, when no field of its input holds a message", async () => {
     const page = await view([message(1, null, TASK)]);
-    expect(page.said()).toBe("Message de l’agentRéponse 1Trace");
+    expect(page.said()).toBe(`Message de l’agentRéponse 1Trace${ofRun(1)}`);
     expect(page.hrefs()).toEqual([traceOf("run_1")]);
   });
 
@@ -228,14 +244,14 @@ describe("the parts of a thread", () => {
     expect(panelOf(page)).toMatchObject({ tab: "results", page: null });
   });
 
-  it("are read once near the screen only, and keep their run's line until then", async () => {
+  it("are read once near the screen only, and say which run they are until then", async () => {
     const files = { file_counts: { input: 0, output: 1 } };
     const runs = [1, 2, 3, 4, 5].map((n) => message(n, n > 1 ? n - 1 : null, files));
     const page = await view(runs, { at: "run_3", near: [] });
     const read = () => page.reads.filter((each) => each !== "exchange");
     expect(read()).toEqual(["run run_3", "transcript run_3", "files run_3"]);
     expect(page.questions()).toEqual(["Question 3"]);
-    expect(page.said().match(/Run #\d/g)).toHaveLength(5);
+    expect(page.said().match(/succèsRun #\d4,2 s/g)).toHaveLength(5);
     const drawn = page.parts();
     page.reads.length = 0;
     await page.comeNear("run_2");
@@ -276,7 +292,9 @@ describe("the parts of a thread", () => {
       expect(page.said()).not.toMatch(/Instructions système|Message reçu par l’agent/);
       drawn.push(page.said());
     }
-    expect(drawn[0]).toMatch(/Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.Trace$/);
+    expect(drawn[0]).toMatch(
+      /Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.TracesuccèsRun #2/,
+    );
     expect(drawn[1]).toBe(drawn[0]);
   });
 
@@ -330,7 +348,8 @@ describe("the parts of a thread", () => {
     const working = () => page.byTestId("turn-status").length;
     expect([rows().length, working()]).toEqual([2, 1]);
     const [first, second] = rows();
-    expect(first!.textContent).toBe("");
+    expect(first!.textContent).toBe(ofRun(1));
+    expect(second!.textContent).toMatch(/en coursRun #2/);
     await page.comeNear("run_1");
     await page.settle();
     expect(first!.textContent).toContain("Répondu par Opus · Connexion : Équipe");
@@ -338,7 +357,10 @@ describe("the parts of a thread", () => {
     expect(working()).toBe(0);
     expect(rows().map((row, at) => row === [first, second][at])).toEqual([true, true]);
     expect(second!.textContent).toContain("Répondu par Opus");
-    expect(page.names().filter((name) => name === "Copy")).toHaveLength(2);
+    const copies = rows()
+      .flatMap(elementsOf)
+      .filter((at) => nameOf(at) === "Copy");
+    expect(copies).toHaveLength(2);
     // The way to each one's Trace, once it ended.
     const traces = (of: Page) =>
       of.links().flatMap(({ attributes }) => attributes.get("aria-label") ?? []);
@@ -347,7 +369,8 @@ describe("the parts of a thread", () => {
     const failed = message(1, null, { ...signed, status: "failed", error: "x" });
     const mute = await view([failed], { transcripts: { run_1: ACTS } });
     expect(mute.said()).toContain("Échec avec Opus");
-    expect(mute.names()).not.toContain("Copy");
+    // The person's own words alone.
+    expect(mute.names().filter((name) => name === "Copy")).toHaveLength(1);
     expect(traces(mute)).toEqual(["Trace · Run #1"]);
   });
 
@@ -658,7 +681,9 @@ describe("an exchange with branches", () => {
     await page.press("Version précédente");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2");
-    expect(page.said()).toMatch(/Question 1.*Question 2.*1 \/ 2.*Question 3.*Réponse 3Trace$/);
+    expect(page.said()).toMatch(
+      /Question 1.*Question 2.*1 \/ 2.*Question 3.*Réponse 3TracesuccèsRun #3/,
+    );
     expect(page.parts()[0]).toBe(first);
     expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
     await page.press("Version suivante");
@@ -710,7 +735,7 @@ describe("the person's side", () => {
       permissions,
     });
     expect(later.said()).toMatch(
-      /Question 1Message.*Réponse 1.*Run #2.*Indisponible.*Réponse 2.*Run #3.*Réponse 3/,
+      /Question 1Message.*Réponse 1.*Run #1.*Indisponible.*Réponse 2.*Run #2.*Réponse 3.*Run #3/,
     );
     expect(later.said().match(/Indisponible/g)).toHaveLength(1);
   });
@@ -883,7 +908,7 @@ describe("where a thread opens", () => {
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
     // Nothing is said of the one it continues.
-    expect(page.said()).toBe("Message de l’agentRéponse 2Trace");
+    expect(page.said()).toBe(`Message de l’agentRéponse 2Trace${ofRun(2)}`);
     expect(page.hrefs()).toContain("/o/acme/s/all/chat/chs_1");
   });
 });
@@ -910,7 +935,7 @@ describe("the page of a chat message's run", () => {
       ...shown,
     });
   const REPLY = said("Voilà.", "3");
-  const SAYS = "Message de l’agentVoilà.Trace";
+  const SAYS = `Message de l’agentVoilà.Trace${ofRun(1)}`;
 
   it("says what the person asked, its files first and in their order, off the transcript alone", async () => {
     const page = await open([
@@ -1061,7 +1086,7 @@ describe("the page of a chat message's run", () => {
       ],
     };
     const page = await open([given, reprompt("question_answered"), REPLY]);
-    expect(page.said()).toMatch(/^Word.*Message de l’agentVoilà\.Trace$/);
+    expect(page.said()).toMatch(/^Word.*Message de l’agentVoilà\.TracesuccèsRun #1/);
   });
 
   it("answered by a message, says that message", async () => {
@@ -1191,7 +1216,7 @@ describe("a question", () => {
       });
       expect(cards(page)).toEqual([CARD]);
       expect(page.said()).toMatch(
-        /Run #1.*Question 1.*Je m’en occupe\..*Quel format \?PDFWord.*Run #2.*Quel format \?PDFPar Alice.*Réponse 2/,
+        /Question 1.*Je m’en occupe\..*Quel format \?PDFWord.*question poséeRun #1.*Quel format \?PDFPar Alice.*Réponse 2.*Run #2/,
       );
       // Out of a space, the page's own run is first read to know which it is in.
       const located = space === "all" ? ["run run_2"] : [];
@@ -1212,7 +1237,7 @@ describe("a question", () => {
       transcripts: { run_1: ASKS, run_2: [answered({ in_message: true }), said("Bien.", "2")] },
     });
     expect(cards(page)).toEqual([{ ...CARD, taken: [] }]);
-    expect(page.said()).toMatch(/Run #2[^Q]*Question 2Message de l’agentBien\.Trace$/);
+    expect(page.said()).toMatch(/Run #1[^Q]*Question 2Message de l’agentBien\.TracesuccèsRun #2/);
   });
 
   it("answered twice, has the versions under the answer", async () => {
@@ -1221,11 +1246,11 @@ describe("a question", () => {
       transcripts: { ...transcripts, run_3: [answered({ skipped: true }), said("Réponse 3", "2")] },
     });
     expect(cards(page)).toEqual([CARD]);
-    expect(page.said()).toMatch(/Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3Trace$/);
+    expect(page.said()).toMatch(/Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3TracesuccèsRun #3/);
     await page.press("Version précédente");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2");
-    expect(page.said()).toMatch(/Quel format \?PDFPar Alice1 \/ 2.*Réponse 2Trace$/);
+    expect(page.said()).toMatch(/Quel format \?PDFPar Alice1 \/ 2.*Réponse 2TracesuccèsRun #2/);
   });
 
   it("of an inline run, does not have its prompt said again with the answer", async () => {
@@ -1308,7 +1333,7 @@ describe("a question", () => {
     });
     expect(cards(page)).toEqual([]);
     expect(page.said()).toBe(
-      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.Trace",
+      `Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.Trace${ofRun(1)}`,
     );
   });
 
@@ -1319,7 +1344,7 @@ describe("a question", () => {
     });
     expect(cards(page)).toEqual([]);
     expect(page.said()).toBe(
-      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.Trace",
+      `Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.Trace${ofRun(1)}`,
     );
   });
 
@@ -1436,7 +1461,7 @@ describe("a run on screen", () => {
     await page.follow("Run #2");
     expect(page.said()).toBe(before);
     await page.settle();
-    expect(page.said()).toMatch(/Réponse 1.*Run #2.*Réponse 2/);
+    expect(page.said()).toMatch(/Réponse 1.*Run #1.*Réponse 2.*Run #2/);
   });
 
   it.each(["spc_a", "all"] as const)(
@@ -1565,7 +1590,9 @@ describe("going on from the Journal", () => {
       expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
       // Its detail says that it was answered.
       expect(page.reads.slice(before).filter((read) => read === "run run_1")).toHaveLength(1);
-      expect(page.said()).toMatch(/Quel format \?PDFWord.*Run #2.*Quel format \?PDFPar Alice/);
+      expect(page.said()).toMatch(
+        /Quel format \?PDFWord.*Run #1.*Quel format \?PDFPar Alice.*Run #2/,
+      );
     },
   );
 
@@ -1613,7 +1640,7 @@ describe("going on from the Journal", () => {
     ]);
     expect(page.address()).toBe("REPLACE run_3");
     // The run it was sent from stays above.
-    expect(page.said()).toMatch(/^Run #1.*Question 1.*Run #2.*Question 2.*Run #3.*Question 3/);
+    expect(page.said()).toMatch(/^Question 1.*Run #1.*Question 2.*Run #2.*Question 3.*Run #3/);
     expect(page.parts()[0]).toBe(part);
     expect(page.area()).toBe(field);
     expect(page.written()).toEqual([""]);

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import { isFileUri, strippedDataUriName } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
+import { agentAnswerText, type UserPart } from "@appstrate/ui/transcript/rows";
 
 export type RunSaid = {
   /** The person's words; `null` for none. */
@@ -45,4 +47,30 @@ export function runSaid(run: EnrichedRun): RunSaid | null {
     return { text, expired: !text, inlineFileNames };
   }
   return { text: valueText(input[field!]), expired: false, inlineFileNames };
+}
+
+/**
+ * What opens `run` on the person's side: the `reply` it opens on, and what else they `said`. A chat
+ * message says it in its transcript.
+ */
+export function runOpening(run: EnrichedRun, answer: QuestionOutcome | undefined) {
+  // Its message is what was said.
+  const reply = answer && !("in_message" in answer) ? answer : undefined;
+  // An inline run that answers keeps the prompt of the one that asked, which nobody said again.
+  const silent = run.message_session_id !== null || (reply && run.package_ephemeral);
+  return { reply, said: silent ? null : runSaid(run) };
+}
+
+/** What a copy of the person's side holds, as in the chat; `sent`: the parts of a chat message. */
+export function runOpeningText(
+  run: EnrichedRun,
+  sent: readonly UserPart[] | undefined,
+  answer: QuestionOutcome | undefined,
+): string {
+  const { reply, said } = runOpening(run, answer);
+  const texts = (sent ?? []).map((part) => {
+    if (part.type === "text") return part.content;
+    return part.type === "agent_answer" ? agentAnswerText(part) : "";
+  });
+  return [reply && agentAnswerText({ reply }), ...texts, said?.text].filter(Boolean).join("\n\n");
 }

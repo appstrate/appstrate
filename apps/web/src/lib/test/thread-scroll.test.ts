@@ -5,7 +5,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import {
   createThreadScroll,
-  threadLineId,
   threadPartId,
   threadQuestionId,
   threadVersionsId,
@@ -142,7 +141,7 @@ beforeAll(() => {
           ? { matches: (selector: string) => !!lends && selector.includes(lends) }
           : "body";
       },
-      // The line of `b` (`-b`) and the card of its question (`?b`) are parts of their own here; a switch, its part.
+      // The card of the question of `b` (`?b`) is a part of its own here; a switch, its part.
       getElementById: (elementId: string) =>
         partOf(
           Object.keys(heights).find((id) =>
@@ -150,7 +149,6 @@ beforeAll(() => {
               threadPartId(id),
               threadVersionsId(id),
               id.replace(/^\?(.*)/, (_, run) => threadQuestionId(run)),
-              id.replace(/^-(.*)/, (_, run) => threadLineId(run)),
             ].includes(elementId),
           ) ?? "",
         ),
@@ -372,8 +370,8 @@ describe("a thread opened on a run", () => {
     expect(scrollTop).toBe(300);
   });
 
-  it("moves for another run only when its line is out of view", () => {
-    const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 100, "-c": 20, c: 1000 });
+  it("moves for another run only when its top is out of view", () => {
+    const scroll = attached({ a: 600, b: 100, c: 1000 });
     scroll.open("a", null, "run");
     scrollTo(300);
     scroll.open("b", null, "run");
@@ -381,15 +379,15 @@ describe("a thread opened on a run", () => {
     scroll.open("a", null, "run");
     expect(scrollTop).toBe(0);
     scroll.open("c", null, "run");
-    expect(scrollTop).toBe(744);
+    expect(scrollTop).toBe(684);
     // It goes on, or waits for the reader: there is something to follow.
     scrollTo(300);
     scroll.open("b", null, "end");
-    expect(scrollTop).toBe(1260);
+    expect(scrollTop).toBe(1200);
   });
 
-  it("does not move for a run picked in the thread, wherever its line is, once", () => {
-    const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 1000 });
+  it("does not move for a run picked in the thread, wherever its top is, once", () => {
+    const scroll = attached({ a: 600, b: 1000 });
     scroll.open("b", null, "end");
     for (const start of ["run", "end"] as const) {
       scrollTo(300);
@@ -397,7 +395,7 @@ describe("a thread opened on a run", () => {
       scroll.open("a", null, start);
       expect(scrollTop).toBe(300);
       scroll.open("b", null, "end");
-      expect(scrollTop).toBe(1140);
+      expect(scrollTop).toBe(1100);
     }
   });
 

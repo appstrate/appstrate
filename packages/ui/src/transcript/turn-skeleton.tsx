@@ -5,9 +5,12 @@
  * prose line 28px then 24px, an activity line the live one's height.
  */
 
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../cn.ts";
 import { Skeleton } from "../components/skeleton.tsx";
 import { ACTIVITY_LINE_HEIGHT_CLASS } from "./activity-line.tsx";
+import { TurnFooter, UserTurnFooter } from "./turn-footer.tsx";
+import { AgentTurn, UserTurn } from "./turn.tsx";
 
 /** A one-line bubble; `width`: its width class. */
 export function UserTurnSkeleton({ width }: { width: string }) {
@@ -33,5 +36,25 @@ export function AgentTurnSkeleton({
         ))}
       </div>
     </div>
+  );
+}
+
+/** Both sides of an exchange, each over its row; `children`: what the agent's holds already. */
+export function ExchangeSkeleton({
+  said,
+  children,
+  ...answer
+}: { said: string; children?: ReactNode } & ComponentProps<typeof AgentTurnSkeleton>) {
+  return (
+    <>
+      <UserTurn>
+        <UserTurnSkeleton width={said} />
+        <UserTurnFooter />
+      </UserTurn>
+      <AgentTurn>
+        <AgentTurnSkeleton {...answer} />
+        <TurnFooter>{children}</TurnFooter>
+      </AgentTurn>
+    </>
   );
 }

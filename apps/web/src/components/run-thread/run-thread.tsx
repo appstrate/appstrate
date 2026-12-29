@@ -31,7 +31,7 @@ export interface JournalPanel {
 }
 
 /**
- * The runs of `thread`, opened on the one `selected`, each under its line, or on its end when none is.
+ * The runs of `thread`, opened on the one `selected`, or on its end when none is.
  * Their transcripts are drawn as far as they are near the screen, and its scroll alone moves it.
  */
 export function RunThread({
@@ -63,7 +63,7 @@ export function RunThread({
     [],
   );
 
-  const { runs, loading, failure, known, turns, last, single } = thread;
+  const { runs, loading, failure, known, turns, last } = thread;
   const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;
   const { spaceId, status, answered } = opened;
   const refused = turns.find(({ message }) => withheld.includes(message.id))?.message.id;
@@ -120,7 +120,7 @@ export function RunThread({
               answers={!turn.gap && turns[index - 1]?.message.status === "input_required"}
               first={index === 0}
               current={current}
-              lined={!!selected && !single}
+              numbered={!!selected}
               panel={part}
               last={message === last}
               saysRefusal={id === refused}

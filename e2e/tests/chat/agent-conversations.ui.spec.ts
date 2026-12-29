@@ -200,6 +200,35 @@ test("replying to a run puts its conversation in the chat, where it goes on at o
   });
 });
 
+test("the second message of a run opened alone moves nothing of what is above it", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const first = await runOnce(apiClient, agent, { message: "Demande un" });
+    await page.goto(addressesOf(org).studio(runRest(agent, first)));
+    const opening = parts(page).first();
+    await expect(box(page)).toBeVisible();
+    /** Where the first message, its answer and its run's number stand. */
+    const places = () =>
+      Promise.all(
+        ["Demande un", "Réponse un", /^Run #\d+$/].map(async (text) => {
+          const { y } = (await opening.getByText(text, { exact: true }).boundingBox())!;
+          return y;
+        }),
+      );
+    const stood = await places();
+    await say(page, "Demande deux");
+    await expect(parts(page)).toHaveCount(2);
+    expect(await places()).toEqual(stood);
+    await expect(parts(page).last()).toContainText("Réponse deux");
+    await expect(parts(page).last()).toHaveAttribute("aria-current", "true");
+    expect(await places()).toEqual(stood);
+  });
+});
+
 test("a conversation taken off the list stays with its agent, and a reply brings it back", async ({
   authedPage: page,
   apiClient,
@@ -497,7 +526,7 @@ test("who leaves the end while an answer is written is not taken back to it", as
       });
       expect(stood).toEqual(stood.map(() => 400));
       const read = await lineRead(page);
-      await expect(parts(page).last().getByRole("button", { name: "Copier" })).toBeAttached();
+      await expect(parts(page).last().getByRole("button", { name: "Copier" })).toHaveCount(2);
       await expectUnmoved(page, read);
     },
     30,
@@ -528,7 +557,7 @@ test("a thread followed to its end is still there once each answer is written", 
         await say(page, `Demande ${asked} lentement`);
         await expect(parts(page).last()).toContainText(`Réponse ${asked}`);
         // The answer's copy comes with the end of its run.
-        await expect(parts(page).last().getByRole("button", { name: "Copier" })).toBeAttached();
+        await expect(parts(page).last().getByRole("button", { name: "Copier" })).toHaveCount(2);
         await expect(parts(page).last()).toContainText("Paragraphe 4.");
         await expectAtEnd(page);
       }

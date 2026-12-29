@@ -429,10 +429,13 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       /** To an address, or `-1`: Back. */
       go: (to: string | -1, state?: RunPageState) =>
         act(async () => void go(to as string, { state })),
-      /** Follows the first link that says `words`. */
+      /** Follows the link named `words`, else the first one that says them. */
       follow: (words: string) =>
         act(async () => {
-          const link = elements().find((at) => at.tagName === "A" && nameOf(at).includes(words))!;
+          const links = elements().filter(({ tagName }) => tagName === "A");
+          const link =
+            links.find((at) => nameOf(at) === words) ??
+            links.find((at) => nameOf(at).includes(words))!;
           propsOf(link).onClick({ button: 0, defaultPrevented: false, preventDefault() {} });
         }),
       /** Changes what the API answers, and says it did as a run's event does. */

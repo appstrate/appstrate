@@ -329,13 +329,14 @@ describe("a running reply", () => {
       expect(count(row, 'class="spark"')).toBe(loader === "row" ? 1 : 0);
       expect(row.includes('shimmer-text">reasoning.running<')).toBe(loader === "row");
       // Neither a model nor a copy before there is an answer.
-      expect(row).not.toContain("common:btn.copy");
+      expect(row).not.toContain("Copy");
     });
   }
 
-  it("ends with its model and its copy in the same row, the lines above as they were", () => {
+  it("ends with its model and its Trace in the same row, the lines above as they were", () => {
     const OPUS = turnEndEntry("e_end", { model_label: "Opus" });
-    // A static render draws the text still being revealed empty: none ends these.
+    // A static render draws the text still being revealed empty: none ends these. The second says
+    // nothing: it has nothing to copy.
     const ends = [
       [
         assistantEntry("e_a", [{ type: "text", content: "Je cherche." }, search("c1")]),
@@ -355,7 +356,7 @@ describe("a running reply", () => {
       expect(after.rowClass).toBe(during.rowClass);
       expect(statusRegions(after.html)).toBe(0);
       expect(after.row).toContain("model.answeredBy");
-      expect(after.row).toContain("common:btn.copy");
+      expect(after.row).toContain("context.tabs.trace");
     }
   });
 
@@ -556,7 +557,7 @@ describe("an agent's answer shown to the person", () => {
     expect(html).not.toContain("model.answeredBy");
     expect(html).not.toContain("Opus");
     // The user's message and the reply.
-    expect(count(html, 'aria-label="common:btn.copy"')).toBe(2);
+    expect(count(html, 'aria-label="Copy"')).toBe(2);
     expect(copied(alone)).toBe("<pre>Trois points **urgents**.</pre>");
   });
 
@@ -776,7 +777,7 @@ describe("a reply the assistant goes on from by itself", () => {
     ]);
     // A row each all along, at one height: nothing moves. The user's own message is copied too.
     expect([one, started, two].map(rows)).toEqual([1, 2, 2]);
-    expect(count(two, 'aria-label="common:btn.copy"')).toBe(3);
+    expect(count(two, 'aria-label="Copy"')).toBe(3);
   });
 
   it("names the agents whose end it goes on from", () => {

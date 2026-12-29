@@ -259,7 +259,7 @@ describe("a question answered", () => {
     for (const present of ["Quels mois ?", "Mai, Juin", "et août", "question.noAnswer"])
       expect(said).toContain(present);
     expect(html.match(/data-turn="trn_a"/g)).toHaveLength(1);
-    for (const name of ["question.change", "version.tryAgain", "common:btn.copy"])
+    for (const name of ["question.change", "version.tryAgain", "Copy"])
       expect(buttonNamed(said, name)).toBeDefined();
     expect(html).toContain("noté");
     // Neither what the model reads, nor the step beside the answer.
@@ -279,7 +279,7 @@ describe("a question answered", () => {
     expect(filledIn(card)).toEqual({ checked: 0, words: [""] });
     expect(said).toContain("transcript.question.skipped");
     expect(buttonNamed(said, "question.change")).toBeDefined();
-    expect(buttonNamed(said, "common:btn.copy")).toBeUndefined();
+    expect(buttonNamed(said, "Copy")).toBeUndefined();
   });
 
   it("answered by a message, is that message and nothing more", () => {
@@ -443,8 +443,7 @@ describe("a question of an agent the assistant launched", () => {
   it("leaves its reply, which the agent has, and its versions, with no way to change it", () => {
     const versions = [{ turn_id: "trn_a", turn_ids: ["trn_a", "trn_c"] }];
     const { said } = render([...shown(), ...replied], { actions: { versions } });
-    for (const name of ["version.next", "common:btn.copy"])
-      expect(buttonNamed(said, name)).toBeDefined();
+    for (const name of ["version.next", "Copy"]) expect(buttonNamed(said, name)).toBeDefined();
     for (const name of ["question.change", "version.tryAgain"])
       expect(buttonNamed(said, name)).toBeUndefined();
   });

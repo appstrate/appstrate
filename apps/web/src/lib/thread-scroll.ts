@@ -24,9 +24,8 @@ type Stand =
       within?: { part: Element; at: number };
     };
 
-/** What of the thread a run holds: its part, its line, the switch between its versions, the card of the question it asked. */
+/** What of the thread a run holds: its part, the switch between its versions, the card of the question it asked. */
 export const threadPartId = (runId: string) => `part-${runId}`;
-export const threadLineId = (runId: string) => `line-${runId}`;
 export const threadVersionsId = (runId: string) => `versions-${runId}`;
 export const threadQuestionId = (runId: string) => `question-${runId}`;
 
@@ -132,10 +131,10 @@ export function createThreadScroll() {
     return at >= 0 && at + el.getBoundingClientRect().height <= scroller.clientHeight ? at : null;
   };
 
-  /** The line of run `runId` is on screen: the reader has the run before them. */
+  /** The top of run `runId` is on screen: the reader has the run before them. */
   const inView = (runId: string) => {
-    const line = byId(threadLineId(runId))();
-    return !!line && top(line) >= 0 && top(line) < scroller!.clientHeight;
+    const part = byId(threadPartId(runId))();
+    return !!part && top(part) >= 0 && top(part) < scroller!.clientHeight;
   };
 
   /**
@@ -250,7 +249,7 @@ export function createThreadScroll() {
     /**
      * Stands on the line a link names (`itemId`), where it is when they have it in view, else at the
      * `start` of the run opened, when it is another the reader did not pick in the thread: under
-     * the top of the screen only when its line is out of view. A run followed to its end is followed to
+     * the top of the screen only when its own top is out of view. A run followed to its end is followed to
      * the question it stops on. `follows`: the run opened is the one the thread ends on, and one that
      * comes after it moves nothing.
      */

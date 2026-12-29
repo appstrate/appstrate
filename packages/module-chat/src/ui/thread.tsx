@@ -12,7 +12,6 @@ import {
   ThreadPrimitive,
   MessagePrimitive,
   ComposerPrimitive,
-  ActionBarPrimitive,
   AuiIf,
   useAui,
   useAuiState,
@@ -20,8 +19,6 @@ import {
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
-  CheckIcon,
-  CopyIcon,
   ListPlusIcon,
   PencilIcon,
   RepeatIcon,
@@ -51,10 +48,9 @@ import {
   UserTurnFiles,
 } from "@appstrate/ui/transcript/turn";
 import {
-  ACTION_BAR_CLASS,
-  TraceButton,
   TurnFooter,
-  TurnModel,
+  TurnSignature,
+  UserTurnFooter,
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
 import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
@@ -73,14 +69,14 @@ import { ConversationContextProvider, useConversationContext } from "./use-conve
 import {
   signsForBoth,
   turnConnectionLabel,
+  turnModelFailed,
   turnModelLabel,
-  turnModelSentenceKey,
 } from "./turn-model.ts";
 import { turnStartOf } from "./turn-status.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
 import { takesDraft } from "./composer-draft.ts";
-import { COMPOSER_BUTTON_CLASS, USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
+import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
   COMPOSER_PLACEHOLDER_CLASS,
@@ -724,6 +720,15 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
 
 // ─── User message ────────────────────────────────────────────────────────────
 
+/** What a copy of the message holds, read at the click; `undefined` while it says nothing. */
+function useCopyText(): (() => string) | undefined {
+  const aui = useAui();
+  const speaks = useAuiState(({ message }) =>
+    message.content.some((part) => part.type === "text" && part.text !== ""),
+  );
+  return speaks ? () => aui.message().getCopyText() : undefined;
+}
+
 /** Module-level: assistant-ui memoizes each part on these members' identity. */
 const USER_PART_COMPONENTS = {
   // The user's text, with the skills and agents it names as chips.
@@ -749,6 +754,7 @@ export function UserMessage() {
   const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
   const { resend } = useConversationPath();
+  const copyText = useCopyText();
 
   if (resume) {
     return (
@@ -777,11 +783,6 @@ export function UserMessage() {
     );
   }
 
-  const copy = hasBubble && (
-    <ActionBarPrimitive.Root>
-      <CopyMessageButton />
-    </ActionBarPrimitive.Root>
-  );
   return (
     <MessagePrimitive.Root asChild>
       <UserTurn {...turnAnchor(turnId)}>
@@ -807,13 +808,13 @@ export function UserMessage() {
         )}
         {/* Always there on touch, on hover under a mouse. */}
         {turnId === null ? (
-          <div className={USER_ACTION_BAR_CLASS}>{copy}</div>
+          <UserTurnFooter said={copyText} />
         ) : (
           <OwnMessageActions
             turnId={turnId}
             // The agent has it as soon as it is given: what it went on from is read, never changed.
             final={!closed || !!given?.agent}
-            copy={copy}
+            said={copyText}
             editLabel={t(given ? "question.change" : "version.edit")}
             editRef={editButton.attach}
             onEdit={edit.open}
@@ -829,20 +830,6 @@ export function UserMessage() {
 
 // ─── Assistant message (markdown + tools, copy only) ─────────────────────────
 // Going back is offered on the person's own messages and answers, never on a reply.
-
-/** The model that signs the reply, shown without hover, so a mid-conversation switch is visible. */
-function ReplyModel() {
-  const { t } = useChatHost();
-  // A plain string selector — never a derived object. See `turn-error-state.ts`.
-  const label = useAuiState((s) => turnModelLabel(s.message));
-  const sentenceKey = useAuiState((s) => turnModelSentenceKey(s.message));
-  const connection = useAuiState((s) => turnConnectionLabel(s.message));
-  if (label === null) return null;
-  const sentence =
-    t(sentenceKey, { model: label }) +
-    (connection === null ? "" : ` · ${t("model.servedBy", { connection })}`);
-  return <TurnModel model={label} connection={connection} sentence={sentence} />;
-}
 
 function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
   const startedAt = useAuiState((s) => turnStartOf(s.thread.messages, s.message.index));
@@ -877,6 +864,11 @@ function ReplyFooter() {
   const signedBelow = useAuiState((s) =>
     signsForBoth(s.message, s.thread.messages[s.message.index + 1]),
   );
+  // Plain string selectors, never a derived object. See `turn-error-state.ts`.
+  const model = useAuiState((s) => turnModelLabel(s.message));
+  const connection = useAuiState((s) => turnConnectionLabel(s.message));
+  const failed = useAuiState((s) => turnModelFailed(s.message));
+  const copyText = useCopyText();
   const trace = useReplyTrace();
   return (
     <TurnFooter>
@@ -885,16 +877,17 @@ function ReplyFooter() {
       ) : (
         <>
           {resumed && <ResumeLine step={resumed} />}
-          {resumed && signedBelow ? null : <ReplyModel />}
-          <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
-            <CopyMessageButton />
-            {trace && source?.role === "assistant" && !source.refused && (
-              <TraceButton
-                current={trace.shown === source.id}
-                onClick={() => trace.open(source.id)}
-              />
-            )}
-          </ActionBarPrimitive.Root>
+          <TurnSignature
+            model={resumed && signedBelow ? null : model}
+            connection={connection}
+            failed={failed}
+            said={copyText}
+            trace={
+              trace && source?.role === "assistant" && !source.refused
+                ? { current: trace.shown === source.id, onClick: () => trace.open(source.id) }
+                : undefined
+            }
+          />
         </>
       )}
     </TurnFooter>
@@ -912,24 +905,5 @@ function AssistantMessage() {
         <ReplyFooter />
       </AgentTurn>
     </MessagePrimitive.Root>
-  );
-}
-
-// ─── Shared bits ─────────────────────────────────────────────────────────────
-
-/** The message's copy button, a check once copied. Inside an `ActionBarPrimitive.Root`. */
-function CopyMessageButton() {
-  const { t } = useChatHost();
-  return (
-    <ActionBarPrimitive.Copy asChild>
-      <IconButton label={t("common:btn.copy")}>
-        <MessagePrimitive.If copied>
-          <CheckIcon />
-        </MessagePrimitive.If>
-        <MessagePrimitive.If copied={false}>
-          <CopyIcon />
-        </MessagePrimitive.If>
-      </IconButton>
-    </ActionBarPrimitive.Copy>
   );
 }

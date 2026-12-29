@@ -4,8 +4,9 @@
 
 import { describe, expect, it } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 import { makeRun } from "../../test/run-fixture.ts";
-import { runSaid, type RunSaid } from "../run-said.ts";
+import { runOpeningText, runSaid, type RunSaid } from "../run-said.ts";
 
 const uri = (id: string) => `appfile://${id}`;
 const INLINE = { package_ephemeral: true, inline_prompt: "Sum up", inline_manifest: {} };
@@ -59,4 +60,29 @@ describe("runSaid", () => {
   for (const [name, run, expected] of CASES) {
     it(`gives ${name}`, () => expect(runSaid(run)).toEqual(expected));
   }
+});
+
+describe("the copy of the person's side", () => {
+  const answer = { answers: [{ choices: ["PDF"], text: "sans logo" }, { text: "A4" }] };
+
+  it("is their words, nothing when they wrote none", () => {
+    expect(runOpeningText(told("Hello"), undefined, undefined)).toBe("Hello");
+    expect(runOpeningText(told(""), undefined, undefined)).toBe("");
+    expect(runOpeningText(given({ message: "Trees" }), undefined, undefined)).toBe("");
+  });
+
+  it("is the answer they gave, nothing when they skipped the question", () => {
+    expect(runOpeningText(given(null, TALK), undefined, answer)).toBe("PDF\nsans logo\nA4");
+    expect(runOpeningText(given(null, TALK), undefined, { skipped: true })).toBe("");
+    // The prompt of the inline run that asked was not said again.
+    expect(runOpeningText(given(null, INLINE), undefined, answer)).toBe("PDF\nsans logo\nA4");
+    expect(runOpeningText(told("In words"), undefined, { in_message: true })).toBe("In words");
+  });
+
+  it("is the text of a chat message, its files left out", () => {
+    const run = given(null, { ...INLINE, message_session_id: "chs_1" });
+    const file = { type: "file", uri: "appfile://file_a", name: "a.csv" } as const;
+    const parts = [{ type: "text", content: "Compare" }, file, { type: "text", content: "vite" }];
+    expect(runOpeningText(run, parts as readonly UserPart[], undefined)).toBe("Compare\n\nvite");
+  });
 });

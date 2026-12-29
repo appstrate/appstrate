@@ -29,7 +29,6 @@ import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { RunPanelFrame, RunPanelSubject, RunPanelToggle } from "./run-detail/run-panel-frame";
 import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
-import { ThreadLine } from "./run-thread/thread-line";
 import { PanelColumns } from "./side-panel/panel-columns";
 import { PANEL_TEXT_CLASS, PanelPage } from "./side-panel/panel-page";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
@@ -40,9 +39,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { AgentTurn, THREAD_COLUMN_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
-import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
-import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
+import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
 import { SettingsHeading } from "./settings/settings-heading";
@@ -342,29 +340,22 @@ function MemoryTabBlocks() {
  * band that may come over it (`run-thread/running-sub-runs.tsx`), whether it is there or not.
  */
 export function ThreadColumn({ children }: { children: ReactNode }) {
-  return (
-    <div className={cn("flex flex-col gap-8 pt-4 pb-14", THREAD_COLUMN_CLASS)}>{children}</div>
-  );
+  return <div className={cn("pt-4 pb-14", THREAD_COLUMN_CLASS)}>{children}</div>;
 }
+
+const ANSWER = { activity: "w-28", lines: ["w-full", "w-11/12", "w-3/5"] };
 
 /** What a run of a thread did and answered, on its way. */
 export function ThreadAnswerSkeleton() {
-  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
+  return <AgentTurnSkeleton {...ANSWER} />;
 }
 
-/** A run in its thread, on its way: the person's side, the agent's and the row under it. */
-function ThreadPartSkeleton({ line }: { line?: ReactNode }) {
+/** A run on its own page, on its way; the end of its row says which it is. */
+function RunSkeleton() {
   return (
-    <div className="flex flex-col gap-1">
-      {line}
-      <UserTurn>
-        <UserTurnSkeleton width="w-2/5" />
-      </UserTurn>
-      <AgentTurn>
-        <ThreadAnswerSkeleton />
-        <TurnFooter />
-      </AgentTurn>
-    </div>
+    <ExchangeSkeleton said="w-2/5" {...ANSWER}>
+      <SkeletonLine className="ml-auto w-24 text-xs" />
+    </ExchangeSkeleton>
   );
 }
 
@@ -372,15 +363,7 @@ function ThreadPartSkeleton({ line }: { line?: ReactNode }) {
 export function ThreadSkeleton() {
   return (
     <Waiting>
-      <ThreadPartSkeleton
-        line={
-          <ThreadLine>
-            <SkeletonLine className="w-14 text-sm" />
-            <SkeletonBadge className="w-16" />
-            <SkeletonLine className="w-10" />
-          </ThreadLine>
-        }
-      />
+      <RunSkeleton />
     </Waiting>
   );
 }
@@ -528,7 +511,7 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
       {/* `ThreadScroller`'s box, which keeps the room of its scrollbar. */}
       <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
         <ThreadColumn>
-          <ThreadPartSkeleton />
+          <RunSkeleton />
         </ThreadColumn>
       </Waiting>
       <RunPanelFrame
@@ -1622,7 +1605,7 @@ export function AgentConversationSkeleton({
       {/* `ThreadScroller`'s box, which keeps the room of its scrollbar. */}
       <div className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
         <ThreadColumn>
-          <ThreadPartSkeleton />
+          <ExchangeSkeleton said="w-2/5" {...ANSWER} />
         </ThreadColumn>
       </div>
       {box && (

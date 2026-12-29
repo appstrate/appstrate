@@ -398,7 +398,7 @@ leads back to the sheet.
     Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
   - A conversation's name stands before the title of its runs (`titleLead`: « Contrat Dupont · Run
     #12 »), cut before it. In a header under 768 px the name shows alone, without the number, the
-    ancestors, the status nor the space: the run's line in the Journal says the number and the status,
+    ancestors, the status nor the space: the row under the run's reply says the number and the status,
     the panel the agent. The way to the chat gives up its words first, under 1152 px. The name is what one person wrote: never in the
     browser's tab, nor in a toast.
   - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
@@ -963,16 +963,18 @@ picks a model uses this component.
 - **A run's Journal** (`run-thread/run-journal.tsx`) is the thread of its exchange over the box to
   go on with it, on the page itself, in no card and under no toolbar: the whole branch the selected run
   is on, from its first run to its last. It is drawn as the chat's exchange and never as a second one:
-  the thread's column (`ThreadColumn`), one `ThreadPart` per run, 32px apart. What one shows of a
-  thread, the other shows, but for the list of « The Journal and the chat », in the chat's section.
-  **Every run is drawn alike**: the selected one, in an exchange that holds others, lies on a pale
-  `primary` tint that takes no room, so that going from one to the other moves nothing; in the light theme the greys and the blue of what lies on it are
-  darker there, for 4.5:1 (`SELECTED_CLASS`). What only one of them would show goes to its Trace.
-  - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration. The
-    name of another run is the link that selects it. A run alone in its exchange has no line: the page's header and panel
-    say all it would. One whose exchange holds others has it from the start (`conversation.total`), so
-    that nothing comes over it once they are read.
-  - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
+  the thread's column (`ThreadColumn`), one `ThreadPart` per run, spaced by its two sides alone
+  (`UserTurn`, `AgentTurn`). What one shows of a thread, the other shows, but for the list of « The
+  Journal and the chat », in the chat's section. **Every run is drawn alike**, the selected one and
+  one alone in its exchange included, so that nothing moves from one to the other, nor when another
+  comes. What only one of them would show goes to its Trace.
+  - Which run a part is stands at the right end of the row under its reply, as soon as the exchange is
+    read: the status as its icon (`RunStatusMark`), « Run #42 », then its duration once it ended. The
+    room of the duration is kept while the run works, so the number stays in place. The name of another
+    run is the link that selects it; the selected one's is in `text-primary` and leads nowhere. On a
+    phone the model is cut first, never the number. The part's own accessible name is « Run #42 ».
+  - A part opens on the person's side, `UserTurn`: files, then `UserBubble`, then its row
+    (`UserTurnFooter`), with « Copier » when they wrote something. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
     question muted over what was answered, and who gave it. The input of an agent that names no such
@@ -996,7 +998,7 @@ picks a model uses this component.
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
     wrote, one line each and nothing to act on.
   - The row under the reply (`TurnFooter`) is always there, at one height, with the model, « Copier »
-    and « Trace » (`TraceButton`) once the run ended, as in the chat: a run alone in its exchange and
+    and « Trace » (`TurnSignature`) once the run ended, as in the chat: a run alone in its exchange and
     one that said nothing have « Trace » too. That of another run selects it. The loader and its clock follow the chat's rule (§ « The
     thread »); until the run's loop opens, that row says « Démarrage… », but for the run of a chat message,
     which starts nothing.
@@ -1013,17 +1015,17 @@ picks a model uses this component.
     that fails reads the run again. « Aller au plus récent » leads back to the card from higher in
     the thread; the questions of the reader's assistant are answered in the chat, by « Répondre » in
     the header.
-  - A gap is said on a rule across the column (`ThreadRule`), above the line of the run that follows
-    it.
+  - A gap is said on a rule across the column (`ThreadRule`), above the run that follows it.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the
-    person's side, a message or an answer, and opens the version chosen itself. It replaces the
-    address, so Back leaves the page; the switch stays where it was on screen, with the focus.
+    person's side, in its row and always in view, for a message or an answer, and opens the version
+    chosen itself. It replaces the address, so Back leaves the page; the switch stays where it was on screen, with the focus.
   - The thread opens on the card of the question its run waits on (its title at the top when it is
-    taller than the view), else at its end when its run goes on, else on its run, whose line stands
+    taller than the view), else at its end when its run goes on, else on its run, whose top stands
     under the top of the screen, room being made under a thread that ends too early for it; and where it
-    is when that line is already on screen. The reader's own scroll takes over (`createThreadScroll`,
-    the one controller of its scroll). Until a part comes near the screen its run's line is drawn over
-    the skeletons of its two sides; the runs read above, of any height, move nothing in view. The focus
+    is when that top is already on screen. The reader's own scroll takes over (`createThreadScroll`,
+    the one controller of its scroll). Until a part comes near the screen its two sides are
+    skeletons, and its row already says which run it is; the runs read above, of any height, move
+    nothing in view. The focus
     of a link that goes away once followed lands on the run opened, on its question first.
   - While sub-runs of the exchange's last run go, a band at the foot (`running-sub-runs.tsx` over
     `RunningBand`) says how many, the title's own number for that run, on the message box or alone where
@@ -1612,8 +1614,8 @@ What one shows of a thread, the other shows, but for this list:
 | Difference                                                                                | Where          | Why                                                                                               |
 | ----------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
 | « sous-run » / « sous-agent »                                                             | Journal / chat | Each page's own word                                                                              |
-| The line « Run #58, status, duration », in an exchange of several runs                    | Journal        | A thread there is made of runs                                                                    |
-| The run of the address on a tint, the thread opened on it                                 | Journal        | Its address is that of one run, the chat's that of the conversation                               |
+| « Run #58 », its status and duration, at the right end of the row under a reply           | Journal        | A thread there is made of runs                                                                    |
+| The thread opened on the run of the address, its number in `text-primary`                 | Journal        | Its address is that of one run, the chat's that of the conversation                               |
 | An agent's answer in a frame                                                              | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                     | Chat           | A run does not end before its sub-runs                                                            |
 | The cards that take the conversation up again: a connection to make, a settings proposal  | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
@@ -1633,8 +1635,8 @@ A conversation with an agent is one thread in two places: the chat page draws it
 | ----------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
 | Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                |
 | Sidebar                       | The list of conversations                                | The Studio's                                                            |
-| Opens on                      | Its end, on the branch of the last run its person sent   | The run of the address, on a tint                                       |
-| « Run #58, status, duration » | No                                                       | Yes, once the exchange holds several runs                               |
+| Opens on                      | Its end, on the branch of the last run its person sent   | The run of the address                                                  |
+| « Run #58 », status, duration | No                                                       | At the right end of the row under each reply                            |
 | « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                              |
 | The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat », for its person, once the conversation is named |
 
@@ -1683,16 +1685,19 @@ as it counts or leaves. The clock is the turn's, not the step's: an entry carrie
 Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-footer`), at one height
 from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`, the turn's
 only status region: the loader when it stands there, else nothing to see; assistive tech hears the
-step in progress there, wherever the loader is. Settled, the row holds the model that answered,
-« Copier » and « Trace » (`TraceButton`), which opens the panel's Trace on that reply and is tinted
-while it is open there (`useReplyTrace`). So the end of a turn moves nothing.
+step in progress there, wherever the loader is. Settled, the row holds `TurnSignature`: the model that
+answered, « Copier » when the reply says something, and « Trace », which opens the panel's Trace on that
+reply and is tinted while it is open there (`useReplyTrace`). So the end of a turn moves nothing. Under
+the person's message stands `UserTurnFooter`: « Copier », « Modifier » and « Réessayer », then the
+versions. The run Journal draws both rows with the same components, without « Modifier » nor
+« Réessayer », and waits with the same `ExchangeSkeleton` (`@appstrate/ui/transcript/turn-skeleton`).
 
 When the assistant goes on by itself, on ended agents or on the answer to a change it proposed, the
 two replies read as one. The row of the first stays, at its height, and says why (« Reprise ·
 Rédacteur · succès », « Reprise · Réponse à la modification ») in place of the model: the
 last reply signs for all, unless another model answered it. While the conversation waits for its
 agents, « L’assistant reprendra quand l’agent aura terminé. » stands where the row to come will. A
-run's Journal has no such line: each run there has its own line and signs for itself.
+run's Journal has no such line: each run there says which it is and signs for itself.
 
 Opened, a group without a call is the text of each of its reasonings (`ReasoningText`) under its
 line, with no second line repeating the label; from its first call on it is a rail of steps of the

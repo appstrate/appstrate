@@ -21,14 +21,13 @@ const boxes = (page: Page) =>
       return [x, y, width, height].map(Math.round).join(" ");
     };
     const main = document.querySelector("main")!;
-    const part =
-      main.querySelector("article") ?? main.querySelector("[role=status] [class*=max-w] > div");
+    const message = main.querySelector("article > div, [role=status] [class*=max-w] > div");
     const panel = document.getElementById("run-panel");
     const content = panel?.querySelector("[role=tabpanel]");
     return {
       header: box(main.querySelector("header")),
       toggle: box(document.querySelector("#run-panel-toggle")),
-      message: box(part?.children[0]),
+      message: box(message),
       panel: box(panel),
       tabs: [...(panel?.querySelectorAll("[role=tab]") ?? [])].map(box),
       content: box(content),

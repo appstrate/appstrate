@@ -1041,11 +1041,18 @@ export function userPartText(part: UserPart): string {
 }
 
 /** What a reply to an agent says: the choices taken and the person's own words. */
-export function agentAnswerText({ reply }: Extract<UserPart, { type: "agent_answer" }>): string {
+export function agentAnswerText({
+  reply,
+}: Pick<Extract<UserPart, { type: "agent_answer" }>, "reply">): string {
   if ("skipped" in reply) return "";
   return reply.answers
     .flatMap(({ choices = [], text }) => [...choices, text ?? []].flat())
     .join("\n");
+}
+
+/** The text a message holds, without the files and the rest beside it. */
+export function writtenText({ parts }: MessageItem): string {
+  return parts.map((part) => (part.type === "text" ? part.content : "")).join("");
 }
 
 /** Who a message is from, or what the run was given to read. */

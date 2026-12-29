@@ -80,8 +80,9 @@ const panel = (page: Page) => page.getByRole("complementary", { name: "Détails 
 const shown = (page: Page) => thread(page).getByRole("article");
 const part = (page: Page, id: string) => page.locator(`#part-${id}`);
 
-const line = (page: Page, id: string) => page.locator(`#line-${id}`);
-const top = async (of: Locator) => (await of.boundingBox())!.y;
+/** Which run a part is, at the end of the row under its reply. */
+const named = (page: Page, id: string, name: string) =>
+  part(page, id).getByText(name, { exact: true });
 
 /** Where the thread stands: what is left to scroll, and how far a part is from its top. */
 const standing = (page: Page, id: string) =>
@@ -135,12 +136,24 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await expect(
     part(page, "variante").getByRole("link", { name: "Run #53", exact: true }),
   ).toHaveAttribute("href", studio(runPage("variante")));
-  // A run's line opens its part: what the person said is under it.
-  expect(
-    await top(part(page, "variante").getByRole("link", { name: "Run #53", exact: true })),
-  ).toBeLessThan(await top(part(page, "variante").getByText("Plus formel", { exact: true })));
+  // A part opens on what the person said, and ends on which run it is, across from who answered.
+  const [whole, asked, trace, status, name] = await Promise.all(
+    [
+      part(page, "variante"),
+      part(page, "variante").getByText("Plus formel", { exact: true }),
+      part(page, "variante").getByRole("link", { name: "Trace · Run #53", exact: true }),
+      part(page, "variante").getByText("succès", { exact: true }).locator(".."),
+      named(page, "variante", "Run #53"),
+    ].map(async (of) => (await of.boundingBox())!),
+  );
+  expect(asked!.y - whole!.y).toBeLessThan(20);
+  expect(whole!.y + whole!.height - (name!.y + name!.height)).toBeLessThan(20);
+  expect(trace!.x + trace!.width).toBeLessThan(status!.x);
+  expect(status!.x + status!.width).toBeLessThan(name!.x);
   // The page's own run is named and marked, not linked.
   await expect(part(page, "dernier")).toHaveAttribute("aria-current", "true");
+  await expect(part(page, "dernier")).toHaveAccessibleName("Run #55");
+  await expect(named(page, "dernier", "Run #55")).toBeVisible();
   await expect(
     part(page, "dernier").getByRole("link", { name: "Run #55", exact: true }),
   ).toHaveCount(0);
@@ -159,6 +172,7 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await expect(shown(page)).toHaveCount(2);
   const failed = part(page, "deuxieme");
   await expect(failed.getByRole("note")).toContainText("Quota du modèle épuisé");
+  await expect(failed.locator(".sr-only", { hasText: "échoué" })).toBeAttached();
   // The chooser stays under the pointer.
   const chosen = failed.getByText("1 / 2", { exact: true });
   await expect
@@ -193,7 +207,7 @@ test("a thread opens on its run, which those read above it do not move", async (
   await expectOpenedOn(page, "variante", above);
 
   // A run gone to from the thread moves nothing: only the mark does.
-  await line(page, "quatrieme").scrollIntoViewIfNeeded();
+  await named(page, "quatrieme", "Run #54").scrollIntoViewIfNeeded();
   await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
   const { scrolled } = await standing(page, "quatrieme");
   await part(page, "quatrieme").getByRole("link", { name: "Run #54", exact: true }).click();
@@ -287,7 +301,7 @@ test("another run is selected from the Journal, which stands still, and Back ret
   await expect(panel(page).getByRole("log")).not.toContainText("Je note.");
   expect(await places()).toEqual(read);
 
-  // Its line went out of view with the row scrolled to: Back leads to its head, where it stood.
+  // Its top went out of view with the row scrolled to: Back leads there, where it stood.
   await page.goBack();
   await expect(title).toHaveText("Run #51");
   await expect(panel(page).getByRole("log")).toContainText("Je note.");

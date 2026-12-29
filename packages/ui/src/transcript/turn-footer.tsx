@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The row under the agent's side of a turn (`turn.tsx`): that it works, and since when, when nothing
- * above says so; its model and its actions once it ends. Its height is the same whatever it holds,
- * nothing included, so nothing around it moves from one to the other.
+ * The row under each side of a turn (`turn.tsx`). The agent's says that it works, and since when, when
+ * nothing above does; its model and its actions once it ends. The height of a row is the same whatever
+ * it holds, nothing included, so nothing around it moves from one to the other.
  */
 
 import * as React from "react";
 import { ListTree } from "lucide-react";
 import { cn } from "../cn.ts";
 import { Button } from "../components/button.tsx";
+import { CopyButton } from "../components/copy-button.tsx";
 import { ActivityLabel, ActivityLead } from "./activity-line.tsx";
 import { stepInHand, userPartText, workPlace, type TranscriptBlock } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
@@ -22,15 +23,42 @@ export const ACTION_ROW_CLASS = "mt-1 flex h-11 items-center gap-2 desktop-point
  * Always visible on touch; under a mouse, on hover of the turn, or while one of its buttons is focused
  * or leads to what is open ({@link TraceButton}).
  */
-export const ACTION_BAR_CLASS =
+const ACTION_BAR_CLASS =
   "flex items-center gap-1 transition-opacity desktop-pointer:opacity-0 desktop-pointer:group-hover:opacity-100 desktop-pointer:focus-within:opacity-100 desktop-pointer:has-[[aria-current=true]]:opacity-100";
 
 export function TurnFooter({ children }: { children?: React.ReactNode }) {
   return <div className={ACTION_ROW_CLASS}>{children}</div>;
 }
 
+/** Copies what one side said, read at the click. */
+function CopySaid({ said }: { said: () => string }) {
+  return <CopyButton getValue={said} className="[&_svg]:size-3.5" />;
+}
+
+/** The person's row: the copy of what they `said`, what else the host offers, then its `versions`, always in view. */
+export function UserTurnFooter({
+  said,
+  versions,
+  children,
+}: {
+  /** Absent when there is nothing to copy. */
+  said?: (() => string) | undefined;
+  versions?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="flex max-w-full items-center justify-end">
+      <div className={cn("desktop-pointer:h-7 mt-0.5 h-11", ACTION_BAR_CLASS)}>
+        {said && <CopySaid said={said} />}
+        {children}
+      </div>
+      {versions}
+    </div>
+  );
+}
+
 /** Opens the Trace of a turn that ended, beside its copy; `current` while it is open there. */
-export function TraceButton({
+function TraceButton({
   current,
   ...props
 }: { current: boolean } & Pick<
@@ -121,20 +149,54 @@ export function WorkingStatus({
   );
 }
 
-/** The model that answered, and through which connection; assistive tech reads the whole `sentence`. */
-export function TurnModel({
+/** The model that answered, and through which connection; assistive tech reads a whole sentence. */
+function TurnModel({
   model,
   connection,
-  sentence,
+  failed,
 }: {
   model: string;
-  connection?: string | null | undefined;
-  sentence: string;
+  connection: string | null | undefined;
+  failed: boolean;
 }) {
+  const { t } = useTranscriptText();
+  const sentence = [
+    t(failed ? "model.failedWith" : "model.answeredBy", { model }),
+    ...(connection ? [t("model.servedBy", { connection })] : []),
+  ].join(" · ");
   return (
     <span className="text-muted-foreground max-w-[20rem] min-w-0 truncate text-xs" title={sentence}>
       <span aria-hidden>{connection ? `${model} · ${connection}` : model}</span>
       <span className="sr-only">{sentence}</span>
     </span>
+  );
+}
+
+/** What the agent's row holds once its turn ended: who answered, the copy of what it said, its Trace. */
+export function TurnSignature({
+  model,
+  connection,
+  failed,
+  said,
+  trace,
+}: {
+  /** `null` when none signs the turn. */
+  model: string | null | undefined;
+  connection: string | null | undefined;
+  /** The model answered nothing. */
+  failed: boolean;
+  /** Absent when there is nothing to copy. */
+  said: (() => string) | undefined;
+  /** Absent where the Trace does not open. */
+  trace: React.ComponentProps<typeof TraceButton> | undefined;
+}) {
+  return (
+    <>
+      {model && <TurnModel model={model} connection={connection} failed={failed} />}
+      <div className={cn("shrink-0", ACTION_BAR_CLASS)}>
+        {said && <CopySaid said={said} />}
+        {trace && <TraceButton {...trace} />}
+      </div>
+    </>
   );
 }

@@ -46,6 +46,7 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     sub_runs: null,
     conversation: null,
     message_field: null,
+    message_session_id: null,
     of_assistant: false,
     question: null,
     answered: false,
