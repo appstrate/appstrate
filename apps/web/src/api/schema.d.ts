@@ -14128,12 +14128,12 @@ export interface operations {
                      *               "@appstrate/summarize": "^1.0.0"
                      *             },
                      *             "integrations": {
-                     *               "@appstrate/github": "^2.0.0"
+                     *               "@appstrate/github-mcp": "^1.0.0"
                      *             }
                      *           },
                      *           "integrations": [
                      *             {
-                     *               "id": "@appstrate/github",
+                     *               "id": "@appstrate/github-mcp",
                      *               "name": "GitHub",
                      *               "icon": "logos:github-icon",
                      *               "required": true,
@@ -32581,12 +32581,12 @@ export interface operations {
                      *               "@appstrate/summarize": "^1.0.0"
                      *             },
                      *             "integrations": {
-                     *               "@appstrate/github": "^2.0.0"
+                     *               "@appstrate/github-mcp": "^1.0.0"
                      *             }
                      *           },
                      *           "integrations": [
                      *             {
-                     *               "id": "@appstrate/github",
+                     *               "id": "@appstrate/github-mcp",
                      *               "name": "GitHub",
                      *               "icon": "logos:github-icon",
                      *               "required": true,

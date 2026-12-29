@@ -113,13 +113,11 @@ export const UNVERIFIED = new Set<string>([
   "@appstrate/asana:primary",
   "@appstrate/basecamp:primary",
   "@appstrate/calendly:primary",
-  "@appstrate/canva:primary",
   "@appstrate/canva-mcp:oauth",
   "@appstrate/clickup:primary",
   "@appstrate/clickup-mcp:oauth",
   "@appstrate/convertkit:primary",
   "@appstrate/discord:primary",
-  "@appstrate/github:primary",
   "@appstrate/github-git:oauth",
   "@appstrate/github-mcp:oauth",
   "@appstrate/hubspot:primary",
@@ -128,7 +126,6 @@ export const UNVERIFIED = new Set<string>([
   "@appstrate/linkedin:primary",
   "@appstrate/mailchimp:primary",
   "@appstrate/monday:primary",
-  "@appstrate/notion:primary",
   "@appstrate/notion-mcp:oauth",
   "@appstrate/paypal:primary",
   "@appstrate/pinterest:primary",
@@ -284,11 +281,11 @@ function declaredAuthKeys(entries: SystemPackageEntry[]): Set<string> {
  *
  * The equality is also what makes the remaining hole small enough to police
  * by review. Raising this constant is still just an edit — no gate can stop
- * a determined `= 30` — but it is now the ONLY edit that can turn a grown
+ * a determined `= 27` — but it is now the ONLY edit that can turn a grown
  * list green, it is one line, it is named, and it contradicts the sentence
- * directly above it. A `+1` buried in a 29-line alphabetical list is not.
+ * directly above it. A `+1` buried in a 26-line alphabetical list is not.
  */
-export const UNVERIFIED_CEILING = 29;
+export const UNVERIFIED_CEILING = 26;
 
 /**
  * Fail unless the backlog is exactly its ceiling — in either direction. See

@@ -375,9 +375,7 @@ export function ThreadSkeleton() {
       <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
       <ThreadPartSkeleton
         line={
-          <ThreadLine
-            end={<Skeleton className="desktop-pointer:h-7 h-11 w-[4.75rem] shrink-0 max-sm:w-11" />}
-          >
+          <ThreadLine>
             <SkeletonLine className="w-14 text-sm" />
             <SkeletonBadge className="w-16" />
             <SkeletonLine className="w-10" />

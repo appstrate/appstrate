@@ -318,7 +318,7 @@ Key invariants:
 
 ### `delivery.files` and the SSH integration
 
-**`delivery.files` has two consumers**: `mtls` (client cert + key) and `@appstrate/ssh` (an OpenSSH private key at `/run/secrets/ssh_key`, mode `0600`). Both are read by a process running as uid 1001 in the runner image, which is why the docker adapter streams the staged tree through `docker cp -` as a USTAR archive re-owned to that uid — `docker cp <hostdir>` stamps the sidecar's uid and an owner-only mode then locks the runner out of its own credential.
+**`delivery.files` has three consumers**: `mtls` (client cert + key), `@appstrate/ssh` (an OpenSSH private key at `/run/secrets/ssh_key`, mode `0600`) and `@appstrate/sql` (the database password and its certificate authority, both `0600`). All are read by a process running as uid 1001 in the runner image, which is why the docker adapter streams the staged tree through `docker cp -` as a USTAR archive re-owned to that uid — `docker cp <hostdir>` stamps the sidecar's uid and an owner-only mode then locks the runner out of its own credential.
 
 The SSH server (`scripts/system-packages/integration-ssh-*/server/index.ts` (the highest-versioned directory)) is the second first-party server that shells out — to the `ssh`/`sftp` clients the bun runner image bakes in next to `git` — and it reaches a proxied target through an OpenSSH `ProxyCommand` (`server/proxy-connect.ts`) that speaks HTTP CONNECT to the sidecar's egress listener, since OpenSSH has no CONNECT support of its own.
 
@@ -334,11 +334,13 @@ The key pair itself is minted by the platform: `services/connect/provisioning.ts
 
 - **`delivery.files` under the process adapter**: the sidecar and every runner share one filesystem on different uids, so a file is written with the owner bits of its declared mode and no other (`0644` lands as `0600`), and the exec wrapper gives it to the runner's uid before dropping (`--own`, `apps/api/src/modules/firecracker/guest/runner-exec.c`): the runner reads it, the sibling runners do not. The wrapper follows no symlink on the way, so a declared path must cross none; and a file given away is no longer the sidecar's to remove from a sticky directory it does not own (a path directly under `/tmp`), where it stays until the guest ends.
 
-  A declared path holds one connection's file per run. A runner whose spec declares a `delivery.files` path another connection of the run already holds is refused at spawn — it would read that connection's credential (`integration-runtime-adapter-process.ts`); an integration hardcoding its file path (the SSH integration's `/run/secrets/ssh_key`) therefore binds several connections only under the docker adapter.
+  A declared path holds one connection's file per run. A runner whose spec declares a `delivery.files` path another connection of the run already holds is refused at spawn — it would read that connection's credential (`integration-runtime-adapter-process.ts`); an integration hardcoding its file path (the SSH integration's `/run/secrets/ssh_key`, the SQL integration's `/run/secrets/sql_password`) therefore binds several connections only under the docker adapter.
 
   The sidecar is not root: in the guest it can write `/run/secrets/`, which the supervisor gives it (0711, `SIDECAR_DIRS`), and `/tmp`. A runner whose declared path it cannot write (`/etc/<vendor>/…`) is refused at spawn, naming the path.
 
   The docker adapter needs none of this: each runner is its own container, and its files are copied into that container's filesystem at the declared path (`stageFileMountsOnHost`, `integration-runtime-adapter-docker.ts`).
+
+- **`@appstrate/sql` reaches its database through the same egress listener**: its server opens the `CONNECT` tunnel itself (`proxy-connect.ts`, the copy it shares with `@appstrate/ssh`) and hands the socket to node-postgres, bundled in the package by `scripts/vendor-pg.ts` since a system package ships no `node_modules`. It never dials past the listener, and TLS runs end to end inside the tunnel.
 
 - **Operator prerequisite for `@appstrate/ssh`: OpenSSH ≥ 7.2 on the target.** The installed key line starts with `restrict`, which an older sshd rejects, so the install block refuses an older sshd before writing anything.
 

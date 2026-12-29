@@ -134,16 +134,16 @@ describe("the parts of a thread", () => {
     const runs = [message(1, null), message(2, 1), message(3, 2), message(4, 3)];
     const page = await view(runs, { at: "run_3" });
     expect(page.said()).toBe(
-      "Afficher les 2 runs précédentsRun #3succès4,2 sTraceQuestion 3Message de l’agentRéponse 3Afficher le run suivant",
+      "Afficher les 2 runs précédentsRun #3succès4,2 sQuestion 3Message de l’agentRéponse 3TraceAfficher le run suivant",
     );
     await page.press("Afficher les 2 runs précédents");
     await page.settle();
     expect(page.said()).toMatch(
-      /^Run #1.*Question 1.*Réponse 1.*Run #2.*Réponse 2.*Run #3.*Réponse 3Afficher le run suivant$/,
+      /^Run #1.*Question 1.*Réponse 1.*Run #2.*Réponse 2.*Run #3.*Réponse 3TraceAfficher le run suivant$/,
     );
     await page.press("Afficher le run suivant");
     await page.settle();
-    expect(page.said()).toMatch(/Run #3.*Réponse 3Run #4.*Question 4.*Réponse 4$/);
+    expect(page.said()).toMatch(/Run #3.*Réponse 3TraceRun #4.*Question 4.*Réponse 4Trace$/);
     // The page's own run links to its Trace alone, and is the one marked.
     expect(page.hrefs()).toEqual([
       ...["run_1", "run_2"].flatMap((id) => [agentPage(id), traceOf(id)]),
@@ -170,12 +170,12 @@ describe("the parts of a thread", () => {
 
   it("start on their run's line, which one alone in its exchange goes without", async () => {
     const alone = await view([message(1, null, { conversation: makeConversation({ total: 1 }) })]);
-    expect(alone.said()).toBe("Question 1Message de l’agentRéponse 1");
+    expect(alone.said()).toBe("Question 1Message de l’agentRéponse 1Trace");
     // Its own read says that others go on from it, whatever becomes of theirs.
     const opening = await view([message(1, null, { conversation: makeConversation() })], {
       exchange: "failed",
     });
-    expect(opening.said()).toContain("Run #1succès4,2 sTraceQuestion 1");
+    expect(opening.said()).toContain("Run #1succès4,2 sQuestion 1");
   });
 
   it("hold their place for the run a plain press opens, not for one opened in another tab", async () => {
@@ -207,8 +207,8 @@ describe("the parts of a thread", () => {
 
   it("are the agent's side alone, when no field of its input holds a message", async () => {
     const page = await view([message(1, null, TASK)]);
-    expect(page.said()).toBe("Message de l’agentRéponse 1");
-    expect(page.hrefs()).toEqual([]);
+    expect(page.said()).toBe("Message de l’agentRéponse 1Trace");
+    expect(page.hrefs()).toEqual([traceOf("run_1")]);
   });
 
   it("open the Results from the line of their output, another run's by selecting that run", async () => {
@@ -280,7 +280,7 @@ describe("the parts of a thread", () => {
       expect(page.said()).not.toMatch(/Instructions système|Message reçu par l’agent/);
       drawn.push(page.said());
     }
-    expect(drawn[0]).toMatch(/Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.$/);
+    expect(drawn[0]).toMatch(/Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.Trace$/);
     expect(drawn[1]).toBe(drawn[0]);
   });
 
@@ -345,11 +345,16 @@ describe("the parts of a thread", () => {
     expect(rows().map((row, at) => row === [first, second][at])).toEqual([true, true]);
     expect(second!.textContent).toContain("Répondu par Opus");
     expect(page.names().filter((name) => name === "Copy")).toHaveLength(2);
+    // The way to each one's Trace, once it ended.
+    const traces = (of: Page) =>
+      of.links().flatMap(({ attributes }) => attributes.get("aria-label") ?? []);
+    expect(traces(page)).toEqual(["Trace · Run #1", "Trace · Run #2"]);
     // Nothing said, nothing to copy; and it says which model failed.
     const failed = message(1, null, { ...signed, status: "failed", error: "x" });
     const mute = await view([failed], { transcripts: { run_1: ACTS } });
     expect(mute.said()).toContain("Échec avec Opus");
     expect(mute.names()).not.toContain("Copy");
+    expect(traces(mute)).toEqual(["Trace · Run #1"]);
   });
 
   it("say of a run that has written nothing yet that it starts, then thinks, not that it is empty", async () => {
@@ -873,7 +878,7 @@ describe("where a thread opens", () => {
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
     // Nothing is said of the one it continues.
-    expect(page.said()).toBe("Message de l’agentRéponse 2");
+    expect(page.said()).toBe("Message de l’agentRéponse 2Trace");
     expect(page.hrefs()).toContain("/o/acme/s/all/chat/chs_1");
   });
 });
@@ -900,7 +905,7 @@ describe("the page of a chat message's run", () => {
       ...shown,
     });
   const REPLY = said("Voilà.", "3");
-  const SAYS = "Message de l’agentVoilà.";
+  const SAYS = "Message de l’agentVoilà.Trace";
 
   it("says what the person asked, its files first and in their order, off the transcript alone", async () => {
     const page = await open([
@@ -1051,7 +1056,7 @@ describe("the page of a chat message's run", () => {
       ],
     };
     const page = await open([given, reprompt("question_answered"), REPLY]);
-    expect(page.said()).toMatch(/^Word.*Message de l’agentVoilà\.$/);
+    expect(page.said()).toMatch(/^Word.*Message de l’agentVoilà\.Trace$/);
   });
 
   it("answered by a message, says that message", async () => {
@@ -1203,7 +1208,7 @@ describe("a question", () => {
       transcripts,
     });
     expect(cards(page)).toEqual([CARD]);
-    expect(page.said()).toMatch(/AbandonnerAfficher le run suivant$/);
+    expect(page.said()).toMatch(/AbandonnerTraceAfficher le run suivant$/);
     expect(page.reads.filter((read) => read.endsWith("run_2"))).toEqual([]);
   });
 
@@ -1214,7 +1219,7 @@ describe("a question", () => {
       transcripts: { run_1: ASKS, run_2: [answered({ in_message: true }), said("Bien.", "2")] },
     });
     expect(cards(page)).toEqual([{ ...CARD, taken: [] }]);
-    expect(page.said()).toMatch(/Run #2[^Q]*Question 2Message de l’agentBien\.$/);
+    expect(page.said()).toMatch(/Run #2[^Q]*Question 2Message de l’agentBien\.Trace$/);
   });
 
   it("answered twice, has the versions under the answer", async () => {
@@ -1224,11 +1229,11 @@ describe("a question", () => {
       transcripts: { ...transcripts, run_3: [answered({ skipped: true }), said("Réponse 3", "2")] },
     });
     expect(cards(page)).toEqual([CARD]);
-    expect(page.said()).toMatch(/Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3$/);
+    expect(page.said()).toMatch(/Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3Trace$/);
     await page.press("Version précédente");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2");
-    expect(page.said()).toMatch(/Quel format \?PDFPar Alice1 \/ 2.*Réponse 2$/);
+    expect(page.said()).toMatch(/Quel format \?PDFPar Alice1 \/ 2.*Réponse 2Trace$/);
   });
 
   it("of an inline run, does not have its prompt said again with the answer", async () => {
@@ -1312,7 +1317,7 @@ describe("a question", () => {
     });
     expect(cards(page)).toEqual([]);
     expect(page.said()).toBe(
-      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.",
+      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.Trace",
     );
   });
 
@@ -1323,7 +1328,7 @@ describe("a question", () => {
     });
     expect(cards(page)).toEqual([]);
     expect(page.said()).toBe(
-      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.",
+      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.Trace",
     );
   });
 
@@ -2003,7 +2008,7 @@ describe("the message box", () => {
       await page.type("Et là ?", field(page));
       await page.moves(() => void page.runs.push(mute(4, 3)));
       // Nowhere else to go.
-      expect(page.said()).toMatch(/Réponse 3Afficher le run suivant$/);
+      expect(page.said()).toMatch(/Réponse 3TraceAfficher le run suivant$/);
       expect(page.written()).toEqual([]);
       await page.arrive([5, 2]);
       expect(page.questions()).toEqual(["Question 1", "Question 2"]);
@@ -2236,10 +2241,11 @@ describe("the message box", () => {
       expect(note(page)).toContain("Le run #4 pose une question");
       // Its answer, given elsewhere, opened the next one.
       runs.push(message(5, 4));
-      await act(() => {
-        void page.queryClient.invalidateQueries({ queryKey: runConversationKeys.all });
-        return Bun.sleep(10);
-      });
+      await act(() => page.queryClient.invalidateQueries({ queryKey: runConversationKeys.all }));
+      // Its own read never answers: `settle` would wait for it.
+      for (let turn = 0; turn < 500 && !note(page)?.includes("run #5"); turn += 1) {
+        await act(() => Bun.sleep(1));
+      }
       expect(note(page)).toContain("Part à la suite du run #5");
       expect(sending(page)).toBe(false);
     });

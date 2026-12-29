@@ -74,7 +74,7 @@ describe("the way back to the end", () => {
 describe("a run's transcript", () => {
   it("says a run with no transcript has none, and holds its lines' place while they load", async () => {
     const none = await opened([]);
-    expect(none.said()).toBe("Aucun transcript n’est conservé pour ce run.");
+    expect(none.said()).toBe("Aucun transcript n’est conservé pour ce run.Trace");
     const loading = await view([message(1, null)], {
       transcripts: { run_1: () => new Promise(() => {}) },
     });

@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * OpenSSH `ProxyCommand` that reaches the target through an HTTP CONNECT
- * proxy — the sidecar's per-run egress listener, handed to the runner as
- * `HTTPS_PROXY`.
+ * A TCP tunnel to a target through an HTTP CONNECT proxy — the sidecar's
+ * per-run egress listener, handed to the runner as `HTTPS_PROXY`. What
+ * travels in the tunnel is opaque to the proxy: it sees bytes.
  *
- * OpenSSH has no CONNECT support of its own, and the busybox `nc` in the
- * runner image has no `-X connect`. So `index.ts` runs ssh/sftp with
- * `-o ProxyCommand="bun <this file> %h %p"`: ssh expands `%h %p`, this
- * process opens the tunnel and splices its own stdin/stdout onto the socket.
- * The SSH transcript rides the tunnel opaque; the proxy sees bytes.
+ * A package carries all its sources, so each one that needs this file has its
+ * own copy: `scripts/test/proxy-connect.test.ts` refuses two that differ. What
+ * a package does with it is written in its own `index.ts`.
  *
- * Two surfaces: `index.ts` imports `proxyUrlFromEnv`, and OpenSSH execs the
- * file as a program (`main` runs only under `import.meta.main`). That exec
- * is an option string, not an import edge — which is why `knip.config.ts`
- * lists the file as an entry.
+ * Two surfaces: the exports (`dial` opens a tunnel, `proxyUrlFromEnv` reads
+ * the proxy URL), and the file run as a program, `bun <this file> <host>
+ * <port>`, which splices its own stdin/stdout onto a tunnel (`main` runs only
+ * under `import.meta.main`). A program is started from a command string, not
+ * an import edge — which is why `knip.config.ts` lists the file as an entry.
  */
 
 import { connect, type Socket } from "node:net";
@@ -23,6 +22,8 @@ export interface ConnectVerdict {
   ok: boolean;
   /** The proxy's status line, verbatim — a refusal must stay legible. */
   statusLine: string;
+  /** The RFC 9209 error type of its `Proxy-Status`: why it refused. */
+  error: string | undefined;
   /** Bytes that arrived after the header and belong to the tunnel. */
   rest: Buffer;
 }
@@ -34,10 +35,12 @@ export interface ConnectVerdict {
 export function parseConnectResponse(banner: Buffer): ConnectVerdict | null {
   const end = banner.indexOf("\r\n\r\n");
   if (end === -1) return null;
-  const statusLine = banner.subarray(0, end).toString("latin1").split("\r\n", 1)[0]!;
+  const header = banner.subarray(0, end).toString("latin1");
+  const statusLine = header.split("\r\n", 1)[0]!;
   return {
     ok: /^HTTP\/1\.[01] 2\d\d/.test(statusLine),
     statusLine,
+    error: /^proxy-status:.*;\s*error=([a-z_]+)/im.exec(header)?.[1],
     rest: banner.subarray(end + 4),
   };
 }
@@ -50,10 +53,29 @@ export function proxyUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string | 
 
 const MAX_HEADER_BYTES = 16 * 1024;
 
-function dial(
+/** Why no tunnel was opened. The sidecar refuses with one status: the error type tells the causes apart. */
+function refusalText(host: string, { error, statusLine }: ConnectVerdict): string {
+  if (error === "dns_error") return `${host} does not resolve to an address`;
+  if (error === "destination_ip_prohibited") {
+    return `${host} is, or resolves to, an internal address, which this sandbox does not reach`;
+  }
+  return `CONNECT refused by proxy: ${statusLine}`;
+}
+
+/**
+ * Open a tunnel to `host:port` through the proxy at `proxyUrl`. Resolves once
+ * the proxy accepted, with the socket and any tunnel bytes that arrived with
+ * its header; rejects with the reason when it refused ({@link refusalText}), and
+ * with `CONNECT tunnel closed by the proxy without a response` when it closed
+ * the connection first (the sidecar's answer to a target it could not reach).
+ * Aborting `signal` before the proxy accepted closes the connection, with the
+ * same rejection. Without it, dial waits as long as the connection stays open.
+ */
+export function dial(
   proxyUrl: string,
   host: string,
   port: number,
+  signal?: AbortSignal,
 ): Promise<{ socket: Socket; rest: Buffer }> {
   return new Promise((resolve, reject) => {
     let parsed: URL;
@@ -67,6 +89,8 @@ function dial(
     const socket = connect(proxyPort, parsed.hostname, () => {
       socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`);
     });
+    const abandon = () => socket.destroy();
+    signal?.addEventListener("abort", abandon);
 
     let banner = Buffer.alloc(0);
     const onData = (chunk: Buffer) => {
@@ -82,20 +106,19 @@ function dial(
       socket.removeListener("data", onData);
       if (!verdict.ok) {
         socket.destroy();
-        // The sidecar answers a blocked target here. Surfacing its own
-        // status line is what makes an SSRF refusal read as a refusal
-        // instead of a dead host.
-        reject(new Error(`CONNECT refused by proxy: ${verdict.statusLine}`));
+        reject(new Error(refusalText(host, verdict)));
         return;
       }
+      signal?.removeEventListener("abort", abandon);
       resolve({ socket, rest: verdict.rest });
     };
     socket.on("data", onData);
     socket.once("error", (err) => reject(new Error(`CONNECT dial failed: ${err.message}`)));
-    // The sidecar closes without a status line when it cannot reach the target. A no-op once settled.
-    socket.once("close", () =>
-      reject(new Error("CONNECT tunnel closed by the proxy without a response")),
-    );
+    // Settled already when the proxy answered or the socket failed: a later reject is a no-op.
+    socket.once("close", () => {
+      signal?.removeEventListener("abort", abandon);
+      reject(new Error("CONNECT tunnel closed by the proxy without a response"));
+    });
   });
 }
 

@@ -960,9 +960,8 @@ picks a model uses this component.
   one, once others are drawn, lies on a pale `primary` tint that takes no room, so that going from
   one to the other moves nothing; in the light theme the greys and the blue of what lies on it are
   darker there, for 4.5:1 (`SELECTED_CLASS`). What only one of them would show goes to its Trace.
-  - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration at
-    the left, the way to its Trace at the right, an icon alone on a phone. The name of another run
-    is the link that selects it. A run alone in its exchange has no line: the page's header and panel
+  - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration. The
+    name of another run is the link that selects it. A run alone in its exchange has no line: the page's header and panel
     say all it would. One whose exchange holds others has it from the start, drawn alone or not
     (`conversation.total`), so that nothing comes over it once they are read or shown.
   - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
@@ -988,8 +987,9 @@ picks a model uses this component.
     or not (`sub-run.tsx`): all of them once it is over, each as it comes while it is unfolded. A call
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
     wrote, one line each and nothing to act on.
-  - The row under the reply (`TurnFooter`) is always there, at one height, with « Copier » and the
-    model once the run ended, as in the chat. The loader and its clock follow the chat's rule (§ « The
+  - The row under the reply (`TurnFooter`) is always there, at one height, with the model, « Copier »
+    and « Trace » (`TraceButton`) once the run ended, as in the chat: a run alone in its exchange and
+    one that said nothing have « Trace » too. That of another run selects it. The loader and its clock follow the chat's rule (§ « The
     thread »); until the run's loop opens, that row says « Démarrage… », but for the run of a chat message,
     which starts nothing.
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
@@ -1648,8 +1648,8 @@ Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-foote
 from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`, the turn's
 only status region: the loader when it stands there, else nothing to see; assistive tech hears the
 step in progress there, wherever the loader is. Settled, the row holds the model that answered,
-« Copier » and « Trace », which opens the panel's Trace on that reply and is tinted while it is open
-there (`useReplyTrace`). So the end of a turn moves nothing.
+« Copier » and « Trace » (`TraceButton`), which opens the panel's Trace on that reply and is tinted
+while it is open there (`useReplyTrace`). So the end of a turn moves nothing.
 
 When the assistant goes on by itself, on ended agents or on the answer to a change it proposed, the
 two replies read as one. The row of the first stays, at its height, and says why (« Reprise ·
