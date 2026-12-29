@@ -307,6 +307,21 @@ describe("resizing", () => {
     expect(["num", "name", "when", "end"].map(widthOf)).toEqual(["56", "300", undefined, "48"]);
   });
 
+  it("keeps the handle of an elastic control once the reader sized it", () => {
+    storage.setItem("appstrate:web:columnWidths:control", JSON.stringify({ role: 200 }));
+    const role: DataColumn<Row> = {
+      id: "role",
+      header: "Rôle",
+      width: 140,
+      elastic: true,
+      control: true,
+      cell: () => <button type="button">Choisir</button>,
+    };
+    const html = table({ columns: [...COLUMNS, role], tableId: "control" });
+    expect(html).toContain("width:200px");
+    expect(html).toContain('aria-label="Redimensionner la colonne Rôle"');
+  });
+
   it("keeps the chosen width when the table's accessible label changes language", () => {
     storage.setItem("appstrate:web:columnWidths:measured", JSON.stringify({ name: 321 }));
     const french = table({ tableId: "measured", label: "Mesuré" });

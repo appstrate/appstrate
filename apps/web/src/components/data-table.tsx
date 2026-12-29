@@ -241,9 +241,12 @@ function isResizable<T>(column: DataColumn<T>): boolean {
  * With every column fixed, the browser shares the room left among them all and none keeps its
  * width: when the widths the reader chose leave no elastic column, the last resizable one is it.
  */
-function keepOneElastic<T>(columns: DataColumn<T>[]): DataColumn<T>[] {
+function keepOneElastic<T>(
+  columns: DataColumn<T>[],
+  resizable: ReadonlySet<string>,
+): DataColumn<T>[] {
   if (columns.some((column) => column.elastic)) return columns;
-  const last = columns.filter((column) => isResizable(column) && !column.wideOnly).pop();
+  const last = columns.filter((column) => resizable.has(column.id) && !column.wideOnly).pop();
   return columns.map((column) => (column === last ? { ...column, elastic: true } : column));
 }
 
@@ -319,9 +322,12 @@ export function DataTable<T>({
   // width stops sharing the room: it is exactly that wide.
   const stored = useColumnWidths(tableId);
   const [dragged, setDragged] = useState<{ id: string; width: number } | null>(null);
+  // Read off the declared columns: an elastic control stops being elastic once it is dragged, and
+  // would lose its handle under the pointer.
+  const resizable = new Set(declared.filter(isResizable).map((column) => column.id));
   const columns = keepOneElastic(
     declared.map((column) => {
-      if (!isResizable(column)) return column;
+      if (!resizable.has(column.id)) return column;
       const width = dragged?.id === column.id ? dragged.width : stored.widths[column.id];
       return width
         ? {
@@ -332,6 +338,7 @@ export function DataTable<T>({
           }
         : column;
     }),
+    resizable,
   );
 
   // One frame per table: its own card on a page, none inside a surface that is already framed
@@ -456,7 +463,7 @@ export function DataTable<T>({
                     ) : (
                       column.header
                     ))}
-                  {isResizable(column) && (
+                  {resizable.has(column.id) && (
                     <ResizeHandle
                       name={column.header}
                       floor={declared.find((c) => c.id === column.id)!.width}
