@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { formatErrorChain, getErrorMessage } from "../src/errors.ts";
+import { formatErrorChain, formatErrorStack, getErrorMessage } from "../src/errors.ts";
 import { ApiError } from "../src/api-errors.ts";
 import { PackageZipError } from "../src/zip.ts";
 
@@ -129,6 +129,35 @@ describe("formatErrorChain", () => {
       "depth-0: depth-1: depth-2: depth-3: depth-4: depth-5: [cause chain truncated]",
     );
     expect(out).not.toContain("depth-6");
+  });
+});
+
+describe("a failed query in a log", () => {
+  const query = new Error('Failed query: insert into "t" values ($1)\nparams: MY WORDS', {
+    cause: new Error("violates foreign key constraint"),
+  });
+
+  it("keeps its statement and its cause, not its parameters", () => {
+    const wrapped = new Error(`could not store it: ${query.message}`, { cause: query });
+    const said = 'Failed query: insert into "t" values ($1)';
+    expect(formatErrorChain(query)).toBe(`${said}: violates foreign key constraint`);
+    expect(formatErrorChain(wrapped)).toBe(
+      `could not store it: ${said}: violates foreign key constraint`,
+    );
+  });
+
+  it("keeps the frames of its stack, not its parameters", () => {
+    expect(query.stack).toContain("MY WORDS");
+    const stack = formatErrorStack(query);
+    expect(stack).toContain('Failed query: insert into "t"');
+    expect(stack).toContain("errors.test.ts");
+    expect(stack).not.toContain("MY WORDS");
+  });
+
+  it("leaves the stack of any other error as it is, and has none for what is no error", () => {
+    const err = new Error("refused\nparams: a");
+    expect(formatErrorStack(err)).toBe(err.stack);
+    expect(formatErrorStack("refused")).toBeUndefined();
   });
 });
 

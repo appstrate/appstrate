@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `formatErrorStack` (`@appstrate/core/errors`): the stack of an error for a log, a failed query's without its parameters. `FAILED_QUERY` is what Drizzle's message for one opens on.
+- `createLogger` (`@appstrate/core/logger`) takes an optional second argument, where the lines go; stdout without it.
 - `@appstrate/core/mcp-result-file` (new subpath): the file a remote MCP tool answers as base64 inside its JSON, at the paths an integration declares in `_meta["dev.appstrate/files"]`. `resultFileTools` reads the declaration (`ResultFilePaths` per tool), `findInvalidFilesMeta` is its write rule, `embedResultFile` turns the answer into an embedded resource. `IntegrationSpawnSpec` (`@appstrate/core/sidecar-types`) gains the optional `resultFiles`.
 - `@appstrate/core/naming` exports `toWellFormedName`: a name `encodeURIComponent` takes, its unpaired surrogates replaced.
 - `SchemaWrapper` (`@appstrate/core/form`) takes `message_field`, the property that holds what a person says to the agent, and `mapAfpsToRjsf` gives it a `textarea` when it is a plain string (#2903).
@@ -135,6 +137,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `createLogger` (`@appstrate/core/logger`) writes no parameter of a failed query, whatever field quotes it: the string is cut where Drizzle's message lists them, and an error such a query caused is logged as its message, its causes and its stack. `formatErrorChain` (`@appstrate/core/errors`) leaves them out too.
 - `extensionForMime` (`@appstrate/core/naming`) knows the Office formats: `docx`, `xlsx` and `pptx`.
 - **BREAKING** — `PlatformServices` (`@appstrate/core/module`) gains a required member, `chatMessages` (`start`, `send`, `stop`, `remove`, `commands`, `transcript`, `path`, `showVersion`, `states`, `judgeModelChoice`, `replyOrigin` and its `ReplyOrigin`, `runStatusChanged`): a conversation's message is a run of its author's assistant, which the platform launches, records and closes (#2863). A test double or an implementation of `PlatformServices` must provide it.
 - **BREAKING** — `PlatformServices.http` (`@appstrate/core/module`) gains a required member, `requireDashboardSession`: the middleware that refuses every credential but the dashboard's own session with `403 dashboard_session_required` (#2863).

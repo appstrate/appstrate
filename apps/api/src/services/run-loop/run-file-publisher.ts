@@ -23,6 +23,7 @@ import {
 } from "@appstrate/runner-pi";
 import type { FileUploader } from "@appstrate/runner-pi/harness-tools";
 import type { RunArtifactsSummary } from "@appstrate/afps-runtime/runner";
+import { withoutQuery } from "../../lib/db-helpers.ts";
 import { ApiError } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { assertRunPublishes, storeRunFile, type PublishingRun } from "../run-files-publish.ts";
@@ -95,7 +96,8 @@ export function runFilePublisher(
           `upload of '${name}' failed — ${err.message}`,
         );
       }
-      throw err;
+      // The model reads this message.
+      throw withoutQuery(err);
     }
   };
   const within = (call?: AbortSignal) => (call ? AbortSignal.any([signal, call]) : signal);

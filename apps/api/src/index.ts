@@ -4,7 +4,7 @@ import { Hono, type Context } from "hono";
 import { getEnv } from "@appstrate/env";
 import { recordProcessAnomaly } from "@appstrate/core/telemetry";
 import { logger } from "./lib/logger.ts";
-import { formatErrorChain } from "@appstrate/core/errors";
+import { formatErrorChain, formatErrorStack } from "@appstrate/core/errors";
 import {
   bootCritical,
   bootServing,
@@ -305,9 +305,7 @@ process.on("SIGTERM", () => void shutdown());
 const UNCAUGHT_DRAIN_CEILING_MS = 35_000;
 let crashing = false;
 
-function formatProcessError(err: unknown): string {
-  return err instanceof Error ? (err.stack ?? err.message) : String(err);
-}
+const formatProcessError = (err: unknown): string => formatErrorStack(err) ?? formatErrorChain(err);
 
 // A rejected promise leaves the event loop intact — log, meter, keep serving
 // the other tenants. (Node's default since v15 would crash here.)
@@ -494,7 +492,7 @@ void bootServing()
 function logBootFailureAndExit(err: unknown): never {
   logger.error("Boot failed — exiting", {
     error: formatErrorChain(err),
-    ...(err instanceof Error && err.stack ? { stack: err.stack } : {}),
+    stack: formatErrorStack(err),
   });
   process.exit(1);
 }

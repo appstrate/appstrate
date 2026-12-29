@@ -12,6 +12,33 @@ export function getErrorMessage(err: unknown): string {
 }
 
 /**
+ * What Drizzle's message for a failed query opens on, and what it puts before the parameters it
+ * ends on: `Failed query: <statement>\nparams: <values>`.
+ */
+export const FAILED_QUERY = "Failed query: ";
+const QUERY_PARAMETERS = "\nparams: ";
+
+/**
+ * The message of `err`, a failed query's without its parameters: they are the values it was
+ * writing, a person's text among them.
+ */
+function loggedMessage(err: unknown): string {
+  const message = getErrorMessage(err);
+  const query = message.indexOf(FAILED_QUERY);
+  const at = query === -1 ? -1 : message.indexOf(QUERY_PARAMETERS, query);
+  return at === -1 ? message : message.slice(0, at);
+}
+
+/**
+ * The stack of `err` for a log, its message as {@link formatErrorChain} writes it: a failed query's
+ * holds its statement and its frames, never its parameters. `undefined` when it has none.
+ */
+export function formatErrorStack(err: unknown): string | undefined {
+  if (!(err instanceof Error)) return undefined;
+  return err.stack?.replace(err.message, () => loggedMessage(err));
+}
+
+/**
  * How many `cause` links {@link formatErrorChain} will follow past the
  * outermost error. Five is well past any chain this repo builds (the deepest
  * measured is two) and keeps one pathological error from writing an unbounded
@@ -57,12 +84,14 @@ const MAX_CAUSE_DEPTH = 5;
  * serialiser (`toProblemDetail`) deliberately reads `message` and never
  * `cause`; keep it that way.
  *
+ * A failed query's message is written without its parameters.
+ *
  * @param err - The unknown error value (typically from a catch block)
  * @returns `getErrorMessage(err)` when there is no cause — so this is a drop-in
  *   for it — otherwise the outer message followed by each cause's message.
  */
 export function formatErrorChain(err: unknown): string {
-  const head = getErrorMessage(err);
+  const head = loggedMessage(err);
   // Happy path: one `instanceof` and one property read, no allocation.
   if (!(err instanceof Error) || err.cause === undefined || err.cause === null) return head;
 
@@ -84,7 +113,7 @@ export function formatErrorChain(err: unknown): string {
       break;
     }
     seen.add(cursor);
-    const message = getErrorMessage(cursor);
+    const message = loggedMessage(cursor);
     if (!carries(out, message)) out = appendCause(out, message);
     depth += 1;
     cursor = cursor instanceof Error ? cursor.cause : undefined;
