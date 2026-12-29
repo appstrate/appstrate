@@ -49,6 +49,7 @@ import {
 import { db } from "../../helpers/db.ts";
 import { PERIOD } from "../../helpers/conversation-fixtures.ts";
 import {
+  appendAsking,
   askedCall,
   END,
   said,
@@ -409,7 +410,8 @@ describe("a conversation and its author's assistant", () => {
 
     it("is offered on a run that asked until a conversation answers it", async () => {
       const asking = [...task.slice(0, 2), askedCall("call_ask", PERIOD), END];
-      const run = await assistantRun(ctx, asking, { status: "input_required" });
+      const run = await assistantRun(ctx, [], { status: "input_required" });
+      await appendAsking({ orgId: ctx.orgId }, run.id, asking);
       expect(await canReply(run)).toBe(true);
       const { body } = await reply(run.id);
       script(() => "Entendu.");

@@ -15,8 +15,10 @@ import { runs } from "@appstrate/db/schema";
 import { transcriptEntryEvent, transcriptStep } from "@appstrate/afps-runtime/events";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
+import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
+import { askedCall } from "../../helpers/message-fixtures.ts";
 import { runTranscript, runTranscriptRows } from "../../helpers/transcript.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
@@ -30,6 +32,7 @@ import {
   synthesiseFinalize,
 } from "../../../src/services/run-event-ingestion.ts";
 import { cancelRun } from "../../../src/services/run-cancel.ts";
+import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { hostRun } from "../../../src/services/run-loop/hosted-run.ts";
 import { getCache, getEventBuffer } from "../../../src/infra/index.ts";
 
@@ -306,6 +309,63 @@ describe("in-process event sink", () => {
 
     expect(await progressMessages(runId)).toEqual(["one", "two"]);
     expect((await readRun(runId)).lastEventSequence).toBe(2);
+  });
+
+  it("ends the run on its question though the answer to its entry was lost", async () => {
+    const runId = await seedOpenRun(ctx);
+    let answered = 0;
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async (...event) => {
+        const receipt = await ingestHostedEvent(...event);
+        if (++answered > 1) return receipt;
+        // The platform's own step may come in between.
+        await appendTranscriptEntry(ctx, { runId }, transcriptStep("log", "info", {}));
+        throw new Error("connection lost after the commit");
+      },
+      sleep: () => Promise.resolve(),
+    });
+
+    const call = { ...askedCall("call_1", { question: "Which one?" }), message: "m1" };
+    const receipt = await sink.handle(transcriptEntryEvent(runId, call as TranscriptEntryBody));
+    const [stored, ...others] = await runTranscriptRows(runId);
+    expect(others.map(({ kind }) => kind)).toEqual(["step"]);
+    expect(receipt).toEqual({ entryId: String(stored!.id) });
+
+    const asked = { entry_id: receipt!.entryId, tool_call_id: "call_1" };
+    await sink.finalize({ ...succeeded(), status: "input_required", asked });
+    expect(await readRun(runId)).toMatchObject({ status: "input_required", error: null });
+    expect((await runTranscript(runId)).at(-1)).toMatchObject({
+      type: "question_asked",
+      data: asked,
+    });
+  });
+
+  it("gives no receipt for a message the store refused, whose answer was lost", async () => {
+    const runId = await seedOpenRun(ctx);
+    let answered = 0;
+    const sink = await openInProcessEventSink(runId, {
+      ingest: async (...event) => {
+        const receipt = await ingestHostedEvent(...event);
+        if (++answered !== 2) return receipt;
+        throw new Error("connection lost after the commit");
+      },
+      sleep: () => Promise.resolve(),
+    });
+    const asking = (message: string, question: string) =>
+      sink.handle(
+        transcriptEntryEvent(runId, {
+          ...askedCall("call_0", { question }),
+          message,
+        } as TranscriptEntryBody),
+      );
+
+    expect(await asking("m1", "Which one?")).toBeDefined();
+    await failTranscriptInsert("Canada", "22000");
+    try {
+      expect(await asking("m2", "Canada?")).toBeUndefined();
+    } finally {
+      await clearTranscriptFault();
+    }
   });
 
   it("drains the events still queued, without awaiting each handle", async () => {

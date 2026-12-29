@@ -2024,9 +2024,10 @@ describe("finalizeRun — terminal broadcast params", () => {
     const { captured } = await captureTerminalParams();
     const runId = await seedRunWithSink(ctx, "@test/hook-agent", { modelSource: "system" });
     const asked = { question: "Quel pays ?", choices: [{ label: "France" }, { label: "Canada" }] };
-    await appendTranscriptEntry(ctx, { runId }, askedCall("call_1", asked));
+    const entryId = await appendTranscriptEntry(ctx, { runId }, askedCall("call_1", asked));
     await finalizeHosted(runId, {
       status: "input_required",
+      asked: { entry_id: String(entryId), tool_call_id: "call_1" },
       output: { ok: true },
       usage: { input_tokens: 10, output_tokens: 5 },
     });
@@ -2522,8 +2523,10 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     const usage = { input_tokens: 100, output_tokens: 50 };
     const ended = async (result: Partial<TerminalRunResult>) => {
       const runId = await seedRunWithSink(ctx, "@test/schema-agent");
-      await appendTranscriptEntry(ctx, { runId }, askedCall("call_1", { question: "Which one?" }));
-      await finalizeHosted(runId, { status: "input_required", usage, ...result });
+      const call = askedCall("call_1", { question: "Which one?" });
+      const entryId = String(await appendTranscriptEntry(ctx, { runId }, call));
+      const asked = { entry_id: entryId, tool_call_id: "call_1" };
+      await finalizeHosted(runId, { status: "input_required", asked, usage, ...result });
       const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
       return row!;
     };
@@ -2550,6 +2553,22 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     expect(res.status).toBe(400);
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row).toMatchObject({ status: "running", sinkClosedAt: null });
+  });
+
+  it("reads no question named by a remote runner", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+    const call = askedCall("call_1", { question: "Which one?" });
+    const entryId = String(await appendTranscriptEntry(ctx, { runId }, call));
+    const res = await postFinalize(runId, {
+      status: "success",
+      output: { answer: "42" },
+      asked: { entry_id: entryId, tool_call_id: "call_1" },
+      usage: { input_tokens: 100, output_tokens: 50 },
+    });
+    expect(res.status).toBe(200);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row).toMatchObject({ status: "success" });
+    expect(await runTranscriptRows(runId)).toHaveLength(1);
   });
 
   it("does not take a remote runner's word that it handed a call over", async () => {

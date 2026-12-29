@@ -965,11 +965,19 @@ describe("runRemote — non-success terminals", () => {
         },
       ],
     };
+    const asked = {
+      id: "2",
+      turn_id: "run_q",
+      kind: "step",
+      type: "question_asked",
+      level: "info",
+      data: { entry_id: "1", tool_call_id: "c1" },
+    };
     const fetchImpl = makeFetchImpl(
       {
         "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_q" } },
         "GET /api/runs/run_q/transcript": [
-          { body: { object: "list", data: [asks], hasMore: false } },
+          { body: { object: "list", data: [asks, asked], hasMore: false } },
           { body: { object: "list", data: [], hasMore: false } },
         ],
         "GET /api/runs/run_q": {

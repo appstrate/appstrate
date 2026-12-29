@@ -19,7 +19,6 @@
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { recordAnswer } from "./chat-messages/conversation.ts";
 import { cutMessageEnd } from "./chat-messages/turn-end.ts";
-import { questionOf } from "./run-question.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
 import { settleHostedSink } from "./run-tracker.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
@@ -27,7 +26,11 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, type RunResultPayload } from "@appstrate/db/schema";
 import { COMPLETED_RUN_STATUSES } from "@appstrate/db/run-status";
-import { runEventFromEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
+import {
+  runEventFromEnvelope,
+  transcriptStep,
+  type CloudEventEnvelope,
+} from "@appstrate/afps-runtime/events";
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import {
@@ -73,6 +76,7 @@ import {
   appendTranscriptEntry,
   eventRejectedStep,
   eventsLostStep,
+  listLastCalls,
   readLastOutputStep,
   warningStep,
 } from "./state/transcript.ts";
@@ -89,7 +93,7 @@ import { clearRunMetricBroadcastState } from "./run-metric-broadcaster.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { runResultSchema } from "../lib/jsonb-schemas.ts";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { questionAt, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { TokenUsage } from "@appstrate/shared-types";
 
 // ---------------------------------------------------------------------------
@@ -242,12 +246,29 @@ export async function ingestHostedEvent(
   sequence: number,
   beforeEntry?: BeforeEntry,
 ): Promise<EventReceipt | undefined> {
-  // Stored by an attempt whose answer was lost, and its receipt with it.
-  if (sequence <= run.lastEventSequence) return undefined;
+  if (sequence <= run.lastEventSequence) return receiptOfReplay(run, event);
   const outcome = await persistEventAndAdvance(run, event, sequence, beforeEntry);
   if (outcome === "sink_closed") throw closedInFlight(run);
   if (outcome === "lost_race") return ingestHostedEvent(run, event, sequence, beforeEntry);
   return outcome.claimed;
+}
+
+/**
+ * The receipt of an event stored by an attempt whose answer was lost, for the assistant message it
+ * carries: nothing its emitter sent since is stored, so it is the run's last one. One the store
+ * refused in that attempt left another message there, under another key.
+ */
+async function receiptOfReplay(
+  { id, orgId }: RunSinkContext,
+  event: RunEvent,
+): Promise<EventReceipt | undefined> {
+  const carried = carriedEntry(event);
+  const entry = carried && "entry" in carried ? carried.entry : undefined;
+  if (entry?.kind !== "message" || entry.role !== "assistant") return undefined;
+  const [last] = await listLastCalls({ orgId }, id);
+  return last?.kind === "message" && last.role === "assistant" && last.message === entry.message
+    ? { entryId: last.id }
+    : undefined;
 }
 
 /**
@@ -342,7 +363,8 @@ async function ingestInner(
  *      CAS-update the run row (status, result, cost, sink_closed_at), then
  *      build the terminal params of the broadcast.
  *      Idempotent: zero rows affected = already finalized.
- *      The same transaction records, as steps, the events lost and an output validation failure.
+ *      The same transaction records, as steps, the events lost, the question asked and an output
+ *      validation failure.
  *   7. Emit `onRunStatusChange` (modules react asynchronously).
  *
  * Idempotent by CAS on `sink_closed_at IS NULL`: concurrent finalize retries
@@ -451,8 +473,10 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     }
   }
 
-  // The status is the loop's, but what is asked is read from the transcript alone.
-  const asked = status === "input_required" ? await questionOf(scope, run.id) : undefined;
+  // The loop names the call; what it asks is read from the transcript.
+  const askedCall =
+    status === "input_required" && result.asked !== "lost" ? result.asked : undefined;
+  const asked = askedCall && questionAt(await listLastCalls(scope, run.id), askedCall);
   if (status === "input_required" && !asked) {
     status = "failed";
     errorMessage = QUESTION_LOST;
@@ -690,6 +714,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
         { runId: run.id, messageSessionId: run.messageSessionId },
         [
           ...(lost > 0 ? [eventsLostStep(lost)] : []),
+          ...(askedCall && status === "input_required"
+            ? [transcriptStep("question_asked", "info", askedCall)]
+            : []),
           // The loop's own entry says the status the loop gave.
           ...(message
             ? [(status === result.status && input.closing) || cutMessageEnd(run, status)]

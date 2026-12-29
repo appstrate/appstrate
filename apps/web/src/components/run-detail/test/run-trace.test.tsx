@@ -243,6 +243,16 @@ describe("a run's Trace", () => {
     expect(page.said()).toMatch(/Un instant\.Question.*Fini\./);
   });
 
+  it("keeps a question whose refusal was lost, and has no line for the step naming the one asked", async () => {
+    const [lost, asks] = ["5", "7"].map((id) => called(id, "c1", "ask_user", {}));
+    for (const { parts } of [lost!, asks!]) Object.assign(parts[0]!, { question: true });
+    const asked = step("8", "question_asked", "info", { entry_id: "7", tool_call_id: "c1" });
+    const page = await trace("", { status: "input_required" }, [lost, asks, asked]);
+    expect(lines(page)).toEqual(["5:0", "7:0"]);
+    await pressLine(page, "5:0");
+    expect(page.text()).toContain(i18n.t("chat:transcript.tool.interrupted"));
+  });
+
   it("says how many of its events were lost", async () => {
     const lost = {
       id: "1",

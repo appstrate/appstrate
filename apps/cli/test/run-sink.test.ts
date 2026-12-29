@@ -627,11 +627,21 @@ describe("createConsoleSink — human mode, other events", () => {
         { question: "Since when?" },
       ],
     });
+    const asked = (callId: string) =>
+      entryEvent({
+        kind: "step",
+        type: "question_asked",
+        level: "info",
+        data: { entry_id: "1", tool_call_id: callId },
+      });
 
     for (const verbosity of ["quiet", "normal", "verbose"] as const) {
       it(`prints its questions and their choices, in ${verbosity}`, async () => {
         const sink = streams.sink({ verbosity });
         await sink.handle(ask);
+        const before = streams.stdout;
+        await sink.handle(asked("c1"));
+        expect(streams.stdout).toBe(before);
         await sink.finalize({ ...emptyResult(), status: "input_required" });
         const end = streams.stdout.slice(streams.stdout.indexOf("[waiting for an answer]"));
         expect(end).toContain(
@@ -662,10 +672,27 @@ describe("createConsoleSink — human mode, other events", () => {
         }),
       );
       await sink.handle(ask);
+      await sink.handle(asked("c1"));
       await sink.finalize({ ...emptyResult(), status: "input_required" });
       const end = streams.stdout.slice(streams.stdout.indexOf("[waiting for an answer]"));
       expect(end).toContain("Which mailbox?");
       expect(end).not.toContain("Refused?");
+    });
+
+    it("leaves out a question whose refusal was lost", async () => {
+      const lost = (id: string) => question(id, { questions: [{ question: "Refused?" }] });
+      for (const calls of [
+        [ask, lost("c2")],
+        [lost("c1"), ask],
+      ]) {
+        const sink = streams.sink();
+        for (const call of calls) await sink.handle(call);
+        await sink.handle(asked("c1"));
+        await sink.finalize({ ...emptyResult(), status: "input_required" });
+        const end = streams.stdout.slice(streams.stdout.lastIndexOf("[waiting for an answer]"));
+        expect(end).toContain("Which mailbox?");
+        expect(end).not.toContain("Refused?");
+      }
     });
 
     it("says it asks when the question could not be read", async () => {

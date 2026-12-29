@@ -20,6 +20,7 @@ import {
   askingRunResponse,
   assistantEntry,
   inTurn,
+  questionAskedEntry,
   questionPart,
   stepEntry,
   toolCallPart,
@@ -56,6 +57,7 @@ const own = inTurn(
   "trn_q",
   userEntry("1", "prépare"),
   assistantEntry("2", [questionPart("c1", ...NAMES)]),
+  questionAskedEntry("3", "2", "c1"),
   turnEndEntry("4"),
 );
 const ownAnswered = inTurn(
@@ -209,6 +211,7 @@ describe("the messages of a conversation that replies to runs", () => {
       "run_1",
       userEntry("1", "prépare"),
       assistantEntry("2", [questionPart("c1", ...NAMES)]),
+      questionAskedEntry("2.5", "2", "c1"),
     ),
     ...inTurn("run_2", answerEntry("3", "c1", reply), assistantEntry("4", "voilà")),
   ];

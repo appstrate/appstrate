@@ -62,7 +62,7 @@ import {
 } from "../../helpers/run-connection-fixtures.ts";
 import { hang, scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
 import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
-import { askedCall, seedConversation } from "../../helpers/message-fixtures.ts";
+import { appendAsking, askedCall, seedConversation } from "../../helpers/message-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
@@ -991,7 +991,7 @@ describe("run trees", () => {
       await db.update(runs).set({ conversationId: opening.id }).where(eq(runs.id, opening.id));
       const { runId } = await launch(opening.id, inline(platformChild(["log", "note"])));
       await appendTranscriptEntry(ctx, { runId }, { kind: "message", role: "user", parts: [] });
-      await appendTranscriptEntry(ctx, { runId }, askedCall("call_q", { question: "Lequel ?" }));
+      await appendAsking(ctx, runId, [askedCall("call_q", { question: "Lequel ?" })]);
       await endRun(runId, { status: "input_required" });
       const later = {
         previousRunId: opening.id,
@@ -2168,7 +2168,7 @@ describe("run trees", () => {
       });
       await waitUntil("the call to wait", async () => seatWaits.get(parent.id) === 1);
       const [child] = await childrenOf(parent.id);
-      await appendTranscriptEntry(ctx, { runId: child!.id }, askedCall("call_q", asking));
+      await appendAsking(ctx, child!.id, [askedCall("call_q", asking)]);
       await endRun(child!.id, { status: "input_required" });
       const result = await pending;
       expect(result.isError).toBeUndefined();
