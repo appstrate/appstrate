@@ -75,9 +75,11 @@ A scope is a permission name taken verbatim, so `agents:run` grants `agents:run`
 
 An organization client acts for a member, so it may request what an API key can hold. A scope never gives more than the member's own role: a token granted `agents:write` writes agents only in the spaces where that member can. A space client acts for an end-user: a scope for members only is refused for it with `400`, because no end-user token can carry it. Changing a client's scopes affects new authorizations only, and tokens already issued keep theirs.
 
+With `credential-proxy:call-own`, an end-user's token calls the [credential proxy](/api/authentication#api-keys) on that end-user's own connections. The LLM proxy (`/api/llm-proxy`) accepts no end-user token, whatever its scopes: call it from your backend with an API key.
+
 #### First-party clients
 
-A first-party client skips the consent screen. Use it for your own product, where asking people to "authorize" your own app adds nothing. It has a second effect: the session cookie that the hosted password sign-in and registration pages set keeps its normal lifetime for a first-party client, and is cut to 5 minutes for any other client. Toggle it from the shield icon in the client list or from the edit form.
+A first-party client skips the consent screen. Use it for your own product, where asking people to "authorize" your own app adds nothing. Nobody is asked about a scope you add to it either: the next sign-in that requests it grants it. It has a second effect: the session cookie that the hosted password sign-in and registration pages set keeps its normal lifetime for a first-party client, and is cut to 5 minutes for any other client. Toggle it from the shield icon in the client list or from the edit form.
 
 #### Allow new users to register
 

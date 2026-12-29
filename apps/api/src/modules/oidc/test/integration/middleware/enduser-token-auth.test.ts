@@ -26,7 +26,7 @@ import * as jose from "jose";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import type { MeConnectionSourceGroup } from "@appstrate/shared-types";
-import { endUsers, integrationConnections, spaces } from "@appstrate/db/schema";
+import { auditEvents, endUsers, integrationConnections, spaces } from "@appstrate/db/schema";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import { createTestUser, createTestOrg } from "../../../../../../test/helpers/auth.ts";
 import { oidcEndUserProfiles } from "@appstrate/db/schema";
@@ -655,8 +655,17 @@ describe("OIDC auth strategy — end-to-end via getTestApp", () => {
     const { organizationMembers, spaceMembers } = await import("@appstrate/db/schema");
     await db.insert(organizationMembers).values({ userId: authUserId, orgId, role: "guest" });
     await db.insert(spaceMembers).values({ spaceId, userId: authUserId, presetRole: "viewer" });
+    const { createClient } = await import("../../../services/oauth-admin.ts");
+    const client = await createClient({
+      level: "org",
+      name: "Internal tool",
+      redirectUris: ["https://example.com/cb"],
+      referencedOrgId: orgId,
+      scopes: ["openid", "schedules:read", "end-users:write"],
+    });
     const token = await mintToken({
       sub: authUserId,
+      azp: client.clientId,
       actor_type: "dashboard_user",
       org_id: orgId,
       org_role: "guest",
@@ -683,7 +692,17 @@ describe("OIDC auth strategy — end-to-end via getTestApp", () => {
       .update(spaceMembers)
       .set({ presetRole: "builder" })
       .where(eq(spaceMembers.userId, authUserId));
-    expect((await createEndUser()).status).toBe(201);
+    const created = await createEndUser();
+    expect(created.status).toBe(201);
+
+    // The trail names the member as the actor, and the client that acted for them.
+    const { id } = (await created.json()) as { id: string };
+    const [event] = await db.select().from(auditEvents).where(eq(auditEvents.resourceId, id));
+    expect(event).toMatchObject({
+      actorType: "user",
+      actorId: authUserId,
+      after: { oauthClientId: client.clientId },
+    });
   });
 
   it("ignores a spoofed X-Org-Id header when the JWT pinned a different org", async () => {

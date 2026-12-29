@@ -1041,7 +1041,7 @@ enforced binding changes that binding.
 
 ### A call for a run
 
-Launching runs is not enough: `agents:run` registers a remote run (`POST /api/runs/remote`) and does not open the proxy, since a run can bind a connection a colleague shared and the proxy hands back raw responses made with it. An `operator` or a `runner`, presets that hold `agents:run` without `credential-proxy:call`, therefore registers a remote run and has its `api_call`s refused `403`. So does an API key acting for an end-user (`Appstrate-User`), which holds `call-own` at most (`apiKeyCeiling`).
+Launching runs is not enough: `agents:run` registers a remote run (`POST /api/runs/remote`) and does not open the proxy, since a run can bind a connection a colleague shared and the proxy hands back raw responses made with it. An `operator` or a `runner`, presets that hold `agents:run` without `credential-proxy:call`, therefore registers a remote run and has its `api_call`s refused `403`. So does an end-user, by their own OAuth token or by an API key acting for them (`Appstrate-User`), who holds `call-own` at most (`END_USER_ALLOWED_SCOPES`).
 
 `X-Run-Id` must name the calling actor's own run, in this space, still in flight, and executed by the caller (`run_origin = 'remote'`, `requireCallerRun`): an unknown id or one of another space is a `404`, another actor's run or a run the platform executes a `403`, a finished run a `400`. The run is re-checked on every call and on the `401` refresh.
 

@@ -31,7 +31,7 @@ const proxySharedDescription =
   "- With `credential-proxy:call-own` alone: your own connections only, and none of an integration under an enforced org default.\n\n" +
   "`credential-proxy:call` includes `call-own`. `GET /api/credential-proxy/connections` lists the candidates. A space with `credential_proxy_open: false` answers `403 credential_proxy_closed`, whatever the role.\n\n" +
   "**Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.\n\n" +
-  "**End users.** With an API key, `Appstrate-User` makes that end user the caller: only their own connections are reached, outside a run, whatever the key holds.\n\n" +
+  "**End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.\n\n" +
   "**Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:\n\n" +
   "- JSON: escaped inside a string; a bare `{{field}}` becomes a JSON string.\n" +
   "- form, XML: escaped. `text/plain`: unchanged.\n" +

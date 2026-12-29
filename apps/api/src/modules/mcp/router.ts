@@ -532,7 +532,7 @@ export function unionSurface(spaces: readonly McpSpace[]): McpSurface {
  */
 function integrationUse(c: Context<AppEnv>): IntegrationUse {
   if (calledByLoop(c)) return "own_list";
-  return isBearerOnlyMethod(c.get("authMethod")) ? "proxy" : "none";
+  return isBearerOnlyMethod(c.get("authMethod"), "Credential proxy") ? "proxy" : "none";
 }
 
 /**

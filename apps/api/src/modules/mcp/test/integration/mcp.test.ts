@@ -1079,6 +1079,15 @@ describe("mcp tools/list for an OIDC end-user", () => {
     expect(names).not.toContain("import_package_file");
   });
 
+  it("offers call_integration_tool with credential-proxy:call-own only", async () => {
+    const without = await toolNames(await endUserHeaders("openid mcp:read mcp:invoke"));
+    expect(without).not.toContain("call_integration_tool");
+    const own = await toolNames(
+      await endUserHeaders("openid mcp:read mcp:invoke credential-proxy:call-own"),
+    );
+    expect(own).toContain("call_integration_tool");
+  });
+
   it("drops start_run when the same token cannot read back what it would launch", async () => {
     const names = await toolNames(await endUserHeaders("openid mcp:read mcp:invoke agents:run"));
     expect(names).not.toContain("start_run");

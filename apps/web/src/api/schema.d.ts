@@ -1263,7 +1263,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller: only their own connections are reached, outside a run, whatever the key holds.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1298,7 +1298,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller: only their own connections are reached, outside a run, whatever the key holds.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1333,7 +1333,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller: only their own connections are reached, outside a run, whatever the key holds.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1368,7 +1368,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller: only their own connections are reached, outside a run, whatever the key holds.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1405,7 +1405,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller: only their own connections are reached, outside a run, whatever the key holds.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -2699,7 +2699,7 @@ export interface paths {
          *
          *     The other fields pass through, except those billed outside the reported tokens, refused with `400`: `fallbacks`, `inference_geo`, Anthropic-defined (server) tools, a `service_tier` other than `standard_only`, and a `cache_control.ttl` other than `5m`. `anthropic-version` defaults to `2023-06-01`; `anthropic-beta` keeps only the betas the Pi SDK sends.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyAnthropicMessages"];
         delete?: never;
@@ -2723,7 +2723,7 @@ export interface paths {
          *
          *     The response is always `text/event-stream`; usage is read from the last `usageMetadata` for accounting. What Google bills outside these tokens is refused with a 400, under its camelCase or snake_case name: tools other than `functionDeclarations`, `cachedContent`, a `serviceTier` other than `standard`, any output but text (`responseModalities`, `responseFormat`, `speechConfig`, `imageConfig`), and media not priced like text: `fileData`, and an `inlineData` of audio, of video or without a `mimeType`.
          *
-         *     Authentication: bearer only — API key with the `llm-proxy:call` scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, dashboard access token), in `Authorization`. Cookie sessions are rejected.
+         *     Authentication: bearer only — API key with the `llm-proxy:call` scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, dashboard access token), in `Authorization`. Cookie sessions and end-users' tokens are rejected.
          */
         post: operations["llmProxyGoogleStreamGenerateContent"];
         delete?: never;
@@ -2747,7 +2747,7 @@ export interface paths {
          *
          *     The same fields are refused, and `stream_options.include_usage` set on a streaming request, as on the OpenAI Chat Completions endpoint.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyMistralChatCompletions"];
         delete?: never;
@@ -2771,7 +2771,7 @@ export interface paths {
          *
          *     The other fields pass through, except those billed outside the reported tokens, refused with `400`: `models`, `route`, `provider`, `plugins`, `web_search_options`, `transforms`, `store`, a `service_tier` other than `auto` or `default`, and a `cache_control.ttl` other than `5m`. On a streaming request the proxy sets `stream_options.include_usage`.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyOpenaiChatCompletions"];
         delete?: never;
@@ -2795,7 +2795,7 @@ export interface paths {
          *
          *     The other fields pass through, except those billed outside the reported tokens, refused with `400`: `background`, `previous_response_id`, `conversation`, `prompt`, tools other than `function` and `custom`, a `service_tier` other than `auto` or `default`, and a `cache_control.ttl` other than `5m`. The proxy sets `store: false`.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyOpenaiResponses"];
         delete?: never;

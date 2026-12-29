@@ -16,6 +16,7 @@ import { ErrorState } from "@/components/page-states";
 import { TextSkeleton } from "@/components/loading-skeletons";
 import { RowsEditor } from "@/components/rows-editor";
 import { ScopeMultiSelect } from "@/components/scope-multi-select";
+import { permissionPickerLabels } from "@/lib/permission-labels";
 import { Input } from "@appstrate/ui/components/input";
 import { Label } from "@appstrate/ui/components/label";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
@@ -394,6 +395,7 @@ export function ScopeList({
       <ScopeMultiSelect
         available={scopes.filter(isPermission)}
         selected={selected.filter(isPermission)}
+        labels={permissionPickerLabels(t)}
         onChange={(permissions) =>
           onChange([...selected.filter((scope) => !isPermission(scope)), ...permissions])
         }
