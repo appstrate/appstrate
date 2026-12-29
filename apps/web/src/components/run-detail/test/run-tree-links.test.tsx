@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { transcriptItems } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
@@ -185,7 +186,8 @@ describe("a child's line in its parent's transcript", () => {
     const facts: unknown[] = [];
     function Probe() {
       const run = published({ id: "run_p", sub_runs: makeSubRuns({ total: 2 }) });
-      for (const [id, { name }] of useLaunchedRunFacts(useLaunchedRuns(run, cancelled)))
+      const items = transcriptItems(cancelled, [], { running: false });
+      for (const [id, { name }] of useLaunchedRunFacts(useLaunchedRuns(run, cancelled, items)))
         facts.push([id, name]);
       return null;
     }

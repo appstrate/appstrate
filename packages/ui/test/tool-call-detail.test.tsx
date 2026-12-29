@@ -7,7 +7,7 @@ import type { ToolCallItem } from "../src/transcript/transcript-rows.ts";
 
 const ITEM: ToolCallItem = {
   kind: "tool",
-  id: "tool:c1",
+  id: "2:0",
   entryId: "2",
   responseEntryId: null,
   callId: "c1",
@@ -28,6 +28,19 @@ describe("ToolCallDetail", () => {
     expect(html).toContain("yes");
     expect(html).toContain("duration_ms");
     expect(html).not.toContain("tool.detail.error");
+  });
+
+  it("names the run the platform recorded the call launching", () => {
+    const launched = {
+      tool_call_id: "c1",
+      runId: "run_a",
+      spaceId: "spc_a",
+      packageId: "@acme/digest",
+    };
+    const html = draw({ state: "success", arguments: undefined, launched });
+    expect(html).toContain("runId");
+    expect(html).toContain("run_a");
+    expect(draw({})).not.toContain("runId");
   });
 
   it("says a failure and an interruption, and neither of a call still running", () => {

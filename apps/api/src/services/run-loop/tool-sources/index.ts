@@ -7,7 +7,6 @@
  */
 
 import type { IntegrationSpawnSpec, UnavailableToolReason } from "@appstrate/core/sidecar-types";
-import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateManual } from "@appstrate/afps-runtime/bundle";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { warningStep } from "../../state/transcript.ts";
@@ -30,6 +29,7 @@ import {
   type WorkspacePort,
 } from "@appstrate/runner-pi";
 import { bounded } from "../../../lib/bounded.ts";
+import { failureMessage } from "../../../lib/db-helpers.ts";
 import { logger } from "../../../lib/logger.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
@@ -76,7 +76,7 @@ export class RequiredIntegrationUnavailableError extends Error {
     readonly integrationId: string,
     cause: unknown,
   ) {
-    super(`Required integration '${integrationId}' failed to start: ${getErrorMessage(cause)}`);
+    super(`Required integration '${integrationId}' failed to start: ${failureMessage(cause)}`);
     this.name = "RequiredIntegrationUnavailableError";
   }
 }
@@ -247,7 +247,7 @@ async function openSources(
   const warnNotStarted = (integrationId: string, error: unknown) =>
     warn(
       "integration_unavailable",
-      `Integration '${integrationId}' did not start: ${getErrorMessage(error)}`,
+      `Integration '${integrationId}' did not start: ${failureMessage(error)}`,
       { integration_id: integrationId },
     );
   /** Opens the Appstrate tools `spec` selects; says which of them this run goes without. */
@@ -288,7 +288,7 @@ async function openSources(
       } catch (error) {
         logger.warn("the Appstrate tools of a run could not be opened", {
           runId: host.id,
-          error: getErrorMessage(error),
+          error: failureMessage(error),
         });
         warn("appstrate_tools_unavailable", APPSTRATE_TOOLS_UNAVAILABLE);
       }

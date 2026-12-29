@@ -158,6 +158,8 @@ function ActionDetail({ action }: { action: ActionReading }) {
       return <ActionSkeleton />;
     case "unavailable":
       return <Unread>{t("integration.usage.call.actionUnavailable")}</Unread>;
+    case "several":
+      return <Unread>{t("integration.usage.call.severalActions")}</Unread>;
     case "failed":
       return <ErrorState error={action.error} compact />;
     case "read":

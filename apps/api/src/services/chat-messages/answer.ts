@@ -6,30 +6,32 @@
  * loop that answers (`loop.ts`).
  */
 
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { emptyRunResult, type TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
-import { ApiError } from "@appstrate/core/api-errors";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
-import { getErrorMessage } from "@appstrate/core/errors";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
+import type { TranscriptEntry } from "@appstrate/core/transcript";
 import { injectedSkills } from "@appstrate/shared-types/chat/skills";
+import { failureMessage } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { openConversationBearer } from "../../lib/run-bearer.ts";
 import { writtenBy } from "../run-launcher/run-history.ts";
 import { hostRun, type HostedRun } from "../run-loop/hosted-run.ts";
 import {
+  isRunGone,
   openInProcessEventSink,
   withSinkRetry,
   type InProcessEventSink,
 } from "../run-loop/in-process-sink.ts";
+import { finalizeCutRun } from "../run-loop/platform-stop.ts";
 import type { RunToolHost } from "../run-loop/tool-sources/index.ts";
 import { holdRunTreeScope, specApiAccess, specTools } from "../run-tree.ts";
 import { abortLocalRun, trackRun, untrackRun } from "../run-tracker.ts";
-import { RunClosedError, warningStep } from "../state/transcript.ts";
+import { warningStep } from "../state/transcript.ts";
 import { openTranscriptLive, type TranscriptLiveHost } from "../transcript-live.ts";
 import type { MessageAuthor } from "./author.ts";
-import { storeMessageEntry, tellEnds, type ConversationRef } from "./conversation.ts";
+import { tellEnds, tellEndWithEntry, type ConversationRef } from "./conversation.ts";
 import type {
   MessageEnding,
   MessageLoopInput,
@@ -166,14 +168,17 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
   let live: TranscriptLiveHost | undefined;
   try {
     live = await openTranscriptLive({ chatSessionId: sessionId }, runId);
-    const sink = messageSink(input, live);
+    const sink = messageSink(input, live, await openInProcessEventSink(runId));
     if (picked.passedOver && lastModel(input.history) !== picked.model.id) {
-      await sink.append(
-        warningStep(
-          "model_fallback",
-          `${picked.passedOver} can no longer answer you: ${picked.model.label ?? picked.model.id} does.`,
-        ),
-      );
+      // Not waited for: the sink keeps its place, and records it when it is lost.
+      void sink
+        .append(
+          warningStep(
+            "model_fallback",
+            `${picked.passedOver} can no longer answer you: ${picked.model.label ?? picked.model.id} does.`,
+          ),
+        )
+        .catch(() => {});
     }
     return await input.runLoop({
       model: model.served,
@@ -216,8 +221,12 @@ export async function answerMessage(input: AnswerInput): Promise<MessageOutcome 
       abortSignal: hosted.signal,
     });
   } catch (err) {
-    // Its heartbeat stops with it: the watchdog closes a run left open here.
-    logger.error("chat message teardown failed", { runId, err: getErrorMessage(err) });
+    logger.error("chat message loop failed", { runId, err: failureMessage(err) });
+    await hosted.quiet();
+    // Failing that, the watchdog: nothing beats for the run any more.
+    await withSinkRetry(() => finalizeCutRun(runId, "The answer failed.")).catch((err: unknown) => {
+      logger.error("chat message left open", { runId, err: failureMessage(err) });
+    });
     return undefined;
   } finally {
     await live?.close();
@@ -247,42 +256,23 @@ const STATUS_OF: Record<MessageEnding["finishReason"], TerminalRunResult["status
 function messageSink(
   { hosted, conversation, run: { id: runId }, model, toldRunIds }: AnswerInput,
   live: TranscriptLiveHost,
+  events: InProcessEventSink,
 ): MessageSink {
-  let opened: Promise<InProcessEventSink> | undefined;
-  const events = () =>
-    (opened ??= openInProcessEventSink(runId).catch((err: unknown) => {
-      opened = undefined;
-      throw err;
-    }));
-  // Ahead of its use, so that the end waits for no read; one that fails is tried again there.
-  void events().catch(() => {});
   return {
-    append: async (entry: TranscriptEntryBody, endedRunId?: string) => {
+    append: async (entry, endedRunId) => {
       try {
-        return await storeMessageEntry(
-          { ...conversation, runId },
-          entry,
-          endedRunId ? [endedRunId] : [],
+        return await events.handle(
+          transcriptEntryEvent(runId, entry),
+          endedRunId ? (tx) => tellEndWithEntry(tx, conversation, endedRunId) : undefined,
         );
       } catch (err) {
-        // Closed from outside: nothing the loop does is read any more.
-        if (err instanceof RunClosedError) abortLocalRun(runId);
+        // Closed from outside, or deleted: nothing the loop does is read any more.
+        if (isRunGone(err)) abortLocalRun(runId);
         throw err;
       }
     },
     // The proxy meters its own calls; a subscription's are the run's own row, kept up to date.
-    ...(model.binding.metering.kind === "inline"
-      ? {
-          metric: (event) => {
-            void events().then(
-              (sink) => sink.emit(event),
-              (err: unknown) => {
-                logger.warn("chat message metric dropped", { runId, err: getErrorMessage(err) });
-              },
-            );
-          },
-        }
-      : {}),
+    ...(model.binding.metering.kind === "inline" ? { metric: events.emit } : {}),
     async end({ finishReason, asked, step, error, usage, cost }) {
       // A failure of the database here must neither leave the message running, which the watchdog
       // would close as failed, nor its runs owed, which another message would tell.
@@ -290,23 +280,24 @@ function messageSink(
         logger.error("runs told by a chat message are still owed", {
           runId,
           toldRunIds,
-          error: getErrorMessage(err),
+          error: failureMessage(err),
         });
       });
       await hosted.quiet();
       const result: TerminalRunResult = {
         ...emptyRunResult(),
         status: asked ? "input_required" : STATUS_OF[finishReason],
+        ...(asked ? { asked } : {}),
         ...(finishReason === "deadline" ? { cutAtDeadline: true } : {}),
         ...(error ? { error } : {}),
         ...(usage ? { usage } : {}),
         ...(cost !== undefined ? { cost } : {}),
       };
       try {
-        await (await events()).finalize(result, step);
+        await events.finalize(result, step);
       } catch (err) {
         // Deleted with its conversation while it answered: no run is left to end.
-        if (!(err instanceof ApiError && err.status === 404)) throw err;
+        if (!isRunGone(err)) throw err;
       }
     },
     live,

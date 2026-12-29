@@ -11,6 +11,7 @@ import { describe, expect, it } from "bun:test";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import {
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
+  type QuestionAskedStepData,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -25,6 +26,7 @@ import {
   type WireCall,
 } from "./wire-answers.ts";
 import {
+  createCaptureSink,
   entriesOf,
   holdTimers,
   offeredTools,
@@ -91,6 +93,7 @@ async function run(
   runner: Partial<Omit<PiRunnerOptions, "model">> = {},
   context: Partial<ExecutionContext> = {},
   signal?: AbortSignal,
+  eventSink = createCaptureSink(),
 ) {
   const queue = [...answers];
   const { requests, sink } = await runAgainstStub({
@@ -109,6 +112,7 @@ async function run(
       ...runner,
     },
     context,
+    sink: eventSink,
     ...(signal ? { signal } : {}),
   });
   return { requests, sink, entries: entriesOf(sink.events), result: sink.finalized };
@@ -564,10 +568,41 @@ describe("a question to the person", () => {
       stop.signal,
     ).catch(() => {});
     expect(endings.map(({ finishReason, asked }) => [finishReason, asked])).toEqual([
-      ["stop", true],
+      ["stop", { entry_id: expect.any(String), tool_call_id: "call_q" }],
       ["error", undefined],
       ["cancelled", undefined],
     ]);
+  });
+
+  it("is named by the entry that holds it, waited for, even under an id used before", async () => {
+    const answers = [
+      { calls: [question("call_0", "x".repeat(21))] },
+      { calls: [question("call_0")] },
+    ];
+    const sink = createCaptureSink(async (entryId) => {
+      await Bun.sleep(30);
+      return { entryId };
+    });
+    const { entries, result } = await run(answers, { question: QUESTION }, {}, undefined, sink);
+    const { entry_id, tool_call_id } = result!.asked as QuestionAskedStepData;
+    expect(tool_call_id).toBe("call_0");
+    expect(callParts([entries[Number(entry_id) - 1]!])).toMatchObject([
+      { id: "call_0", arguments: { question: "Which one?" } },
+    ]);
+  });
+
+  it("is told lost when its entry was not stored", async () => {
+    const sink = createCaptureSink(async () => {
+      throw new Error("not stored");
+    });
+    const { result } = await run(
+      [{ calls: [question("call_q")] }],
+      { question: QUESTION },
+      {},
+      undefined,
+      sink,
+    );
+    expect(result).toMatchObject({ status: "input_required", asked: "lost" });
   });
 
   it("goes back to the model when its arguments break the bounds", async () => {

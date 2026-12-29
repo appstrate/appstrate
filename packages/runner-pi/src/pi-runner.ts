@@ -248,7 +248,7 @@ export interface LoopEnding {
    */
   finishReason: "stop" | "error" | "cancelled" | "deadline";
   /** It ends on a question to the person ({@link PiRunnerOptions.question}): neither failed nor cancelled. */
-  asked?: true;
+  asked?: TerminalRunResult["asked"];
   /** The failure it ends on, which a cancel may have cut short. */
   error?: RunError;
   modelCalls: number;
@@ -449,7 +449,7 @@ export interface PiRunnerOptions {
    * before the wait for the requests a stopped loop left in flight. Omitted: no such step.
    */
   turnEnd?: (ending: LoopEnding) => Record<string, unknown>;
-  /** The error of a loop that threw. Default: its message and its stack. */
+  /** The error of a loop that threw, whose model is then renamed. Default: its message and stack. */
   describeFailure?: (error: unknown) => RunError;
   /** The loop makes no call any more; the entries it handed over may still be stored. */
   onLoopEnd?: () => void;
@@ -762,7 +762,7 @@ export class PiRunner {
     const endTurn = async (
       finishReason: LoopEnding["finishReason"],
       error: RunError | undefined,
-      asked = false,
+      asked?: TerminalRunResult["asked"],
     ): Promise<void> => {
       if (!turnEnd) return;
       // Settled first: the tokens given back beside a last summary are known once it is stored.
@@ -810,17 +810,18 @@ export class PiRunner {
         usage: zeroUsage,
         // A runner-enforced timeout is a terminal of its own, distinct from a generic failure.
         ...(outOfTime ? { terminalStatus: "timeout" as const } : {}),
-        buildError: (message, error) =>
-          (failure = outOfTime
-            ? timeoutError(timeoutSeconds, loop)
-            : (this.opts.describeFailure?.(error) ?? {
-                message: renameModel(message, model.id, modelName),
-                stack: renameModel(
-                  error instanceof Error ? error.stack : undefined,
-                  model.id,
-                  modelName,
-                ),
-              })),
+        buildError: (message, error) => {
+          if (outOfTime) return (failure = timeoutError(timeoutSeconds, loop));
+          const said: RunError = this.opts.describeFailure?.(error) ?? {
+            message,
+            stack: error instanceof Error ? error.stack : undefined,
+          };
+          return (failure = {
+            ...said,
+            message: renameModel(said.message, model.id, modelName),
+            stack: renameModel(said.stack, model.id, modelName),
+          });
+        },
         stamp: (result) => {
           if (loop) Object.assign(result, { usage: loop.usage(), cost: loop.cost() });
           if (outOfTime) result.durationMs = Date.now() - runStart;
@@ -836,7 +837,9 @@ export class PiRunner {
     if (answered && !error) {
       await closingStep("deadline", "warn", { deadline_ms: Math.round(timeoutSeconds * 1000) });
     }
-    const asked = loop?.asked === true && !error && !cancelled;
+    // The id of the question's entry is known once it is stored.
+    await loop?.settle();
+    const asked = error || cancelled ? undefined : loop?.asked;
     await endTurn(
       cancelled ? "cancelled" : error ? "error" : answered ? "deadline" : "stop",
       error,
@@ -848,6 +851,7 @@ export class PiRunner {
       status: error ? "failed" : asked ? "input_required" : "success",
       ...(error ? { error } : {}),
       ...(loop?.handedOver && !error && !asked ? { handedOver: true } : {}),
+      ...(asked ? { asked } : {}),
       ...(answered && !error ? { cutAtDeadline: true } : {}),
       // Authoritative usage + cost travel with the finalize body, so the platform
       // does not depend on the side-channel `appstrate.metric` having landed.
@@ -1770,7 +1774,7 @@ export function driveRunTranscript(
         );
         gauge?.givenBack(tokens);
       }
-      await stored;
+      return stored;
     },
     onUsage: async ({ usage, cost }) => {
       await sink.emit(buildMetric({ timestamp: Date.now(), runId }, usage, cost));

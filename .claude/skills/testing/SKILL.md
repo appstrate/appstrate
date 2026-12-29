@@ -121,7 +121,7 @@ Instead of `mock.module()` (banned, see root `AGENTS.md`), use dependency inject
 | `redis.ts`            | `flushRedis()`, `closeRedis()`                                                                                                                    |
 | `sse.ts`              | SSE stream parsing                                                                                                                                |
 | `oauth-server.ts`     | Mock OAuth2 provider                                                                                                                              |
-| `transcript-fault.ts` | `failTranscriptInsert()` / `clearTranscriptFault()` — trigger that fails `transcript_entries` INSERTs with a chosen SQLSTATE                      |
+| `transcript-fault.ts` | `failTranscriptInsert()` / `clearTranscriptFault()` — trigger that fails `transcript_entries` INSERTs with a chosen SQLSTATE, each or `once`      |
 | `transcript.ts`       | `runTranscript()` / `runTranscriptRows()` — a run's stored transcript in append order; `warningSteps()` — its `warning` steps of one code         |
 | `chat.ts`             | `seedChat()`, `useChatScript()` (`script(answer)`, `script.held()` until `open()`), `chatOf(ctx)` — a conversation sent and read over the API     |
 | `message-fixtures.ts` | `seedConversation()`, `seedMessage()`, `seedLaunchedRun()`, `messageClaim()`, `said()` — a conversation's rows, without a model                   |

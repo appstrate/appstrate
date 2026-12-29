@@ -18,7 +18,7 @@ await i18n.loadNamespaces(["chat"]);
 
 const FAILED: ToolCallItem = {
   kind: "tool",
-  id: "tool:call_1",
+  id: "12:0",
   entryId: "12",
   responseEntryId: "13",
   callId: "call_1",

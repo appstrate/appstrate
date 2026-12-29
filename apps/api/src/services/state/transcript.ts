@@ -39,7 +39,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { runNamed, sendTogether, type DbOrTx } from "../../lib/db-helpers.ts";
+import { runNamed, sendTogether, failureMessage, type DbOrTx } from "../../lib/db-helpers.ts";
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
@@ -83,6 +83,14 @@ export function warningStep(
 /** The step that takes the place of a run event the platform could not store. */
 export function eventRejectedStep(eventType: string, message: string): TranscriptStep {
   return warningStep("event_rejected", message, { event_type: eventType });
+}
+
+export function eventsLostStep(count: number): TranscriptStep {
+  return warningStep(
+    "events_lost",
+    `${count} event(s) of this run could not be recorded: its transcript may be incomplete.`,
+    { count },
+  );
 }
 
 /** {@link fitTranscriptEntry}, logged when the entry was over the limit. */
@@ -220,7 +228,7 @@ export async function recordRunStep(
     logger.warn("failed to record a run's transcript step", {
       runId,
       type: step.type,
-      error: err instanceof Error ? err.message : String(err),
+      error: failureMessage(err),
     });
   }
 }
@@ -304,8 +312,8 @@ function holdsToolCall(id: string): SQL {
 /**
  * The entries of `owner` after position `afterId`, in order, at most `limit`; with `toolCallId`,
  * only those holding that tool call ({@link holdsToolCall}). A conversation that replies to a run
- * opens on that run's own entries, its instructions left out, and what the person asked in place of
- * its task message, which the platform wrote around it for the model; nothing when they asked nothing.
+ * opens on {@link repliedExchange}, the instructions left out, and what the person asked in place of
+ * each task message, which the platform wrote around it for the model; nothing when they asked nothing.
  * Of a conversation, `afterId` is the last entry its reader holds, and one that is not on the current
  * path is refused (`chat_head_moved`): the rest would not follow what they hold.
  */
@@ -353,12 +361,20 @@ export async function listTranscriptEntries(
     entryOnPath(transcriptEntries, pathTo(scope.orgId, headOf(scope.orgId, owner.chatSessionId))),
     withheldFilter(withheld),
   );
-  const replied = select(
+  const ofRun = select(
     askedOfRun,
-    eq(transcriptEntries.runId, repliedRun(scope.orgId, owner.chatSessionId)),
+    eq(transcriptEntries.runId, sql`exchange.id`),
     withheldFilter(new Set([...withheld, "system"])),
     or(isNull(roleOf), not(eq(roleOf, "user")), not(isNull(askedOfRun))),
-  );
+  ).as("of_run");
+  // One page per run, by the run's index: under one `ANY`, the planner may walk the whole table in
+  // order for the first entries, even for a conversation that replies to nothing.
+  const replied = db
+    .select({ id: ofRun.id, turnId: ofRun.turnId, entry: ofRun.entry, question: ofRun.question })
+    .from(sql`${repliedExchange(scope.orgId, owner.chatSessionId)} exchange`)
+    .crossJoinLateral(ofRun)
+    .orderBy(ofRun.id)
+    .limit(limit);
   const served = unionAll(replied, own).as("page");
   const rows = await db.select().from(served).orderBy(served.id).limit(limit);
   if (held !== undefined && rows.shift()?.id !== held) throw headMoved();
@@ -392,7 +408,11 @@ const repliedRun = (orgId: string, chatSessionId: string): SQL => sql`(
   )) LIMIT 1
 )`;
 
-/** The run's last assistant message and the tool results after it, in order. */
+/** The run a conversation replies to and every run that one goes on from. */
+const repliedExchange = (orgId: string, chatSessionId: string): SQL =>
+  pathTo(orgId, repliedRun(orgId, chatSessionId));
+
+/** The run's last assistant message, the tool results after it and the `question_asked` step, in order. */
 export async function listLastCalls(
   scope: OrgScope,
   runId: string,
@@ -424,7 +444,10 @@ export async function listLastCalls(
         eq(transcriptEntries.orgId, scope.orgId),
         eq(transcriptEntries.runId, runId),
         gte(transcriptEntries.id, sql`(${lastMessage})`),
-        eq(transcriptEntries.kind, "message"),
+        or(
+          eq(transcriptEntries.kind, "message"),
+          sql`${transcriptEntries.entry} ->> 'type' = 'question_asked'`,
+        ),
       ),
     )
     .orderBy(transcriptEntries.id);
@@ -528,7 +551,7 @@ const onConversationPath = (scope: OrgScope, chatSessionId: string, to?: SQL | s
       eq(transcriptEntries.chatSessionId, chatSessionId),
       entryOnPath(transcriptEntries, pathTo(scope.orgId, to ?? headOf(scope.orgId, chatSessionId))),
     ),
-    onPath(transcriptEntries.runId, pathTo(scope.orgId, repliedRun(scope.orgId, chatSessionId))),
+    onPath(transcriptEntries.runId, repliedExchange(scope.orgId, chatSessionId)),
   )!;
 
 function toEntry(

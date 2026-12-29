@@ -541,6 +541,8 @@
   "transcript.step.warning": "Avertissement",
   "transcript.step.warning.appstrate_tools_not_given": "Cet agent n’a pas reçu ses outils pour agir dans Appstrate. Il ne les a que s’il appartient à « $t(settings:spaces.personal.title) », s’y exécute et que vous le lancez vous-même depuis le tableau de bord ou le chat, ou depuis un autre de vos runs qui a ces outils.",
   "transcript.step.warning.appstrate_tools_unavailable": "Les outils avec lesquels cet agent agit dans Appstrate n’ont pas pu être ouverts : le run a continué sans eux. Relancez-le ; si cela se reproduit, demandez à un administrateur de vérifier que le serveur MCP de cette instance est activé.",
+  "transcript.step.warning.events_lost_one": "{{count}} événement n’a pas pu être enregistré : la trace est peut-être incomplète.",
+  "transcript.step.warning.events_lost_other": "{{count}} événements n’ont pas pu être enregistrés : la trace est peut-être incomplète.",
   "transcript.step.warning.model_fallback": "Le modèle choisi n’est plus disponible : un autre modèle répond à sa place.",
   "transcript.step.error": "Erreur",
   "transcript.step.retry": "Nouvelle tentative",

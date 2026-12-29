@@ -158,6 +158,10 @@ export const CAMEL_CASE_CARVE_OUTS: Record<string, CarveOut> = {
   inputTokensAbove: "4e model-provider registry (cost tiers)",
 
   durationMs: "4i canonical run events (runner finalize body)",
+  lastSequence: {
+    reason: "4i canonical run events (runner finalize body)",
+    within: ["#/paths/~1api~1runs~1{id}~1events~1finalize/"],
+  },
 
   modelId: "5c org model/credential ids",
   credentialId: "5c org model/credential ids",

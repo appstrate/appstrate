@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
+import { parseFileUri } from "@appstrate/core/file-uri";
+import { isImageMime } from "@appstrate/core/mime";
 import { FileChip, StoredFileThumbnail } from "@appstrate/ui/components/file-chip";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 import {
   useFileDownload,
   useFileImageSrc,
@@ -12,6 +15,7 @@ import {
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { useCurrentOrgId, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { ownFileContext } from "../../lib/file-link";
 import { hasListThumbnail, runFileDirection, type RunFileDirection } from "../../lib/files";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
@@ -115,7 +119,36 @@ function MessageFile({ file, onOpen }: { file: FileDto; onOpen: OpenFile | undef
   );
 }
 
+/** A file of a chat message, by what its transcript says of it: its run lists none. */
+export function SentFile({
+  file,
+  onOpen,
+}: {
+  file: Extract<UserPart, { type: "file" }>;
+  onOpen: OpenFile | undefined;
+}) {
+  const { t } = useTranslation(["files", "chat"]);
+  const readable = useRowSpaceGrants()(file.spaceId, "files:read");
+  const space = useSpaceLabelOf()(file.spaceId);
+  const noAccess = space ? t("chat:file.noAccessIn", { name: space }) : t("chat:file.noAccess");
+  const { mime_type: mime, name = file.uri, spaceId } = file;
+  const id = readable ? parseFileUri(file.uri) : null;
+  return (
+    <FileChip
+      name={name}
+      mime={mime}
+      title={readable ? name : noAccess}
+      media={id && isImageMime(mime) ? <Thumbnail file={{ id, mime, spaceId }} /> : undefined}
+      action={
+        id && onOpen
+          ? { label: `${t("row.open")}: ${name}`, onActivate: () => onOpen({ id, name, spaceId }) }
+          : null
+      }
+    />
+  );
+}
+
 /** Mounted for an image alone: no other file's content is read. */
-function Thumbnail({ file }: { file: FileDto }) {
+function Thumbnail({ file }: { file: { id: string; mime: string; spaceId?: string } }) {
   return <StoredFileThumbnail src={useFileImageSrc(file.id, file.spaceId)} mime={file.mime} />;
 }

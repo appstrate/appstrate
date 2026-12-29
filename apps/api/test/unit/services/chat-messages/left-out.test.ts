@@ -3,6 +3,7 @@
 /** What a message is told of the integrations it goes without (`left-out.ts`). */
 
 import { describe, expect, it } from "bun:test";
+import { DrizzleQueryError } from "drizzle-orm";
 import {
   leftOutOnConnection,
   noToolText,
@@ -35,6 +36,14 @@ describe("the integrations that did not start for a message", () => {
     const text = notStartedText([late, failed("Refused."), failed("Refused.")]);
     expect(text).toContain("did not start");
     expect(text.split("Refused.")).toHaveLength(2);
+  });
+
+  it("say why a query failed, never what it held", () => {
+    const error = new DrizzleQueryError("select 1", ["a-parameter"], new Error("connection reset"));
+    const text = notStartedText([{ integrationId: DOCS, error }]);
+    expect(text).toContain("did not start");
+    expect(text).toContain("connection reset");
+    expect(text).not.toContain("a-parameter");
   });
 
   it("quote what a local server wrote, bounded, its secrets scrubbed, on the line's own terms", () => {

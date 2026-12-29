@@ -969,7 +969,9 @@ picks a model uses this component.
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
     question muted over what was answered, and who gave it. The input of an agent that names no such
-    field is not there: its Trace has it, and the run opens on the agent's side. A message past its
+    field is not there: its Trace has it, and the run opens on the agent's side. The run of a chat
+    message has no input: what was said is read off its transcript and drawn as the chat draws it
+    (`SentMessage`), with nothing on that side when the platform opened the message. A message past its
     retention is said in words in its place; one the reader's role does not show, once, on the first
     part.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
@@ -988,7 +990,8 @@ picks a model uses this component.
     wrote, one line each and nothing to act on.
   - The row under the reply (`TurnFooter`) is always there, at one height, with « Copier » and the
     model once the run ended, as in the chat. The loader and its clock follow the chat's rule (§ « The
-    thread »); until the run's loop opens, that row says « Démarrage… ».
+    thread »); until the run's loop opens, that row says « Démarrage… », but for the run of a chat message,
+    which starts nothing.
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
     nor the chat (`transcriptBlocks`); a warning and an error are in both.
   - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its
@@ -1052,9 +1055,9 @@ picks a model uses this component.
   - The chat's is the same component (`TraceView`, `run-detail/trace-view.tsx`), a heading over each
     reply (§13 « Context panel »).
   - A search reads what the pages hold too, and says « dans le contenu » on a line found by it.
-  - A count of the overview opens it on its filter. The address of a line (`entryLink`) opens its page
-    over the Trace. From where that line is read already (« Voir dans le run »), the link leads to it
-    alone, marked (`IN_PLACE`).
+  - A count of the overview opens it on its filter. The address of a line (`lineLink`: its id,
+    `?entry=42:3`; an entry's alone names its first line) opens its page over the Trace. From where
+    that line is read already (« Voir dans le run »), the link leads to it alone, marked (`IN_PLACE`).
 
 ### Model configurations
 
@@ -1308,7 +1311,11 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   page of their side panel: the call's facts, then the action's arguments and response; the calls of
   an action that made several are under it, a line each. In « Appels » a click on a row always opens
   it (`?call=`), whatever made the call, and « Voir dans le run » leads to the run's Trace, open on
-  the action (`?entry=&action=`). In the Journal, the chat and the Trace, the action's line opens it.
+  the action (`?entry=`). In the Journal, the chat and the Trace, the action's line opens it.
+  A call is of the only action that bears its id, whatever that one's name. A provider may give
+  several one id: the integration and the tool of the call tell them apart (`actionsOfCall`). When
+  they do not, one sentence says so: the call shows no action and leads to the run, and the action
+  shows none of those calls.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one stretched link
   (`absolute inset-0`), never a link around a button.
 
@@ -1688,6 +1695,12 @@ composer. What asks and what is answered are drawn by `packages/ui`, for any pag
 (`question-form.tsx`) gives a reply and never sends it, `GivenAnswer` (`answer-lines.tsx`) reads the
 questions with their answers, never the text the model reads.
 
+The question asked is the one the run's `question_asked` step names. Any other was never asked:
+refused, cut with its message, or whose refusal was lost. Neither the thread nor the Journal draws it
+(`transcriptBlocks`), and both Traces keep its call, failed or interrupted. Before that step is read,
+only the last message of a run may show a question, out of use: the loop goes on from a question it
+refused, never from the one it asks.
+
 The question of an agent the assistant launched is the same card, under the agent's line: its title
 names the agent, and a note above the buttons says that the agent wrote it, never to be answered with
 a password, a key or a code. It stays open past the messages that follow, and the composer does not
@@ -1697,11 +1710,13 @@ its form, out of use. The agent's line reads « en attente de réponse », then 
 
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
 versions, the switch « 1 / 2 » (`MessageVersions`), the same under an answer
-(`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's
-place, over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis
-reste fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a
-tool acted, an agent was launched or a file was published after the message. A version shown keeps the
-message where it was on screen and the focus on the switch. On screen it is a « version », never a branch.
+(`own-message-actions.tsx`); none of the last three while a message runs, nor under what was asked of
+a run the conversation replies to, which is no message of its own. An edit takes the bubble's place,
+over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis reste
+fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a tool
+acted, an agent was launched or a file was published after the message. A version shown keeps the
+message where it was on screen and the focus on the switch. On screen it is a « version », never a
+branch.
 
 An external tool, one the caller of the run executes, never joins an activity: its call, and the
 result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),

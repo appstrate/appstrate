@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, DrizzleQueryError, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   connectionCalls,
@@ -41,6 +41,7 @@ import { recordToolSnapshot } from "../../../src/services/integration-tool-snaps
 import { initProxyLimits } from "../../../src/services/proxy-limits.ts";
 import {
   openRunToolSources,
+  RequiredIntegrationUnavailableError,
   type OpenRunToolSourcesInput,
   type RunToolHost,
 } from "../../../src/services/run-loop/tool-sources/index.ts";
@@ -2577,6 +2578,30 @@ async function launch(input: {
     lost: unavailable.map(({ name, reason }) => `${name}: ${reason}`),
   };
 }
+
+describe("an integration a failed query keeps from starting", () => {
+  it("says why, never what the query held, required or not", async () => {
+    await seedRunFor([ID]);
+    const error = new DrizzleQueryError("select 1", ["a-parameter"], new Error("connection reset"));
+    const local: IntegrationSpawnSpec = {
+      ...remoteSpec({ toolAllowlist: ["search"], blockedTools: [], hiddenTools: [] }),
+      sourceKind: "local",
+      manifest: { name: ID, version: "1.0.0", server: { type: "node", entry_point: "x.ts" } },
+    };
+    const { sources, notStarted } = await open([local], {
+      startSandbox: () => Promise.reject(error),
+    });
+    const told = [
+      ...notStarted.map((left) => left.error),
+      new RequiredIntegrationUnavailableError(ID, error).message,
+    ];
+    expect(told).toEqual([
+      `Integration '${ID}' did not start: connection reset`,
+      `Required integration '${ID}' failed to start: connection reset`,
+    ]);
+    await sources.close();
+  });
+});
 
 describe("a required integration whose api_call the launch withholds", () => {
   for (const tools of [["api_call"], ["api_upload"], ["api_call", "api_upload"], "*" as const]) {

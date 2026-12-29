@@ -5975,7 +5975,7 @@
         },
         "tags": ["Runs"],
         "summary": "Ingest one signed CloudEvent (HMAC)",
-        "description": "Receives a single AFPS `RunEvent` CloudEvent from the run's HttpSink. Authenticated via Standard Webhooks HMAC-SHA256 (`webhook-id`, `webhook-timestamp`, `webhook-signature` headers). Idempotent: duplicate `webhook-id` values inside the replay window return `200 { outcome: \"replay\" }` without reprocessing. Events with non-contiguous sequence numbers are buffered and drained in order on the next contiguous arrival or when a terminal event flushes the buffer.",
+        "description": "Receives a single AFPS `RunEvent` CloudEvent from the run's HttpSink. Authenticated via Standard Webhooks HMAC-SHA256 (`webhook-id`, `webhook-timestamp`, `webhook-signature` headers). Idempotent: duplicate `webhook-id` values inside the replay window return `200 { outcome: \"replay\" }` without reprocessing. Events with non-contiguous sequence numbers are buffered, and drained in order when the missing one arrives, when an event emitted `REMOTE_RUN_BUFFER_FLUSH_MS` (65 s by default) after the first one held gives it up, or when the run ends.",
         "parameters": [
           {
             "name": "id",
@@ -6146,7 +6146,7 @@
         },
         "tags": ["Runs"],
         "summary": "Terminal RunResult — close the sink (HMAC, idempotent)",
-        "description": "Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay after the sink is closed returns `200 { ok: true }` without re-broadcasting.\n\nThe runner declares the outcome; the platform infers none of it. `status` is required, and `usage` is required when `status` is `success` — either missing is a 400. Two rules can still turn a reported `success` into `failed`: an output that violates the agent's declared output schema, and a `usage` with zero `input_tokens` and zero `output_tokens`, which means the LLM was never reached (the run is failed with a \"could not reach the LLM API\" error). On any other status, a missing `usage` keeps the last cumulative usage the run reported through `appstrate.metric` events.",
+        "description": "Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay racing the first returns `200 { ok: true }` without re-broadcasting, and a later one `410`.\n\nEvents the runner handed out and the platform never stored are told in the run's transcript, by a `warning` step whose `data` is `{ code: \"events_lost\", count }`: one where stored events surround the missing ones, and one at the end when `lastSequence` is past the last event stored. The status does not change.\n\nThe runner declares the outcome; the platform infers none of it. `status` is required, and `usage` is required when `status` is `success` — either missing is a 400. Two rules can still turn a reported `success` into `failed`: an output that violates the agent's declared output schema, and a `usage` with zero `input_tokens` and zero `output_tokens`, which means the LLM was never reached (the run is failed with a \"could not reach the LLM API\" error). On any other status, a missing `usage` keeps the last cumulative usage the run reported through `appstrate.metric` events.",
         "parameters": [
           {
             "name": "id",
@@ -6190,7 +6190,7 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "AFPS runtime `TerminalRunResult` — `output`, the required terminal `status`, optional `error`/`durationMs`, and authoritative `usage`/`cost`. Unknown top-level keys are ignored.",
+                "description": "AFPS runtime `TerminalRunResult` — `output`, the required terminal `status`, optional `error`/`durationMs`/`lastSequence`, and authoritative `usage`/`cost`. Unknown top-level keys are ignored.",
                 "required": ["status"],
                 "properties": {
                   "output": {},
@@ -6244,6 +6244,11 @@
                     "type": "number",
                     "minimum": 0,
                     "description": "Authoritative terminal run cost in USD, written to the `runs` row."
+                  },
+                  "lastSequence": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The `sequence` of the last event the runner handed out, delivered or not. Without it, events lost at the end of the run go unnoticed. A malformed value is ignored."
                   }
                 }
               }
@@ -46125,7 +46130,7 @@
                               },
                               "tool_call_id": {
                                 "type": ["string", "null"],
-                                "description": "The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made."
+                                "description": "The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made."
                               },
                               "request_id": {
                                 "type": ["string", "null"],
@@ -46215,7 +46220,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too."
+            "description": "Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model, which may give it again, in the same run or in another: give `runId` too, and the rows of every action of that run bearing it are returned."
           },
           {
             "name": "connection_id",
@@ -46488,7 +46493,7 @@
                               },
                               "tool_call_id": {
                                 "type": ["string", "null"],
-                                "description": "The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made."
+                                "description": "The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made."
                               },
                               "request_id": {
                                 "type": ["string", "null"],
@@ -46610,7 +46615,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too."
+            "description": "Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model, which may give it again, in the same run or in another: give `runId` too, and the rows of every action of that run bearing it are returned."
           },
           {
             "name": "connection_id",
@@ -46883,7 +46888,7 @@
                               },
                               "tool_call_id": {
                                 "type": ["string", "null"],
-                                "description": "The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made."
+                                "description": "The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made."
                               },
                               "request_id": {
                                 "type": ["string", "null"],
@@ -53117,7 +53122,7 @@
           },
           "can_reply": {
             "type": "boolean",
-            "description": "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module."
+            "description": "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message; and neither it nor a run it continues acted in a space they no longer read. Always false outside a dashboard session, during a role preview, and without the chat module."
           },
           "can_message": {
             "type": "boolean",
@@ -60949,6 +60954,7 @@
                   "runtime_ready",
                   "turn_end",
                   "run_launched",
+                  "question_asked",
                   "child_run_ended",
                   "child_run_alert"
                 ]

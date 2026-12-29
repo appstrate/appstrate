@@ -59,4 +59,24 @@ describe("the reads of a conversation on an instance that holds many", () => {
     // Its messages a few times over (its path, the run it replies to), and no run of elsewhere.
     expect(await rowsRead("runs", read)).toBeLessThan(ELSEWHERE);
   });
+
+  it("gives its first entries without looking for them among those of long runs", async () => {
+    // Few runs of many entries: what makes a walk of the whole table look cheap for a small page.
+    await db.execute(sql`DELETE FROM runs WHERE id LIKE 'run_%' AND substr(id, 5)::int > 100`);
+    await db.execute(sql`INSERT INTO transcript_entries (org_id, run_id, turn_id, kind, entry)
+      SELECT org_id, id, 'turn', 'step', '{"kind":"step","type":"log"}'
+      FROM runs, generate_series(1, 200) WHERE message_session_id IS NULL`);
+    const LIMIT = 10;
+    const read = () =>
+      listTranscriptEntries({ orgId: ctx.orgId }, { chatSessionId }, { limit: LIMIT });
+    expect(await read()).toHaveLength(LIMIT);
+    expect(await rowsRead("transcript_entries", read)).toBe(LIMIT);
+
+    // It replies to a run that goes on from two others: a page of each at most, beside its own.
+    await db.execute(sql`UPDATE runs SET previous_run_id = CASE id
+      WHEN 'msg_1' THEN 'run_3' WHEN 'run_3' THEN 'run_2' ELSE 'run_1' END
+      WHERE id IN ('msg_1', 'run_3', 'run_2')`);
+    expect(await read()).toHaveLength(LIMIT);
+    expect(await rowsRead("transcript_entries", read)).toBeLessThanOrEqual(4 * LIMIT);
+  });
 });

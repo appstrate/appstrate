@@ -16,7 +16,7 @@ describe("createEntryAppender", () => {
     const stored: string[] = [];
     const append = createEntryAppender(async (entry) => {
       stored.push(entry.kind === "step" ? entry.type : entry.kind);
-      return stored.length;
+      return { entryId: String(stored.length) };
     });
     let anchorKnown!: () => void;
     const anchor = new Promise<void>((resolve) => (anchorKnown = resolve));
@@ -27,8 +27,8 @@ describe("createEntryAppender", () => {
     const reprompt = append(step("reprompt"));
     anchorKnown();
 
-    expect(await compaction).toBe(1);
-    expect(await reprompt).toBe(2);
+    expect(await compaction).toEqual({ entryId: "1" });
+    expect(await reprompt).toEqual({ entryId: "2" });
     expect(stored).toEqual(["compaction", "reprompt"]);
   });
 
@@ -37,12 +37,12 @@ describe("createEntryAppender", () => {
     const append = createEntryAppender(async () => {
       calls += 1;
       if (calls === 1) throw new Error("store unavailable");
-      return calls;
+      return { entryId: String(calls) };
     });
     const failed = append(step("reprompt"));
     const next = append(step("reprompt"));
     await expect(failed).rejects.toThrow("store unavailable");
-    expect(await next).toBe(2);
+    expect(await next).toEqual({ entryId: "2" });
     await append.settled();
   });
 });

@@ -7,6 +7,8 @@ import { tracedReplies } from "../src/ui/conversation-trace.ts";
 import {
   assistantEntry,
   inTurn,
+  questionAskedEntry,
+  questionPart,
   stepEntry,
   threadOf,
   toolCallPart,
@@ -42,7 +44,7 @@ describe("tracedReplies", () => {
       [2, "run_b", "Merci"],
     ]);
     expect(replies.map(lines)).toEqual([
-      ["u1", "a1:0", "tool:c1 success"],
+      ["u1", "a1:0", "a1:1 success"],
       ["u2", "a2:0"],
     ]);
     expect(replies[0]!.items[0]).toMatchObject({ role: "user", toAssistant: true, entryId: null });
@@ -91,7 +93,45 @@ describe("tracedReplies", () => {
     );
     const replies = tracedReplies(messages);
     expect(replies.map(({ running }) => running)).toEqual([false, true]);
-    expect(replies.map(lines)).toEqual([["tool:old interrupted"], ["u2", "tool:p1 running"]]);
+    expect(replies.map(lines)).toEqual([["a1:0 interrupted"], ["u2", "a2:0 running"]]);
+  });
+
+  it("tells apart the calls two replies made under one id", () => {
+    const turn = (n: number) => [
+      userEntry(`u${n}`, "encore"),
+      assistantEntry(`a${n}`, [toolCallPart("call_1", "x", { n })]),
+      toolEntry(`t${n}`, [toolResponsePart("call_1", `answer ${n}`)]),
+      turnEndEntry(`e${n}`),
+    ];
+    const calls = tracedReplies(threadOf([...turn(1), ...turn(2)])).map(({ items }) => items[1]);
+    expect(calls).toMatchObject([
+      { id: "a1:0", arguments: { n: 1 }, response: { response: "answer 1" } },
+      { id: "a2:0", arguments: { n: 2 }, response: { response: "answer 2" } },
+    ]);
+  });
+
+  it("keeps a question refused in its own message, which the thread leaves out", () => {
+    const messages = threadOf([
+      userEntry("u1", "hi"),
+      assistantEntry("a1", [questionPart("c1", { question: "Lequel ?" })]),
+      toolEntry("t1", [toolResponsePart("c1", "Too many questions", { is_error: true })]),
+      assistantEntry("a2", "Je choisis."),
+      turnEndEntry("e1"),
+    ]);
+    expect(tracedReplies(messages).map(lines)).toEqual([["u1", "a1:0 error", "a2:0"]]);
+  });
+
+  it("keeps, as interrupted, a question whose refusal was lost, and draws no line for the one asked", () => {
+    const messages = threadOf([
+      userEntry("u1", "hi"),
+      assistantEntry("a1", [questionPart("c1", { question: "Lequel ?" })]),
+      assistantEntry("a2", [questionPart("c1", { question: "Pour qui ?" })]),
+      questionAskedEntry("q1", "a2", "c1"),
+      turnEndEntry("e1"),
+    ]);
+    expect(tracedReplies(messages).map(lines)).toEqual([
+      ["u1", "a1:0 interrupted", "a2:0 handed_over"],
+    ]);
   });
 
   it("leaves out a send the server refused", () => {

@@ -541,7 +541,7 @@ test("a line of the Trace opens its page wherever it is pressed, but for what an
   await back.click();
 
   // A launched run: its chevron unfolds it there, a line of its own work opens nothing over it.
-  const launched = line("tool:c1");
+  const launched = line("3:0");
   await launched.getByRole("button", { name: /^Afficher ce qu’a fait/ }).click();
   await launched.getByText("Trois offres trouvées.").click();
   await expect(back).toHaveCount(0);
@@ -563,7 +563,7 @@ test.describe("on a phone", () => {
     const { studio } = addressesOf(browserCtx.org);
     await page.goto(`${studio(runRest("@acme/veille", "veille"))}#trace`);
 
-    const launched = page.locator('[data-item-id="tool:c1"]');
+    const launched = page.locator('[data-item-id="1:0"]');
     const chevron = launched.getByRole("button", { name: /^Afficher ce qu’a fait/ });
     await expect(chevron).toBeVisible();
     // As high as any line of a transcript.

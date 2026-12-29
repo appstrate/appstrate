@@ -1,33 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Regression tests for the HMAC-signed event-ingestion path:
- * `POST /api/runs/:id/events` + `POST /api/runs/:id/events/finalize`.
- *
- * Protects two properties of the HttpSink transport:
- *
- *   1. Ingestion + finalize MUST not crash when the platform is booted
- *      without Redis (Tier 0 dev mode). Before the `EventBuffer` +
- *      `getCache()` abstractions landed, every event POST called
- *      `getRedisConnection()` directly — which throws on `REDIS_URL`
- *      absence, stalling every run at `status=running`. The tests here
- *      go through the same `getCache()` / `getEventBuffer()` indirection
- *      the production code uses; running them in both Redis and
- *      non-Redis modes would require module-reload gymnastics, so we
- *      assert the data-plane contract (events persist → finalize writes
- *      the complete row) which would fail in either infra mode if the
- *      abstractions were bypassed.
- *
- *   2. `result.output` / `result.checkpoint` sent with
- *      finalize land on `runs.result`. Before the tee sink merged
- *      aggregator fields into the finalize POST, tools that emitted
- *      events via stdout produced an empty result column.
- *      This test is the server-side half of the contract: when the
- *      container POSTs a complete `result`, the row is complete too.
+ * The HMAC-signed ingestion of a run's events, `POST /api/runs/:id/events` and
+ * `POST /api/runs/:id/events/finalize`: what is posted is stored once and in order, and the row of a
+ * finalized run is complete, with or without Redis.
  */
 
 import type { ModelPayer } from "@appstrate/core/model-payer";
-import { describe, it, expect, beforeEach, afterEach, afterAll, spyOn, type Mock } from "bun:test";
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  afterAll,
+  setSystemTime,
+  spyOn,
+  type Mock,
+} from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, llmUsage, packages, transcriptEntries } from "@appstrate/db/schema";
@@ -48,7 +38,7 @@ import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import { failTranscriptInsert, clearTranscriptFault } from "../../helpers/transcript-fault.ts";
-import { runTranscriptRows } from "../../helpers/transcript.ts";
+import { runTranscriptRows, warningSteps } from "../../helpers/transcript.ts";
 import {
   finalizeRun,
   getRunSinkContext,
@@ -365,22 +355,9 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(after?.lastEventSequence).toBe(2);
   });
 
-  // Regression for the buffer-stuck-until-finalize bug.
-  //
-  // Symptom: on a 10-tool parallel turn, the runner's HttpSink fires 10
-  // POSTs near-simultaneously. `verifyRunSignature` middleware loads each
-  // request's snapshot of `lastEventSequence` BEFORE any of them
-  // persists, so all 10 see the same stale value. Only one (whichever
-  // matches `seq === snap + 1`) wins the fast path; the other 9 fall
-  // into the buffer path. Pre-fix, the buffer path did NOT re-attempt a
-  // drain — those 9 events sat in Redis until finalize's gap_fill,
-  // collapsing 30s of real-time event activity into a single visual
-  // burst at run end.
-  //
-  // We simulate the snapshot-staleness window by hand-advancing
-  // `lastEventSequence` between the two POSTs to mimic a fast-path
-  // request that completed between request A's middleware snapshot and
-  // request A's drain attempt.
+  // Requests of one burst each read `lastEventSequence` before any of them stores: those buffered on
+  // a stale value read it again and drain, or they would wait until the run ends or the gap is
+  // given up.
   it("buffer path refreshes snapshot and drains when DB has advanced", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -393,18 +370,10 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [mid1] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(mid1?.lastEventSequence).toBe(0);
 
-    // Step 2: simulate a concurrent fast-path that advanced DB to seq=2
-    // without leaving anything in the buffer. Pre-fix, the buffer entry
-    // for seq=3 stays untouched — no contiguous arrival ever wakes the
-    // drain.
+    // Step 2: another request advances the DB to seq=2, and drains nothing.
     await db.update(runs).set({ lastEventSequence: 2 }).where(eq(runs.id, runId));
 
-    // Step 3: POST seq=4. Middleware reads fresh snapshot=2; 4 != 3 →
-    // buffer path. With the fix, the buffer path's refresh-and-drain
-    // now sees DB.lastSeq=2 and seq=3 in the buffer (contiguous!),
-    // persists seq=3, then peeks seq=4 (just buffered), persists. Final
-    // lastSeq=4. Without the fix, both 3 and 4 sit in the buffer and
-    // lastSeq stays at 2 until finalize.
+    // Step 3: POST seq=4, past the next one expected → buffered, then both are drained.
     const env4 = buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData("fourth"), 4);
     const res4 = await postEvent(runId, env4);
     expect(res4.status).toBe(200);
@@ -413,26 +382,13 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(after?.lastEventSequence).toBe(4);
   });
 
-  // Regression for the silent-event-drop on bursty parallel turns.
-  //
-  // Symptom: on a 10-tool parallel turn, the 10 `tool_execution_end`
-  // rows were missing from the run's log even though the runner POSTed
-  // every event. The runner's HttpSink assigns sequence numbers
-  // synchronously but the fetch calls race, so events past the contiguous
-  // prefix land at the platform out of order and get buffered. When
-  // some intermediate sequence's POST never won the fast-path CAS,
-  // every later buffered event sat in the buffer until finalize's
-  // `drainBufferedEvents(allowGaps: true)`. The gap_fill branch called
-  // `persistEventAndAdvance(seq=56)` but the strict CAS predicate
-  // `lastEventSequence = seq - 1` rejected it (`last` was still 32),
-  // the buffer entry was removed regardless, and the row was silently
-  // lost. The fix relaxes the CAS to `lastEventSequence < seq` in
-  // allowGap mode so the jump is honoured.
-  it("finalize drains buffered events past a sequence gap (gap_fill regression)", async () => {
+  // The runner's HttpSink numbers its events synchronously but its POSTs race: those past a missing
+  // one are buffered, and finalize's drain goes over the gap. The CAS is on the snapshot the drain
+  // judged the head against, so the jump is honoured and what it jumps over is counted.
+  it("finalize drains buffered events past a sequence gap", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
-    // Plant a 50-event burst entirely past a gap: seq=1 is missing,
-    // seq=2..51 all post out-of-order so they go to buffer.
+    // seq=1 is missing: the ten after it are buffered.
     for (const sequence of [3, 5, 4, 7, 6, 2, 9, 8, 11, 10]) {
       const env = buildEnvelope(
         runId,
@@ -448,10 +404,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     const [mid] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(mid?.lastEventSequence).toBe(0);
 
-    // Finalize triggers drainBufferedEvents(allowGaps: true). Without the
-    // gap_fill CAS fix, every seq=2..11 buffered event would be removed
-    // from the buffer with no dispatch — the transcript would hold none of
-    // this batch.
+    // Finalize drains over the gap: the transcript holds the whole batch.
     const res = await postFinalize(runId, {
       status: "success",
       durationMs: 100,
@@ -468,13 +421,138 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       .map(stepMessage)
       .filter((message) => typeof message === "string" && message.startsWith("gap-"));
     expect(gapLogs.length).toBe(10);
+    // The sequence that never came is told, at its place.
+    expect(logs[0]!.entry).toMatchObject({ data: { code: "events_lost", count: 1 } });
+    expect(await warningSteps(runId, "events_lost")).toHaveLength(1);
   });
 
-  // Regression for the dead buffer head. `buffer.remove` runs OUTSIDE the
-  // transaction that commits the event, so a committed sequence can survive in
-  // the buffer (failed removal, or a stale-snapshot POST re-inserting it).
-  // The drain used to treat that head as a gap and bail, stranding every later
-  // event — including under `allowGaps`, so finalize could not rescue them.
+  /** Sends event `sequence`, emitted `atMs` after the first on its runner's clock. */
+  const post = async (runId: string, sequence: number, atMs = 0) => {
+    const res = await postEvent(runId, {
+      ...buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData(`#${sequence}`), sequence),
+      time: new Date(1_700_000_000_000 + atMs).toISOString(),
+    });
+    return ((await res.json()) as { outcome?: string }).outcome;
+  };
+  /** What each entry says: an event's message, or how many are missing at its place. */
+  const told = async (runId: string) =>
+    (await runTranscriptRows(runId)).map(
+      ({ entry }) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
+    );
+  const ended = {
+    status: "success",
+    durationMs: 100,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  };
+
+  it("tells the last events its runner handed out and never delivered, once", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await post(runId, 1);
+
+    expect((await postFinalize(runId, { ...ended, lastSequence: 3 })).status).toBe(200);
+    expect((await postFinalize(runId, { ...ended, lastSequence: 9 })).status).toBe(410);
+
+    expect((await runTranscriptRows(runId)).map((row) => row.entry)).toMatchObject([
+      { data: { message: "#1" } },
+      { type: "warning", level: "warn", data: { code: "events_lost", count: 2 } },
+    ]);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(row).toMatchObject({ status: "success", error: null });
+  });
+
+  for (const [what, stated] of [
+    ["states no last sequence", {}],
+    ["states one the platform cannot read", { lastSequence: "3" }],
+    ["states the last one stored", { lastSequence: 3 }],
+  ] as const) {
+    it(`tells no loss when every event came, out of order, and its runner ${what}`, async () => {
+      const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+      for (const sequence of [3, 2, 1]) await post(runId, sequence);
+      // Drained live, before the end.
+      expect(await told(runId)).toEqual(["#1", "#2", "#3"]);
+      expect((await postFinalize(runId, { ...ended, ...stated })).status).toBe(200);
+      expect(await runTranscriptRows(runId)).toHaveLength(3);
+    });
+  }
+
+  it("counts every missing event once, whatever races the end of the run", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    for (const sequence of [3, 6]) await post(runId, sequence);
+
+    const body = { ...ended, lastSequence: 8 };
+    await Promise.all([
+      post(runId, 1),
+      postFinalize(runId, body),
+      post(runId, 5),
+      postFinalize(runId, body),
+      post(runId, 2),
+    ]);
+
+    const entries = await told(runId);
+    const stored = entries.filter((entry) => typeof entry === "string");
+    const lost = entries.reduce<number>((sum, entry) => sum + (Number(entry) || 0), 0);
+    expect(new Set(stored).size).toBe(stored.length);
+    expect(stored).toContain("#6");
+    expect(lost + stored.length).toBe(8);
+  });
+
+  it("stores the later events over a gap its runner gave up on, while the run goes on", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await post(runId, 1);
+    // By default, #2 and #3 may still come: held until a gateway's 60 s timeout, then sent again.
+    expect(await post(runId, 4, 200)).toBe("buffered");
+    expect(await post(runId, 6, 65_000)).toBe("buffered");
+    expect(await told(runId)).toEqual(["#1"]);
+    // Past that they are lost; #5, emitted later, is still waited for.
+    expect(await post(runId, 7, 65_300)).toBe("buffered");
+    expect(await told(runId)).toEqual(["#1", 2, "#4"]);
+    expect(await post(runId, 5, 64_900)).toBe("persisted");
+    const whole = ["#1", 2, "#4", "#5", "#6", "#7"];
+    expect(await told(runId)).toEqual(whole);
+    // One that comes after its gap was claimed is already counted.
+    expect(await post(runId, 3, 100)).toBe("replay");
+    expect(await told(runId)).toEqual(whole);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row).toMatchObject({ status: "running", lastEventSequence: 7 });
+  });
+
+  it("keeps what waits for a missing event through a long silence", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    for (const sequence of [1, 3]) await post(runId, sequence);
+    try {
+      setSystemTime(new Date(Date.now() + 30 * 60_000));
+      expect(await post(runId, 2)).toBe("persisted");
+    } finally {
+      setSystemTime();
+    }
+    expect(await told(runId)).toEqual(["#1", "#2", "#3"]);
+  });
+
+  it("counts no event stored while its run closes as lost", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await post(runId, 1);
+    const read = (await getRunSinkContext(runId))!;
+    await post(runId, 2);
+
+    const result = { ...emptyRunResult(), ...ended, status: "success" as const, lastSequence: 3 };
+    await finalizeRun({ run: read, result });
+
+    expect(await told(runId)).toEqual(["#1", "#2", 1]);
+  });
+
+  it("judges a buffered event again when another claim stopped short of it", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await post(runId, 5);
+    const stale = (await getRunSinkContext(runId))!;
+    for (const sequence of [1, 2]) await post(runId, sequence);
+
+    await finalizeRun({ run: stale, result: { ...emptyRunResult(), ...ended, status: "success" } });
+
+    expect(await told(runId)).toEqual(["#1", "#2", 2, "#5"]);
+  });
+
+  // A buffered copy is removed outside the transaction that stores its event: one that survives is
+  // dropped, not taken for a gap that holds the events behind it.
   it("drains past a buffered head the run already persisted", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -536,9 +614,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(await buffer.peekLowest(runId)).toBeNull();
   });
 
-  // The Postgres commit is authoritative — a buffer removal that fails after it
-  // must not throw out of ingestion. It used to bubble up to `ingestRunEvent`,
-  // which released the replay key and answered 500 for an event already on disk.
+  // The database's commit decides: a buffered copy that cannot be removed after it fails no request.
   it("answers 200 when the buffer removal fails after a committed drain", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -571,11 +647,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(logs.map(stepMessage)).toContain("ooo-3");
   });
 
-  // Regression for the HttpSink off-by-one: the first event emitted by
-  // HttpSink carries sequence=1 (not 0). With `last_event_sequence`
-  // defaulting to 0, `sequence === last + 1` must accept 1 on the
-  // fast-path — a bug here drops the first event as replay and the user
-  // loses the boot-phase logs.
+  // The first event of a runner is #1, and `last_event_sequence` starts at 0.
   it("persists the first event (sequence=1) on the fast-path", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent", { status: "pending" });
 
@@ -606,26 +678,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(row?.status).toBe("running");
   });
 
-  // Regression for the persist-vs-CAS race in `persistEventAndAdvance`.
-  //
-  // Before the fix, `sink.handle(event)` ran BEFORE the CAS that
-  // advances `runs.last_event_sequence`. Two concurrent ingestion
-  // paths could both observe `lastSeq === sequence - 1` (the in-memory
-  // snapshot taken at request start), both append, and
-  // both insert an identical row for the same sequence —
-  // only the CAS losing the race would no-op, but the row was already
-  // double-written. An append has no idempotency key and the
-  // platform-wide replay cache only dedupes on `(runId, webhookId)`,
-  // not `(runId, sequence)`, so it cannot save us here.
-  //
-  // The race manifested in production as identical paired log rows
-  // (same `data`, same `toolCallId`, `created_at` ~1ms apart) on
-  // tool-heavy turns where the event throughput exposed enough drain
-  // concurrency for two requests to peek the same buffered sequence.
-  //
-  // The fix in `persistEventAndAdvance` reverses the order: CAS first,
-  // then dispatch. The loser observes zero affected rows and skips
-  // the insert entirely — at most one row per sequence, period.
+  // The sequence is claimed before its event is stored: the request that loses the claim stores nothing.
+  // The replay cache cannot tell the two apart, for it knows a webhook-id, not a sequence.
   it("inserts at most one transcript entry per sequence under concurrent posts", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -652,20 +706,9 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     expect(row?.lastEventSequence).toBe(1);
   });
 
-  // Regression: CAS-advance and the transcript INSERT MUST commit or roll back
-  // together. Before the transaction wrap, a transient INSERT failure
-  // (FK violation, check constraint, deadlock, network drop mid-statement)
-  // left `runs.last_event_sequence` advanced with no row behind it —
-  // the next event's CAS predicate `= seq - 1` matched the advanced
-  // value and silently skipped the missing row. The fix wraps the CAS
-  // and the dispatch in `db.transaction()` so either both apply or
-  // neither does.
-  //
-  // We simulate a TRANSIENT failure: a trigger raises 40001
-  // (serialization_failure) on a marker message. The dispatch INSERT throws
-  // inside the tx, rolling the CAS back. A row-value failure (22xxx, 23514)
-  // would instead be claimed with a placeholder row — see the
-  // "Postgres-poisoned values (#1501)" block below.
+  // The claim of a sequence and its entry commit or roll back together. A trigger raises 40001
+  // (serialization_failure) here: a value the database refuses is claimed instead, with a
+  // placeholder row (see "Postgres-poisoned values" below).
   it("rolls back the sequence advance when the transcript INSERT fails", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -691,11 +734,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
     }
   });
 
-  // Regression: the replay-protection key must be released when ingestion
-  // throws so the runner's retry (same webhook-id, same body, same HMAC
-  // signature) is not silently absorbed as "replay" → 200 OK with the
-  // event never persisted. Models the production case where HttpSink
-  // retries a transient 5xx with the identical envelope.
+  // A runner sends a refused request again as it was (same webhook-id, body and signature): the replay
+  // key is released when ingestion throws, or that retry would be taken for a replay and answered 200.
   it("releases the replay key when ingestion throws so a retry can succeed", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -717,11 +757,7 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       });
       expect(first.status).toBeGreaterThanOrEqual(500);
 
-      // Lift the transient failure and retry with the EXACT SAME envelope
-      // (same body, same webhook-id, same HMAC). Before the cleanup the
-      // replay key was sticky for `replayWindow` seconds and this retry
-      // would have been swallowed as "replay" with the event never
-      // persisted.
+      // The same envelope again: same body, webhook-id and signature.
       await clearTranscriptFault();
 
       const second = await app.request(`/api/runs/${runId}/events`, {
@@ -1078,12 +1114,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     expect(row?.result).toBeNull();
   });
 
-  // Regression (#run_300c5118): a cosmetic/non-essential field in the finalize
-  // body must NEVER fail an already-completed run. Before the fix, a `log`
-  // entry missing its `timestamp` (the built-in `log` tool over the
-  // sidecar/MCP path) made the strict `RunResultSchema` reject the whole POST
-  // with a 400, and the runner's HttpSink flipped a successful run to failed.
-  // The schema now degrades malformed cosmetic fields instead of rejecting.
+  // A malformed field that is not essential is dropped: it never fails a run that is over.
   it("tolerates malformed cosmetic fields — log without timestamp, degenerate cost", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent", {
       tokenUsage: { input_tokens: 10, output_tokens: 5 },
@@ -1093,7 +1124,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
       status: "success",
       output: { ok: true },
       durationMs: 100,
-      // log line with NO timestamp — the exact shape the sidecar path emitted.
+      // A log line with no timestamp.
       logs: [{ level: "info", message: "done" }],
       usage: { input_tokens: 7, output_tokens: 2 },
       // a present-but-malformed cost degrades to "absent" rather than 400.
@@ -1142,11 +1173,8 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     }
   });
 
-  // The metric broadcaster keeps a per-run throttle entry in module memory.
-  // It used to be released from inside `finalizeRunImpl`, so any throw in the
-  // post-CAS side effects leaked the entry for the lifetime of the process.
-  // The release now lives in `finalizeRun`'s `finally`, which covers every
-  // exit — including the idempotent "sink already closed" early return.
+  // The metric broadcaster keeps a throttle entry per run in memory: `finalizeRun` releases it whatever
+  // way it exits, the early return of a run already closed included.
   it("releases the metric throttle entry on every finalize exit", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent", {
       tokenUsage: { input_tokens: 10, output_tokens: 5 },
@@ -1342,16 +1370,11 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
   });
 
   // ---------------------------------------------------------------------
-  // Authoritative usage in the finalize body — closes the race window
-  // where the side-channel `appstrate.metric` POST landed AFTER the
-  // finalize POST, leading `runHadZeroTokens` to read a stale (zero)
-  // `runs.tokenUsage` and flip a healthy run to "failed: could not
-  // reach the LLM API". The runner now ships `usage` in the finalize
-  // body and the platform reads it preferentially.
+  // The usage of the finalize body decides whether the run reached its model: the
+  // `appstrate.metric` events that fill `runs.tokenUsage` may arrive after it.
   // ---------------------------------------------------------------------
   it("uses result.usage as the authoritative zero-tokens signal (success path)", async () => {
-    // DB column starts empty — proves the body, not the column, drives
-    // the heuristic. A pre-fix run would have flipped to failed here.
+    // The column starts empty: the body alone tells the tokens.
     const runId = await seedRunWithSink(ctx, "@test/final-agent", { tokenUsage: null });
 
     const res = await postFinalize(runId, {
@@ -1371,9 +1394,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
   });
 
   it("flips to failed with LLM-unreachable when result.usage reports zero tokens", async () => {
-    // Seed the column with a non-zero count to prove the body wins —
-    // an authoritative `usage: {0, 0}` from the runner overrides any
-    // late-arriving metric events that previously updated the column.
+    // The column says otherwise: the body wins over what the metric events recorded.
     const runId = await seedRunWithSink(ctx, "@test/final-agent", {
       tokenUsage: { input_tokens: 999, output_tokens: 999 },
     });
@@ -1423,16 +1444,8 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
   });
 
   // ---------------------------------------------------------------------
-  // Authoritative runner status (issue: run_fd977eb6). Terminal
-  // success/failure is the RUNNER's call — `PiRunner.run()` inspects the
-  // settled session and stamps `status`/`error` (see runner-pi's bridge
-  // `getTerminalError()`). The platform TRUSTS that status and must NOT
-  // re-derive it from the run's `error` steps. The old
-  // server-side "adapter-error backstop" (#427) did that archaeology and
-  // produced false positives: it failed runs whose agent recovered from a
-  // transient mid-loop error and finished without structured output (which
-  // legitimately leaves `output === null`). These tests pin that the trail
-  // never flips a runner-declared `success`.
+  // The runner alone says whether its run succeeded: the platform never infers it from the run's
+  // `error` steps, for an agent may recover from one and end without a structured output.
   // ---------------------------------------------------------------------
   it("trusts a runner-declared failure (status=failed) over inference", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent");
@@ -1560,10 +1573,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
   });
 
   it("does NOT flip success → failed from an adapter_error trail when the runner recovered", async () => {
-    // Regression for run_fd977eb6 — a transient OpenAI 5xx `server_error`
-    // left an `adapter_error` row, but the agent recovered, finished its
-    // work, and the runner declared `status: success` (output null because
-    // it produced no structured output). The trail must NOT override that.
+    // A provider's transient error left an `adapter_error` step, then the agent finished its work.
     const runId = await seedRunWithSink(ctx, "@test/final-agent");
 
     await db.insert(transcriptEntries).values({
@@ -1591,12 +1601,8 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
   });
 
   // ---------------------------------------------------------------------
-  // Authoritative cost in the finalize body — closes the second race
-  // window. The runtime emits `appstrate.metric` as fire-and-forget
-  // POST and `process.exit(0)` immediately after finalize returns; if
-  // the metric POST is aborted mid-flight we used to lose the runner-
-  // source `llm_usage` ledger row entirely. Now finalize synthesises
-  // the row from `result.cost` whenever the runner ledger is empty.
+  // The cost of the finalize body fills the runner's ledger row when no `appstrate.metric` event
+  // wrote one: that request is not awaited, and may be cut when the runner exits.
   // ---------------------------------------------------------------------
   it("synthesises a runner ledger row from result.cost when metric never landed", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent");
@@ -1719,11 +1725,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
     expect(ledger).toHaveLength(0);
   });
 
-  // Cost-ledger end-to-end regression: before the llm_usage unification,
-  // runs.cost was overwritten with null at finalize for platform runs
-  // because aggregateRunCost only summed the proxy tables. Now finalize
-  // reads the unified ledger, which includes the single runner-source
-  // row written by the sink on the `appstrate.metric` event.
+  // `runs.cost` is read from the ledger, the row a metric event wrote for the runner included.
   it("accumulates runner-source cost into runs.cost at finalize", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent");
 
@@ -1770,8 +1772,7 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
   // during the run (`appstrate.metric` → runner ledger row + the
   // `runs.tokenUsage` snapshot); the "absent usage = explicit zero" rule
   // only applies to success terminals, where it feeds the zero-token
-  // liveness heuristic. Pre-fix, the zero-token terminal path overwrote
-  // the snapshot with `{0, 0}` on every kill path.
+  // liveness heuristic.
   // ---------------------------------------------------------------------
   it("preserves last-known metric usage and ledger cost when a failed finalize carries no usage", async () => {
     const runId = await seedRunWithSink(ctx, "@test/final-agent", { tokenUsage: null });
@@ -1914,10 +1915,8 @@ describe("POST /api/runs/:id/events/finalize — complete result persistence", (
       // The cached cost still sums both rows — the status qualifies it, it does
       // not replace it. The runner row contributes exactly 0: its cost is the
       // platform's own product of `runs.model_cost` × tokens, and there are no
-      // rates, so the `$0.002` the container reported is not summed in. That
-      // zero and this `unpriced` verdict are now the same fact, which is the
-      // point — a total the platform cannot price says so instead of quietly
-      // adopting the container's figure.
+      // rates, so the `$0.002` the container reported is not summed in: a total
+      // the platform cannot price says so.
       expect(row?.cost).toBeCloseTo(0.01, 5);
     });
 
@@ -2025,9 +2024,10 @@ describe("finalizeRun — terminal broadcast params", () => {
     const { captured } = await captureTerminalParams();
     const runId = await seedRunWithSink(ctx, "@test/hook-agent", { modelSource: "system" });
     const asked = { question: "Quel pays ?", choices: [{ label: "France" }, { label: "Canada" }] };
-    await appendTranscriptEntry(ctx, { runId }, askedCall("call_1", asked));
+    const entryId = await appendTranscriptEntry(ctx, { runId }, askedCall("call_1", asked));
     await finalizeHosted(runId, {
       status: "input_required",
+      asked: { entry_id: String(entryId), tool_call_id: "call_1" },
       output: { ok: true },
       usage: { input_tokens: 10, output_tokens: 5 },
     });
@@ -2155,13 +2155,8 @@ describe("runs liveness — unified last_heartbeat_at bumps", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Remote-origin `run.started` timing (finding #26). Remote runs no longer
-// emit `started` at row-insert time (run-creation.ts) — that fired before
-// the DB transitioned and never fired again when it actually happened.
-// The `onRunStatusChange { status: "started" }` event now fires from
-// `persistEventAndAdvance` at the moment the row flips pending → running
-// (first ingested event). Platform-origin runs still emit from
-// `executeAgentInBackground` and must NOT double-emit here.
+// A remote run is said started when its first event flips it from pending to running, not when its
+// row is inserted. A platform run is said started by `executeAgentInBackground`, never twice.
 // ---------------------------------------------------------------------------
 describe("remote run.started — emitted at first event, not at row insert", () => {
   let ctx: TestContext;
@@ -2354,8 +2349,7 @@ describe("remote run.started — emitted at first event, not at row insert", () 
     const { started } = await captureStartedEvents();
     const runId = await seedPendingRemoteRun();
 
-    // No event yet — the row was created `pending`; nothing should have
-    // emitted `started` (the old insert-time emit is gone).
+    // No event yet: the row is `pending`, and nothing said it started.
     expect(await settleStarted(started)).toHaveLength(0);
 
     // First signed event arrives → DB flips pending → running.
@@ -2476,9 +2470,7 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     ]);
   });
 
-  // Regression for the CAS-ordering bug: a side effect (the output_validation
-  // step) fired *before* the CAS update, so a concurrent synthesiseFinalize racing
-  // with a container-posted finalize duplicated it. Only the CAS winner writes it.
+  // Only the finalize that closes the run writes its steps, whichever others race with it.
   it("CAS-guards all side effects — only the winning finalize writes the step", async () => {
     const runId = await seedRunWithSink(ctx, "@test/schema-agent");
     const body = {
@@ -2531,7 +2523,10 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     const usage = { input_tokens: 100, output_tokens: 50 };
     const ended = async (result: Partial<TerminalRunResult>) => {
       const runId = await seedRunWithSink(ctx, "@test/schema-agent");
-      await finalizeHosted(runId, { status: "input_required", usage, ...result });
+      const call = askedCall("call_1", { question: "Which one?" });
+      const entryId = String(await appendTranscriptEntry(ctx, { runId }, call));
+      const asked = { entry_id: entryId, tool_call_id: "call_1" };
+      await finalizeHosted(runId, { status: "input_required", asked, usage, ...result });
       const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
       return row!;
     };
@@ -2543,7 +2538,7 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     const wrong = await ended({ output: { wrong: 1 } });
     expect(wrong.status).toBe("failed");
     expect(wrong.error).toMatch(/^Output validation failed/);
-    // It asked nothing: its model was never reached.
+    // Its model was never reached.
     const silent = await ended({ usage: { input_tokens: 0, output_tokens: 0 } });
     expect(silent.status).toBe("failed");
     expect(silent.error).toContain("LLM API");
@@ -2558,6 +2553,22 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     expect(res.status).toBe(400);
     const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     expect(row).toMatchObject({ status: "running", sinkClosedAt: null });
+  });
+
+  it("reads no question named by a remote runner", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+    const call = askedCall("call_1", { question: "Which one?" });
+    const entryId = String(await appendTranscriptEntry(ctx, { runId }, call));
+    const res = await postFinalize(runId, {
+      status: "success",
+      output: { answer: "42" },
+      asked: { entry_id: entryId, tool_call_id: "call_1" },
+      usage: { input_tokens: 100, output_tokens: 50 },
+    });
+    expect(res.status).toBe(200);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row).toMatchObject({ status: "success" });
+    expect(await runTranscriptRows(runId)).toHaveLength(1);
   });
 
   it("does not take a remote runner's word that it handed a call over", async () => {
@@ -2670,7 +2681,7 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     // `version_ref` names a version that was deleted after kickoff. The output
     // contract the run agreed to is unreadable, so finalize cannot render a
     // verdict against it: the run fails naming that cause. It must NOT be
-    // judged against the draft (the old degradation), and it must not slip
+    // judged against the draft, and it must not slip
     // through as `success` with validation silently skipped.
     const runId = await seedRunWithSink(ctx, "@test/schema-agent", { versionRef: "9.9.9" });
 
@@ -2718,13 +2729,13 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
   });
 });
 
-// #1501 — a runner value Postgres refuses must not wedge the event stream.
+// A runner value Postgres refuses must not wedge the event stream.
 // NUL / lone surrogates are stored as U+FFFD at the write; a write that still
 // fails on its own values (class 22, 23514) claims the sequence with an
 // `event_rejected` warning step and one error log; any other failure rolls back.
 // Row-value failures are forced with `failTranscriptInsert` (a real trigger), so
 // they travel through Drizzle as genuine Postgres errors.
-describe("Postgres-poisoned values (#1501)", () => {
+describe("Postgres-poisoned values", () => {
   const AGENT = "@test/poison-agent";
   const POISON = "__poison__";
   const FFFD = "\uFFFD";
@@ -2925,7 +2936,7 @@ describe("Postgres-poisoned values (#1501)", () => {
     expect(row).toMatchObject({ status: "success", lastEventSequence: 3 });
     expect(row.sinkClosedAt).not.toBeNull();
     const logs = await readLogs(runId);
-    expect(timeline(logs)).toEqual(["one", "<dropped>"]);
+    expect(timeline(logs)).toEqual(["one", expect.stringContaining("1 event(s)"), "<dropped>"]);
     expectPlaceholder(logs, 3, "22P05");
   });
 

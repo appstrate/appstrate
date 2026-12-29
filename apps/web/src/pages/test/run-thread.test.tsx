@@ -50,6 +50,7 @@ const { RunSnapshotInspector } =
   await import("../../components/run-detail/run-snapshot-inspector.tsx");
 const { RunTrace } = await import("../../components/run-detail/run-trace.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
+const { StoredFileThumbnail } = await import("@appstrate/ui/components/file-chip");
 const { QuestionForm } = await import("@appstrate/ui/transcript/question-form");
 const { ACTION_ROW_CLASS, TurnFooter } = await import("@appstrate/ui/transcript/turn-footer");
 
@@ -582,7 +583,7 @@ describe("the side panel of the page", () => {
     await page.follow("Voir le JSON");
     await page.settle();
     expect(page.address()).toBe("PUSH run_1#trace");
-    expect(window.location.search).toBe("?entry=4&action=c9");
+    expect(window.location.search).toBe("?entry=4%3A0");
     expect(shows(page)).toEqual(["trace", "line"]);
     await page.press("Retour : Trace");
     expect(shows(page)).toEqual(["trace", null]);
@@ -877,6 +878,222 @@ describe("where a thread opens", () => {
   });
 });
 
+describe("the page of a chat message's run", () => {
+  const CHAT = { message_session_id: "chs_1", message_field: null, input: null };
+  const sent = (...parts: object[]) => ({ ...said("", "1"), role: "user", parts });
+  const text = (content: string) => ({ type: "text", content });
+  const file = (name: string) => ({
+    type: "file",
+    uri: `appfile://file_${name.replace(/\W/g, "_")}`,
+    mime_type: "text/csv",
+    name,
+    size: 12,
+    spaceId: "spc_a",
+  });
+  const reprompt = (reason: string) => ({
+    ...{ id: "2", turn_id: "t", kind: "step", type: "reprompt", level: "info" },
+    data: { reason },
+  });
+  const open = (transcript: unknown[], over: Partial<EnrichedRun> = {}, shown = {}) =>
+    view([message(1, null, { ...CHAT, ...over })], {
+      transcripts: { run_1: transcript },
+      ...shown,
+    });
+  const REPLY = said("Voilà.", "3");
+  const SAYS = "Message de l’agentVoilà.";
+
+  it("says what the person asked, its files first and in their order, off the transcript alone", async () => {
+    const page = await open([
+      sent(file("ventes.csv"), text("Compare\nles deux"), file("achats.csv")),
+      REPLY,
+    ]);
+    expect(page.said()).toBe(`ventes.csvachats.csvCompare\nles deux${SAYS}`);
+    expect([...page.reads].sort()).toEqual(["run run_1", "transcript run_1"]);
+    await page.press("Ouvrir: achats.csv");
+    expect(panelOf(page)!.page).toEqual({
+      kind: "file",
+      file: { id: "file_achats_csv", name: "achats.csv", spaceId: "spc_a" },
+    });
+  });
+
+  it("shows an image it was sent, to who may read it", async () => {
+    const image = { ...file("plan.png"), mime_type: "image/png", size: 5_000_000 };
+    const shown = async (options = {}) =>
+      (await open([sent(image, file("ventes.csv")), REPLY], {}, options))
+        .propsOf(StoredFileThumbnail)
+        .map(({ mime }) => mime);
+    expect(await shown()).toEqual(["image/png"]);
+    expect(await shown({ permissions: ["runs:read", "agents:read"] })).toEqual([]);
+  });
+
+  it("names its files to who may not read them, without opening them", async () => {
+    const permissions = ["runs:read", "agents:read"];
+    const page = await open([sent(file("ventes.csv")), REPLY], {}, { permissions });
+    expect(page.said()).toBe(`ventes.csv${SAYS}`);
+    expect(page.names().filter((name) => name.includes("ventes.csv"))).toEqual([]);
+    const titles = page.elements().map(({ attributes }) => attributes.get("title"));
+    expect(titles).toContain("Votre rôle ne donne pas accès aux fichiers de Atelier.");
+  });
+
+  it("draws the agent and the skill a message names as the chat does, never the launch text", async () => {
+    const launch = {
+      type: "agent_launch",
+      name: "run-bilan",
+      title: "Bilan",
+      instructions: "SECRET",
+    };
+    const words = text(":agent[Bilan]{name=run-bilan} de mai, ton :skill[Sobre]{name=@acme/sobre}");
+    const page = await open([sent(words, launch), REPLY]);
+    expect(page.said()).toBe(`Bilan de mai, ton Sobre${SAYS}`);
+    expect(page.byTestId("reference-chip").map((chip) => chip.textContent)).toEqual([
+      "Bilan",
+      "Sobre",
+    ]);
+  });
+
+  describe("an agent it names", () => {
+    const agent = (name: string, icon: string | null) => ({
+      ...{ name, title: "Bilan", description: "", packageId: "@acme/bilan", spaceId: "spc_a" },
+      ...{ icon, color: null, integrations: [] },
+    });
+    const words = text(":agent[Bilan]{name=run-bilan} puis :agent[Autre]{name=run-autre}");
+    const may = {
+      permissions: ["runs:read", "chat:read", "chat:write", "mcp:read"],
+      commands: () => [agent("run-bilan", "lucide:chart-bar")],
+    };
+    /** The glyph of each chip. */
+    const glyphs = (page: Awaited<ReturnType<typeof open>>) =>
+      page.byTestId("reference-chip").map(
+        (chip) =>
+          elementsOf(chip)
+            .map((at) => /lucide-(bot|chart-bar|mail)/.exec(at.attributes.get("class") ?? "")?.[1])
+            .find(Boolean) ?? null,
+      );
+    const ofCommands = (reads: string[]) => reads.filter((read) => read.startsWith("commands"));
+
+    it("is drawn by its own tile, the commands read once and for it alone", async () => {
+      const page = await open([sent(words), REPLY], {}, may);
+      expect(glyphs(page)).toEqual(["chart-bar", "bot"]);
+      expect(ofCommands(page.reads)).toEqual(["commands null"]);
+      // Neither a message that names none, nor a reader who does not write in the chat.
+      for (const { reads } of [
+        await open([sent(text("Bonjour")), REPLY], {}, may),
+        await open([sent(words), REPLY]),
+      ]) {
+        expect(reads.filter((read) => /^(commands|conversation)/.test(read))).toEqual([]);
+      }
+    });
+
+    it("follows a package write, as in the chat, whose reading it shares", async () => {
+      let icon = "lucide:chart-bar";
+      const commands = () => [agent("run-bilan", icon)];
+      const page = await open([sent(words), REPLY], {}, { ...may, commands });
+      icon = "lucide:mail";
+      await act(() => page.queryClient.invalidateQueries({ queryKey: ["packages"] }));
+      await page.settle();
+      expect(glyphs(page)).toEqual(["mail", "bot"]);
+      expect(
+        page.queryClient.getQueryData(["packages", "chat-commands", "org_1", null]),
+      ).toBeDefined();
+    });
+
+    it("is the one of the space its conversation is limited to, for who may write there", async () => {
+      const commands = (spaceId: string | null) => [
+        agent("run-bilan", spaceId === "spc_b" ? "lucide:mail" : "lucide:chart-bar"),
+      ];
+      const limited = { ...may, commands, limitedTo: "spc_b" };
+      const page = await open([sent(words), REPLY], {}, limited);
+      expect(glyphs(page)).toEqual(["mail", "bot"]);
+      expect(ofCommands(page.reads)).toEqual(["commands spc_b"]);
+      const reader = { ...limited, elsewhere: ["runs:read", "chat:read"] };
+      expect(ofCommands((await open([sent(words), REPLY], {}, reader)).reads)).toEqual([]);
+    });
+  });
+
+  it("says it to a reader of no agent, whatever the run's own input", async () => {
+    for (const over of [{}, { message_field: "request", of_assistant: true }]) {
+      const page = await open([sent(text("Bonjour")), REPLY], over, { permissions: ["runs:read"] });
+      expect(page.said()).toBe(`Bonjour${SAYS}`);
+    }
+  });
+
+  it.each(["runs_ended", "proposal_answered"])(
+    "has nothing on the person's side when the platform opened it (%s)",
+    async (reason) => {
+      const page = await open([reprompt(reason), REPLY]);
+      expect(page.said()).toBe(SAYS);
+      expect(page.skeletons()).toBe(0);
+    },
+  );
+
+  it("says the connection a card resumed it on, not the words the card sent", async () => {
+    const resumed = { type: "integration_resumed", packageId: "@acme/gmail", name: "Gmail" };
+    const page = await open([sent(resumed, text("Go on.")), REPLY]);
+    expect(page.said()).toBe(`Gmail connectée${SAYS}`);
+  });
+
+  it("opens on the answer given to an agent, or to the assistant", async () => {
+    const toAgent = {
+      ...{ type: "agent_answer", runId: "run_9", agent: "Bilan" },
+      questions: [{ question: "Quel format ?" }],
+      reply: { answers: [{ text: "PDF" }] },
+    };
+    expect((await open([sent(toAgent), REPLY])).said()).toBe(`Quel format ?PDF${SAYS}`);
+
+    const given = {
+      ...said("", "1"),
+      role: "tool",
+      parts: [
+        {
+          ...{ type: "tool_call_response", id: "c1", name: "ask_user", is_error: false },
+          response: { answers: [{ text: "Word" }] },
+        },
+      ],
+    };
+    const page = await open([given, reprompt("question_answered"), REPLY]);
+    expect(page.said()).toMatch(/^Word.*Message de l’agentVoilà\.$/);
+  });
+
+  it("answered by a message, says that message", async () => {
+    const given = {
+      ...said("", "1"),
+      role: "tool",
+      parts: [
+        {
+          ...{ type: "tool_call_response", id: "c1", name: "ask_user", is_error: false },
+          response: { in_message: true },
+        },
+      ],
+    };
+    const page = await open([given, { ...sent(text("En PDF")), id: "2" }, REPLY]);
+    expect(page.said()).toBe(`En PDF${SAYS}`);
+  });
+
+  it("holds a place for the words until its transcript says whether there are any", async () => {
+    const transcripts = { run_1: () => new Promise(() => {}) };
+    const places = (await open([], {}, { transcripts })).skeletons();
+    const wordless = (await view([message(1, null, TASK)], { transcripts })).skeletons();
+    expect(places).toBeGreaterThan(wordless);
+  });
+
+  it("holds none for a transcript that cannot be read", async () => {
+    const refused = () => {
+      throw FORBIDDEN;
+    };
+    const page = await open([], {}, { transcripts: { run_1: refused } });
+    expect(page.skeletons()).toBe(0);
+    expect(page.said()).toContain("Une erreur est survenue");
+  });
+
+  it("goes without starting: its assistant thinks from the first moment", async () => {
+    const running = { status: "running" } as const;
+    const page = await open([sent(text("Bonjour"))], running);
+    const [status] = page.byTestId("turn-status");
+    expect(status!.textContent).toContain("Réflexion en cours…");
+    expect(page.said()).toStartWith("Bonjour");
+  });
+});
+
 const ASKED = [{ question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] }];
 const question = (over: object = {}) => ({
   asked: { call_id: "c1", questions: ASKED },
@@ -893,6 +1110,15 @@ const asking = (over: object = {}, n = 1, after: number | null = null) =>
     question: question(),
     ...over,
   } as Partial<EnrichedRun>);
+/** The step naming the call its run ended on: `c1` of the entry `entry_id`. */
+const askedStep = (id: string, entry_id: string) => ({
+  id,
+  turn_id: "trn_1",
+  kind: "step",
+  type: "question_asked",
+  level: "info",
+  data: { entry_id, tool_call_id: "c1" },
+});
 /** The transcript of a run that asks, then of the one its answer opens. */
 const ASKS = [
   said("Je m’en occupe."),
@@ -908,6 +1134,7 @@ const ASKS = [
       },
     ],
   },
+  askedStep("3", "2"),
 ];
 const answered = (response: object) => ({
   ...said(""),
@@ -1070,7 +1297,7 @@ describe("a question", () => {
     expect(page.written()).toEqual(["factures.pdf"]);
   });
 
-  it("refused by the platform, is a call that failed, not a question", async () => {
+  it("refused by the platform, was never asked: no card, no line", async () => {
     const [words, call] = ASKS;
     const content = [{ type: "text", text: "Too many questions" }];
     const refused = {
@@ -1084,7 +1311,59 @@ describe("a question", () => {
       transcripts: { run_1: [words, call, refusal, said("Je choisis.", "4")] },
     });
     expect(cards(page)).toEqual([]);
-    expect(page.said()).toContain("Je choisis.");
+    expect(page.said()).toBe(
+      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.",
+    );
+  });
+
+  it("whose refusal was lost, was never asked: no card, no line", async () => {
+    const [words, call] = ASKS;
+    const page = await view([message(1, null)], {
+      transcripts: { run_1: [words, call, said("Je choisis.", "4")] },
+    });
+    expect(cards(page)).toEqual([]);
+    expect(page.said()).toBe(
+      "Question 1Message de l’agentJe m’en occupe.Message de l’agentJe choisis.",
+    );
+  });
+
+  it("keeps its card when its run ends before the last entries are read", async () => {
+    const encoder = new TextEncoder();
+    let stream: ReadableStreamDefaultController<Uint8Array>;
+    const run = message(1, null, { status: "running" });
+    const page = await view([run], {
+      transcripts: { run_1: ASKS.slice(0, 2) },
+      stream: () =>
+        new Response(
+          new ReadableStream<Uint8Array>({ start: (opened) => void (stream = opened) }),
+          {
+            headers: { "Content-Type": "text/event-stream" },
+          },
+        ),
+    });
+    const [card] = page.byTestId("run-question");
+    expect(card).toBeDefined();
+    await page.moves(() =>
+      Object.assign(run, asking({ question: question({ can_answer: true }) })),
+    );
+    expect(page.byTestId("run-question")[0] === card).toBe(true);
+    expect(page.names()).toContain("Passer");
+    await act(async () => {
+      const last = `event: entry\ndata: ${JSON.stringify(ASKS[2])}\n\nevent: end\ndata: {}\n\n`;
+      stream.enqueue(encoder.encode(last));
+      stream.close();
+    });
+    await page.settle();
+    expect(page.byTestId("run-question")[0] === card).toBe(true);
+    expect(cards(page)).toHaveLength(1);
+  });
+
+  it("asked beside one whose refusal was lost, is the one card", async () => {
+    const [words, call, asked] = ASKS;
+    const page = await view([asking({ question: question({ can_answer: true }) })], {
+      transcripts: { run_1: [words, { ...call, id: "1.5" }, call, asked] },
+    });
+    expect(cards(page)).toHaveLength(1);
   });
 });
 
@@ -2382,7 +2661,7 @@ describe("a question settled from here", () => {
     const runs = [run];
     const posted: string[] = [];
     const page = await view(runs, {
-      transcripts: { run_1: [asks] },
+      transcripts: { run_1: [asks, askedStep("2", "1")] },
       post: (path) => {
         posted.push(path);
         settle(run);

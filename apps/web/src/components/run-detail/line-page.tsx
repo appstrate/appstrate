@@ -99,6 +99,7 @@ export function LinePage({
   nav,
   item,
   run,
+  items,
   facts,
   actions,
   turn,
@@ -110,6 +111,8 @@ export function LinePage({
   item: TranscriptItem;
   /** The run it is a line of; its space is null while it is not known. */
   run: { id: string; spaceId: string | null };
+  /** All of that run's. */
+  items: readonly TranscriptItem[];
   /** What places it, before its duration; one still to be known is left out. */
   facts: readonly (string | null | undefined)[];
   actions?: ReactNode;
@@ -164,7 +167,7 @@ export function LinePage({
           </div>
         )}
         {action ? (
-          <RunActionDetail run={run} action={action} />
+          <RunActionDetail run={run} action={action} items={items} />
         ) : (
           <TranscriptTextContext value={words}>
             <TranscriptMarkdownContext value={traceMarkdown}>
@@ -263,8 +266,8 @@ export function RunLinePage({
 }) {
   const trace = useTraceLink();
   const transcript = useRunTranscriptIn(run);
-  const { entries, live, status } = transcript;
-  const items = useRunItems(run, entries, live);
+  const { entries, status } = transcript;
+  const items = useRunItems(run, transcript);
   // Read where its Trace has read it already.
   const { data: read } = useRun(run.id, { inSpace: run.spaceId });
   const input = read && inputCount(read) > 0 ? [INPUT_LINE] : [];
@@ -298,6 +301,7 @@ export function RunLinePage({
       nav={nav}
       item={item}
       run={run}
+      items={items}
       facts={[title]}
       turn={turn}
       entry={entries.find((each) => each.id === item.entryId)}

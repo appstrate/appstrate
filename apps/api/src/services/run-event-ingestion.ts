@@ -7,13 +7,7 @@
  * (`run-loop/in-process-sink.ts`). A remote runner posts HMAC-signed HTTP to
  * `POST /api/runs/:id/events` and `/events/finalize`, which the
  * `verifyRunSignature` middleware authenticates (it populates `c.get("run")`).
- * Both delegate to one of:
- *
- *   - {@link ingestRunEvent}      — single CloudEvent → replay check
- *                                   → ordering buffer → `persistRunEvent`
- *                                   → sequence counter advance
- *   - {@link finalizeRun}   — terminal RunResult → flush buffer → close
- *                                   sink → onRunStatusChange broadcast
+ * They reach {@link ingestHostedEvent} and {@link ingestRunEvent}, and both {@link finalizeRun}.
  *
  * Invariant: a run's runner-sent transcript entries and its status-lifecycle updates have
  * **exactly one** caller chain, rooted here: `persistRunEvent` is called by
@@ -25,14 +19,18 @@
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { recordAnswer } from "./chat-messages/conversation.ts";
 import { cutMessageEnd } from "./chat-messages/turn-end.ts";
-import { questionOf } from "./run-question.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
+import { settleHostedSink } from "./run-tracker.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, type RunResultPayload } from "@appstrate/db/schema";
-import { COMPLETED_RUN_STATUSES, TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
-import { runEventFromEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
+import { COMPLETED_RUN_STATUSES } from "@appstrate/db/run-status";
+import {
+  runEventFromEnvelope,
+  transcriptStep,
+  type CloudEventEnvelope,
+} from "@appstrate/afps-runtime/events";
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import {
@@ -41,7 +39,11 @@ import {
   type TerminalRunResult,
 } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { activeRunStatusValues, type ReportedRunStatus } from "@appstrate/core/run-status";
+import {
+  activeRunStatusValues,
+  QUESTION_LOST,
+  type ReportedRunStatus,
+} from "@appstrate/core/run-status";
 import { logger } from "../lib/logger.ts";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { rowValueErrorCode, type Tx } from "../lib/db-helpers.ts";
@@ -55,9 +57,10 @@ import {
   recordFilePartialPublication,
 } from "@appstrate/core/telemetry";
 import {
+  carriedEntry,
   persistRunEvent,
-  runToolCallCount,
   runUsageSnapshot,
+  toolCallCount,
   writeRunnerLedgerRow,
 } from "./run-launcher/appstrate-event-sink.ts";
 import { awaitRunProxyMetering } from "./llm-proxy/metering.ts";
@@ -69,8 +72,11 @@ import {
   runAgentIdentity,
 } from "./state/runs.ts";
 import {
+  appendTranscriptEntries,
   appendTranscriptEntry,
   eventRejectedStep,
+  eventsLostStep,
+  listLastCalls,
   readLastOutputStep,
   warningStep,
 } from "./state/transcript.ts";
@@ -87,7 +93,7 @@ import { clearRunMetricBroadcastState } from "./run-metric-broadcaster.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { runResultSchema } from "../lib/jsonb-schemas.ts";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { questionAt, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { TokenUsage } from "@appstrate/shared-types";
 
 // ---------------------------------------------------------------------------
@@ -101,7 +107,7 @@ import type { TokenUsage } from "@appstrate/shared-types";
 import type { RunSinkContext } from "../types/run-sink.ts";
 
 type IngestOutcome =
-  | { status: "persisted"; sequence: number; receipt?: EventReceipt }
+  | { status: "persisted"; sequence: number }
   | { status: "replay" }
   | { status: "buffered"; sequence: number };
 
@@ -111,12 +117,16 @@ interface IngestRunEventInput {
   webhookId: string;
 }
 
+/** Runs in the transaction storing an event's entry, the run's row held, before the append's locks. */
+export type BeforeEntry = (tx: Tx) => Promise<void>;
+
 interface FinalizeRunInput {
   run: RunSinkContext;
   result: TerminalRunResult;
   /**
    * The entry closing the run's transcript, stored with its terminal status: a message's loop hands
-   * its own `turn_end`; one ended from outside gets the one its status says.
+   * its own `turn_end`; one ended from outside, or as its loop did not say, gets the one its status
+   * says.
    */
   closing?: TranscriptEntryBody;
 }
@@ -200,31 +210,66 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
 /**
  * Re-read `runs.last_event_sequence` from the DB and, if it advanced past
  * the caller's in-memory snapshot, update `run.lastEventSequence` in place.
- * Returns whether the value advanced.
  *
  * Concurrent POSTs each load their own snapshot in the verify-signature
  * middleware before any of them persists, so a parallel burst sees the
  * same stale value: only one wins the fast-path CAS, the others observe a
  * false gap-at-head. Refreshing from DB lets the loser's drain recompute
  * `next` against actual DB state instead of stranding buffered events
- * until finalize's gap_fill.
+ * until the run ends or the gap is given up.
  */
-async function refreshSequence(run: RunSinkContext): Promise<boolean> {
+async function refreshSequence(run: RunSinkContext): Promise<"advanced" | "unchanged" | "closed"> {
   const [fresh] = await db
-    .select({ s: runs.lastEventSequence })
+    .select({ closed: runs.sinkClosedAt, seq: runs.lastEventSequence })
     .from(runs)
     .where(eq(runs.id, run.id))
     .limit(1);
-  if (fresh && fresh.s > run.lastEventSequence) {
-    run.lastEventSequence = fresh.s;
-    return true;
-  }
-  return false;
+  if (!fresh || fresh.closed !== null) return "closed";
+  if (fresh.seq <= run.lastEventSequence) return "unchanged";
+  run.lastEventSequence = fresh.seq;
+  return "advanced";
 }
 
 // ---------------------------------------------------------------------------
 // Ingestion — single event
 // ---------------------------------------------------------------------------
+
+/** The 410 of an event finalize overtook: "stop sending", where a lost race is an idempotent 200. */
+function closedInFlight({ id }: RunSinkContext) {
+  return gone("run_sink_closed", `run ${id} sink was closed while the event was in flight`);
+}
+
+/** Store one event of a hosted run, whose emitter sends them one at a time: a missing one never comes. */
+export async function ingestHostedEvent(
+  run: RunSinkContext,
+  event: RunEvent,
+  sequence: number,
+  beforeEntry?: BeforeEntry,
+): Promise<EventReceipt | undefined> {
+  if (sequence <= run.lastEventSequence) return receiptOfReplay(run, event);
+  const outcome = await persistEventAndAdvance(run, event, sequence, beforeEntry);
+  if (outcome === "sink_closed") throw closedInFlight(run);
+  if (outcome === "lost_race") return ingestHostedEvent(run, event, sequence, beforeEntry);
+  return outcome.claimed;
+}
+
+/**
+ * The receipt of an event stored by an attempt whose answer was lost, for the assistant message it
+ * carries: nothing its emitter sent since is stored, so it is the run's last one. One the store
+ * refused in that attempt left another message there, under another key.
+ */
+async function receiptOfReplay(
+  { id, orgId }: RunSinkContext,
+  event: RunEvent,
+): Promise<EventReceipt | undefined> {
+  const carried = carriedEntry(event);
+  const entry = carried && "entry" in carried ? carried.entry : undefined;
+  if (entry?.kind !== "message" || entry.role !== "assistant") return undefined;
+  const [last] = await listLastCalls({ orgId }, id);
+  return last?.kind === "message" && last.role === "assistant" && last.message === entry.message
+    ? { entryId: last.id }
+    : undefined;
+}
 
 /**
  * Process one CloudEvent envelope:
@@ -234,8 +279,7 @@ async function refreshSequence(run: RunSinkContext): Promise<boolean> {
  *   2. If `envelope.sequence === last_event_sequence + 1`, fast-path: CAS
  *      the counter, dispatch to {@link persistRunEvent}, and return.
  *   3. Otherwise, append to a per-run Redis sorted set keyed by sequence.
- *      The next contiguous-prefix flush (triggered by the next arrival or a
- *      terminal event) drains the buffer in sequence order.
+ *      The next arrival drains the buffer in sequence order, up to a gap still waited for.
  */
 export async function ingestRunEvent(input: IngestRunEventInput): Promise<IngestOutcome> {
   const { run, envelope, webhookId } = input;
@@ -269,39 +313,27 @@ async function ingestInner(
   const event = runEventFromEnvelope(envelope, run.id);
   const sequence = envelope.sequence;
 
+  if (sequence <= run.lastEventSequence) return { status: "replay" };
+
   // 2. Fast path: contiguous sequence.
   if (sequence === run.lastEventSequence + 1) {
     const outcome = await persistEventAndAdvance(run, event, sequence);
-    if (outcome === "sink_closed") {
-      // The middleware's `assertSinkOpen` snapshot passed but finalize won
-      // the race before the CAS committed. Surface the same 410 wire code
-      // the snapshot check uses — distinct from a sequence lost-race (which
-      // stays an idempotent 200) so runner retry semantics stay correct:
-      // 410 means "stop sending", not "resend".
-      throw gone("run_sink_closed", `run ${run.id} sink was closed while the event was in flight`);
-    }
+    if (outcome === "sink_closed") throw closedInFlight(run);
     await drainBufferedEvents(run);
-    const receipt = outcome === "lost_race" ? undefined : outcome.claimed;
-    return { status: "persisted", sequence, ...(receipt ? { receipt } : {}) };
+    return { status: "persisted", sequence };
   }
-
-  // Already-seen sequence → idempotent ack, no-op.
-  if (sequence <= run.lastEventSequence) return { status: "replay" };
 
   // 3. Out of order — buffer.
   await bufferEvent(run.id, sequence, event);
 
-  // Terminal events flush unconditionally (accept gaps).
-  if (TERMINAL_RUN_EVENT_TYPES.has(event.type)) {
-    await drainBufferedEvents(run, { allowGaps: true });
-    return { status: "persisted", sequence };
+  // A parallel POST may have filled the gap since this snapshot; a true gap may be due to give up.
+  if ((await refreshSequence(run)) === "closed") {
+    // Finalize may have emptied the buffer before this event entered it.
+    await (await getEventBuffer()).clear(run.id);
+    throw closedInFlight(run);
   }
 
-  // Refresh the in-memory snapshot from DB and try a drain. Without this
-  // refresh + drain attempt, buffered events sit until finalize's gap_fill
-  // — collapsing real-time activity into a single visual burst.
-  await refreshSequence(run);
-  await drainBufferedEvents(run);
+  await drainBufferedEvents(run, event.timestamp - getEnv().REMOTE_RUN_BUFFER_FLUSH_MS);
 
   return run.lastEventSequence >= sequence
     ? { status: "persisted", sequence }
@@ -320,7 +352,9 @@ async function ingestInner(
  *        a. If "success": validate output against manifest schema (if
  *           declared) — failure overrides to "failed". Of an
  *           "input_required" run, only the output it gave: it owes none yet.
- *        b. If still "success" or "input_required": apply the "zero tokens"
+ *        b. If still "input_required": its question must be stored, or nobody
+ *           could answer it — overrides to "failed".
+ *        c. If still "success" or "input_required": apply the "zero tokens"
  *           rule (no LLM roundtrip ever happened) — overrides to "failed".
  *   4. Build the result payload (`{ output }`) in the
  *      platform shape; consumers of `runs.result` get the same structure
@@ -329,8 +363,9 @@ async function ingestInner(
  *      CAS-update the run row (status, result, cost, sink_closed_at), then
  *      build the terminal params of the broadcast.
  *      Idempotent: zero rows affected = already finalized.
- *   7. Record an output validation failure as a step, then emit `onRunStatusChange` (modules
- *      react asynchronously).
+ *      The same transaction records, as steps, the events lost, the question asked and an output
+ *      validation failure.
+ *   7. Emit `onRunStatusChange` (modules react asynchronously).
  *
  * Idempotent by CAS on `sink_closed_at IS NULL`: concurrent finalize retries
  * from HttpSink end up applying once.
@@ -371,7 +406,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
 
   // 1. Flush any buffered events before we close the sink.
-  await drainBufferedEvents(run, { allowGaps: true });
+  const remote = run.runOrigin === "remote";
+  if (remote) await drainBufferedEvents(run, Infinity);
 
   // 2. Load the manifest of the definition the run EXECUTED for output-schema
   //    validation — the pinned `package_versions` snapshot when `version_ref`
@@ -384,9 +420,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const outputSchema =
     effective?.status === "ok" ? readDeclaredOutputSchema(effective.manifest) : undefined;
 
-  // 3. Derive final status + error message. Pure computation — no DB writes
-  //    before the CAS so concurrent synthesis + the runner's own finalize
-  //    don't duplicate steps.
+  // 3. Derive final status + error message. No DB writes before the CAS, so
+  //    concurrent synthesis + the runner's own finalize don't duplicate steps.
   let status = result.status;
   let errorMessage: string | null = result.error?.message ?? null;
   let outputValidationErrors: string[] | null = null;
@@ -436,6 +471,15 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
           `finishing with all required fields (missing: ${missing}).`;
       outputValidationErrors = validation.errors;
     }
+  }
+
+  // The loop names the call; what it asks is read from the transcript.
+  const askedCall =
+    status === "input_required" && result.asked !== "lost" ? result.asked : undefined;
+  const asked = askedCall && questionAt(await listLastCalls(scope, run.id), askedCall);
+  if (status === "input_required" && !asked) {
+    status = "failed";
+    errorMessage = QUESTION_LOST;
   }
 
   // NOTE: terminal success/failure is the RUNNER's call, not the
@@ -582,10 +626,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //     landing later re-caches the spend itself (`refreshSettledRunSpend`).
   if (status !== "cancelled") await awaitRunProxyMetering(run.id);
 
-  // Read while a failure still leaves the run open to be finalized again.
-  const asked =
-    status === "input_required" && !message ? await questionOf(scope, run.id) : undefined;
-
   const now = new Date();
   const packageEphemeral = isInlineShadowPackageId(run.packageId);
   // Wall-clock duration as the authoritative value. Runners (PiRunner,
@@ -608,6 +648,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   // does NO storage I/O — the outbox worker performs the physical deletes — so
   // it adds no latency to the terminal broadcast below.)
   let closedAt: number | undefined;
+  let lost = 0;
   const closed = await db.transaction(async (tx) => {
     // Cost and its provenance are read together, AFTER the barriers above so
     // both see the run's terminal runner row and proxy rows, and under the run
@@ -654,34 +695,39 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
             : validatedUsage,
       })
       .where(and(eq(runs.id, run.id), sql`sink_closed_at IS NULL`))
-      .returning({ id: runs.id });
+      .returning({ lastEventSequence: runs.lastEventSequence });
     // Only the CAS winner enqueues — a losing retry would re-enqueue keys the
     // winner already queued (deduped by the outbox, but pointless work).
     if (closed.length > 0) {
-      if (message) {
-        closedAt = await appendTranscriptEntry(
-          scope,
-          { runId: run.id, messageSessionId: run.messageSessionId },
-          input.closing ?? cutMessageEnd(run, status),
-          tx,
-        );
-      } else {
+      if (!message) {
         await enqueueStorageDeletion(tx, runWorkspaceDeletionJobs(run.id, "run_workspace_deleted"));
         // The run's read state (`run_reads`) and its bell entry commit WITH the
         // terminal status: the status change is what tells a client the run is
         // over, and a run-detail page marks the run read on that signal.
         await recordRunFinished(scope, run.id, tx, asked?.questions);
       }
-      // The run's last transcript entry commits with its terminal status: a run's transcript
+      lost = Math.max(0, (result.lastSequence ?? 0) - closed[0]!.lastEventSequence);
+      // The run's last transcript entries commit with its terminal status: a run's transcript
       // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.
-      if (outputValidationErrors && errorMessage) {
-        await appendTranscriptEntry(
-          scope,
-          { runId: run.id, messageSessionId: run.messageSessionId },
-          warningStep("output_validation", errorMessage, { errors: outputValidationErrors }),
-          tx,
-        );
-      }
+      const positions = await appendTranscriptEntries(
+        scope,
+        { runId: run.id, messageSessionId: run.messageSessionId },
+        [
+          ...(lost > 0 ? [eventsLostStep(lost)] : []),
+          ...(askedCall && status === "input_required"
+            ? [transcriptStep("question_asked", "info", askedCall)]
+            : []),
+          // The loop's own entry says the status the loop gave.
+          ...(message
+            ? [(status === result.status && input.closing) || cutMessageEnd(run, status)]
+            : []),
+          ...(outputValidationErrors && errorMessage
+            ? [warningStep("output_validation", errorMessage, { errors: outputValidationErrors })]
+            : []),
+        ],
+        tx,
+      );
+      closedAt = positions.at(-1);
     }
     return closed;
   });
@@ -702,6 +748,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     logger.debug("finalizeRun idempotent — sink already closed", { runId: run.id });
     return false;
   }
+  if (lost > 0) logEventsLost(run.id, lost, "end");
 
   // A message is read in its conversation: its answer marks it unread, and frees it for the next.
   if (message && closedAt !== undefined) {
@@ -747,7 +794,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const broadcastExtra: Record<string, unknown> = {};
   if (errorMessage) broadcastExtra.error = errorMessage;
   if (resultToPersist && status === "success") broadcastExtra.result = resultToPersist;
-  if (asked) broadcastExtra.questions = asked.questions;
+  if (asked && status === "input_required" && !message) broadcastExtra.questions = asked.questions;
   const broadcastParams: RunStatusChangeParams = {
     ...terminalParams,
     ...(Object.keys(broadcastExtra).length > 0 ? { extra: broadcastExtra } : {}),
@@ -761,14 +808,16 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //    closed, so no drain will ever look at this buffer again and its entries
   //    would linger until TTL. Best-effort: a failed clear costs memory (or
   //    Redis keys) for the TTL window, never correctness.
-  await getEventBuffer()
-    .then((buffer) => buffer.clear(run.id))
-    .catch((err) => {
-      logger.warn("finalize: event buffer clear failed (run already terminal)", {
-        runId: run.id,
-        err: getErrorMessage(err),
+  if (remote) {
+    await getEventBuffer()
+      .then((buffer) => buffer.clear(run.id))
+      .catch((err) => {
+        logger.warn("finalize: event buffer clear failed (run already terminal)", {
+          runId: run.id,
+          err: getErrorMessage(err),
+        });
       });
-    });
+  }
   return true;
 }
 
@@ -796,6 +845,8 @@ export async function synthesiseFinalize(
     durationMs?: number;
   },
 ): Promise<boolean> {
+  // Before the run is read: this stores events.
+  const lastSequence = await settleHostedSink(runId);
   const run = await getRunSinkContext(runId);
   if (!run) {
     logger.error("synthesiseFinalize: run sink context missing", { runId });
@@ -805,6 +856,7 @@ export async function synthesiseFinalize(
   const result: TerminalRunResult = { ...emptyRunResult(), status: terminal.status };
   if (terminal.error) result.error = terminal.error;
   if (terminal.durationMs !== undefined) result.durationMs = terminal.durationMs;
+  if (lastSequence !== undefined) result.lastSequence = lastSequence;
 
   // The runner never posted its usage. A synthesised `success` carries the last one the
   // `appstrate.metric` events recorded, or the zero-token liveness heuristic of `finalizeRun`
@@ -930,7 +982,7 @@ async function persistEventAndAdvance(
   run: RunSinkContext,
   event: RunEvent,
   sequence: number,
-  opts: { allowGap?: boolean } = {},
+  beforeEntry?: BeforeEntry,
 ): Promise<AdvanceOutcome> {
   // Claim the sequence atomically BEFORE dispatching. The CAS is the
   // single point of serialisation across concurrent ingestion paths
@@ -942,14 +994,8 @@ async function persistEventAndAdvance(
   // means whoever loses the CAS observes zero affected rows and skips
   // dispatch entirely.
   //
-  // `allowGap`: relax the predecessor check to `lastEventSequence <
-  // sequence`. Used by the terminal drain in finalize when a fast-path
-  // POST never arrived for some intermediate sequence — the strict
-  // `= sequence - 1` CAS would otherwise reject every buffered event
-  // past the missing one and they would be silently lost.
-  const predicate = opts.allowGap
-    ? sql`${runs.lastEventSequence} < ${sequence}`
-    : eq(runs.lastEventSequence, sequence - 1);
+  // Exact whatever races it: the CAS is on this snapshot.
+  const missing = sequence - run.lastEventSequence - 1;
 
   // Wrap the CAS + dispatch in a single transaction so a transient
   // INSERT failure inside `persistRunEvent` rolls the sequence advance
@@ -964,7 +1010,11 @@ async function persistEventAndAdvance(
   // launcher, its model credential), whose deletion waits for the run to clear the reference.
   const claim = (
     write: (tx: Tx) => Promise<EventReceipt | undefined>,
-    { usage = null, toolCalls = 0 }: { usage?: TokenUsage | null; toolCalls?: number } = {},
+    {
+      before,
+      usage = null,
+      toolCalls = 0,
+    }: { before?: BeforeEntry; usage?: TokenUsage | null; toolCalls?: number } = {},
   ) =>
     db.transaction(async (tx): Promise<Exclude<AdvanceOutcome, string> | null> => {
       const rows = await tx
@@ -990,18 +1040,30 @@ async function persistEventAndAdvance(
           ...(usage ? { tokenUsage: usage } : {}),
           ...(toolCalls ? { toolCallCount: sql`${runs.toolCallCount} + ${toolCalls}` } : {}),
         })
-        .where(and(eq(runs.id, run.id), isNull(runs.sinkClosedAt), predicate))
+        .where(
+          and(
+            eq(runs.id, run.id),
+            isNull(runs.sinkClosedAt),
+            eq(runs.lastEventSequence, run.lastEventSequence),
+          ),
+        )
         .returning({ id: runs.id });
       if (rows.length === 0) return null;
 
+      await before?.(tx);
+      if (missing > 0) {
+        await appendTranscriptEntry(scope, { runId: run.id }, eventsLostStep(missing), tx);
+      }
       return { claimed: await write(tx) };
     });
 
+  const carried = carriedEntry(event);
+  const entry = carried && "entry" in carried ? carried.entry : null;
   let claimed: Awaited<ReturnType<typeof claim>>;
   try {
     claimed = await claim(
       (tx) =>
-        persistRunEvent(tx, scope, run.id, event, {
+        persistRunEvent(tx, scope, run.id, event, carried, {
           writeLedger: true,
           modelSource: run.modelSource,
           payerUserId: run.payerUserId,
@@ -1009,7 +1071,11 @@ async function persistEventAndAdvance(
           inferenceRoute: run.inferenceRoute,
           modelCost: run.modelCost,
         }),
-      { usage: runUsageSnapshot(event), toolCalls: runToolCallCount(event) },
+      {
+        ...(beforeEntry && entry ? { before: beforeEntry } : {}),
+        usage: runUsageSnapshot(event),
+        toolCalls: entry ? toolCallCount(entry) : 0,
+      },
     );
   } catch (err) {
     // A row-value failure (22xxx/23514) replays identically and would wedge the stream:
@@ -1044,18 +1110,11 @@ async function persistEventAndAdvance(
     // in-memory snapshot so the caller's drain loop recomputes `next`
     // against actual DB state — otherwise it bails out on a false
     // gap-at-head and strands every subsequent buffered event until
-    // finalize's gap_fill). A vanished row (deleted mid-flight) is
-    // reported as closed — the run can't accept events either way.
-    const [fresh] = await db
-      .select({ closed: runs.sinkClosedAt, seq: runs.lastEventSequence })
-      .from(runs)
-      .where(eq(runs.id, run.id))
-      .limit(1);
-    if (!fresh || fresh.closed !== null) return "sink_closed";
-    if (fresh.seq > run.lastEventSequence) run.lastEventSequence = fresh.seq;
-    return "lost_race";
+    // the run ends or the gap is given up).
+    return (await refreshSequence(run)) === "closed" ? "sink_closed" : "lost_race";
   }
 
+  if (missing > 0) logEventsLost(run.id, missing, sequence);
   run.lastEventSequence = sequence;
 
   // Emit `run.started` for remote-origin runs at the moment the DB
@@ -1080,10 +1139,18 @@ async function persistEventAndAdvance(
   return claimed;
 }
 
+function logEventsLost(runId: string, count: number, before: number | "end"): void {
+  logger.warn("run events lost: never stored, the run went on without them", {
+    runId,
+    count,
+    before,
+  });
+}
+
+/** Kept as long as a sink can stay open: finalize empties the buffer, a silent runner must not. */
 async function bufferEvent(runId: string, sequence: number, event: RunEvent): Promise<void> {
   const buffer = await getEventBuffer();
-  const ttlSeconds = Math.ceil(getEnv().REMOTE_RUN_BUFFER_FLUSH_MS / 1000) + 60;
-  await buffer.put(runId, sequence, event, ttlSeconds);
+  await buffer.put(runId, sequence, event, getEnv().REMOTE_RUN_SINK_MAX_TTL_SECONDS);
 }
 
 /**
@@ -1111,10 +1178,8 @@ async function dropBufferedEvent(
   }
 }
 
-async function drainBufferedEvents(
-  run: RunSinkContext,
-  opts: { allowGaps?: boolean } = {},
-): Promise<void> {
+/** Gives up the gap before an event emitted before `overGapsBefore`, on the runner's clock. */
+async function drainBufferedEvents(run: RunSinkContext, overGapsBefore = -Infinity): Promise<void> {
   const buffer = await getEventBuffer();
 
   while (true) {
@@ -1135,46 +1200,27 @@ async function drainBufferedEvents(
       continue;
     }
 
-    if (head.sequence === next) {
+    if (head.sequence === next || head.event.timestamp < overGapsBefore) {
       const outcome = await persistEventAndAdvance(run, head.event, head.sequence);
       if (outcome === "sink_closed") {
-        // Finalize won mid-drain: the run is terminal, nothing more can be
-        // persisted. Stop without removing — the buffered rows expire via
-        // TTL and must never land as writes on a closed sink.
         logger.debug("drain stopped — sink closed mid-drain", { runId: run.id });
         return;
       }
+      // The race's winner stopped short of this event: judged again.
+      if (outcome === "lost_race" && run.lastEventSequence < head.sequence) continue;
       // `claimed` persisted the event; `lost_race` means another drainer
-      // claimed this exact sequence (its event is persisted) — in both
-      // cases the buffered copy is spent.
+      // went past this sequence — in both cases the buffered copy is spent.
       if (!(await dropBufferedEvent(buffer, run.id, head.sequence))) return;
       continue;
     }
 
-    if (opts.allowGaps && head.sequence > next) {
-      logger.warn("remote run flushed with sequence gap", {
-        runId: run.id,
-        expectedSequence: next,
-        actualSequence: head.sequence,
-      });
-      const outcome = await persistEventAndAdvance(run, head.event, head.sequence, {
-        allowGap: true,
-      });
-      if (outcome === "sink_closed") {
-        logger.debug("gap drain stopped — sink closed mid-drain", { runId: run.id });
-        return;
-      }
-      if (!(await dropBufferedEvent(buffer, run.id, head.sequence))) return;
-      continue;
-    }
-
-    // Gap at the head and gaps not allowed — could be a real gap, or a
+    // Gap at the head, still waited for — could be a real gap, or a
     // stale view where a concurrent drainer advanced `lastEventSequence`
     // and removed the buffer's old lowest. Refresh from DB and retry
     // before giving up; otherwise concurrent buffer-path drainers (one
     // per bursty parallel-call event) all observe a false gap, exit
     // early, and the buffer sits until finalize.
-    if (await refreshSequence(run)) continue;
+    if ((await refreshSequence(run)) === "advanced") continue;
     return;
   }
 }

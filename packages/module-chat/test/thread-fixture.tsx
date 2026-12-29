@@ -114,6 +114,11 @@ export function turnEndEntry(id: string, data: Record<string, unknown> = {}): En
   return stepEntry(id, "turn_end", { finish_reason: "stop", ...data });
 }
 
+/** The step naming the call the run ended on, which asks its question: `callId` of `entryId`. */
+export function questionAskedEntry(id: string, entryId: string, callId: string): Entry {
+  return stepEntry(id, "question_asked", { entry_id: entryId, tool_call_id: callId });
+}
+
 /** `entries` as those of the message `turnId`. */
 export function inTurn(turnId: string, ...entries: Entry[]): Entry[] {
   return entries.map((entry) => ({ ...entry, turn_id: turnId }));

@@ -8,6 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { eq, sql } from "drizzle-orm";
+import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db, toRows } from "@appstrate/db/client";
 import { chatSessions, files, organizations, packages, runs } from "@appstrate/db/schema";
@@ -15,16 +16,23 @@ import { lockOrganizationRow } from "../../../src/lib/db-helpers.ts";
 import type { Assistant } from "../../../src/services/assistant/assistant.ts";
 import { createProposal } from "../../../src/services/assistant/proposals.ts";
 import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
+import { tellEndWithEntry } from "../../../src/services/chat-messages/conversation.ts";
 import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
 import { postOwedNotices } from "../../../src/services/chat-messages/owed-runs.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
+import { openInProcessEventSink } from "../../../src/services/run-loop/in-process-sink.ts";
 import { initRunLimits } from "../../../src/services/run-limits.ts";
 import { createRun, deletePackageRuns } from "../../../src/services/state/runs.ts";
 import { appendTranscriptEntries } from "../../../src/services/state/transcript.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { messageClaim, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import {
+  messageClaim,
+  seedConversation,
+  seedLaunchedRun,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
@@ -188,6 +196,38 @@ describeRequiresPostgres("a message's writers and others at once", () => {
         .update(chatSessions)
         .set({ headRunId: messageId })
         .where(eq(chatSessions.id, chatSessionId));
+    }
+  });
+
+  it("an entry that tells a run's end: each lock is held before the next is asked for", async () => {
+    await db.update(runs).set({ status: "running" }).where(eq(runs.id, messageId));
+    const told = await seedLaunchedRun(ctx, chatSessionId, { status: "success" });
+    const events = await openInProcessEventSink(messageId);
+    const conversation = { orgId: ctx.orgId, sessionId: chatSessionId };
+    const entry: TranscriptEntryBody = { kind: "message", role: "assistant", parts: [] };
+    const order = [
+      { table: runs, id: messageId },
+      { table: chatSessions, id: chatSessionId },
+      { table: runs, id: told.id },
+    ];
+    const lock = (tx: Pick<typeof db, "select">, { table, id }: (typeof order)[number]) =>
+      tx.select({ id: table.id }).from(table).where(eq(table.id, id));
+    for (const [at, held] of order.entries()) {
+      const holder = await holding((tx) => lock(tx, held).for("update"));
+      const storing = quiet(
+        events.handle(transcriptEntryEvent(messageId, entry), (tx) =>
+          tellEndWithEntry(tx, conversation, told.id),
+        ),
+      );
+      await waitsOn(holder.pid);
+      for (const later of order.slice(at + 1)) {
+        expect(await lock(db, later).for("update", { skipLocked: true })).toHaveLength(1);
+      }
+      await holder.release();
+      expect(await storing).toMatchObject({ entryId: expect.any(String) });
+      const owed = db.select({ owed: runs.chatEndOwed }).from(runs).where(eq(runs.id, told.id));
+      expect(await owed).toEqual([{ owed: false }]);
+      await db.update(runs).set({ chatEndOwed: true }).where(eq(runs.id, told.id));
     }
   });
 

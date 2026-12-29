@@ -121,7 +121,7 @@ export function ChatRunBlock({
     runId && live.packageId && !live.runDenied
       ? runHref(live.packageId, runId, spaceId)
       : undefined;
-  const anchor = useRevealAnchor(item.callId, runId);
+  const anchor = useRevealAnchor(item.id, runId);
   const launchEnd = launchEndKey(item, call);
   const announcement = terminal
     ? runStatusLabel(t, status, facts)

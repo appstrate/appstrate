@@ -50,7 +50,7 @@ export interface TranscriptSlots {
    * of the run (its title, its link, its files).
    */
   run?: (props: NestedRunBlockProps) => React.ReactNode;
-  /** A question to the person, unless it was refused. Default: the line of a call. */
+  /** A question to the person. Default: the line of a call. */
   question?: (item: ToolCallItem) => React.ReactNode;
   /** Opens the run's structured output, whose line is then a button. */
   onOpenOutput?: (() => void) | undefined;
@@ -149,9 +149,7 @@ export function blockRenderer(
         return externalToolLine(item);
       case "tool": {
         if (item.client) return externalToolLine(item);
-        if (item.question && item.state !== "error" && slots?.question) {
-          return line(item, slots.question(item));
-        }
+        if (item.question && slots?.question) return line(item, slots.question(item));
         const call = runCallOf(item);
         if (!call) return line(item, toolLine(item));
         const props: NestedRunBlockProps = {

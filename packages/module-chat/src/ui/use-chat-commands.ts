@@ -2,7 +2,7 @@
 
 // The skills and agents the composer offers; the panel, the pill and the `/` menu share one entry.
 
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import {
   chatCommandsSchema,
   type ChatAgentCommand,
@@ -10,11 +10,17 @@ import {
 } from "@appstrate/shared-types/chat/commands";
 import { chatPath } from "./chat-route.ts";
 import {
+  conversationTurnCan,
   limitedSpaceOf,
   useConversationScope,
-  useConversationTurnCan,
+  type ConversationScope,
 } from "./conversation-scope.ts";
-import { useChatTransport, type ChatTransport } from "./runtime-context.ts";
+import {
+  useChatHost,
+  useChatTransport,
+  type ChatHost,
+  type ChatTransport,
+} from "./runtime-context.ts";
 
 /** `spaceId`: a limited conversation's origin space, absent for the acting set. */
 export async function fetchChatCommands(
@@ -34,20 +40,28 @@ function chatCommandsQueryKey(
 }
 
 /**
+ * What a conversation of `scope` offers its reader, in the chat and on the page of a message's run.
  * Under the shell's `["packages"]` prefix, so a package write refreshes it. Otherwise fresh for
  * five minutes: the catalogue changes only on a package write, and a run's line reads it too.
  */
-export function useChatCommands(wanted: boolean) {
-  const can = useConversationTurnCan();
-  const transport = useChatTransport();
-  const spaceId = limitedSpaceOf(useConversationScope());
-  return useQuery({
+export function chatCommandsQuery(
+  transport: ChatTransport | null | undefined,
+  scope: Pick<ConversationScope, "restricted" | "originSpaceId">,
+  host: Pick<ChatHost, "actingSpaceIds" | "can" | "canIn">,
+) {
+  const spaceId = limitedSpaceOf(scope);
+  return queryOptions({
     queryKey: chatCommandsQueryKey(transport?.orgId, spaceId ?? null),
     queryFn: () => fetchChatCommands(transport!, spaceId),
     // The route's gate: a space where the chat acts (`can` reads only those). A reader has none.
-    enabled: wanted && !!transport && can("chat:write"),
+    enabled: !!transport && conversationTurnCan(scope, host)("chat:write"),
     staleTime: COMMANDS_STALE_MS,
   });
+}
+
+export function useChatCommands(wanted: boolean) {
+  const query = chatCommandsQuery(useChatTransport(), useConversationScope(), useChatHost());
+  return useQuery({ ...query, enabled: wanted && query.enabled });
 }
 
 const COMMANDS_STALE_MS = 5 * 60_000;

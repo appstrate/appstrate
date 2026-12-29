@@ -914,6 +914,8 @@
   "integration.usage.call.viewInRun": "Voir dans le run",
   "integration.usage.call.actionUnknown": "Les arguments et la réponse ne sont pas enregistrés avec cet appel.",
   "integration.usage.call.actionUnavailable": "Les arguments et la réponse ne sont pas lisibles : le run n’existe plus ou vous n’y avez pas accès.",
+  "integration.usage.call.severalActions": "Plusieurs actions de ce run peuvent avoir envoyé cet appel : on ne peut pas dire laquelle.",
+  "integration.usage.call.callsUntold": "Plusieurs actions de ce run peuvent avoir envoyé les mêmes appels au service : on ne peut pas dire lesquels viennent de celle-ci.",
   "integration.usage.result.succeeded": "Réussi",
   "integration.usage.result.cancelled": "Interrompu",
   "integration.usage.result.toolError": "Erreur de l’outil",

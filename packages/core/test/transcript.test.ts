@@ -7,6 +7,7 @@ import {
   fitTranscriptEntry,
   isCutPart,
   publicTranscriptEntrySchema,
+  questionAsked,
   runLaunchedStepDataSchema,
   toPublicTranscriptEntry,
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
@@ -245,6 +246,63 @@ describe("toPublicTranscriptEntry", () => {
   it("serves other entries as they are", () => {
     const entry = { ...toolResponse, id: "8", turn_id: "run_1" } as TranscriptEntry;
     expect<unknown>(toPublicTranscriptEntry(entry)).toBe(entry);
+  });
+});
+
+describe("questionAsked", () => {
+  const asks = (id: string, ...callIds: string[]): TranscriptEntry => ({
+    kind: "message",
+    role: "assistant",
+    id,
+    turn_id: "run_1",
+    parts: callIds.map((callId) => ({
+      type: "tool_call",
+      id: callId,
+      name: "appstrate__ask_user",
+      arguments: { questions: [{ question: `${id} ${callId}` }] },
+      question: true,
+    })),
+  });
+  const names = (entry_id: string, tool_call_id: string): TranscriptEntry => ({
+    kind: "step",
+    type: "question_asked",
+    level: "info",
+    data: { entry_id, tool_call_id },
+    id: "9",
+    turn_id: "run_1",
+  });
+
+  it("is the call the step names, by its entry: another message may use its id", () => {
+    const entries = [asks("1", "call_1"), asks("2", "call_1", "call_2")];
+    expect(questionAsked([...entries, names("2", "call_1")])).toEqual({
+      entryId: "2",
+      callId: "call_1",
+      questions: [{ question: "2 call_1" }],
+    });
+  });
+
+  it("is none without the step, however many calls have no response", () => {
+    expect(questionAsked([asks("1", "call_1", "call_2")])).toBeUndefined();
+  });
+
+  it("is none when the entries do not hold the call as a question", () => {
+    expect(questionAsked([asks("1", "call_1"), names("2", "call_1")])).toBeUndefined();
+    expect(questionAsked([asks("1", "call_1"), names("1", "call_2")])).toBeUndefined();
+    const other: TranscriptEntry = {
+      kind: "message",
+      role: "assistant",
+      id: "1",
+      turn_id: "run_1",
+      parts: [
+        {
+          type: "tool_call",
+          id: "call_1",
+          name: "search",
+          arguments: { questions: [{ question: "Which country?" }] },
+        },
+      ],
+    };
+    expect(questionAsked([other, names("1", "call_1")])).toBeUndefined();
   });
 });
 

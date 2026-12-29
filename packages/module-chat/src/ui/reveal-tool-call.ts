@@ -12,9 +12,9 @@ import { flushSync } from "react-dom";
 import type { ThreadItem } from "./runtime-context.ts";
 
 interface RevealState {
-  /** Calls whose group was opened for them, until the reader folds it. */
+  /** Calls, by their item ids, whose group was opened for them, until the reader folds it. */
   readonly opened: ReadonlySet<string>;
-  /** The id (a call's, or a run's) the revealed line is anchored by. */
+  /** The id (a call's item's, or a run's) the revealed line is anchored by. */
   readonly marked: string | null;
 }
 
@@ -37,10 +37,10 @@ export function useRevealedToolCalls(): RevealState {
   return React.useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-export function forgetRevealedToolCalls(toolCallIds: readonly string[]): void {
-  if (!toolCallIds.some((id) => state.opened.has(id))) return;
+export function forgetRevealedToolCalls(itemIds: readonly string[]): void {
+  if (!itemIds.some((id) => state.opened.has(id))) return;
   const opened = new Set(state.opened);
-  for (const id of toolCallIds) opened.delete(id);
+  for (const id of itemIds) opened.delete(id);
   write({ ...state, opened });
 }
 
@@ -49,14 +49,15 @@ export const REVEAL_RING_CLASS =
   "transition-shadow duration-fast ease-surface data-[revealed]:ring-2 data-[revealed]:ring-ring";
 
 /**
- * A line's anchor: focusable by script only, marked while it is the revealed one. A run's line is
- * anchored by its run as well (`runId`), so the panel's Agents tab finds it without its call.
+ * The anchor of the line of call item `itemId`: focusable by script only, marked while it is the
+ * revealed one. A run's line is anchored by its run as well (`runId`), so the panel's Agents tab
+ * finds it without its call.
  */
-export function useRevealAnchor(toolCallId: string | undefined, runId?: string) {
+export function useRevealAnchor(itemId: string | undefined, runId?: string) {
   const { marked } = useRevealedToolCalls();
-  const anchors = (id: string | null) => id !== null && (id === toolCallId || id === runId);
+  const anchors = (id: string | null) => id !== null && (id === itemId || id === runId);
   return {
-    "data-tool-call-id": toolCallId,
+    "data-thread-item-id": itemId,
     "data-run-id": runId,
     "data-revealed": anchors(marked) ? "" : undefined,
     tabIndex: -1,
@@ -78,7 +79,7 @@ export function revealThreadItem({ kind, id }: ThreadItem): boolean {
   // A call's group opens for it. Synchronous, so the opened group's line is on the page below.
   const opened = kind === "call" ? new Set(state.opened).add(id) : state.opened;
   flushSync(() => write({ opened, marked: id }));
-  const attribute = kind === "call" ? "data-tool-call-id" : "data-run-id";
+  const attribute = kind === "call" ? "data-thread-item-id" : "data-run-id";
   const line = thread.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(id)}"]`);
   if (!line) {
     write({ ...state, marked: null });

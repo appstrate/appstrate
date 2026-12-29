@@ -174,7 +174,7 @@ describe("an agent's page", () => {
   it("reads a call of its Trace on a page over it, and starts afresh each time its tab opens", async () => {
     const tab = await open({}, () => page([{ ...CALL, parts: PARTS }]));
     await tab.press("Trace");
-    expect(items(tab)).toEqual(["tool:call_0", "tool:call_1", "tool:call_2"]);
+    expect(items(tab)).toEqual(["1:0", "1:1", "1:2"]);
     await tab.press("read_page");
     expect(tab.text()).toContain("@acme/reporter #42");
     await tab.press("Ligne suivante");
@@ -182,7 +182,7 @@ describe("an agent's page", () => {
     expect(tab.names()).toContain("Retour : @acme/reporter #42");
     await tab.press("Retour");
     // As it was left, on the call read last.
-    expect(current(tab)).toEqual(["tool:call_1"]);
+    expect(current(tab)).toEqual(["1:1"]);
     await tab.press("Vue d’ensemble");
     await tab.press("Trace");
     expect(current(tab)).toEqual([]);
@@ -203,12 +203,12 @@ describe("an agent's page", () => {
     ];
     const tab = await open({ file_counts: { input: 0, output: 0 } }, () => page(recorded));
     await tab.press("Appels d’outils");
-    expect(items(tab)).toEqual(["tool:call_0", "tool:call_o"]);
+    expect(items(tab)).toEqual(["1:0", "1:1"]);
     await tab.press("Résultats");
     await tab.press("Voir le JSON");
     await tab.press("Retour : @acme/reporter #42");
     // The Trace is under it, on its line.
-    expect(current(tab)).toEqual(["tool:call_o"]);
+    expect(current(tab)).toEqual(["1:1"]);
   });
 
   it("is read in its own space, whichever the reader is in", async () => {

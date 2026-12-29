@@ -37,8 +37,8 @@ export type CompletionDetail = IntegrationConnectCompletion;
 /** What a card is: which integration it connects, and which tool call issued it. */
 interface ResumeClaim {
   packageId?: string;
-  /** Tool call the card was rendered from — several cards can share one. */
-  toolCallId?: string;
+  /** The item of the tool call the card was rendered from — several cards can share one. */
+  callItemId?: string;
 }
 
 /**
@@ -61,7 +61,7 @@ const resumeClaims = new Map<string, number>();
 export function claimResume(card: ResumeClaim, now = Date.now()): boolean {
   const keys: string[] = [];
   if (card.packageId) keys.push(`pkg:${card.packageId}`);
-  if (card.toolCallId) keys.push(`call:${card.toolCallId}`);
+  if (card.callItemId) keys.push(`call:${card.callItemId}`);
   // A card that can identify itself on neither axis takes no completion it
   // could confuse with another card's, so there is nothing to arbitrate.
   if (keys.length === 0) return true;

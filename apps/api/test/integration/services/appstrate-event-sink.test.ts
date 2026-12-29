@@ -18,6 +18,7 @@ import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedAgent, seedRun } from "../../helpers/seed.ts";
 import { activatePackage } from "../../../src/services/space-packages.ts";
 import {
+  carriedEntry,
   persistRunEvent,
   runUsageSnapshot,
   writeRunnerLedgerRow,
@@ -67,8 +68,9 @@ describe("persistRunEvent", () => {
   });
 
   /** Persist with the production defaults — notably `writeLedger` off. */
-  function persist(e: RunEvent, opts: Parameters<typeof persistRunEvent>[4] = {}) {
-    return persistRunEvent(db, { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, runId, e, opts);
+  function persist(e: RunEvent, opts: Parameters<typeof persistRunEvent>[5] = {}) {
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    return persistRunEvent(db, scope, runId, e, carriedEntry(e), opts);
   }
 
   it("appends a transcript entry with the run as owner and turn", async () => {
@@ -105,26 +107,25 @@ describe("persistRunEvent", () => {
     });
   });
 
-  it("refuses a run_launched step from a runner: the platform records launches", async () => {
-    await persist(
-      transcriptEntryEvent(
-        runId,
-        transcriptStep("run_launched", "info", {
-          tool_call_id: "call_1",
-          runId: "run_forged",
-          spaceId: ctx.defaultSpaceId,
-          packageId: agentId,
-        }),
-      ),
-    );
-
-    const rows = await runTranscriptRows(runId);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.entry).toMatchObject({
-      kind: "step",
-      type: "warning",
-      data: { code: "event_rejected" },
-    });
+  it("refuses from a runner the steps the platform records: a launch, a question asked", async () => {
+    const launched = {
+      tool_call_id: "call_1",
+      runId: "run_forged",
+      spaceId: ctx.defaultSpaceId,
+      packageId: agentId,
+    };
+    for (const step of [
+      transcriptStep("run_launched", "info", launched),
+      transcriptStep("question_asked", "info", { entry_id: "1", tool_call_id: "call_1" }),
+    ]) {
+      await persist(transcriptEntryEvent(runId, step));
+      expect((await runTranscriptRows(runId)).at(-1)!.entry).toMatchObject({
+        kind: "step",
+        type: "warning",
+        data: { code: "event_rejected", message: expect.stringContaining(step.type) },
+      });
+    }
+    expect(await runTranscriptRows(runId)).toHaveLength(2);
   });
 
   // Runners send only transcript entries and metrics; anything else (a third party's

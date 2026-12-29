@@ -95,7 +95,7 @@ describe("run_metric end-to-end (event write-through → SSE)", () => {
       .update(runs)
       .set({ tokenUsage: runUsageSnapshot(e) })
       .where(eq(runs.id, runId));
-    return persistRunEvent(db, { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, runId, e, {
+    return persistRunEvent(db, { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, runId, e, null, {
       writeLedger: true,
       modelSource: null,
       modelCredentialId: null,

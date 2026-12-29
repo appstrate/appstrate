@@ -3,10 +3,10 @@
 /**
  * A tool call that launched a run, read off the call, the platform's record of the launch and the
  * call's response: pure. A call launching a run by its name and arguments (`start_run`,
- * `continue_run`, `invoke_operation` of `runAgent` / `runInline`) is a run from its first chunk; any
- * call the platform recorded launching one (`ToolCallItem.launched`, a `run_launched` step) is one
- * too. A call that only reads a run is an ordinary call. The renderer draws such a call as that run
- * (`nested-run.tsx`).
+ * `continue_run`, `invoke_operation` of `runAgent` / `runInline` / `answerRun`) is a run from its
+ * first chunk; any call the platform recorded launching one (`ToolCallItem.launched`, a
+ * `run_launched` step) is one too. A call that only reads a run is an ordinary call. The renderer
+ * draws such a call as that run (`nested-run.tsx`).
  */
 
 import {
@@ -24,7 +24,7 @@ import type { ToolCallItem } from "./transcript-rows.ts";
 import type { TranscriptText, TranscriptTranslate } from "./transcript-text.ts";
 
 const RUN_LAUNCH_TOOLS: ReadonlySet<string> = new Set(["start_run", "continue_run"]);
-const RUN_LAUNCH_OPERATIONS: ReadonlySet<string> = new Set(["runAgent", "runInline"]);
+const RUN_LAUNCH_OPERATIONS: ReadonlySet<string> = new Set(["runAgent", "runInline", "answerRun"]);
 const TERMINAL: ReadonlySet<string> = new Set(terminalRunStatusValues);
 
 /**
@@ -51,6 +51,12 @@ function runResource(response: unknown): Record<string, unknown> | null {
   const body = asRecordOrNull(unwrapped.body);
   if (typeof body?.id === "string" && body.id.startsWith("run_")) return body;
   return typeof unwrapped.id === "string" && unwrapped.id.startsWith("run_") ? unwrapped : null;
+}
+
+/** The run `response` names. */
+export function namedRunId(response: unknown): string | undefined {
+  const id = runResource(response)?.id;
+  return typeof id === "string" ? id : undefined;
 }
 
 export function isTerminalRunStatus(
@@ -248,19 +254,19 @@ function nonEmpty(value: unknown): string | undefined {
  * The run a launch names, from its arguments: the agent's `@scope/name` (`invoke_operation`'s
  * `path_params`, `start_run`'s `scope` / `name`), an inline run's manifest name, or the agent
  * `continue_run` names, maybe without its scope: `packageId`, the run's own once known, is then
- * its whole name, but for an inline run, whose package is made for it alone. `undefined` when they
- * name none.
+ * its whole name, but for an inline run, whose package is made for it alone. Without arguments (its
+ * call was lost), that package is all there is. `undefined` when they name none.
  */
 export function runCallLabel(args: unknown, packageId?: string): string | undefined {
+  const agentId = packageId?.startsWith(`@${INLINE_SHADOW_SCOPE}/`) ? undefined : packageId;
   const record = asRecordOrNull(args);
-  if (!record) return undefined;
+  if (!record) return agentId;
   const path = asRecordOrNull(record.path_params);
   const scope = nonEmpty(path?.scope) ?? nonEmpty(record.scope);
   const name = nonEmpty(path?.name) ?? nonEmpty(record.name);
   if (scope && name) return `${scope}/${name}`;
   const agent = nonEmpty(record.agent);
-  if (agent)
-    return packageId?.startsWith(`@${INLINE_SHADOW_SCOPE}/`) ? agent : (packageId ?? agent);
+  if (agent) return agentId ?? agent;
   const manifest = asRecordOrNull(record.manifest);
   return nonEmpty(manifest?.display_name) ?? nonEmpty(manifest?.name);
 }

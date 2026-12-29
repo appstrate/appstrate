@@ -138,6 +138,25 @@ describe("finalizeThrownFailure", () => {
     expect(h.finalized?.status).toBe("failed");
   });
 
+  it("finalizes with the run's own failure when its step is refused", async () => {
+    const h = harness();
+    await finalizeThrownFailure({
+      output: { output: null },
+      err: new Error("nope"),
+      signal: undefined,
+      runId: "run_4",
+      now: () => 1,
+      emit: async () => {
+        throw new Error("not stored");
+      },
+      settlePending: h.settlePending,
+      eventSink: h.eventSink,
+      usage: USAGE,
+    });
+    expect(h.drainCount).toBe(1);
+    expect(h.finalized).toMatchObject({ status: "failed", error: { message: "nope" } });
+  });
+
   it("stamps cost / durationMs via the stamp hook, after the failed status", async () => {
     const h = harness();
     await finalizeThrownFailure({

@@ -15,6 +15,7 @@ const MESSAGE_FIELDS = [
   "previous_response_id",
   "previous_run",
   "conversation_id",
+  "message_session_id",
   "packageId",
   "spaceId",
   "agent_name",

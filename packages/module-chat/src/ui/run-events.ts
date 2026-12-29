@@ -3,7 +3,7 @@
 /**
  * Pure (React-free, unit-testable) helpers for a run the conversation launched.
  *
- * When the assistant launches a run — via `invoke_operation(runAgent|runInline)`
+ * When the assistant launches a run — via `invoke_operation(runAgent|runInline|answerRun)`
  * or the bundled `start_run` tool — the result carries the created run's
  * `id`. The chat reads the run resource, follows the run's status over the
  * organization stream the host holds (`ChatTransport.followRuns`), and reads what

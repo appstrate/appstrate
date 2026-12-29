@@ -239,7 +239,7 @@ describe("a page over the tabs", () => {
       { type: "open-page", page: { kind: "agent", id: "run_2" }, back: "reporter #42" },
     ];
     expect(wayBack(panel(over))).toBe("Retour : reporter #42");
-    const call = { kind: "line", runId: null, id: "tool:call_1" } as const;
+    const call = { kind: "line", runId: null, id: "2:1" } as const;
     expect(wayBack(panel([{ type: "show-page", page: call }]))).toBe("Retour : Trace");
   });
 

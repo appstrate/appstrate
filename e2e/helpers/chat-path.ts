@@ -56,6 +56,17 @@ export const questionEntry = (id: number, questions: unknown[]): TranscriptEntry
   ],
 });
 
+/** `entries` of a message, with the step that names the question it ended on, if it asks one. */
+const withQuestionAsked = (entries: TranscriptEntry[]): TranscriptEntry[] =>
+  entries.flatMap((entry) => {
+    const call = entry.parts?.find(({ question }) => question);
+    if (!call) return entry;
+    const data = { entry_id: entry.id, tool_call_id: call.id };
+    const { turn_id } = entry;
+    const step = { kind: "step", type: "question_asked", level: "info", data } as const;
+    return [entry, { id: `${entry.id}.5`, turn_id, ...step }];
+  });
+
 /** An agent the assistant launched for the person, whose run `runId` ends on `questions`. */
 export function agentQuestionEntries(
   id: number,
@@ -91,7 +102,7 @@ export async function stubConversation(
     return {
       id: turn,
       after: index === 0 ? null : `trn_${index}`,
-      entries: inTurn(turn, entries),
+      entries: withQuestionAsked(inTurn(turn, entries)),
     };
   });
   let head = held.at(-1)!.id;
@@ -132,7 +143,8 @@ export async function stubConversation(
     const entries = inTurn(turn, opening).map(numbered);
     const user_entry_id = entries.at(-1)!.id;
     entries.push(...inTurn(turn, [...reply, turnEnd(0)]).map(numbered));
-    held.push({ id: turn, after: replaced ? replaced.after : head, entries });
+    const after = replaced ? replaced.after : head;
+    held.push({ id: turn, after, entries: withQuestionAsked(entries) });
     head = turn;
     return { turn_id: turn, user_entry_id };
   };

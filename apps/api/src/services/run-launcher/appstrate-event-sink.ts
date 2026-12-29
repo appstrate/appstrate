@@ -4,7 +4,7 @@
  * Run-event write-through — appends the run's transcript entries and upserts the run's
  * `llm_usage` runner row. It never writes the run row: the ingestion transaction does, once
  * (`persistEventAndAdvance`), with the usage {@link runUsageSnapshot} and the tool calls
- * {@link runToolCallCount} read from the event.
+ * {@link toolCallCount} read from the event.
  *
  * A runner row's `cost_usd` is computed HERE, server-side, from the run's
  * kickoff rate snapshot (`runs.model_cost`) and the token counts the runner
@@ -21,6 +21,7 @@ import type { Db } from "@appstrate/db/client";
 import { modelCostSchema, type ModelCost } from "@appstrate/core/module";
 import type { TokenPricingStatus } from "@appstrate/afps-runtime/runner";
 import type { ModelPayer } from "@appstrate/core/model-payer";
+import type { TranscriptEntryBody, TranscriptStepType } from "@appstrate/core/transcript";
 import { recordLlmUsageReliably } from "../llm-usage-retry.ts";
 import { resolvePricingStatus } from "../pricing-provenance.ts";
 import { cumulativeCostUsd } from "../token-cost.ts";
@@ -41,11 +42,22 @@ export function runUsageSnapshot(event: RunEvent): TokenUsage | null {
   return readRunMetric(event)?.usage ?? null;
 }
 
-/** The tool calls an event adds to `runs.tool_call_count`: those of the assistant message it appends. */
-export function runToolCallCount(event: RunEvent): number {
+/** The steps the platform alone records, of a launch (`createRun`) and of a run's end (`finalizeRun`). */
+const PLATFORM_STEPS: ReadonlySet<TranscriptStepType> = new Set(["run_launched", "question_asked"]);
+
+type CarriedEntry = { entry: TranscriptEntryBody } | { error: string } | null;
+
+export function carriedEntry(event: RunEvent): CarriedEntry {
   const transcript = readTranscriptEntryEvent(event);
-  if (!transcript?.ok) return 0;
+  if (!transcript) return null;
+  if (!transcript.ok) return { error: transcript.error };
   const { entry } = transcript;
+  return entry.kind === "step" && PLATFORM_STEPS.has(entry.type)
+    ? { error: `a ${entry.type} step is recorded by the platform, never by a runner` }
+    : { entry };
+}
+
+export function toolCallCount(entry: TranscriptEntryBody): number {
   if (entry.kind !== "message" || entry.role !== "assistant") return 0;
   return entry.parts.filter((part) => part.type === "tool_call").length;
 }
@@ -63,6 +75,7 @@ export async function persistRunEvent(
   scope: SpaceScope,
   runId: string,
   event: RunEvent,
+  carried: CarriedEntry,
   opts:
     | { writeLedger?: false }
     | {
@@ -74,27 +87,20 @@ export async function persistRunEvent(
         modelCost?: ModelCost | null;
       } = {},
 ): Promise<EventReceipt | undefined> {
-  const transcript = readTranscriptEntryEvent(event);
-  if (transcript) {
-    // A `run_launched` step is the platform's record of a launch (`createRun`): a runner's is forged.
-    const error = !transcript.ok
-      ? transcript.error
-      : transcript.entry.kind === "step" && transcript.entry.type === "run_launched"
-        ? "a run_launched step is recorded by the platform, never by a runner"
-        : null;
-    if (transcript.ok && error === null) {
-      const id = await appendTranscriptEntry(scope, { runId }, transcript.entry, executor);
-      return { entryId: String(id) };
-    }
+  if (carried && "entry" in carried) {
+    const id = await appendTranscriptEntry(scope, { runId }, carried.entry, executor);
+    return { entryId: String(id) };
+  }
+  if (carried) {
     logger.warn("run event rejected: invalid transcript entry", {
       runId,
       eventType: event.type,
-      error,
+      error: carried.error,
     });
     await appendTranscriptEntry(
       scope,
       { runId },
-      eventRejectedStep(event.type, `Event "${event.type}" was rejected: ${error}`),
+      eventRejectedStep(event.type, `Event "${event.type}" was rejected: ${carried.error}`),
       executor,
     );
     return undefined;

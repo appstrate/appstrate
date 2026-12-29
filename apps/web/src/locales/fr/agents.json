@@ -684,6 +684,7 @@
   "run.cancelledByUser": "Annulé par l'utilisateur",
   "run.cancelledByParentRun": "Annulé par le run parent",
   "run.questionAbandoned": "Sa question a été abandonnée",
+  "run.questionLost": "Le run s'est arrêté sur une question qui n'a pas pu être enregistrée : personne ne peut y répondre.",
   "run.error.modelRefused": "Le fournisseur du modèle a refusé la clé d'API ou le compte (clé invalide, accès retiré, crédit épuisé). Vérifiez la clé du modèle utilisé par l'agent.",
   "run.error.modelRateLimited": "Le fournisseur du modèle limite le débit (trop de requêtes). Relancez le run dans un moment.",
   "run.error.model": "Le fournisseur du modèle a répondu par une erreur ({{status}}) : {{message}}",

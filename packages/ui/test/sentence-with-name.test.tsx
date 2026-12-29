@@ -4,7 +4,9 @@
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { sentenceWithName, sentenceWithNode } from "../src/ui/sentence-with-name.tsx";
+import { ConnectedLine } from "../src/transcript/connected-line.tsx";
+import { sentenceWithName, sentenceWithNode } from "../src/transcript/sentence-with-name.tsx";
+import { TranscriptTextContext } from "../src/transcript/transcript-text.ts";
 
 const t = (key: string, options?: Record<string, unknown>) =>
   key === "limit" ? `Limiter à ${options?.name}` : `${options?.name} limitée`;
@@ -35,5 +37,24 @@ describe("sentenceWithName", () => {
   it("keeps the space before the bold name inside one wrapper", () => {
     const html = renderToStaticMarkup(<div>{sentenceWithName(t, "limit", "Studio")}</div>);
     expect(html).toBe('<div><span>Limiter à <span class="font-medium">Studio</span></span></div>');
+  });
+});
+
+describe("ConnectedLine", () => {
+  it("says the integration connected, by its name, else its package's, else as one", () => {
+    const words = (key: string, params?: Record<string, unknown>) =>
+      key === "connect.resumed" ? `${params?.name} connectée` : key;
+    for (const [resume, name] of [
+      [{ name: "Gmail", packageId: "@acme/mail" }, "Gmail"],
+      [{ packageId: "@acme/mail" }, "mail"],
+      [{}, "connect.integrationName"],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <TranscriptTextContext value={{ t: words, locale: "fr" }}>
+          <ConnectedLine resume={resume} />
+        </TranscriptTextContext>,
+      );
+      expect(html).toContain(`<span><span class="font-medium">${name}</span> connectée</span>`);
+    }
   });
 });

@@ -7,6 +7,7 @@ import type { QuestionOutcome } from "@appstrate/core/question";
 import { extractFileIds } from "@appstrate/core/file-uri";
 import { FileChip } from "@appstrate/ui/components/file-chip";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 import { UserBubble, UserTurnFiles } from "@appstrate/ui/transcript/turn";
 import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import type { useFiles } from "../../hooks/use-files";
@@ -18,19 +19,24 @@ import { runInputWithheld } from "../../lib/run-external-tools";
 import { runSaid } from "../../lib/run-said";
 import type { OpenFile } from "../side-panel/file-page";
 import { MessageFiles } from "./message-files";
+import { SentMessage } from "./sent-message";
 
 /**
  * What the person said to launch `run`, its detail: their words (`runSaid`) and their files, or the
  * answer it opens on. Nothing to an agent that names no field for words: the Trace holds its input.
+ * A chat message's run has no input: its transcript says it (`sent`), when a person wrote it.
  */
 export function PersonSide({
   run,
+  sent,
   answer,
   files,
   saysRefusal,
   onOpenFile,
 }: {
   run: EnrichedRun;
+  /** What its transcript's `user` entry holds, for a chat message's. */
+  sent: readonly UserPart[] | undefined;
   /** The answer it opens on. */
   answer: QuestionOutcome | undefined;
   files: ReturnType<typeof useFiles>;
@@ -43,10 +49,11 @@ export function PersonSide({
   const canReadAgent = usePermissions().can("agents:read");
   // Its message is what was said.
   const reply = answer && !("in_message" in answer) ? answer : undefined;
+  const ofChat = run.message_session_id !== null;
   // An inline run that answers keeps the prompt of the one that asked, which nobody said again.
-  const said = reply && run.package_ephemeral ? null : runSaid(run, canReadAgent);
+  const said = ofChat || (reply && run.package_ephemeral) ? null : runSaid(run, canReadAgent);
   const given = useGivenAnswerFacts(run, !!reply);
-  const withheld = runInputWithheld(run, canReadAgent) && saysRefusal && !reply;
+  const withheld = !ofChat && runInputWithheld(run, canReadAgent) && saysRefusal && !reply;
   const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, withheld);
   const inlineFileNames = said?.inlineFileNames ?? [];
 
@@ -74,6 +81,9 @@ export function PersonSide({
         </UserBubble>
       )}
       {reply && given.note && <Note>{given.note}</Note>}
+      {sent && run.message_session_id !== null && (
+        <SentMessage sessionId={run.message_session_id} parts={sent} onOpenFile={onOpenFile} />
+      )}
       {said?.text && <UserBubble>{said.text}</UserBubble>}
       {said?.gone === "expired" && (
         <UserBubble>

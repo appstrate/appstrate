@@ -34,7 +34,7 @@ function runBlock(
 ) {
   const item: ToolCallItem = {
     kind: "tool",
-    id: "tool:call_1",
+    id: "e_call:0",
     entryId: "e_call",
     responseEntryId: response === undefined ? null : "e_response",
     callId: "call_1",

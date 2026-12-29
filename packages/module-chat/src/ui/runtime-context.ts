@@ -192,7 +192,7 @@ export type UseConversationFiles = (
 ) => readonly ConversationFile[] | null;
 
 /**
- * What the thread names and the host's context panel details: a tool call, by its call id, or a
+ * What the thread names and the host's context panel details: a tool call, by its item's id, or a
  * run a conversation launched, by its run id. The panel locates it back in the thread by the same
  * shape (`reveal-tool-call.ts`).
  */
