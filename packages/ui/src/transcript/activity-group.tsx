@@ -14,7 +14,6 @@ import {
   ActivityTrigger,
   FailedGlyph,
 } from "./activity-line.tsx";
-import { Spark } from "./spark.tsx";
 import { SubjectStack, type AgentGlyph } from "./subject-glyph.tsx";
 import {
   activityCounts,
@@ -33,8 +32,8 @@ export interface ActivityGroupProps {
   renderItem: (item: ActivityItem) => React.ReactNode;
   /** The activity is what the transcript is on now: its line shimmers and names the step in progress. */
   running: boolean;
-  /** The loader ends its line. */
-  loader?: boolean | undefined;
+  /** Ends its line (`TurnLoader`). */
+  loader?: React.ReactNode;
   /** The line leads with an icon; else its label starts on the column's edge. */
   icon?: boolean | undefined;
   /** What stays in view under the line whatever the fold (a connect card, a created package). */
@@ -56,7 +55,7 @@ export function ActivityGroup({
   onOpenChange,
   renderItem,
   running,
-  loader = false,
+  loader,
   icon = false,
   breakout,
   agentGlyph,
@@ -66,7 +65,6 @@ export function ActivityGroup({
   const step = running ? activityStep(block.items, t) : undefined;
   const lead = icon ? <SparklesIcon aria-hidden /> : null;
   const title = (!running && facts.title) || t("reasoning.done");
-  const spark = loader ? <Spark /> : null;
   const thinksAfterCalls = running && !step && facts.calls > 0;
   const label = (
     <>
@@ -94,7 +92,7 @@ export function ActivityGroup({
     facts.calls === 0 && !facts.saysMore ? (
       <ActivityLine lead={lead}>
         {label}
-        {spark}
+        {loader}
       </ActivityLine>
     ) : (
       <Collapsible open={open} onOpenChange={onOpenChange}>
@@ -107,7 +105,7 @@ export function ActivityGroup({
             <SubjectStack subjects={facts.subjects} agentGlyph={agentGlyph} />
           ) : null}
           {failures}
-          {spark}
+          {loader}
         </ActivityLine>
         <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
           <ActivityRail>

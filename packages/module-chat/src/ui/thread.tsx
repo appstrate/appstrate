@@ -843,7 +843,7 @@ function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
   return <WorkingStatus startedAt={startedAt} blocks={blocks} />;
 }
 
-/** Since when the turn runs, then what signed it and its copy: one row, the same height all along. */
+/** That the turn works when its lines do not say it, then what signed it and its copy: one row, the same height all along. */
 function ReplyFooter() {
   const source = useAuiState((s) => chatSourceOf(s.message));
   return (

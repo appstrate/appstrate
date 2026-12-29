@@ -344,17 +344,21 @@ describe("TranscriptBlocks", () => {
         { type: "tool_call", id: callId, name: "search", arguments: {} },
       ],
     });
-    const draw = (props: { running: boolean; loader?: boolean }) =>
+    const loader = <b>loader</b>;
+    const draw = (props: { running: boolean; loader?: React.ReactNode }) =>
       render({
-        blocks: transcriptBlocks(transcriptItems([call("1", "a"), call("2", "b")], [], props)),
+        blocks: transcriptBlocks(
+          transcriptItems([call("1", "a"), call("2", "b")], [], {
+            running: props.running,
+          }),
+        ),
         ...props,
       });
-    const html = draw({ running: true, loader: true });
-    expect(html.split('class="spark"')).toHaveLength(2);
-    // Past the line's control, so that nothing on it moves as the loader leaves.
-    expect(html.slice(html.indexOf("Before b."))).toMatch(/<\/button><span[^>]*class="spark"/);
-    expect(draw({ running: true })).not.toContain("spark");
-    expect(draw({ running: false, loader: true })).not.toContain("spark");
+    const html = draw({ running: true, loader });
+    expect(html.split("loader")).toHaveLength(2);
+    // Last on the line, past its control: nothing on it moves as the loader leaves or its clock widens.
+    expect(html.slice(html.indexOf("Before b."))).toContain("</button><b>loader</b></div>");
+    expect(draw({ running: false, loader })).not.toContain("loader");
   });
 
   it("leads an activity with an icon where its host asks for one", () => {

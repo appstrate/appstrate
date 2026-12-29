@@ -967,9 +967,9 @@ picks a model uses this component.
     or not (`sub-run.tsx`): all of them once it is over, each as it comes while it is unfolded. A call
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
     wrote, one line each and nothing to act on.
-  - The row under the reply (`TurnFooter`) is always there, at one height: the clock while the run
-    goes, « Copier » and the model once it ended, as in the chat. The loader follows the chat's rule
-    (§ « The thread »); until the run's loop opens, that row says « Démarrage… ».
+  - The row under the reply (`TurnFooter`) is always there, at one height, with « Copier » and the
+    model once the run ended, as in the chat. The loader and its clock follow the chat's rule (§ « The
+    thread »); until the run's loop opens, that row says « Démarrage… ».
   - What the platform wrote to the agent and the routine steps of the system are in neither the Journal
     nor the chat (`transcriptBlocks`); a warning and an error are in both.
   - **A question** (`run-question.tsx`) is one card where the agent asked it, at the end of its
@@ -1580,8 +1580,9 @@ Reasoning alone reads its first line. The thread names, the context panel detail
 in place, once clicked, a call never unfolds in the thread.
 
 A running turn has at most ONE loader, the spark (`Spark`, four coral balls swapping diagonals, pure
-CSS, `.spark` in `styles.css`, still under reduced motion). It says that the assistant itself works,
-where it works, and is absent when what is drawn already says so (`workPlace`, `transcript-rows.ts`):
+CSS, `.spark` in `styles.css`, still under reduced motion), and the clock with it, from 1 s, counted
+from the person's message (`turn-loader.tsx`). It says that the assistant itself works, where it
+works, and is absent when what is drawn already says so (`workPlace`, `transcript-rows.ts`):
 
 | The turn                                                                       | Loader                                                |
 | ------------------------------------------------------------------------------ | ----------------------------------------------------- |
@@ -1591,15 +1592,16 @@ where it works, and is absent when what is drawn already says so (`workPlace`, `
 | Waits for agents, for an answer to its question, for an external tool's result | None: their line or their card says it                |
 
 A call running beside an agent keeps the loader on its own line. A run nested in the thread has none:
-its lines shimmer. The loader comes after everything on its line, so nothing moves as it leaves.
+its lines shimmer. The loader comes after everything on its line and the clock last, so nothing moves
+as it counts or leaves. The clock is the turn's, not the step's: an entry carries no time.
 
 Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-footer`), at one height
-from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`: the clock from
-1 s, counted from the person's message, after the loader when it stands there. It is the turn's only
-status region; assistive tech hears the step in progress there, wherever the loader is. Settled, the
-row holds the model that answered and « Copier ». So the end of a turn moves nothing. A reply keeps its
-row when a turn its ended agents start follows it. While the conversation waits for them, « L’assistant
-reprendra quand l’agent aura terminé. » stands where that turn's row will.
+from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`, the turn's
+only status region: the loader when it stands there, else nothing to see; assistive tech hears the
+step in progress there, wherever the loader is. Settled, the row holds the model that answered and
+« Copier ». So the end of a turn moves nothing. A reply keeps its row when a turn its ended agents
+start follows it. While the conversation waits for them, « L’assistant reprendra quand l’agent aura
+terminé. » stands where that turn's row will.
 
 Opened, a group without a call is the text of each of its reasonings (`ReasoningText`) under its
 line, with no second line repeating the label; from its first call on it is a rail of steps of the

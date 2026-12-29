@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The row under the agent's side of a turn (`turn.tsx`): for how long it has run while it does, and
- * that it works when nothing above says so; its model and its actions once it ends. Its height is
- * the same whatever it holds, so nothing around it moves from one to the other.
+ * The row under the agent's side of a turn (`turn.tsx`): that it works, and since when, when nothing
+ * above says so; its model and its actions once it ends. Its height is the same whatever it holds,
+ * nothing included, so nothing around it moves from one to the other.
  */
 
 import * as React from "react";
-import { useLiveElapsedMs } from "../use-live-elapsed-ms.ts";
 import { ActivityLabel, ActivityLead } from "./activity-line.tsx";
-import { Spark } from "./spark.tsx";
 import { stepInHand, userPartText, workPlace, type TranscriptBlock } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
-import { turnClock } from "./turn-clock.ts";
+import { Spark, TurnClock } from "./turn-loader.tsx";
 
 /** As tall as the button it may hold: 44 px on touch, a compact one under a mouse. */
 export const ACTION_ROW_CLASS = "mt-1 flex h-11 items-center gap-2 desktop-pointer:h-7";
@@ -23,17 +21,6 @@ export const ACTION_BAR_CLASS =
 
 export function TurnFooter({ children }: { children?: React.ReactNode }) {
   return <div className={ACTION_ROW_CLASS}>{children}</div>;
-}
-
-/** Out of what is announced: it ticks every second. */
-function TurnClock({ startedAt }: { startedAt: string | undefined }) {
-  const { locale } = useTranscriptText();
-  const clock = turnClock(useLiveElapsedMs(startedAt), locale);
-  return clock ? (
-    <span aria-hidden className="shrink-0 tabular-nums">
-      {clock}
-    </span>
-  ) : null;
 }
 
 /** A text that has not grown for this long hides work: the model writes what is not drawn yet. */
@@ -58,8 +45,8 @@ function writtenSoFar(blocks: readonly TranscriptBlock[]): string | undefined {
 }
 
 /**
- * The one status region of a running turn: since when it runs, after the spark and that the model
- * thinks when nothing above says so ({@link workPlace}). It announces the step in progress.
+ * The one status region of a running turn. It announces the step in progress, and shows that the model
+ * thinks, between the spark and the clock, when nothing above says so ({@link workPlace}).
  */
 export function WorkingStatus({
   startedAt,
@@ -94,10 +81,10 @@ export function WorkingStatus({
           <span aria-hidden className="flex min-w-0">
             <ActivityLabel active>{thinking}</ActivityLabel>
           </span>
+          <TurnClock startedAt={startedAt} />
         </>
       ) : null}
       {said ? <span className="sr-only">{said}</span> : null}
-      <TurnClock startedAt={startedAt} />
     </div>
   );
 }

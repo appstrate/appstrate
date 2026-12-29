@@ -34,7 +34,9 @@ import {
   type TranscriptItem,
 } from "@appstrate/ui/transcript/rows";
 import { SubjectStack as SharedSubjectStack } from "@appstrate/ui/transcript/subject-glyph";
+import { TurnLoader } from "@appstrate/ui/transcript/turn-loader";
 import { chatSourceOf, replyItems, turnEndOf } from "./chat-thread.ts";
+import { turnStartOf } from "./turn-status.ts";
 import { readTranscriptPage } from "./chat-route.ts";
 import { MarkdownText, WholeMarkdownText } from "./markdown-text.tsx";
 import { useChatHost, useChatTransport, type ChatTransport } from "./runtime-context.ts";
@@ -185,6 +187,7 @@ export function ChatReply() {
     [items],
   );
   const host = useNestedRunHost(useRunFacts(calls));
+  const startedAt = useAuiState((s) => turnStartOf(s.thread.messages, s.message.index));
   const cancelled = useAuiState((s) => turnEndOf(s.message)?.finishReason === "cancelled");
   const stepLimit = useAuiState((s) => turnEndOf(s.message)?.toolStepBudgetReached === true);
 
@@ -198,7 +201,7 @@ export function ChatReply() {
         open={open}
         onOpenChange={onOpenChange}
         running={running}
-        loader
+        loader={<TurnLoader startedAt={startedAt} />}
         agentGlyph={KnownAgentGlyph}
         slots={slots}
       />

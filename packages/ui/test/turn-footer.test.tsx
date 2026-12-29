@@ -17,6 +17,7 @@ import {
   TurnModel,
   WorkingStatus,
 } from "../src/transcript/turn-footer.tsx";
+import { TurnLoader } from "../src/transcript/turn-loader.tsx";
 import { installPlainDocument } from "./plain-document.ts";
 
 const container = installPlainDocument();
@@ -73,6 +74,18 @@ const wrote = (...parts: AssistantPart[]) =>
 const called = (name: string) =>
   wrote({ type: "tool_call", id: "c", name, arguments: { scope: "@acme", name: "digest" } });
 const saying = (content: string) => wrote({ type: "text", content });
+
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+describe("TurnLoader", () => {
+  it("is the spark, then since when the turn runs, neither announced", () => {
+    const html = renderToStaticMarkup(<TurnLoader startedAt={ago(12_500)} />);
+    expect(html).toMatch(
+      /^<span aria-hidden="true" class="spark".*<span aria-hidden="true" class="[^"]*tabular-nums">12\ssec<\/span>$/,
+    );
+    expect(renderToStaticMarkup(<TurnLoader startedAt={undefined} />)).not.toContain("tabular");
+  });
+});
 
 describe("WorkingStatus", () => {
   const status = (blocks = wrote(), startedAt?: string, starting?: boolean) =>
@@ -137,10 +150,13 @@ describe("WorkingStatus", () => {
     }
   });
 
-  it("counts since the turn's start, out of what is announced; nothing without one", () => {
-    const html = status(saying("Here"), new Date(Date.now() - 12_500).toISOString());
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*tabular-nums">12\ssec</);
+  it("counts since the turn's start after its text, and only while it shows one", () => {
+    expect(status(wrote(), ago(12_500))).toMatch(
+      /reasoning\.running<.*<span aria-hidden="true" class="[^"]*tabular-nums">12\ssec</,
+    );
     expect(status()).not.toContain("tabular-nums");
+    for (const blocks of [called("search"), called("start_run"), saying("Here")])
+      expect(status(blocks, ago(12_500))).not.toContain("tabular-nums");
   });
 });
 

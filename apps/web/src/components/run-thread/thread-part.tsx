@@ -30,6 +30,7 @@ import {
   TurnModel,
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
+import { TurnLoader } from "@appstrate/ui/transcript/turn-loader";
 import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { useRunWork } from "@appstrate/ui/transcript/use-run-work";
 import type { VersionStep } from "@appstrate/ui/transcript/version-step";
@@ -285,7 +286,7 @@ export function ThreadPart({
                   compact
                 />
               )}
-              loader
+              loader={<TurnLoader startedAt={run.started_at ?? undefined} />}
               externalTool={externalTool}
               slots={slots}
               agentGlyph={KnownAgentIcon}
