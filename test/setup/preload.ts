@@ -374,8 +374,8 @@ const { organizationCreated } = await import("../../apps/api/src/services/org-cr
 setPostBootstrapOrgHook(organizationCreated);
 
 // ─── Global auto-reset for process-wide singletons ────────────
-// Both resets below cover state that is process-wide, and many test files share
-// one process, so leaving either to individual files means every file has to
+// The resets below cover state that is process-wide, and many test files share
+// one process, so leaving one to individual files means every file has to
 // remember it.
 //
 // `setPermissionDenialHandler` writes a module-level singleton inside
@@ -388,7 +388,14 @@ setPostBootstrapOrgHook(organizationCreated);
 // and its built-in rule caps `/sign-in*` and `/sign-up*` at 3 per 10 s per
 // address — one address, shared by every test. Dropping the buckets after each
 // test is what lets a file sign a user in without budgeting for its neighbours.
-const { afterEach, afterAll } = await import("bun:test");
+//
+// The modules start their periodic jobs in `init` (phase 3, and each file that
+// loads modules again). A pass reads and writes the database whenever its timer
+// falls, in the middle of a test that counts queries: a test that wants a job
+// starts it itself.
+const { stopPeriodicJobs } = await import("../../apps/api/src/lib/periodic-job.ts");
+const { beforeEach, afterEach, afterAll } = await import("bun:test");
+beforeEach(() => stopPeriodicJobs(5_000));
 afterEach(async () => {
   setPermissionDenialHandler(null);
   await resetBetterAuthRateLimitBuckets();
