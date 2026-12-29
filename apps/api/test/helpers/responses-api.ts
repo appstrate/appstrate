@@ -19,7 +19,7 @@ import { createTestContext, type TestContext } from "./auth.ts";
 import { truncateAll } from "./db.ts";
 import { registerTestPlatformApp } from "./platform-app.ts";
 import { installRuntimeBoundSystemPackages } from "./runtime-bound-system-packages.ts";
-import { scriptedRuns, scriptModel, seedScriptedModel } from "./scripted-model.ts";
+import { openAnswer, scriptedRuns, scriptModel, seedScriptedModel } from "./scripted-model.ts";
 import { seedAgent, seedApiKey, seedPublishedVersion } from "./seed.ts";
 
 interface ServedApp {
@@ -190,21 +190,14 @@ interface GatedAnswer {
 
 /** One answer of the scripted model, written piece by piece at the test's own pace. */
 export function gatedAnswer(): GatedAnswer {
-  const encoder = new TextEncoder();
-  let controller: ReadableStreamDefaultController<Uint8Array>;
-  const body = new ReadableStream<Uint8Array>({
-    start: (opened) => {
-      controller = opened;
-    },
-  });
-  const push = (frame: unknown) =>
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+  const { response, write, end } = openAnswer();
+  const push = (frame: unknown) => write(`data: ${JSON.stringify(frame)}\n\n`);
   return {
-    response: new Response(body, { headers: { "content-type": "text/event-stream" } }),
+    response,
     write: (content) => push(completionFrame({ role: "assistant", content })),
     end: () => {
       push(completionFrame({}, "stop"));
-      controller.close();
+      end();
     },
   };
 }
