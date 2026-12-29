@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
 import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { DetailBar } from "../components/detail-bar";
+import { BAR_SPACE } from "../lib/detail-bar";
 import { DetailSectionCard } from "../components/detail-section-card";
 import { NotificationDetailSkeleton } from "../components/loading-skeletons";
 import { NotificationTile } from "../components/notification-item";
@@ -72,20 +73,11 @@ function NotificationDetailBody({ id }: { id: string }) {
     <div className="flex flex-col gap-4">
       <DetailBar
         title={view.title}
-        icon={<NotificationTile subject={notification.subject} kind={view.kind} size="md" />}
+        icon={<NotificationTile subject={notification.subject} kind={view.kind} size="bar" />}
         trail={[{ label: t("notifications.ariaLabel"), href: orgPath("me/notifications") }]}
         // In « Tous les espaces » the switcher does not name the space the page entered.
         spaces={
-          spanning ? (
-            <SpaceNameOf spaceId={notification.spaceId} size="sm" className="shrink-0" />
-          ) : undefined
-        }
-        meta={
-          <span className="truncate">
-            {view.sender
-              ? `${t("notifications.agentMessageFrom", { agent: view.sender })} · ${date}`
-              : date}
-          </span>
+          spanning ? <SpaceNameOf spaceId={notification.spaceId} {...BAR_SPACE} /> : undefined
         }
         actions={
           <PageActionsMenu
@@ -103,7 +95,15 @@ function NotificationDetailBody({ id }: { id: string }) {
           />
         }
       />
-      <DetailSectionCard title={t("notifications.message")} icon={view.kind.icon}>
+      <DetailSectionCard
+        title={t("notifications.message")}
+        icon={view.kind.icon}
+        aside={
+          view.sender
+            ? `${t("notifications.agentMessageFrom", { agent: view.sender })} · ${date}`
+            : date
+        }
+      >
         <p className="text-sm break-words whitespace-pre-line">
           {view.fullDetail ?? view.detail ?? view.title}
         </p>

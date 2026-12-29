@@ -2,7 +2,13 @@
 
 import { describe, expect, it } from "bun:test";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
-import { runLaunches, runTurnRows, transcriptOutput } from "../run-transcript-facts";
+import { transcriptItems } from "@appstrate/ui/transcript/rows";
+import {
+  runLaunches,
+  runTurnRows,
+  transcriptOutput,
+  transcriptOutputCall,
+} from "../run-transcript-facts";
 
 describe("runTurnRows", () => {
   it("is one row per assistant message with usage, its context the prompt the provider saw", () => {
@@ -102,6 +108,30 @@ describe("transcriptOutput", () => {
       a: 1,
     });
     expect(transcriptOutput([])).toBeNull();
+  });
+});
+
+describe("transcriptOutputCall", () => {
+  const call = (id: string, name: string, is_error: boolean, client?: true) =>
+    [
+      { role: "assistant", part: { type: "tool_call", id, name, arguments: {}, client } },
+      { role: "tool", part: { type: "tool_call_response", id, response: "ok", is_error } },
+    ].map(({ role, part }) => ({
+      id: `${role}-${id}`,
+      turn_id: "trn_1",
+      kind: "message",
+      role,
+      parts: [part],
+    })) as PublicTranscriptEntry[];
+  const found = (...entries: PublicTranscriptEntry[][]) =>
+    transcriptOutputCall(transcriptItems(entries.flat(), [], { running: false }))?.callId;
+
+  it("is the last one that recorded an output: none refused, none of the application's own", () => {
+    expect(found(call("a", "output", true), call("b", "output", false))).toBe("b");
+    expect(found(call("b", "output", false), call("c", "output", true))).toBe("b");
+    expect(
+      found(call("d", "crm__output", false), call("e", "output", false, true)),
+    ).toBeUndefined();
   });
 });
 

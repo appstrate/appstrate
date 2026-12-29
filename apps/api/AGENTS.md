@@ -115,9 +115,10 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     when the caller may read a run of it here).
   - `requireActiveAgent()`: placed AND active here; switched off is
     `404 agent_not_active_in_space`, not placed the same `agent_not_found`. Mounted behind
-    `requireAgent()` by the four agent execution doors only: `POST …/run` (a rerun is
-    `rerun_from` in its body), `POST /api/responses`, `POST …/schedules`, `GET …/bundle`. A
-    conformance test reads that list from its `isActiveAgentGate` marker.
+    `requireAgent()` by the five agent execution doors only: `POST …/run` (a rerun is
+    `rerun_from` in its body), `POST /api/responses`, `POST /api/runs/{id}/answer`,
+    `POST …/schedules`, `GET …/bundle`. A conformance test reads that list from its
+    `isActiveAgentGate` marker.
   - `requirePackageInOrg()`: the WHOLE authorization of a package mutation
     (`assertPackageMutationAccess`, `lib/package-access.ts`): the type's `write`/`delete` in the
     package's home space. Add no `requirePermission(resource, "write")` beside it. Only routes that
@@ -198,8 +199,8 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
   - Every other resource is last-write-wins.
 - **Rate limiting**: Redis-backed `rate-limiter-flexible`, keyed `method:path:identity` (user id or
   `apikey:{id}`), by IP on public routes; IETF `RateLimit` headers. Run launch 20/min per agent,
-  shared by `POST …/run` and `POST /api/responses` (`rateLimitAgentLaunch`); package import 10/min;
-  schedule creation 10/min; run transcript 120/min.
+  shared by `POST …/run`, `POST /api/responses` and `POST /api/runs/{id}/answer`
+  (`rateLimitAgentLaunch`); package import 10/min; schedule creation 10/min; run transcript 120/min.
 - **Error handling**: RFC 9457 `application/problem+json`, except where a protocol fixes the shape:
   Better Auth (`/api/auth/*`), MCP transport errors (JSON-RPC), the LLM proxy (the provider's
   shape), `/api/responses*` (OpenAI's `{ error }` envelope with the platform's code, rendered by
@@ -229,7 +230,9 @@ below). Spaces, connections and OAuth clients: `../../docs/architecture/SPACES.m
     (`services/run-tools-mcp.ts`). `start_run` / `cancel_run` work only on a loop this platform
     hosts; a child's end reaches its parent's loop through `PiRunner`'s `childRuns` port
     (`packages/runner-pi/src/child-runs.ts`, `../../docs/architecture/RUN_TREES.md`). `ask_user`, of the
-    same integration, exists for a chat message alone (`services/chat-messages/question.ts`).
+    same integration, is served by the loop itself to a run whose agent selects it by name, a chat
+    message included, and ends it `input_required` (`services/run-question.ts`). Who may answer it,
+    once, at every door that continues a run: `services/run-answer.ts`.
   - Outbound third-party API access goes through integrations only.
 - **Personal assistant** (`spaces.assistant_package_id`, `services/assistant/`): an agent only its
   owner changes, from the dashboard. A new write that names an agent, or a skill it loads, takes an
@@ -304,7 +307,8 @@ Headless API for embedding agents. Patterns mirror Stripe.
     `spaceId` against the org itself (`assertSpaceBelongsToOrg`).
   - Standard Webhooks signature (HMAC-SHA256), BullMQ delivery, 8 attempts with backoff; a DNS miss
     is final from attempt 3; `test.ping` is one real signed attempt. SSRF protection on URLs.
-  - Events `run.started`/`success`/`failed`/`timeout`/`cancelled`/`connection_missing` (a blocking
+  - Events `run.started`/`success`/`input_required` (with its `questions`)/`failed`/`timeout`/
+    `cancelled`/`connection_missing` (a blocking
     refusal only) and `credential.needs_reconnection`: `../../docs/site/features/webhooks.mdx`.
 - **API versioning**: header `Appstrate-Version` (request override, echoed back), org pin
   `settings.api_version`. One version exists and it gates no behaviour; what a second one needs is

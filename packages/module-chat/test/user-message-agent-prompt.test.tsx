@@ -45,9 +45,9 @@ describe("a user message that names an agent or a skill", () => {
       { type: "text", content: `${AGENT} for Q3 in the ${SKILL} style` },
       prompt,
     ]);
-    expect(html.match(/data-testid="directive-chip"/g)).toHaveLength(2);
-    expect(html).toContain('data-directive-type="agent"');
-    expect(html).toContain('data-directive-type="skill"');
+    expect(html.match(/data-testid="reference-chip"/g)).toHaveLength(2);
+    expect(html).toContain("lucide-bot");
+    expect(html).toContain("lucide-book-open");
     expect(html).toContain("Weekly report");
     expect(html).toContain("for Q3 in the");
     expect(html).not.toContain(LAUNCH);
@@ -72,6 +72,6 @@ describe("a user message that names an agent or a skill", () => {
   it("draws an ordinary message as before: a bubble, no chip", () => {
     const html = render([{ type: "text", content: "hello :smile[x]" }]);
     expect(html).toContain("hello :smile[x]");
-    expect(html).not.toContain("directive-chip");
+    expect(html).not.toContain("reference-chip");
   });
 });

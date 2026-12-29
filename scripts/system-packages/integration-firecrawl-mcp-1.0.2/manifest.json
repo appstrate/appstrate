@@ -1,0 +1,110 @@
+{
+  "name": "@appstrate/firecrawl-mcp",
+  "version": "1.0.2",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Firecrawl",
+  "icon": "logos:firecrawl-icon",
+  "description": "Firecrawl's hosted MCP server (mcp.firecrawl.dev): scrape a page, search the web, list a site's URLs and crawl it. Connect with an API key from the Firecrawl dashboard; calls consume the credits of its team. The default selection is these web tools. The others are selected per agent: live browser sessions, batches, monitors, the research, developer and government indexes, and the people, company, jobs, shopping and Alexandria tools, which are charged at their data provider's price. Three tools that only serve Firecrawl's own sidebar are hidden.",
+  "keywords": ["web-scraping", "data-extraction", "ai"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.firecrawl.dev/v2/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "api_key": {
+      "type": "api_key",
+      "authorized_uris": ["https://mcp.firecrawl.dev/**"],
+      "credentials": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "api_key": {
+              "type": "string",
+              "writeOnly": true,
+              "title": "Clé d'API",
+              "description": "Clé créée dans le tableau de bord Firecrawl (https://www.firecrawl.dev/app/api-keys), qui commence par fc-. Les appels consomment les crédits de l'équipe à laquelle elle appartient."
+            }
+          },
+          "required": ["api_key"]
+        }
+      },
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.api_key}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "firecrawl_check_crawl_status",
+    "firecrawl_crawl",
+    "firecrawl_map",
+    "firecrawl_scrape",
+    "firecrawl_search"
+  ],
+  "hidden_tools": [
+    "firecrawl_provider_directory",
+    "firecrawl_recommended_providers",
+    "firecrawl_usage_dashboard"
+  ],
+  "tools_policy": {
+    "alexandria_library_read": {},
+    "alexandria_library_search": {},
+    "firecrawl_batch_cancel": {},
+    "firecrawl_batch_create": {},
+    "firecrawl_batch_export": {},
+    "firecrawl_batch_run": {},
+    "firecrawl_batch_status": {},
+    "firecrawl_check_crawl_status": {},
+    "firecrawl_crawl": {},
+    "firecrawl_credit_usage": {},
+    "firecrawl_developer_search": {},
+    "firecrawl_feedback": {},
+    "firecrawl_gov_search": {},
+    "firecrawl_interact": {},
+    "firecrawl_interact_stop": {},
+    "firecrawl_map": {},
+    "firecrawl_monitor_check": {},
+    "firecrawl_monitor_checks": {},
+    "firecrawl_monitor_create": {},
+    "firecrawl_monitor_delete": {},
+    "firecrawl_monitor_get": {},
+    "firecrawl_monitor_list": {},
+    "firecrawl_monitor_run": {},
+    "firecrawl_monitor_update": {},
+    "firecrawl_parse": {},
+    "firecrawl_provider_directory": {},
+    "firecrawl_recommended_providers": {},
+    "firecrawl_research_inspect_paper": {},
+    "firecrawl_research_lookup_protein": {},
+    "firecrawl_research_read_paper": {},
+    "firecrawl_research_related_papers": {},
+    "firecrawl_research_search_papers": {},
+    "firecrawl_save_skill": {},
+    "firecrawl_scrape": {},
+    "firecrawl_search": {},
+    "firecrawl_usage_dashboard": {},
+    "jobs_search": {},
+    "people_company_enrich": {},
+    "people_company_search": {},
+    "shopping_search": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

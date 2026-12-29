@@ -86,7 +86,7 @@ const chatModule: AppstrateModule = {
       {
         method: "POST",
         path: base,
-        jsonSchema: z.toJSONSchema(chatSendSchema) as Record<string, unknown>,
+        jsonSchema: z.toJSONSchema(chatSendSchema, { io: "input" }) as Record<string, unknown>,
         description: "Send a message to a conversation",
       },
       {

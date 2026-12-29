@@ -23,7 +23,9 @@ import {
   CheckIcon,
   CopyIcon,
   ListPlusIcon,
+  ListTreeIcon,
   PencilIcon,
+  RepeatIcon,
   SendHorizontalIcon,
   SquareIcon,
   UploadIcon,
@@ -36,7 +38,10 @@ import { ChatReply } from "./chat-reply.tsx";
 import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
-import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { ActivityLabel, ActivityLead, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
+import { stepText, transcriptBlocks, type StepEntry } from "@appstrate/ui/transcript/rows";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
   AgentTurn,
   AgentTurnBody,
@@ -45,6 +50,12 @@ import {
   UserTurn,
   UserTurnFiles,
 } from "@appstrate/ui/transcript/turn";
+import {
+  ACTION_BAR_CLASS,
+  TurnFooter,
+  TurnModel,
+  WorkingStatus,
+} from "@appstrate/ui/transcript/turn-footer";
 import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
 import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
@@ -53,7 +64,13 @@ import {
   stagedImagePreviewUrl,
   subscribeResolvedUploads,
 } from "./upload.ts";
-import { actsIn, useChatHost, useChatTransport, type ChatTranslate } from "./runtime-context.ts";
+import {
+  actsIn,
+  useChatHost,
+  useChatTransport,
+  useReplyTrace,
+  type ChatTranslate,
+} from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { sentenceWithName } from "./sentence-with-name.tsx";
 import { ContextIndicator } from "./context-gauge.tsx";
@@ -61,21 +78,16 @@ import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
 import { ConversationContextProvider, useConversationContext } from "./use-conversation-context.ts";
 import {
-  sameModelContinues,
+  signsForBoth,
   turnConnectionLabel,
   turnModelLabel,
   turnModelSentenceKey,
 } from "./turn-model.ts";
+import { turnStartOf } from "./turn-status.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
 import { takesDraft } from "./composer-draft.ts";
-import { InitialComposerAgent, type ComposerHandoff } from "./initial-composer-agent.tsx";
-import {
-  ACTION_BAR_CLASS,
-  ACTION_ROW_CLASS,
-  COMPOSER_BUTTON_CLASS,
-  USER_ACTION_BAR_CLASS,
-} from "./touch-targets.ts";
+import { COMPOSER_BUTTON_CLASS, USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
   COMPOSER_PLACEHOLDER_CLASS,
@@ -98,7 +110,14 @@ import {
 } from "./message-queue.ts";
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
-import { chatSourceOf } from "./chat-thread.ts";
+import { AnswerEdit } from "./answer-edit.tsx";
+import {
+  answerIn,
+  chatSourceOf,
+  replyItems,
+  resumedBy,
+  type AssistantThreadMessage,
+} from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -125,7 +144,7 @@ export function Thread({
   composerTools,
   composerBand,
   activeRuns = 0,
-  handoff,
+  initialDraft,
   messageQueue,
 }: {
   /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
@@ -134,15 +153,16 @@ export function Thread({
   composerBand?: React.ReactNode;
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
   activeRuns?: number;
-  handoff?: ComposerHandoff;
+  /** See `ChatPageProps`. */
+  initialDraft?: string;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
   messageQueue: MessageQueue;
 }) {
   useQueueFlush(messageQueue);
   const { viewport, keeping, thread } = useThreadPlace();
   const seededDraft = React.useRef(false);
-  const [agentSeeded, setAgentSeeded] = React.useState(false);
-  const { t } = useChatHost();
+  const { t, lang } = useChatHost();
+  const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
   // The whole thread is the drop target, welcome screen and transcript alike; a reader gets none.
@@ -165,27 +185,14 @@ export function Thread({
             // Lets a control inside find this thread's own composer (`ScrollToBottom`).
             data-chat-thread=""
           >
-            {handoff?.draft && canWrite && (
-              <InitialComposerDraft draft={handoff.draft} seededRef={seededDraft} />
+            {initialDraft && canWrite && (
+              <InitialComposerDraft draft={initialDraft} seededRef={seededDraft} />
             )}
 
             {/* Empty: composer centered mid-screen for a strong first impression.
           Non-empty: classic scrollable transcript with a sticky footer. */}
             <AuiIf condition={(s) => s.thread.isEmpty}>
-              <ThreadWelcome
-                composerTools={composerTools}
-                queue={messageQueue}
-                // The new conversation's composer alone: once a message is sent, the hand-off is over.
-                composerNotice={
-                  handoff?.agent && (
-                    <InitialComposerAgent
-                      agent={handoff.agent}
-                      seeded={agentSeeded}
-                      onSeeded={() => setAgentSeeded(true)}
-                    />
-                  )
-                }
-              />
+              <ThreadWelcome composerTools={composerTools} queue={messageQueue} />
             </AuiIf>
 
             <AuiIf condition={(s) => !s.thread.isEmpty}>
@@ -202,7 +209,9 @@ export function Thread({
                 data-thread-viewport=""
                 autoScroll={keeping ? false : undefined}
               >
-                <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+                <TranscriptTextContext value={text}>
+                  <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+                </TranscriptTextContext>
                 {/* The wake answers as the author: a reader's conversation gets none. */}
                 {canWrite && activeRuns > 0 ? (
                   <AuiIf condition={(s) => !s.thread.isRunning}>
@@ -241,17 +250,20 @@ export function Thread({
   );
 }
 
-/** Under the last reply while no turn runs and agents go: what the conversation waits for. */
+/**
+ * Under the last reply while no turn runs and agents go: what the conversation waits for. Drawn as
+ * the row of the reply to come, which takes its place.
+ */
 function AwaitingAgentsLine({ count }: { count: number }) {
   const { t } = useChatHost();
   return (
-    <div
-      role="status"
-      data-testid="chat-awaiting-agents"
-      className={cn("text-muted-foreground py-2", THREAD_WIDTH_CLASS, READING_TEXT_CLASS)}
-    >
-      {t("thread.awaitingAgents", { count })}
-    </div>
+    <AgentTurn role="status" data-testid="chat-awaiting-agents">
+      <TurnFooter>
+        <span className="text-muted-foreground text-sm">
+          {t("thread.awaitingAgents", { count })}
+        </span>
+      </TurnFooter>
+    </AgentTurn>
   );
 }
 
@@ -279,11 +291,9 @@ function InitialComposerDraft({
 
 function ThreadWelcome({
   composerTools,
-  composerNotice,
   queue,
 }: {
   composerTools?: React.ReactNode;
-  composerNotice?: React.ReactNode;
   queue: MessageQueue;
 }) {
   const { t, firstName: name, actingSpaceIds } = useChatHost();
@@ -323,7 +333,7 @@ function ThreadWelcome({
             </p>
           )}
         </div>
-        <Composer tools={composerTools} notice={composerNotice} queue={queue} />
+        <Composer tools={composerTools} queue={queue} />
       </div>
     </div>
   );
@@ -570,16 +580,7 @@ function ComposerPlaceholder({
   );
 }
 
-function Composer({
-  tools,
-  notice,
-  queue,
-}: {
-  tools?: React.ReactNode;
-  /** A line of this composer's own, above its field. */
-  notice?: React.ReactNode;
-  queue: MessageQueue;
-}) {
+function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQueue }) {
   const { t, modelLabel } = useChatHost();
   const can = useConversationTurnCan();
   const composer = unstable_useComposerInput();
@@ -650,7 +651,6 @@ function Composer({
             />
             <CommandPopover />
             <ComposerAttachments />
-            {notice}
             <DraftContextNotice crosses={draftCrosses} />
             <p role="status" className={cn("text-muted-foreground empty:hidden", NOTE_TEXT_CLASS)}>
               {draftKept ? t("version.draftKept") : null}
@@ -749,7 +749,10 @@ export function UserMessage() {
   // Plain values from the selectors, never a derived object. See `turn-error-state.ts`.
   const hasBubble = useAuiState(({ message }) => hasBubbleContent(message));
   const source = useAuiState((s) => chatSourceOf(s.message));
-  const { turnId, refused } = source?.role === "user" ? source : { turnId: null };
+  const said = source?.role === "user" ? source : undefined;
+  const turnId = said?.turnId ?? null;
+  const given = said && answerIn(said.parts);
+  const refused = said?.refused;
   const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
   const { resend } = useConversationPath();
@@ -772,7 +775,16 @@ export function UserMessage() {
   if (edit.editing && turnId !== null) {
     return (
       <MessagePrimitive.Root className={cn("flex flex-col py-2", THREAD_WIDTH_CLASS)}>
-        <MessageEdit turnId={turnId} refused={edit.refusedEdit} onClosed={editButton.ask} />
+        {given ? (
+          <AnswerEdit
+            turnId={turnId}
+            given={given}
+            refused={edit.refusedEdit}
+            onClosed={editButton.ask}
+          />
+        ) : (
+          <MessageEdit turnId={turnId} refused={edit.refusedEdit} onClosed={editButton.ask} />
+        )}
       </MessagePrimitive.Root>
     );
   }
@@ -796,9 +808,13 @@ export function UserMessage() {
         </MessagePrimitive.If>
         {/* The text bubble. Guarded on content so an attachment-only or agent-only message (no
             text part) doesn't paint an empty grey pill. A white card, like the thread's other surfaces. */}
-        {hasBubble && (
+        {(hasBubble || given) && (
           <UserBubble>
-            <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
+            {given ? (
+              <GivenAnswer questions={given.questions} outcome={given.reply} />
+            ) : (
+              <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
+            )}
           </UserBubble>
         )}
         {/* Always there on touch, on hover under a mouse. */}
@@ -807,9 +823,10 @@ export function UserMessage() {
         ) : (
           <OwnMessageActions
             turnId={turnId}
-            className={USER_ACTION_BAR_CLASS}
+            // The agent has it as soon as it is given: what it went on from is read, never changed.
+            final={!!given?.agent}
             copy={copy}
-            editLabel={t("version.edit")}
+            editLabel={t(given ? "question.change" : "version.edit")}
             editRef={editButton.attach}
             onEdit={edit.open}
           />
@@ -825,8 +842,8 @@ export function UserMessage() {
 // ─── Assistant message (markdown + tools, copy only) ─────────────────────────
 // Going back is offered on the person's own messages and answers, never on a reply.
 
-/** Shown without hover, on the last reply of a chain, so a mid-conversation model switch is visible. */
-function TurnModelBadge() {
+/** The model that signs the reply, shown without hover, so a mid-conversation switch is visible. */
+function ReplyModel() {
   const { t } = useChatHost();
   // A plain string selector — never a derived object. See `turn-error-state.ts`.
   const label = useAuiState((s) => turnModelLabel(s.message));
@@ -836,42 +853,95 @@ function TurnModelBadge() {
   const sentence =
     t(sentenceKey, { model: label }) +
     (connection === null ? "" : ` · ${t("model.servedBy", { connection })}`);
+  return <TurnModel model={label} connection={connection} sentence={sentence} />;
+}
+
+function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
+  const startedAt = useAuiState((s) => turnStartOf(s.thread.messages, s.message.index));
+  const blocks = React.useMemo(() => transcriptBlocks(replyItems(reply)), [reply]);
+  return <WorkingStatus startedAt={startedAt} blocks={blocks} />;
+}
+
+/** Opens the panel's Trace on the reply `id`. */
+function TraceButton({ id }: { id: string }) {
+  const { t } = useChatHost();
+  const trace = useReplyTrace();
+  if (!trace) return null;
+  const current = trace.shown === id;
   return (
-    // `min-w-0` lets `truncate` shrink inside the flex row. Assistive tech reads
-    // the full sentence: a bare model name says nothing out of context.
-    <span className="text-muted-foreground max-w-[20rem] min-w-0 truncate text-xs" title={sentence}>
-      <span aria-hidden="true">{connection === null ? label : `${label} · ${connection}`}</span>
-      <span className="sr-only">{sentence}</span>
+    <Button
+      variant="ghost"
+      size="sm"
+      className={cn(
+        "text-muted-foreground desktop-pointer:h-7 h-11 gap-1.5 px-2 text-xs font-normal",
+        current && "bg-accent text-foreground",
+      )}
+      aria-current={current || undefined}
+      onClick={() => trace.open(id)}
+    >
+      <ListTreeIcon />
+      {t("context.tabs.trace")}
+    </Button>
+  );
+}
+
+/** Between two replies with no word of the person: why the assistant went on by itself. */
+function ResumeLine({ step }: { step: StepEntry }) {
+  const { t } = useChatHost();
+  return (
+    <span
+      className="text-muted-foreground flex min-w-0 items-center gap-2 text-sm"
+      data-testid="chat-resumed"
+    >
+      <ActivityLead>
+        <RepeatIcon aria-hidden />
+      </ActivityLead>
+      <ActivityLabel>{t("thread.resumed", { cause: stepText(step, t).label })}</ActivityLabel>
     </span>
   );
 }
 
-function AssistantMessage() {
-  // A plain boolean from the selector, never a derived object. See `turn-error-state.ts`.
-  const continued = useAuiState((s) =>
-    sameModelContinues(s.message, s.thread.messages[s.message.index + 1]),
+/**
+ * That the turn works when its lines do not say it, then what signed it and its actions: one row,
+ * the same height all along. When the assistant goes on by itself the row says so, in place of the
+ * model: the two replies read as one, which the last one signs.
+ */
+function ReplyFooter() {
+  const source = useAuiState((s) => chatSourceOf(s.message));
+  const resumed = useAuiState((s) => resumedBy(s.thread.messages[s.message.index + 1]));
+  const signedBelow = useAuiState((s) =>
+    signsForBoth(s.message, s.thread.messages[s.message.index + 1]),
   );
+  const traced = useReplyTrace()?.shown;
+  return (
+    <TurnFooter>
+      {source?.role === "assistant" && source.running ? (
+        <ReplyStatus reply={source} />
+      ) : (
+        <>
+          {resumed && <ResumeLine step={resumed} />}
+          {resumed && signedBelow ? null : <ReplyModel />}
+          <ActionBarPrimitive.Root
+            className={cn(ACTION_BAR_CLASS, traced === source?.id && "desktop-pointer:opacity-100")}
+          >
+            <CopyMessageButton />
+            {source?.role === "assistant" && !source.refused && <TraceButton id={source.id} />}
+          </ActionBarPrimitive.Root>
+        </>
+      )}
+    </TurnFooter>
+  );
+}
+
+function AssistantMessage() {
   return (
     <MessagePrimitive.Root asChild>
-      <AgentTurn className={continued ? "pb-0" : undefined}>
+      <AgentTurn>
         <AgentTurnBody>
           <ChatReply />
           <MessageError />
         </AgentTurnBody>
-        {continued ? null : (
-          <div className={ACTION_ROW_CLASS}>
-            <TurnModelBadge />
-            {/* Space reserved (fixed h-7 wrapper) and the bar mounted for as long as the
-                reply ends its chain, revealed by opacity only. `hideWhenRunning`/`autohide`
-                would unmount it and collapse every assistant message by the bar's
-                height at each inference start/finish — the whole transcript would
-                visibly jump. Copy stays usable mid-stream (copies the current
-                snapshot), which is the seamless behavior we want. */}
-            <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
-              <CopyMessageButton />
-            </ActionBarPrimitive.Root>
-          </div>
-        )}
+        <ReplyFooter />
       </AgentTurn>
     </MessagePrimitive.Root>
   );

@@ -12,7 +12,11 @@
 import { isValidSkillName, SKILL_NAME_MAX_LENGTH } from "@appstrate/afps-shared/companion-files";
 import { parseScopedName, toSlug } from "@appstrate/core/naming";
 import { isFileField, type JSONSchemaObject, type SchemaWrapper } from "@appstrate/core/form";
-import { partitionInputFields, type AgentInputSettings } from "@appstrate/core/input-resolution";
+import {
+  partitionInputFields,
+  takesWords,
+  type AgentInputSettings,
+} from "@appstrate/core/input-resolution";
 import {
   RUN_LAUNCH_WARNING_PHRASE,
   SERVED_WITHOUT_CONNECTION_DISTINCTION,
@@ -120,12 +124,14 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
   if (!parsed) throw new Error(`Not an @scope/name package id: ${view.packageId}`);
   const schema = view.input.schema ?? EMPTY_SCHEMA;
   const fields = partitionInputFields({ ...view.input, schema }, view.input);
-  const files = [...fields.prefilled, ...fields.prompted].some((key) =>
-    isFileField(schema.properties[key]!),
-  );
+  const open = [...fields.prefilled, ...fields.prompted];
+  const isFile = (key: string) => isFileField(schema.properties[key]!);
+  const named = view.input.message_field;
+  const messageField = named && takesWords(view.input, view.input, named) ? named : undefined;
   const contract = {
     schema,
     fields,
+    ...(messageField ? { message_field: messageField } : {}),
     ...(view.input.file_constraints ? { file_constraints: view.input.file_constraints } : {}),
   };
   const call = JSON.stringify({
@@ -152,8 +158,14 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
         "`schema.required`, omit the others, never invent one.",
       "- `fields.prefilled`: omit unless the user explicitly overrides one.",
       "- `fields.locked`: never send.",
+      ...(messageField
+        ? [
+            "- `message_field`: the field that holds what the user says to the agent. Put the " +
+              "request there in their own words, even when it is prefilled.",
+          ]
+        : []),
     ],
-    ...(files ? [[fileStep(space)]] : []),
+    ...(open.some(isFile) ? [[fileStep(space)]] : []),
     ["Call this server's `start_run` tool with:", "", "```json", call, "```"],
     [
       "On its answer:",

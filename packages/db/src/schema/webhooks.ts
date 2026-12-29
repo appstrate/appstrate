@@ -13,7 +13,6 @@ import {
 import { sql } from "drizzle-orm";
 import { organizations } from "./organizations.ts";
 import { spaces } from "./spaces.ts";
-import { packages } from "./packages.ts";
 
 // Webhooks tables — centralized into the core schema. The system migration pipeline (`applyCoreMigrations`)
 // creates them at boot; they exist regardless of whether the webhooks module
@@ -40,7 +39,9 @@ export const webhooks = pgTable(
     }),
     url: text("url").notNull(),
     events: text("events").array().notNull(), // ["run.success", "run.failed"]
-    packageId: text("package_id").references(() => packages.id, { onDelete: "set null" }), // null = all packages
+    // The package whose events it receives; null = all. Not a foreign key: the filter outlives its
+    // package, and then matches nothing.
+    packageId: text("package_id"),
     payloadMode: text("payload_mode").notNull().default("full"), // "full" | "summary"
     enabled: boolean("enabled").notNull().default(true),
     secret: text("secret").notNull(), // whsec_ prefix, plaintext (needed for HMAC signing)

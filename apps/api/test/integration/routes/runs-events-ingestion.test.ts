@@ -61,6 +61,7 @@ import {
 } from "../../../src/services/run-metric-broadcaster.ts";
 import { createFailedRun, getRunFull } from "../../../src/services/state/runs.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
+import { askedCall } from "../../helpers/message-fixtures.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { getEventBuffer } from "../../../src/infra/index.ts";
 import { recordLlmUsage } from "../../../src/services/llm-usage-ledger.ts";
@@ -2019,6 +2020,20 @@ describe("finalizeRun — terminal broadcast params", () => {
       duration: 100,
     });
   });
+
+  it("gives a subscriber the questions a run ended on, and not its result", async () => {
+    const { captured } = await captureTerminalParams();
+    const runId = await seedRunWithSink(ctx, "@test/hook-agent", { modelSource: "system" });
+    const asked = { question: "Quel pays ?", choices: [{ label: "France" }, { label: "Canada" }] };
+    await appendTranscriptEntry(ctx, { runId }, askedCall("call_1", asked));
+    await finalizeHosted(runId, {
+      status: "input_required",
+      output: { ok: true },
+      usage: { input_tokens: 10, output_tokens: 5 },
+    });
+    expect(captured()).toMatchObject({ runId, status: "input_required" });
+    expect(captured()!.extra).toEqual({ questions: [asked] });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2510,6 +2525,39 @@ describe("POST /api/runs/:id/events/finalize — output-schema validation persis
     const wrong = await ended({ output: { wrong: 1 } });
     expect(wrong.status).toBe("failed");
     expect(wrong.error).toMatch(/^Output validation failed/);
+  });
+
+  it("takes no output for a run that ended on a question, but still judges the one it gave", async () => {
+    const usage = { input_tokens: 100, output_tokens: 50 };
+    const ended = async (result: Partial<TerminalRunResult>) => {
+      const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+      await finalizeHosted(runId, { status: "input_required", usage, ...result });
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+      return row!;
+    };
+    expect(await ended({})).toMatchObject({ status: "input_required", error: null, result: null });
+    expect(await ended({ output: { answer: "42" } })).toMatchObject({
+      status: "input_required",
+      result: { output: { answer: "42" } },
+    });
+    const wrong = await ended({ output: { wrong: 1 } });
+    expect(wrong.status).toBe("failed");
+    expect(wrong.error).toMatch(/^Output validation failed/);
+    // It asked nothing: its model was never reached.
+    const silent = await ended({ usage: { input_tokens: 0, output_tokens: 0 } });
+    expect(silent.status).toBe("failed");
+    expect(silent.error).toContain("LLM API");
+  });
+
+  it("does not take a remote runner's word that it asked a question", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/schema-agent");
+    const res = await postFinalize(runId, {
+      status: "input_required",
+      usage: { input_tokens: 100, output_tokens: 50 },
+    });
+    expect(res.status).toBe(400);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId)).limit(1);
+    expect(row).toMatchObject({ status: "running", sinkClosedAt: null });
   });
 
   it("does not take a remote runner's word that it handed a call over", async () => {

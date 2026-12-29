@@ -7,6 +7,7 @@ import { expect, test } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf } from "../../helpers/addresses.ts";
 import { questionEntry, stubConversation } from "../../helpers/chat-path.ts";
 import { assistantText, turnEnd, userEntry } from "../../helpers/chat-transcript.ts";
+import { expectOutOfUse, heightOf } from "../../helpers/question-form.ts";
 
 const FOLDER = {
   question: "Dans quel dossier ranger les factures ?",
@@ -30,55 +31,68 @@ test("one click answers one question, and the answer can be changed", async ({
 }) => {
   const chat = await openChat(asking(FOLDER));
   const card = page.getByTestId("question-card");
+  const answer = page.locator('[data-turn="trn_2"]');
   await expect(card).toHaveAccessibleName("L’assistant vous pose une question");
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   await expect(composer).toHaveAttribute("aria-placeholder", "Répondre à la question…");
+  const height = await heightOf(card);
 
   await card.getByText("Clients", { exact: true }).click();
   await expect(card).toHaveAttribute("data-phase", "answered");
-  await expect(card).toHaveAccessibleName("L’assistant vous a posé une question");
   // As after any message sent.
   await expect(composer).toBeFocused();
   expect(chat.sends).toHaveLength(1);
   expect(chat.sends[0]).toMatchObject({
     head_turn_id: "trn_1",
-    answer: { turn_id: "trn_1", call_id: "call_2", answers: [{ choices: ["Clients"] }] },
+    answer: { runId: "trn_1", answers: [{ choices: ["Clients"] }] },
   });
   await expect(page.getByText("C'est noté.")).toBeVisible();
-  await expect(card.getByRole("radio")).toHaveCount(0);
+  await expectOutOfUse(card, height);
+  await expect(card.getByRole("radio", { name: /^Clients/ })).toBeChecked();
+  await expect(answer).toContainText("Clients");
+  await expect(answer).not.toContainText("Comptabilité");
   await expect(composer).not.toHaveAttribute("aria-placeholder", "Répondre à la question…");
 
-  const change = card.getByRole("button", { name: "Changer la réponse" });
+  const change = page.getByRole("button", { name: "Changer la réponse" });
+  const form = page.getByRole("group", { name: "Changer la réponse" });
   await change.click();
-  await expect(card.getByRole("radio", { name: /^Clients/ })).toBeChecked();
-  await card.getByRole("button", { name: "Annuler" }).click();
+  await expect(form).toBeFocused();
+  await expect(form.getByRole("radio", { name: /^Clients/ })).toBeChecked();
+  await form.getByRole("button", { name: "Annuler" }).click();
+  await expect(change).toBeFocused();
+  await change.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(form).toHaveCount(0);
   await expect(change).toBeFocused();
   await change.click();
-  await card.getByRole("textbox", { name: "Votre propre réponse" }).fill("et une copie à Léa");
+  await form.getByRole("textbox", { name: "Votre propre réponse" }).fill("et une copie à Léa");
   // With words of one's own, a click on a choice only takes it.
-  await card.getByText("Comptabilité", { exact: true }).click();
-  await card.getByText("Clients", { exact: true }).click();
-  await expect(card.getByRole("radio", { name: /^Clients/ })).toBeChecked();
+  await form.getByText("Comptabilité", { exact: true }).click();
+  await form.getByText("Clients", { exact: true }).click();
+  await expect(form.getByRole("radio", { name: /^Clients/ })).toBeChecked();
   expect(chat.sends).toHaveLength(1);
-  await card.getByRole("button", { name: "Répondre", exact: true }).click();
+  await form.getByRole("button", { name: "Répondre", exact: true }).click();
   await expect.poll(() => chat.sends.length).toBe(2);
   expect(chat.sends[1]).toMatchObject({
     replaces_turn_id: "trn_2",
     answer: { answers: [{ choices: ["Clients"], text: "et une copie à Léa" }] },
   });
-  await expect(card.getByText("2 / 2")).toBeVisible();
-  await card.getByRole("button", { name: "Version précédente" }).click();
-  await expect(card.getByText("1 / 2")).toBeVisible();
-  await expect(card).not.toContainText("et une copie à Léa");
+  await expect(page.getByText("2 / 2")).toBeVisible();
+  const copy = page.getByRole("definition").filter({ hasText: "et une copie à Léa" });
+  await expect(copy).toBeVisible();
+  // The card holds the version shown.
+  const own = card.getByRole("textbox", { name: "Votre propre réponse" });
+  await expect(own).toHaveValue("et une copie à Léa");
+  await page.getByRole("button", { name: "Version précédente" }).click();
+  await expect(page.getByText("1 / 2")).toBeVisible();
+  await expect(copy).toHaveCount(0);
+  await expect(own).toHaveValue("");
   // The button that was pressed stops there: the other one has the focus.
-  await expect(card.getByRole("button", { name: "Version suivante" })).toBeFocused();
-  await expect(card).not.toContainText("autre onglet");
-  // Said again by a page that did not give it, the answer is still this tab's own.
+  await expect(page.getByRole("button", { name: "Version suivante" })).toBeFocused();
   await page.reload();
-  await card.getByRole("button", { name: "Relancer", exact: true }).click();
+  await answer.getByRole("button", { name: "Relancer", exact: true }).click();
   await expect.poll(() => chat.sends.length).toBe(3);
-  await expect(card.getByText("3 / 3")).toBeVisible();
-  await expect(card).not.toContainText("autre onglet");
+  await expect(page.getByText("3 / 3")).toBeVisible();
 });
 
 test("the keyboard fills several questions and answers once", async ({
@@ -107,8 +121,12 @@ test("the keyboard fills several questions and answers once", async ({
   await page.keyboard.press("Tab");
   await expect(card.getByRole("button", { name: "Répondre", exact: true })).toBeFocused();
   expect(chat.sends).toHaveLength(0);
+  const height = await heightOf(card);
   await page.keyboard.press("Enter");
   await expect(card).toHaveAttribute("data-phase", "answered");
+  await expectOutOfUse(card, height);
+  await expect(card.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await expect(card.getByRole("textbox", { name: NAME.question })).toHaveValue("factures.pdf");
   expect(chat.sends).toMatchObject([
     {
       answer: {
@@ -135,9 +153,12 @@ test("the arrows go through one question's choices without answering it", async 
   await expect(card.getByRole("radio", { name: /^Clients/ })).toBeChecked();
   await expect(card).toHaveAttribute("data-phase", "open");
   expect(chat.sends).toHaveLength(0);
+  const height = await heightOf(card);
   await card.getByRole("button", { name: "Passer" }).press("Enter");
-  await expect(card).toContainText("Vous avez passé cette question.");
-  expect(chat.sends).toMatchObject([{ answer: { call_id: "call_2", skipped: true } }]);
+  await expect(page.getByText("Passé, sans réponse.")).toBeVisible();
+  await expectOutOfUse(card, height);
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
+  expect(chat.sends).toMatchObject([{ answer: { runId: "trn_1", skipped: true } }]);
 });
 
 test("a refused answer stays filled in, and what is typed in the composer answers too", async ({
@@ -160,7 +181,8 @@ test("a refused answer stays filled in, and what is typed in the composer answer
   const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
   await composer.fill("factures-2026.pdf");
   await page.keyboard.press("Enter");
-  await expect(card).toContainText("Vous avez répondu par le message qui suit.");
+  await expect(card).toHaveAttribute("data-phase", "answered");
+  await expect(page.getByText("factures-2026.pdf", { exact: true })).toBeVisible();
   expect(chat.sends[2]).toMatchObject({ message: { parts: [{ text: "factures-2026.pdf" }] } });
   expect(chat.sends[2]).not.toHaveProperty("answer");
 });
@@ -297,10 +319,10 @@ for (const typed of ["un dossier par mois", ""]) {
     await words.focus();
     await words.fill(typed);
     chat.sentElsewhere({
-      answer: { turn_id: "trn_1", call_id: "call_2", answers: [{ choices: ["Clients"] }] },
+      answer: { runId: "trn_1", answers: [{ choices: ["Clients"] }] },
     });
     await expect(card).toHaveAttribute("data-phase", "answered");
-    await expect(card.getByText("Réponse donnée dans un autre onglet.")).toHaveCount(1);
+    await expect(page.locator('[data-turn="trn_2"]')).toContainText("Clients");
     const composer = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
     await expect(composer).toHaveText(typed);
     await expect(typed ? composer : card).toBeFocused();
@@ -357,12 +379,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     const answer = card.getByRole("button", { name: "Répondre", exact: true });
     expect((await answer.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     await card.getByText(long.label).click();
+    const height = await heightOf(card);
     await answer.click();
     await expect(card).toHaveAttribute("data-phase", "answered");
-    await expect(card).toContainText("Sans réponse");
+    await expectOutOfUse(card, height);
+    const said = page.locator('[data-turn="trn_2"]');
+    await expect(said).toContainText("Sans réponse");
     expect(await fits()).toBe(true);
     for (const name of ["Changer la réponse", "Relancer"]) {
-      const box = await card.getByRole("button", { name }).boundingBox();
+      const box = await said.getByRole("button", { name }).boundingBox();
       expect(box!.width).toBeGreaterThanOrEqual(28);
     }
     await page.screenshot({ path: testInfo.outputPath("answered.png"), fullPage: true });

@@ -71,19 +71,19 @@ export function mcpRpc(app: RequestTarget) {
 }
 
 /**
- * `invoke_operation` with `args` on the MCP `endpoint`, as `bearer`: the status and body the
- * re-entered route answered.
+ * `invoke_operation` with `args` on the MCP `endpoint`, as `caller` (a bearer, or the headers to
+ * send): the status and body the re-entered route answered.
  */
 export async function invokeOperation(
   app: RequestTarget,
   endpoint: string,
-  bearer: string,
+  caller: string | Record<string, string>,
   args: { operation_id: string } & Record<string, unknown>,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await app.request(endpoint, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${bearer}`,
+      ...(typeof caller === "string" ? { Authorization: `Bearer ${caller}` } : caller),
       "content-type": "application/json",
       Accept: MCP_ACCEPT,
     },

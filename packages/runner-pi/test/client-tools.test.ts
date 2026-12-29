@@ -2,7 +2,8 @@
 
 /**
  * The calling application's tools: a valid call is handed over, which ends the run as a success
- * with the call recorded and no response to it. The refusal while a child run lives is in
+ * with the call recorded and no response to it. The question to the person is handed over the same
+ * way, and ends it as `input_required`. The refusal while a child run lives is in
  * `child-runs.test.ts`.
  */
 
@@ -14,7 +15,7 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
-import type { PiRunnerOptions } from "../src/pi-runner.ts";
+import type { LoopEnding, PiRunnerOptions } from "../src/pi-runner.ts";
 import type { ExtensionFactory } from "../src/pi-sdk.ts";
 import {
   sentMessages,
@@ -89,6 +90,7 @@ async function run(
   answers: WireAnswer[],
   runner: Partial<Omit<PiRunnerOptions, "model">> = {},
   context: Partial<ExecutionContext> = {},
+  signal?: AbortSignal,
 ) {
   const queue = [...answers];
   const { requests, sink } = await runAgainstStub({
@@ -107,6 +109,7 @@ async function run(
       ...runner,
     },
     context,
+    ...(signal ? { signal } : {}),
   });
   return { requests, sink, entries: entriesOf(sink.events), result: sink.finalized };
 }
@@ -345,14 +348,16 @@ describe("a call not handed over", () => {
   });
 });
 
-describe("an agent with an output schema", () => {
-  const outputSchema = { type: "object", required: ["n"], properties: { n: { type: "number" } } };
-  const output = (id: string, data: unknown): WireCall => ({
-    id,
-    name: "output",
-    arguments: { data },
-  });
+const outputSchema = { type: "object", required: ["n"], properties: { n: { type: "number" } } };
+const output = (id: string, data: unknown): WireCall => ({
+  id,
+  name: "output",
+  arguments: { data },
+});
+/** One more than the loop forgives. */
+const refusedOutputs = ["1", "2", "3", "4", "5"].map((id) => output(id, {}));
 
+describe("an agent with an output schema", () => {
   it("is not asked for its output once a call is handed over", async () => {
     const { requests, sink, result } = await run([{ calls: [ask("call_a")] }], { outputSchema });
     expect(requests).toHaveLength(1);
@@ -371,8 +376,7 @@ describe("an agent with an output schema", () => {
   });
 
   it("fails on an `output` refused too often, whatever call is beside it", async () => {
-    const refused = ["1", "2", "3", "4", "5"].map((id) => ({ id, name: "output", arguments: {} }));
-    const { result } = await run([{ calls: [...refused, ask("call_a")] }], { outputSchema });
+    const { result } = await run([{ calls: [...refusedOutputs, ask("call_a")] }], { outputSchema });
     expect(result).toMatchObject({ status: "failed", error: { code: "terminal_tool_rejected" } });
     expect(result).not.toHaveProperty("handedOver");
   });
@@ -496,7 +500,8 @@ describe("a question to the person", () => {
       },
     ]);
     expect(responses(entries)).toEqual([]);
-    expect(result).toMatchObject({ status: "success", handedOver: true });
+    expect(result?.status).toBe("input_required");
+    expect(result).not.toHaveProperty("handedOver");
   });
 
   it("waits for the calls made beside it, and is the only one of its message", async () => {
@@ -510,7 +515,59 @@ describe("a question to the person", () => {
       { id: "call_s", is_error: false },
     ]);
     expect(JSON.stringify(entries)).toContain("Put all your questions in one call.");
-    expect(result).toMatchObject({ status: "success", handedOver: true });
+    expect(result?.status).toBe("input_required");
+  });
+
+  it.each([
+    ["the application's call first", [ask("call_a"), question("call_q")]],
+    ["the question first", [question("call_q"), ask("call_a")]],
+  ])("is what the run ends on, with a call to the application beside it: %s", async (_, calls) => {
+    const { entries, result } = await run([{ calls }], { question: QUESTION });
+    expect(responses(entries)).toEqual([]);
+    expect(result?.status).toBe("input_required");
+  });
+
+  it("keeps the `output` given beside it, and asks for none", async () => {
+    const alone = await run([{ calls: [question("call_q")] }], {
+      question: QUESTION,
+      outputSchema,
+    });
+    expect(alone.requests).toHaveLength(1);
+    expect(alone.result).toMatchObject({ status: "input_required", output: null });
+    const beside = await run([{ calls: [output("call_o", { n: 1 }), question("call_q")] }], {
+      question: QUESTION,
+      outputSchema,
+    });
+    expect(beside.result).toMatchObject({ status: "input_required", output: { n: 1 } });
+  });
+
+  it("tells how the loop ended, but leaves a failure and a cancel their own end", async () => {
+    const endings: LoopEnding[] = [];
+    const runner = {
+      question: QUESTION,
+      turnEnd: (ending: LoopEnding) => {
+        endings.push(ending);
+        return {};
+      },
+    };
+    await run([{ calls: [question("call_q")] }], runner);
+    const failed = await run([{ calls: [...refusedOutputs, question("call_q")] }], {
+      ...runner,
+      outputSchema,
+    });
+    expect(failed.result?.status).toBe("failed");
+    const stop = new AbortController();
+    await run(
+      [{ calls: [search("call_s"), question("call_q")] }],
+      { ...runner, extensionFactories: [searchTool(() => stop.abort())] },
+      {},
+      stop.signal,
+    ).catch(() => {});
+    expect(endings.map(({ finishReason, asked }) => [finishReason, asked])).toEqual([
+      ["stop", true],
+      ["error", undefined],
+      ["cancelled", undefined],
+    ]);
   });
 
   it("goes back to the model when its arguments break the bounds", async () => {
@@ -520,7 +577,7 @@ describe("a question to the person", () => {
     );
     expect(requests).toHaveLength(2);
     expect(responses(entries)).toEqual([{ id: "call_a", is_error: true }]);
-    expect(result).toMatchObject({ status: "success", handedOver: true });
+    expect(result?.status).toBe("input_required");
   });
 
   it("is offered after every other tool", async () => {

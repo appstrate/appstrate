@@ -88,6 +88,7 @@ import {
 } from "./transcript/context-gauge.ts";
 import { lastCallText, limitModelCalls, type CallLimit } from "./call-limit.ts";
 import { createFileRefusal } from "./file-refusal.ts";
+import { openingCallExtension, type OpeningCall } from "./opening-call.ts";
 import type { FileKind } from "./file-input.ts";
 import type { PiImageContent } from "./attachment-inputs.ts";
 import {
@@ -246,6 +247,8 @@ export interface LoopEnding {
    * `error`: it failed. `stop`: it settled on its own.
    */
   finishReason: "stop" | "error" | "cancelled" | "deadline";
+  /** It ends on a question to the person ({@link PiRunnerOptions.question}): neither failed nor cancelled. */
+  asked?: true;
   /** The failure it ends on, which a cancel may have cut short. */
   error?: RunError;
   modelCalls: number;
@@ -362,7 +365,8 @@ export interface PiRunnerOptions {
   clientTools?: readonly ClientTool[];
   /**
    * The tool that asks the person the run answers: offered last, and handed over as a call to one of
-   * {@link clientTools}, one call per message of the model.
+   * {@link clientTools}, one call per message of the model. The run it ends is `input_required`,
+   * whatever was handed over beside it.
    */
   question?: ClientTool;
   /**
@@ -389,6 +393,8 @@ export interface PiRunnerOptions {
    * answers with none (with `output` alone, when the run owes it). Default: no limit.
    */
   maxModelCalls?: number;
+  /** The call the loop opens on: its model is asked only once that call left the turn open. */
+  openingCall?: OpeningCall;
   /**
    * What the end of `context.timeoutSeconds` makes of the run. `timeout` (the default): its
    * failure. `answer`: a normal end, with what was written, recorded by a `deadline` step; the
@@ -756,6 +762,7 @@ export class PiRunner {
     const endTurn = async (
       finishReason: LoopEnding["finishReason"],
       error: RunError | undefined,
+      asked = false,
     ): Promise<void> => {
       if (!turnEnd) return;
       // Settled first: the tokens given back beside a last summary are known once it is stored.
@@ -763,6 +770,7 @@ export class PiRunner {
       const context = parts.gauge?.measure();
       const data = turnEnd({
         finishReason,
+        ...(asked ? { asked } : {}),
         ...(error ? { error } : {}),
         modelCalls: loop?.modelCalls() ?? 0,
         callLimitReached: parts.limit?.reached ?? false,
@@ -828,16 +836,18 @@ export class PiRunner {
     if (answered && !error) {
       await closingStep("deadline", "warn", { deadline_ms: Math.round(timeoutSeconds * 1000) });
     }
+    const asked = loop?.asked === true && !error && !cancelled;
     await endTurn(
       cancelled ? "cancelled" : error ? "error" : answered ? "deadline" : "stop",
       error,
+      asked,
     );
     await settleRequests();
     const result: TerminalRunResult = {
       ...output,
-      status: error ? "failed" : "success",
+      status: error ? "failed" : asked ? "input_required" : "success",
       ...(error ? { error } : {}),
-      ...(loop?.handedOver && !error ? { handedOver: true } : {}),
+      ...(loop?.handedOver && !error && !asked ? { handedOver: true } : {}),
       ...(answered && !error ? { cutAtDeadline: true } : {}),
       // Authoritative usage + cost travel with the finalize body, so the platform
       // does not depend on the side-channel `appstrate.metric` having landed.
@@ -994,6 +1004,9 @@ export class PiRunner {
           ]
         : []),
       ...(hosted ? [workspacelessPrompt(systemPrompt)] : []),
+      ...(this.opts.openingCall
+        ? [openingCallExtension(this.opts.openingCall, () => session.agent)]
+        : []),
       ...(promptReturn ? [promptReturn.extension] : []),
       ...(conversationReturn ? [conversationReturn.extension] : []),
       anchors.extension,

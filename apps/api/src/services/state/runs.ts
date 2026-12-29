@@ -34,11 +34,7 @@ import {
   type RunListPageOptions,
   type RunListFilters,
 } from "../../lib/run-list-filters.ts";
-import {
-  conversationKey,
-  latestOfConversation,
-  savedInteractionMode,
-} from "../../lib/run-conversation.ts";
+import { conversationKey, latestOfConversation } from "../../lib/run-conversation.ts";
 import { projectFields } from "../../lib/list-query.ts";
 import { db, toRows, type Db } from "@appstrate/db/client";
 import { conversationRunIds } from "@appstrate/db/conversation-runs";
@@ -47,6 +43,7 @@ import type { UnavailableToolReason } from "@appstrate/core/sidecar-types";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import {
   runs,
+  chatSessions,
   packages,
   packageVersions,
   profiles,
@@ -97,12 +94,7 @@ import {
 } from "../chat-messages/is-chat-message.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
-import {
-  appendTranscriptEntries,
-  appendTranscriptEntry,
-  readFinalMessage,
-  type TranscriptOwner,
-} from "./transcript.ts";
+import { appendTranscriptEntries, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
@@ -110,8 +102,10 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
+import { assertSameRequest, awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
   continuedRunId,
+  continuedTurn,
   previousContextUnavailable,
   type RunContinuation,
 } from "../run-continuation.ts";
@@ -140,10 +134,12 @@ import type {
   SubRunsSummary,
   ListEnvelope,
 } from "@appstrate/shared-types";
-import { readRelatedRuns } from "./related-runs.ts";
+import { readAnsweringRuns, readRelatedRuns } from "./related-runs.ts";
 import { readConversations } from "./run-conversations.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 import { ofAssistantSql } from "../assistant/lock.ts";
+import { REQUEST_FIELD } from "../assistant/request-field.ts";
+import type { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
 export type RunHistoryField = (typeof RUN_HISTORY_FIELDS)[number];
@@ -259,7 +255,8 @@ const enrichedRunColumns = {
   previousRunId: runs.previousRunId,
   conversationId: runs.conversationId,
   messageSessionId: runs.messageSessionId,
-  interactionMode: runs.interactionMode,
+  messageField: runs.messageField,
+  ofAssistant: runs.ofAssistant,
   toolCallCount: runs.toolCallCount,
 } as const;
 
@@ -406,10 +403,15 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     previous_response_id: row.previousRunId,
     conversation_id: row.conversationId,
     message_session_id: row.messageSessionId,
-    interaction_mode: row.interactionMode,
+    message_field: runMessageField(row),
+    of_assistant: row.ofAssistant,
     tool_call_count: row.toolCallCount,
   };
 }
+
+/** `message_field` of a run. An assistant takes a person's words too, in a field its manifest need not name. */
+const runMessageField = (row: Pick<RunProjection, "messageField" | "ofAssistant">): string | null =>
+  row.messageField ?? (row.ofAssistant ? REQUEST_FIELD : null);
 
 /**
  * Project the internal `runs.resolved_connections` snapshot into the
@@ -516,11 +518,15 @@ function mapEnrichedRun(
   };
 }
 
-type RunRelatives = Pick<EnrichedRun, "origin_run" | "previous_run" | "sub_runs" | "conversation">;
+type RunRelatives = Pick<
+  EnrichedRun,
+  "origin_run" | "previous_run" | "answered" | "answered_by_run_id" | "sub_runs" | "conversation"
+>;
 
 /**
  * What the rows of a page say of other runs, only when `fields` selects it: one read for the runs
- * they name, one for those below them, one for their conversations.
+ * they name, one for those that answered them, one for those below them, one for their
+ * conversations.
  * `readable` = the runs the caller may read, whatever the list is filtered on.
  */
 async function readRunRelatives(
@@ -530,12 +536,20 @@ async function readRunRelatives(
   rows: readonly RunProjection[],
   fields: ReadonlySet<string> | null,
 ): Promise<(row: RunProjection) => RunRelatives> {
-  const rowsFor = (field: keyof RunRelatives) => (!fields || fields.has(field) ? rows : []);
-  const [relatedRuns, subRuns, conversationOf] = await Promise.all([
+  const rowsFor = (...any: (keyof RunRelatives)[]) =>
+    !fields || any.some((field) => fields.has(field)) ? rows : [];
+  const [relatedRuns, answeringRuns, subRuns, conversationOf] = await Promise.all([
     readRelatedRuns(readable, [
       ...rowsFor("origin_run").map((row) => row.originRunId),
       ...rowsFor("previous_run").map((row) => row.previousRunId),
     ]),
+    readAnsweringRuns(
+      orgId,
+      readable,
+      rowsFor("answered", "answered_by_run_id").flatMap((row) =>
+        row.status === "input_required" ? [row.id] : [],
+      ),
+    ),
     readSubRuns(
       orgId,
       rowsFor("sub_runs").map((row) => row.id),
@@ -546,6 +560,8 @@ async function readRunRelatives(
   return (row) => ({
     origin_run: named(row.originRunId),
     previous_run: named(row.previousRunId),
+    answered: answeringRuns.has(row.id),
+    answered_by_run_id: answeringRuns.get(row.id) ?? null,
     sub_runs: subRuns.get(row.id) ?? null,
     conversation: conversationOf(row),
   });
@@ -613,7 +629,8 @@ async function acquireRunNumberLock(tx: DbTx, scope: SpaceScope, packageId: stri
  * run-teardown family, and every transaction that takes it takes it FIRST:
  *
  *   run_concurrency:<org>  →  packages row  →  organizations row  →  launching run row
- *                          →  files rows  →  parent run row  →  run_number:<org>:<space>:<package>
+ *                          →  launching conversation row  →  asking run row  →  files rows
+ *                          →  parent run row  →  run_number:<org>:<space>:<package>
  *
  * (Each participant takes the subset it needs, never a different order. A message's writers take
  * its conversation too: `docs/architecture/ASSISTANT.md` § "Lock order".)
@@ -762,6 +779,8 @@ interface CreateRunParams {
   agentScope?: string | null;
   /** Snapshot of the agent's display name (manifest.display_name ?? name). */
   agentName?: string | null;
+  /** The input field its manifest names as holding what the person says (`readAgentMessageField`). */
+  messageField?: string | null;
   /**
    * Per-run dependency version overrides — the `{ "@scope/name":
    * "draft" | "<spec>" }` map the caller passed on the run trigger (or a
@@ -795,9 +814,9 @@ interface CreateRunParams {
    */
   runnerKind?: string | null;
   /**
-   * Caller's per-integration override sets, persisted verbatim on `runs.connection_overrides`
-   * (audit + replay); the run-override layer at kickoff. Null when the run used
-   * defaults verbatim.
+   * The per-integration override sets of the caller or of the firing schedule, persisted verbatim
+   * on `runs.connection_overrides` (audit, and the run that answers this one). Null when the run
+   * used defaults verbatim.
    */
   connectionOverrides?: ConnectionOverrides | null;
   resolvedConnections?: ResolvedConnectionMap | null;
@@ -920,6 +939,39 @@ async function assertTurnsStored(
   }
 }
 
+/**
+ * What a launch continues, judged again in the run's transaction. A run that asked is held, so that
+ * of two launches that answer it one alone goes through; the conversation that launches this run is
+ * held before it, as the INSERT would hold it after.
+ */
+async function holdContinuation(
+  tx: DbTx,
+  scope: SpaceScope,
+  {
+    actor,
+    launchOrigin,
+    openingEntries: entries = [],
+    input,
+  }: Pick<CreateRunParams, "actor" | "launchOrigin" | "openingEntries" | "input">,
+  continuation: RunContinuation,
+  chatSessionId: string | null,
+): Promise<void> {
+  await assertTurnsStored(tx, scope, continuation);
+  const { again, resends } = continuation;
+  const { runId, status } = continuedTurn(continuation);
+  if (status !== "input_required") return;
+  if (chatSessionId !== null) {
+    await tx
+      .select({ id: chatSessions.id })
+      .from(chatSessions)
+      .where(eq(chatSessions.id, chatSessionId))
+      .for("key share");
+  }
+  const from = launchOrigin?.runId ?? null;
+  await settleAskingRun(tx, scope, runId, { actor, runId: from, again, resends });
+  if (resends) await assertSameRequest(tx, scope, runId, { entries, input });
+}
+
 /** What a launch's origin names that still exists, as `createRun` resolves it under lock. */
 interface ResolvedLaunchOrigin {
   /** The origin the run records; none when its row is gone, or belongs to another organization. */
@@ -936,7 +988,8 @@ interface ResolvedLaunchOrigin {
  * check and the INSERT. A launcher deleted meanwhile leaves the launch with no origin
  * and no note, never a failed insert. A launching run of another organization (it may launch
  * through that organization's MCP server) is noted in its own transcript, but not recorded: the
- * origin columns reference rows of the run's own organization.
+ * origin columns reference rows of the run's own organization. A launcher whose opening the launch
+ * stores has to be there and open: one stopped or deleted meanwhile launches nothing.
  */
 async function resolveLaunchOrigin(
   tx: DbOrTx,
@@ -950,10 +1003,17 @@ async function resolveLaunchOrigin(
   };
   if (!origin) return gone;
   const [launcher] = await tx
-    .select({ orgId: runs.orgId, messageSessionId: runs.messageSessionId })
+    .select({
+      orgId: runs.orgId,
+      messageSessionId: runs.messageSessionId,
+      sinkClosedAt: runs.sinkClosedAt,
+    })
     .from(runs)
     .where(eq(runs.id, origin.runId))
     .for("key share");
+  if (origin.opening && launcher?.sinkClosedAt !== null) {
+    throw conflict("run_tree_parent_ended", `Run '${origin.runId}' has ended: it launches no run`);
+  }
   if (!launcher) return gone;
   const own = launcher.orgId === scope.orgId;
   return {
@@ -965,36 +1025,24 @@ async function resolveLaunchOrigin(
 
 /**
  * Record a run a tool call launched in its launcher's transcript (a `run_launched` step), in the
- * transaction creating the run, so a reader knows the call's run before the call returns. Nothing
- * without a tool call.
+ * transaction creating the run, so a reader knows the call's run before the call returns. What the
+ * launcher opens on goes with it, when nothing of the launcher is stored yet. Nothing without a tool
+ * call.
  */
 async function recordRunLaunched(
   tx: DbOrTx,
   resolved: ResolvedLaunchOrigin,
-  toolCallId: string | null | undefined,
+  { toolCallId, opening }: Partial<LaunchOrigin> = {},
   run: Omit<RunLaunchedStepData, "tool_call_id">,
 ): Promise<void> {
   if (!toolCallId || !resolved.launcher) return;
   const data: RunLaunchedStepData = { tool_call_id: toolCallId, ...run };
-  await appendTranscriptEntry(
+  await appendTranscriptEntries(
     resolved.launcher.scope,
     resolved.launcher.owner,
-    transcriptStep("run_launched", "info", data),
+    [...(opening ? [opening] : []), transcriptStep("run_launched", "info", data)],
     tx,
   );
-}
-
-/**
- * What a run's creation reads of its agent, `undefined` once it is deleted. The row is locked
- * `FOR KEY SHARE`, as the run's foreign key does at the INSERT anyway.
- */
-async function lockRunAgent(tx: DbTx, scope: OrgScope, packageId: string) {
-  const [agent] = await tx
-    .select({ source: packages.source, interactionMode: savedInteractionMode })
-    .from(packages)
-    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
-    .for("key share");
-  return agent;
 }
 
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
@@ -1020,7 +1068,11 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     // Take the run FK's lock before file locks. If deletion won during preflight, refuse
     // this launch. A version deletion takes FOR UPDATE on this same package, so a pinned
     // version checked after the lock cannot disappear before the pending run commits.
-    const agent = await lockRunAgent(tx, scope, packageId);
+    const [agent] = await tx
+      .select({ source: packages.source })
+      .from(packages)
+      .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
+      .for("key share");
     if (!agent) throw notFound(`Agent '${packageId}' no longer exists`);
     if (
       params.versionRef &&
@@ -1042,6 +1094,9 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
 
     // Before the files: the deletion of a conversation holds its messages, then what they hold.
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
+    if (params.continuation) {
+      await holdContinuation(tx, scope, params, params.continuation, origin.conversationId);
+    }
 
     const consumedFileIds = params.consumedFileIds ?? [];
     const inputFileIds = [...new Set([...consumedFileIds, ...(params.givenBackFileIds ?? [])])];
@@ -1062,8 +1117,6 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         );
       }
     }
-
-    if (params.continuation) await assertTurnsStored(tx, scope, params.continuation);
 
     const rootRunId = params.treeParentRunId
       ? await admitRunTreeChild(tx, scope, params.treeParentRunId)
@@ -1107,6 +1160,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       runNumber,
       agentScope: params.agentScope ?? null,
       agentName: params.agentName ?? null,
+      messageField: params.messageField ?? null,
       ...(params.dependencyOverrides !== undefined
         ? { dependencyOverrides: params.dependencyOverrides }
         : {}),
@@ -1132,7 +1186,6 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       rootRunId,
       previousRunId: params.continuation ? continuedRunId(params.continuation) : null,
       conversationId: params.continuation?.conversationId ?? null,
-      interactionMode: agent.interactionMode,
       clientTools: params.clientTools ? [...params.clientTools] : null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
@@ -1169,7 +1222,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       await appendTranscriptEntries(scope, { runId: id }, params.openingEntries, tx);
     }
 
-    await recordRunLaunched(tx, origin, params.launchOrigin?.toolCallId, {
+    await recordRunLaunched(tx, origin, params.launchOrigin, {
       runId: id,
       spaceId: scope.spaceId,
       packageId,
@@ -1189,12 +1242,11 @@ export async function createFailedRun(
   actor: Actor | null,
   error: string,
   scheduleId?: string,
-  agentDenorm?: { scope?: string | null; name?: string | null },
+  agentDenorm?: ReturnType<typeof extractRunAgentDenorm>,
 ): Promise<void> {
   const now = new Date();
 
   await db.transaction(async (tx) => {
-    const agent = await lockRunAgent(tx, scope, packageId);
     await acquireRunNumberLock(tx, scope, packageId);
     const runNumber = await nextRunNumber(tx, scope, packageId);
 
@@ -1217,7 +1269,7 @@ export async function createFailedRun(
       runNumber,
       agentScope: agentDenorm?.scope ?? null,
       agentName: agentDenorm?.name ?? null,
-      interactionMode: agent?.interactionMode ?? null,
+      messageField: agentDenorm?.messageField ?? null,
     });
     // Born terminal, so it never reaches `finalizeRun`: record it here.
     await recordRunFinished(scope, id, tx);
@@ -1231,7 +1283,7 @@ export async function updateRun(
   updates: { status: RunStatus },
 ): Promise<MaybeMessage | null> {
   // Monotone status invariant, enforced in the WHERE (not read-then-write):
-  // a run that reached a terminal status (success|failed|timeout|cancelled)
+  // a run that reached a terminal status (success|input_required|failed|timeout|cancelled)
   // can never be flipped back to an active one. Without this guard a late
   // "flip to running" (e.g. event ingestion racing finalize) would resurrect
   // a finished run. Terminal → terminal updates stay allowed; only updates
@@ -1863,7 +1915,11 @@ export async function getLastRun(scope: SpaceScope, packageId: string, visibilit
     .where(and(...conditions))
     .orderBy(desc(runs.startedAt))
     .limit(1);
-  return row ?? null;
+  if (!row) return null;
+  // The last one listed may be answered all the same: by a chat message, or a run not read here.
+  const asked = row.status === "input_required" ? [row.id] : [];
+  const answering = await readAnsweringRuns(scope.orgId, visibility, asked);
+  return { ...row, answered: answering.has(row.id) };
 }
 
 /**
@@ -2024,7 +2080,7 @@ export async function getRun(scope: SpaceScope, id: string) {
       // Raw input snapshot (file fields keep their `upload://` URIs) — read
       // by the `rerun_from` path to replay the same input on a new run.
       input: runs.input,
-      // Same path: a replayed turn continues the run it continued.
+      // Same path: a replayed turn continues the run it continued, and gives it the same answer.
       previousRunId: runs.previousRunId,
       conversationId: runs.conversationId,
       // Same path: only the application that declared them can replay the run.
@@ -2235,20 +2291,23 @@ interface ScopedRunListOptions extends RunListFilters, RunListPageOptions {
   canReadAgentInput: boolean;
 }
 
-function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOptions) {
+async function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOptions) {
   const reach = and(
     eq(runs.orgId, scope.orgId),
     eq(runs.spaceId, scope.spaceId),
     options.visibility,
   )!;
-  const { previousRunId } = options;
+  const { previousRunId, awaitingAnswer, actor } = options;
   const continuing = previousRunId ? eq(runs.previousRunId, previousRunId) : undefined;
+  const awaiting = awaitingAnswer
+    ? await awaitsAnswerOf(actor, scope.orgId, [scope.spaceId])
+    : undefined;
   return listRunsWithFilter(
     scope.orgId,
     reach,
-    and(reach, target, continuing, ...runListConditions(options, reach))!,
+    and(reach, target, continuing, awaiting, ...runListConditions(options, reach))!,
     options,
-    options.actor,
+    actor,
     () => options.canReadAgentInput,
   );
 }
@@ -2299,13 +2358,13 @@ function readsAbove(orgId: string, grants: readonly SpaceGrant[], actor: Actor |
  * them all, its actor's own elsewhere, `runReadCondition`), and those of them `filters` keep. The
  * `kind` filter reads `packages`: a query over `filter` LEFT JOINs it.
  */
-function globalRunConditions(
+async function globalRunConditions(
   orgId: string,
   grants: readonly SpaceGrant[],
   filters: GlobalRunFilters,
   actor: Actor | null,
   messages: MessageReader | null,
-): { readable: SQL; filter: SQL } {
+): Promise<{ readable: SQL; filter: SQL }> {
   const {
     ids,
     kind,
@@ -2319,6 +2378,7 @@ function globalRunConditions(
     previousRunId,
     packageId,
     unread = false,
+    awaitingAnswer = false,
     ownOnly = false,
     spaceKind,
     spaceIds,
@@ -2329,6 +2389,10 @@ function globalRunConditions(
   if (ids) conditions.push(inArray(runs.id, ids));
   if (ownOnly) conditions.push(runReadCondition(grants, actor, { ownOnly, messages }));
   if (unread) conditions.push(unreadRunCondition(actor));
+  if (awaitingAnswer) {
+    const reached = grants.map((grant) => grant.spaceId);
+    conditions.push(await awaitsAnswerOf(actor, orgId, reached));
+  }
   if (startDate) conditions.push(gte(runs.startedAt, startDate));
   if (endDate) conditions.push(lte(runs.startedAt, endDate));
   if (packageId) conditions.push(eq(runs.packageId, packageId));
@@ -2390,7 +2454,7 @@ export async function listGlobalRuns(
   actor: Actor | null,
   messages: MessageReader | null = null,
 ): Promise<RunListPage> {
-  const { readable, filter } = globalRunConditions(orgId, grants, options, actor, messages);
+  const { readable, filter } = await globalRunConditions(orgId, grants, options, actor, messages);
   const agentInput = new Set(
     grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId),
   );
@@ -2407,11 +2471,12 @@ export async function summarizeGlobalRuns(
   actor: Actor | null,
   messages: MessageReader | null = null,
 ): Promise<SubRunsSummary> {
+  const { filter } = await globalRunConditions(orgId, grants, filters, actor, messages);
   const kept = db
     .select(summedRunColumns)
     .from(runs)
     .leftJoin(packages, eq(packages.id, runs.packageId))
-    .where(globalRunConditions(orgId, grants, filters, actor, messages).filter);
+    .where(filter);
   const [summary] = toRows<SubRunsSummary>(
     await db.execute(sql`SELECT ${runSums} FROM (${kept}) kept`),
   );

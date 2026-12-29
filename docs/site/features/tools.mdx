@@ -20,7 +20,7 @@ An application that calls an agent through the [Responses API](/api/responses-ap
 
 An agent that declares the `@appstrate/sandbox` system integration gets a terminal and files on its own workspace: `bash`, `read`, `write`, `edit`, `grep`, `find` and `ls`, Pi's own tools, advertised as `appstrate_sandbox__<tool>`. The model uses them to read input files, run scripts shipped by [skills](/features/skills), process data, and write deliverables under `./outputs/` (see [Files](/features/files)). An agent that does not declare it gets no terminal and no workspace. `integrations_configuration["@appstrate/sandbox"].tools` narrows the selection, for example to the file tools without `bash`.
 
-`bash` also takes an optional `description`, a short sentence saying what the command does: the run's Journal and the chat show it in front of the command. It is what the model says, so rely on the command itself to audit a run.
+`bash` also takes an optional `description`, a short sentence saying what the command does: the run's page and the chat show it in front of the command. It is what the model says, so rely on the command itself to audit a run.
 
 The runner image that serves them comes with the common tools preinstalled:
 
@@ -45,7 +45,7 @@ The runner registers two tools without any declaration:
 
 ## Platform tools
 
-The `@appstrate/platform` system integration serves the tools below from the platform that runs the agent. Declaring the dependency gives all of them but `run_context`, `notify`, `start_run` and `cancel_run`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`. The same integration also serves the [tools that act in Appstrate](#tools-that-act-in-appstrate), on conditions of their own (Preview).
+The `@appstrate/platform` system integration serves the tools below from the platform that runs the agent. Declaring the dependency gives all of them but `run_context`, `notify`, `start_run`, `cancel_run` and `ask_user`, which are given only to an agent that selects them; `integrations_configuration["@appstrate/platform"].tools` sets the selection. The model sees them as `appstrate_platform__<tool>`, and `ask_user` under that name. The same integration also serves the [tools that act in Appstrate](#tools-that-act-in-appstrate), on conditions of their own (Preview).
 
 | Tool            | Purpose                                                                                                                                                                                                                                                                                      |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -59,6 +59,7 @@ The `@appstrate/platform` system integration serves the tools below from the pla
 | `notify`        | Sends an in-app [notification](/features/notifications) (title up to 100 characters, message up to 500) to the run's recipients (whoever launched it, else the organization's owners and admins), once per run. It opens the run with the message at its top (Preview). Selected explicitly. |
 | `start_run`     | Launches a [child run](/features/child-runs) and, by default, waits for its result. Selected explicitly (Preview).                                                                                                                                                                           |
 | `cancel_run`    | Cancels a living child run, or one of its own children. Selected explicitly (Preview).                                                                                                                                                                                                       |
+| `ask_user`      | Asks the person the agent works for 1 to 4 questions, and ends the run on them. See [Asking a question](#asking-a-question). Selected explicitly (Preview).                                                                                                                                  |
 
 Excerpt of the agent manifest:
 
@@ -68,8 +69,6 @@ Excerpt of the agent manifest:
   "integrations_configuration": { "@appstrate/platform": { "tools": ["log", "note"] } }
 }
 ```
-
-The integration also lists `ask_user`, which asks the person a question on a card and waits for their answer (Preview). Only your personal assistant gets it, in a [chat conversation](/using-appstrate/chat#answer-the-assistants-questions). Any other agent that selects it goes without it, and so does the assistant in a run you launch or schedule. An agent that lacks a detail says so in its answer, and you [continue its run](/features/continuing-runs).
 
 `note`, `edit_note`, `pin` and `recall_memory` are explained in [Memory](/features/memory). Files are covered in [Files](/features/files).
 
@@ -99,7 +98,7 @@ The images and PDFs it reads reach its model as such, under the same limits as [
 
 - The agent is a saved one that lives in your personal space, and the run takes place there. An [inline run](/features/runs#inline-runs) never gets them.
 - You launched it yourself from the dashboard or the [chat](/using-appstrate/chat), or another of your runs that has these tools did.
-- The agent's selection names the tool. Neither declaring the integration nor **Select all** in the editor includes them.
+- The agent's selection names the tool. Declaring the integration does not include them, and the editor offers them only to an agent of your personal space.
 
 A run launched by a schedule, an API key, the CLI, an MCP client or the [Responses API](/api/responses-api) does not get them, nor does a [remote run](/features/runs#remote-runs) or a run for an end-user. A run that does not get the tools it selected starts all the same, without them, and its journal says so once.
 
@@ -110,6 +109,16 @@ A run launched by a schedule, an API key, the CLI, an MCP client or the [Respons
 An agent shared with a team does not get these tools in the team's spaces. To let it act in Appstrate, each person connects their own account to the organization's [MCP server](/using-appstrate/mcp-clients), declared as an integration.
 
 To launch agents, select `start_run`: with these tools, it can also launch [in another space](/features/child-runs#in-another-space).
+
+### Asking a question
+
+An agent that selects `ask_user` can ask the person it works for what only they know or decide (Preview). It holds 1 to 4 questions, each with choices to pick from or left to answer freely. The selection must name it, as ticking it in the editor does: `"*"` does not hold it, and a child run gets it only when its own manifest names it. A space can block it like any other.
+
+The run ends on the question, with the [status](/features/runs) `input_required`, whatever launched it: a person, an API key, a schedule or another run. A structured output that the agent declares may then be missing. The questions are in the run's transcript, in the `run.input_required` [webhook](/features/webhooks) and, for a run launched with `start_run` or the [Responses API](/api/responses-api#questions-of-the-agent), in what it returns. The person, or what launched the run, then [answers it, skips the question or abandons the run](/features/continuing-runs#answer-a-run-that-asked).
+
+To answer, [continue the run](/features/continuing-runs#continue-a-run) with your answer as its input. In the chat, your assistant asks on [a card](/using-appstrate/chat#answer-the-assistants-questions).
+
+Two agents go without it: one executed by a [remote run](/features/runs#remote-runs), and an assistant answering under another role.
 
 ### Run context
 
@@ -204,7 +213,7 @@ Large tool results are not pushed into the model's context, for MCP tools and `a
 
 Room comes back once the context is summarized. With a workspace, the set-aside text is written to a file under `resources/`. The model gets the path, how the text starts and in what parts to read it, and is told it has not seen the rest. Without a workspace, it gets a link that it reads in chunks.
 
-With a workspace, an image returned by an MCP tool is also saved byte for byte under `resources/`, and the model gets the path next to the image. To keep requests small, older images are dropped from what is sent to the model, with a note saying how to see them again. The number of `api_call` calls running at once is capped per run.
+With a workspace, an image returned by an MCP tool is also saved byte for byte under `resources/`, and the model gets the path next to the image. The same goes for a file that a remote MCP server sends inside its answer, up to 10 MiB, when the integration [says where it is](/integrations/mcp-integrations#a-tool-that-answers-a-file), as those of Google Drive and MCP Emails do (Preview). To keep requests small, older images are dropped from what is sent to the model, with a note saying how to see them again. The number of `api_call` calls and of these downloads running at once is capped per run.
 
 For connections, scopes and the catalog, see [Integrations](/integrations/how-integrations-work).
 

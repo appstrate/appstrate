@@ -5,8 +5,7 @@
  *
  * Opens an outbound Streamable-HTTP MCP client to `source.remote.url`
  * (reusing `createMcpHttpClient`), lists tools, and diffs against the
- * manifest's `tools_policy` keys — honoring `allow_undeclared_tools`
- * (server-exposed extras become WARN instead of FAIL).
+ * manifest's `tools_policy` keys, in both directions.
  *
  * This is a MONITOR check, not a gate: the server is upstream-controlled and
  * can change or go down at any time. Severity reflects that —
@@ -14,8 +13,10 @@
  *   - an SSRF-blocked target (manifest points at internal infra)   → FAIL
  *   - can't test (no credential, or upstream unreachable/auth-gated) → WARN
  *
- * Credentials are opt-in via {@link resolveToken}; absent → the server is
- * probed pre-auth and, if that is rejected, reported as a skipped WARN.
+ * Credentials are opt-in via {@link resolveAccessToken}; absent → the server is
+ * probed with its {@link LISTING_KEYS} entry, else its published catalog is read
+ * instead ({@link PUBLISHED_CATALOGS}), else it is probed pre-auth and, if that
+ * is rejected, reported as a skipped WARN.
  */
 
 import { maskQueryCredential } from "@appstrate/afps-shared/delivery-http";
@@ -24,6 +25,8 @@ import type { SystemPackageEntry } from "@appstrate/core/system-packages";
 import type { Finding } from "./types.ts";
 import { diffToolSets } from "./tool-diff.ts";
 import { resolveAccessToken } from "./creds.ts";
+import { LISTING_KEYS } from "./probes.ts";
+import { PUBLISHED_CATALOGS, checkPublishedCatalog, withoutLeftOut } from "./published-catalog.ts";
 import { ssrfGuardedFetch } from "./ssrf-fetch.ts";
 import { listAllTools, type LiveTool } from "./mcp-list.ts";
 import { writeSnapshot } from "./snapshot.ts";
@@ -36,6 +39,8 @@ const CONNECT_TIMEOUT_MS = 20_000;
 interface RemoteParityOptions {
   /** Write the full live tool surface to this dir (uploaded as a CI artifact). */
   snapshotDir?: string;
+  /** Listings of the publishers' own servers, written by `list-published-servers.ts`. */
+  publishedServers?: string;
 }
 
 /** `source.remote.url` from a remote integration manifest. */
@@ -55,11 +60,6 @@ export function remoteUrl(manifest: Record<string, unknown>): string | undefined
 export function toolsPolicyKeys(manifest: Record<string, unknown>): string[] {
   const tp = manifest.tools_policy;
   return tp && typeof tp === "object" && !Array.isArray(tp) ? Object.keys(tp) : [];
-}
-
-/** Whether the manifest opts out of strict `provided ⊆ declared`. */
-export function allowsUndeclared(manifest: Record<string, unknown>): boolean {
-  return manifest.allow_undeclared_tools === true;
 }
 
 /**
@@ -108,22 +108,13 @@ export async function checkMcpRemoteParity(
     ];
   }
 
-  // A URL template (AFPS §7.12) is tested against one instance: the variables' defaults or
-  // CONFORMANCE_VARIABLES. Without one there is nothing to contact — a "couldn't test".
-  const rendered = renderForConformance(entry, declaredUrl);
-  if ("skip" in rendered) {
-    return [{ packageId: entry.packageId, check: CHECK, severity: "warn", message: rendered.skip }];
-  }
-  const url = rendered.url;
-
   const declared = toolsPolicyKeys(manifest);
-  const allowUndeclared = allowsUndeclared(manifest);
 
   // Token: minted fresh from a refresh credential when configured. A dead
   // refresh token is a "couldn't test" (WARN), not a parity failure.
   let token: string | undefined;
   try {
-    token = await resolveAccessToken(entry);
+    token = (await resolveAccessToken(entry)) ?? LISTING_KEYS[entry.packageId];
   } catch (err) {
     return [
       {
@@ -134,6 +125,22 @@ export async function checkMcpRemoteParity(
       },
     ];
   }
+
+  const published = PUBLISHED_CATALOGS[entry.packageId];
+  if (published && !token) {
+    return checkPublishedCatalog(entry, published, declared, {
+      check: CHECK,
+      publishedServers: opts.publishedServers,
+    });
+  }
+
+  // A URL template (AFPS §7.12) is tested against one instance: the variables' defaults or
+  // CONFORMANCE_VARIABLES. Without one there is nothing to contact — a "couldn't test".
+  const rendered = renderForConformance(entry, declaredUrl);
+  if ("skip" in rendered) {
+    return [{ packageId: entry.packageId, check: CHECK, severity: "warn", message: rendered.skip }];
+  }
+  const url = rendered.url;
 
   const endpoint = authedEndpoint(url, manifest, token);
   const cantTest = (err: unknown): Finding => {
@@ -177,19 +184,19 @@ export async function checkMcpRemoteParity(
     // artifact — fetched fresh each run, never committed, diffed run-to-run.
     if (opts.snapshotDir) await writeSnapshot(opts.snapshotDir, entry.packageId, live);
 
-    const findings = diffToolSets(entry.packageId, declared, provided, {
-      check: CHECK,
-      allowUndeclared,
-    });
+    const findings = diffToolSets(
+      entry.packageId,
+      declared,
+      withoutLeftOut(entry.packageId, provided),
+      { check: CHECK },
+    );
 
     if (findings.length === 0) {
       findings.push({
         packageId: entry.packageId,
         check: CHECK,
         severity: "info",
-        message: `parity ok — ${provided.length} tools (${declared.length} declared${
-          allowUndeclared ? ", undeclared allowed" : ""
-        })`,
+        message: `parity ok — ${provided.length} tools (${declared.length} declared)`,
       });
     }
     return findings;

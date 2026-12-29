@@ -422,7 +422,7 @@ export const responses = {
       "- `missing_integration_connection`: a declared integration blocks the launch. `errors[]` has one item per integration (`field: integrations.<id>`), and a `must_choose_connection` item lists the `candidate_connections` to choose from with `connection_overrides`. What does not block is a `warnings[]` item of the success response (see `LaunchWarnings`).\n" +
       "- `model_credential_required`: no connection serves the model for the caller: neither one of the organization nor a personal one.\n" +
       "- `sandbox_backend_missing`: the run would carry an integration that runs locally, `@appstrate/sandbox` included, and this instance has no sandbox. No run is created. An optional integration that the run starts without does not count.\n" +
-      "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`: see `previous_response_id`.\n" +
+      "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`.\n" +
       "- `run_tree_parent_not_hosted`: an inline run asked by a run or a message that is not one this platform executes at that moment.",
     headers: REQUEST_ID_ONLY_HEADERS,
     content: {
@@ -684,7 +684,7 @@ export const responses = {
 export const scopedRunListValidationError = {
   $ref: "#/components/responses/ValidationError",
   description:
-    "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation` or `fold`, or search longer than 200 characters.",
+    "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation`, `awaiting_answer` or `fold`, or search longer than 200 characters.",
 } as const;
 
 /** A successful page of space, organization, agent or schedule runs. */

@@ -79,7 +79,7 @@ To let an integration reach a private or internal API, both sides must name the 
 - the integration's `authorized_uris` names it literally;
 - the operator lists it in `EGRESS_ALLOW_INTERNAL_HOSTS`, a comma-separated list of bare hostnames and IPv4 addresses.
 
-Neither alone is enough, and a host taken from a connection value or matched by a wildcard is never exempt. A host both sides name is not looked up by rule 3.
+Neither alone is enough, and a host taken from a connection value or matched by a wildcard is never exempt: a connection whose credentials name a private host is refused when it is created. A host both sides name is not looked up by rule 3.
 
 <Callout type="warn">
   A listed host is trusted by every organization of the instance, and by everything that reads the

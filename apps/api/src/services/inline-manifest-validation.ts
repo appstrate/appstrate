@@ -7,7 +7,8 @@
  *   1. Cheap UTF-8 byte caps on the raw payload (manifest JSON + prompt).
  *   2. `validateManifest()` from `@appstrate/core/validation` — full AFPS
  *      structural validation, dispatched by `type` field.
- *   3. Inline-specific caps: `deps.skills` count.
+ *   3. The message field names an input field, as on the paths that write a saved agent.
+ *   4. Inline-specific caps: `deps.skills` count.
  *
  * Pure function — no DB, no env lookup. Caller passes the limits.
  *
@@ -16,7 +17,7 @@
  * directory in this repo.
  */
 
-import { validateManifest } from "@appstrate/core/validation";
+import { findUndeclaredMessageField, validateManifest } from "@appstrate/core/validation";
 import type { Manifest } from "@appstrate/core/validation";
 import { extractSkillIdsFromManifest } from "./../lib/manifest-utils.ts";
 import type { InlineRunLimits } from "./run-limits.ts";
@@ -89,6 +90,9 @@ export function validateInlineManifest(
   const structural = validateManifest(input.manifest);
   if (!structural.valid) {
     for (const e of structural.errors) errors.push(`manifest.${e}`);
+  }
+  for (const { path, message } of findUndeclaredMessageField(input.manifest)) {
+    errors.push(`manifest.${path.join(".")}: ${message}`);
   }
 
   const manifest = structural.valid ? (structural.manifest as Manifest) : undefined;

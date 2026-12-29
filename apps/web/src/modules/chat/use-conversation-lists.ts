@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
+  keepPreviousData,
   useInfiniteQuery,
+  useQuery,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
@@ -18,15 +20,14 @@ import { useFilesPaged, type FileDto, type FileListFilters } from "../../hooks/u
 import { useAdmittingSpaces } from "../../hooks/use-spans-spaces";
 import { useRunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
-import type { TreeRun } from "../../hooks/use-run-tree";
+import { RUN_TREE_FIELDS, type TreeRun } from "../../hooks/use-run-tree";
 import { runTreeKeys } from "../../lib/query-keys";
-import { toggleValue } from "../../lib/toggle-value";
 
 type Run = components["schemas"]["Run"];
 
 /**
  * What a panel read shows: its answer once it has one, kept through a refetch that fails; its
- * error only while it holds nothing; else its wait (on its way, or held while the panel is closed).
+ * error only while it holds nothing; else its wait.
  */
 export function readShown(query: { data: unknown; error: unknown }): "ready" | "error" | "pending" {
   if (query.data !== undefined) return "ready";
@@ -34,12 +35,12 @@ export function readShown(query: { data: unknown; error: unknown }): "ready" | "
 }
 
 /** A read of a conversation's runs, in every space: held until the reader may read some. */
-function useRunsScope(conversationId: string | null, active: boolean) {
+function useRunsScope(conversationId: string | null) {
   const admitting = useAdmittingSpaces("runs", "chat");
   const orgId = useCurrentOrgId();
   return {
     path: { orgId: orgId ?? "" },
-    enabled: !!orgId && !!conversationId && active && admitting.length > 0,
+    enabled: !!orgId && !!conversationId && admitting.length > 0,
   };
 }
 
@@ -66,10 +67,9 @@ const RUNS_PAGE_SIZE = 50;
  */
 export function useConversationRuns(
   conversationId: string | null,
-  active: boolean,
   { search, filter }: AgentsAsked,
 ) {
-  const { path, enabled } = useRunsScope(conversationId, active);
+  const { path, enabled } = useRunsScope(conversationId);
   const launches = search === "" && filter === "all";
   const conversation = conversationId ?? undefined;
   const query = launches
@@ -108,7 +108,7 @@ export function useConversationRuns(
 
 /** The agents a conversation launched itself that go, the latest first; none until they are read. */
 export function useConversationGoingLaunches(conversationId: string): EnrichedRun[] {
-  const { path, enabled } = useRunsScope(conversationId, true);
+  const { path, enabled } = useRunsScope(conversationId);
   const query = {
     chat_session_id: conversationId,
     status: [...activeRunStatusValues],
@@ -128,12 +128,8 @@ export function useConversationGoingLaunches(conversationId: string): EnrichedRu
  * What every agent of a conversation adds up to; with a `level`, the ones it launched itself
  * (`root`) or the ones below those (`sub`).
  */
-export function useConversationRunsSummary(
-  conversationId: string | null,
-  active: boolean,
-  level?: "root" | "sub",
-) {
-  const { path, enabled } = useRunsScope(conversationId, active);
+export function useConversationRunsSummary(conversationId: string | null, level?: "root" | "sub") {
+  const { path, enabled } = useRunsScope(conversationId);
   return $api.useQuery(
     "get",
     "/api/orgs/{orgId}/runs/summary",
@@ -142,19 +138,63 @@ export function useConversationRunsSummary(
   );
 }
 
-/** The row a list or a tree already holds of a run. */
+/** As many as one read names, and one page holds. */
+const RUNS_NAMED = 100;
+
+/** The reads of the runs a transcript names, kept apart from the lists by their marker. */
+const NAMED_RUNS = ["get", "/api/orgs/{orgId}/runs", "named"] as const;
+
+const NO_RUNS: ReadonlyMap<string, TreeRun> = new Map();
+const byRunId = (runs: readonly TreeRun[]): ReadonlyMap<string, TreeRun> =>
+  new Map(runs.map((run) => [run.id, run]));
+
+/**
+ * The runs `runIds` a conversation's transcript names, those that wrote its replies and those they
+ * launched, by id. One missing is not the reader's to read, unless some are still `reading`.
+ */
+export function useNamedRuns(conversationId: string | null, runIds: readonly string[]) {
+  const { path, enabled } = useRunsScope(conversationId);
+  const query = { include_messages: true, limit: RUNS_NAMED, fields: RUN_TREE_FIELDS.join(",") };
+  const read = useQuery({
+    queryKey: [...NAMED_RUNS, { params: { path, query: { id: runIds } } }],
+    queryFn: async ({ signal }) => {
+      const parts = Array.from({ length: Math.ceil(runIds.length / RUNS_NAMED) }, (_, part) =>
+        runIds.slice(part * RUNS_NAMED, (part + 1) * RUNS_NAMED),
+      );
+      const reads = await Promise.all(
+        parts.map((id) =>
+          client.GET("/api/orgs/{orgId}/runs", {
+            params: { path, query: { ...query, id } },
+            signal,
+          }),
+        ),
+      );
+      // The list schema types a row as optional-keyed; every field of `TreeRun` is asked for.
+      return reads.flatMap(({ data }) => data!.data as TreeRun[]);
+    },
+    select: byRunId,
+    enabled: enabled && runIds.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  return { runs: read.data ?? NO_RUNS, reading: read.isLoading || read.isPlaceholderData };
+}
+
+/** The row another read already holds of a run. */
 function heldRun(qc: QueryClient, runId: string): TreeRun | undefined {
   const lists = qc.getQueriesData<InfiniteData<{ data: TreeRun[] }>>({
     queryKey: ["get", "/api/orgs/{orgId}/runs", "paged"],
   });
-  const trees = qc.getQueriesData<TreeRun[]>({ queryKey: runTreeKeys.all });
-  const pages = lists.flatMap(([, list]) => list?.pages ?? []);
-  const rows = [...pages.map((page) => page.data), ...trees.map(([, tree]) => tree ?? [])];
-  return rows.flat().find((run) => run.id === runId);
+  const rows = [NAMED_RUNS, runTreeKeys.all].flatMap((queryKey) =>
+    qc.getQueriesData<TreeRun[]>({ queryKey }),
+  );
+  return [
+    ...lists.flatMap(([, list]) => list?.pages ?? []).flatMap(({ data }) => data),
+    ...rows.flatMap(([, held]) => held ?? []),
+  ].find((run) => run.id === runId);
 }
 
 /** One agent, of any level and space: the row a list holds of it until its own read answers. */
-export function useConversationAgent(runId: string, active: boolean) {
+export function useConversationAgent(runId: string) {
   const orgId = useCurrentOrgId();
   const qc = useQueryClient();
   const query = $api.useQuery(
@@ -162,38 +202,23 @@ export function useConversationAgent(runId: string, active: boolean) {
     "/api/orgs/{orgId}/runs/{id}",
     { params: { path: { orgId: orgId ?? "", id: runId } } },
     {
-      enabled: !!orgId && active,
+      enabled: !!orgId,
       placeholderData: () => heldRun(qc, runId) as Run | undefined,
     },
   );
-  const run = query.data as EnrichedRun | undefined;
   return {
     query,
-    run: run as TreeRun | undefined,
-    /** With its result and its error, once read. */
-    whole: query.isPlaceholderData ? undefined : run,
+    run: query.data as TreeRun | undefined,
   };
 }
 
-/** What names, places and draws the agents of a conversation, every space's: read while `shown`. */
-export function useConversationAgentNames(shown: boolean) {
+/** What names, places and draws the agents of a conversation, every space's. */
+export function useConversationAgentNames() {
   return {
     /** Each line names its space once the reader reads runs in several. */
     spanning: useAdmittingSpaces("runs", "chat").length > 1,
-    agentName: useRunAgentName({ spanning: true, enabled: shown }),
-    identityOf: useRunAgentIdentity(true, shown),
-  };
-}
-
-/** What the lines of one list of agents share, none unfolded at first. */
-export function useConversationAgentLines(active: boolean) {
-  const [unfolded, setUnfolded] = useState<string[]>([]);
-  return {
-    active,
-    names: useConversationAgentNames(active),
-    /** Whose sub-agents show. Held by the list: a line that changes group keeps its own. */
-    isUnfolded: (runId: string) => unfolded.includes(runId),
-    onToggle: (runId: string) => setUnfolded((current) => toggleValue(current, runId)),
+    agentName: useRunAgentName({ spanning: true }),
+    identityOf: useRunAgentIdentity(true),
   };
 }
 
@@ -204,8 +229,7 @@ export function useConversationAgentLines(active: boolean) {
  */
 export function useConversationFiles(
   conversationId: string | null,
-  active: boolean,
-  asked: Pick<FileListFilters, "search" | "purpose"> = {},
+  asked: Pick<FileListFilters, "search" | "purpose" | "enabled"> = {},
 ) {
   const admitting = useAdmittingSpaces("files", "chat");
   const canRead = admitting.length > 0;
@@ -214,7 +238,7 @@ export function useConversationFiles(
     spanning: true,
     contextChatSessionId: conversationId ?? undefined,
     limit: 100,
-    enabled: canRead && active && !!conversationId,
+    enabled: canRead && !!conversationId && asked.enabled !== false,
   });
   const pages = query.data?.pages;
   const files = useMemo((): FileDto[] => pages?.flatMap((page) => page.data) ?? [], [pages]);
@@ -231,7 +255,7 @@ export function useConversationFiles(
 
 /** {@link useConversationFiles} as the chat's replies read it: the panel's list, under its key. */
 export const useReplyFiles: UseConversationFiles = (conversationId, active) => {
-  const { canRead, files } = useConversationFiles(conversationId, active);
+  const { canRead, files } = useConversationFiles(conversationId, { enabled: active });
   return canRead ? files : null;
 };
 
@@ -240,13 +264,13 @@ export const useReplyFiles: UseConversationFiles = (conversationId, active) => {
  * A run in any space adds to it: the organization stream's terminal `run_update` and
  * `chat_session_update` frames invalidate it (`use-global-run-sync`).
  */
-export function useConversationIntegrations(conversationId: string | null, active: boolean) {
+export function useConversationIntegrations(conversationId: string | null) {
   const orgId = useCurrentOrgId();
   const query = $api.useQuery(
     "get",
     "/api/orgs/{orgId}/chat/sessions/{id}/integrations",
     { params: { path: { orgId: orgId ?? "", id: conversationId ?? "" } } },
-    { enabled: !!orgId && !!conversationId && active },
+    { enabled: !!orgId && !!conversationId },
   );
   return { query, integrations: query.data?.data ?? [] };
 }

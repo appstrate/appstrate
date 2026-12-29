@@ -2,7 +2,7 @@
 
 import type { TFunction } from "i18next";
 import type { ModelErrorReason } from "@appstrate/core/model-error";
-import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
+import { CANCELLED_BY_USER, QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { components } from "../api/client";
@@ -40,8 +40,9 @@ export function findRunErrorReason(
  * The sentence a run's failure is shown as, chosen from what the server classified
  * (`status`, the transcript's `errorReason`, `model_error`), never from the verbatim
  * `error` text, which is shown as written only when nothing classified it. One exception: the
- * platform's own {@link CANCELLED_BY_USER} tells who cancelled a child run. Each key names its
- * namespace: a `t` is bound to its caller's first one.
+ * platform's own words tell who cancelled a child run ({@link CANCELLED_BY_USER}), and a run whose
+ * question was abandoned ({@link QUESTION_ABANDONED}). Each key names its namespace: a `t` is bound
+ * to its caller's first one.
  */
 export function runErrorText(
   run: {
@@ -54,6 +55,7 @@ export function runErrorText(
   errorReason: ModelErrorReason | null = null,
 ): string {
   if (run.status === "cancelled") {
+    if (run.error === QUESTION_ABANDONED) return t("agents:run.questionAbandoned");
     // Only a run of a tree is ever cancelled by anyone but a member.
     const byParent = run.root_run_id != null && run.error !== CANCELLED_BY_USER;
     return t(byParent ? "agents:run.cancelledByParentRun" : "agents:run.cancelledByUser");

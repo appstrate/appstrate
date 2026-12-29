@@ -3,8 +3,8 @@
 /**
  * A run's transcript as the output items of a response: one message per text the agent wrote, one
  * `mcp_call` per tool call, the run's `output` as a last message, then one `function_call` per call
- * handed over to the application. Reasoning, the messages the run was given, the platform's steps
- * and the application's calls that were not handed over are no items.
+ * handed over to the application, the question the run ended on among them. Reasoning, the messages the
+ * run was given, the platform's steps and the calls of these kinds not handed over are no items.
  *
  * One projection serves the streamed answer, the waited one and a later read, so an item has the
  * same id and content in all three: its id names the run, then the key a message streams under, which
@@ -255,8 +255,8 @@ export function projectOutput(
       entry.finish_reason && CUT_SHORT.has(entry.finish_reason) ? "incomplete" : "completed";
     let rank = 0;
     entry.parts.forEach((part, position) => {
-      // Whether the application's call was handed over is known once the run has ended.
-      if (part.type === "tool_call" && part.client) return;
+      // Whether the application's call, or a question, was handed over is known once the run has ended.
+      if (part.type === "tool_call" && (part.client || part.question)) return;
       if (part.type === "tool_call") return call(part, `mcp_${runId}_${entry.id}_${position}`);
       if (part.type !== "text" || !part.content) return;
       const placed = written?.texts[rank] ?? openText(textId(key ?? entry.id, rank));

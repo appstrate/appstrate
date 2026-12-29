@@ -7,6 +7,7 @@
 
 import { asRecord } from "@appstrate/core/safe-json";
 import type { paths } from "../api/client";
+import type { ToolStatus } from "./tool-status";
 
 /** The organization's tool policy: what was listed, its approvals and blocks, its rule. */
 export type ToolPolicy =
@@ -126,13 +127,13 @@ export function reviewKey(item: Pick<ReviewItem, "name" | "fingerprint">): strin
 }
 
 /** A tool an agent can call: no verdict (a catalog without one) or `available`. */
-export function isUsableToolStatus(status: ToolCatalogEntry["status"] | undefined): boolean {
+export function isUsableToolStatus(status: ToolStatus | undefined): boolean {
   return status === undefined || status === "available";
 }
 
 /** A tool as the table shows it: its status (absent for a catalog without a verdict) and its scopes. */
 interface ScopedTool {
-  status?: ToolCatalogEntry["status"];
+  status?: ToolStatus;
   permissions?: Readonly<Record<string, readonly string[]>>;
 }
 

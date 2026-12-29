@@ -14,12 +14,12 @@
  * schedule or an API caller) and everything the agent does until it settles. A run has exactly one
  * turn, whose id is the run id; a chat message is a run, so the `user` entry and every entry
  * answering it carry that id. A notice the platform posts into a conversation outside any turn (a
- * run that finished after its turn, a change of settings accepted) is a turn of its own,
+ * run that finished after its turn, an answer to a proposed change of settings) is a turn of its own,
  * `run_notice_` + the run id or `proposal_notice_` + the proposal id. A prompt the platform injects
  * into a loop (a run's output re-prompt or deadline nudge, the chat's final step) opens no turn: it
  * is a `reprompt` step of the turn it serves, never a `user` message. A chat turn the platform
- * starts because runs ended, or because the person accepted a change of settings, opens on one too
- * ({@link RUNS_ENDED_REASON}, {@link PROPOSAL_ACCEPTED_REASON}).
+ * starts because runs ended, or because the person answered a proposed change of settings, opens on
+ * one too ({@link RUNS_ENDED_REASON}, {@link PROPOSAL_ANSWERED_REASON}).
  *
  * System instructions. A run's transcript holds one `system` message: the instructions its
  * model is given apart from the conversation (OpenTelemetry's `gen_ai.system_instructions`), once,
@@ -41,17 +41,17 @@ import { z } from "zod";
 import { boundContent, boundText, isCutText } from "./bounded-content.ts";
 import { isAttachmentUri } from "./file-uri.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
+import { answeredAgentShape } from "./question.ts";
 import { tokenUsageSchema } from "./token-usage.ts";
 
 /** `reason` of the `reprompt` step opening a chat turn that runs the conversation launched woke. */
 export const RUNS_ENDED_REASON = "runs_ended";
 
 /**
- * `reason` of the `reprompt` step opening a chat turn on a change of settings the person accepted,
- * which gives their assistant more on an integration. With ended runs to tell too, the turn opens on
- * {@link RUNS_ENDED_REASON}.
+ * `reason` of the `reprompt` step opening a chat turn on the person's answer to a change of settings
+ * their assistant proposed. With ended runs to tell too, the turn opens on {@link RUNS_ENDED_REASON}.
  */
-export const PROPOSAL_ACCEPTED_REASON = "proposal_accepted";
+export const PROPOSAL_ANSWERED_REASON = "proposal_answered";
 
 /** `reason` of the `reprompt` step opening a message whose person answered a question on its card. */
 export const QUESTION_ANSWERED_REASON = "question_answered";
@@ -107,8 +107,8 @@ const toolCallPartSchema = z.strictObject({
    */
   client: z.literal(true).optional(),
   /**
-   * The call asks the person (`@appstrate/core/question`). Of a message that ended, such a call with
-   * no response waits for theirs, which opens the next message; a refused one has its error.
+   * The call asks a question (`@appstrate/core/question`). Of a run that ended, such a call with no
+   * response waits for its answer, which opens the next run; a refused one has its error.
    */
   question: z.literal(true).optional(),
 });
@@ -152,6 +152,16 @@ const agentLaunchPartSchema = z.strictObject({
   title: z.string().min(1).max(200),
   instructions: z.string(),
 });
+
+/**
+ * The person's reply to a question of an agent the conversation launched, given on its card: what the
+ * platform read of the question, and the reply it checked against it.
+ */
+const agentAnswerPartSchema = z.strictObject({
+  type: z.literal("agent_answer"),
+  ...answeredAgentShape,
+});
+export type AgentAnswerPart = z.infer<typeof agentAnswerPartSchema>;
 
 /** The integration whose connection resumed the conversation (a connect card's message). */
 const integrationResumedPartSchema = z.strictObject({
@@ -211,6 +221,7 @@ const publicUserParts = [
   textPartSchema,
   filePartSchema,
   agentLaunchPartSchema,
+  agentAnswerPartSchema,
   integrationResumedPartSchema,
 ] as const;
 

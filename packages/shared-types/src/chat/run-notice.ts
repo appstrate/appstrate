@@ -2,11 +2,11 @@
 
 /**
  * What a conversation is told with no turn to answer it, in the `turn_end` step closing the notice's
- * own turn: a run that finished after the turn that launched it (`run_notice`), or a change of
- * settings the person accepted (`proposal_notice`). Stored as facts, never as a sentence: the thread
- * words it in the reader's language (`ui/run-notice.tsx`). The next turn's replay words a run's in
- * English for the model ({@link runNoticeModelText}); a change of settings is told by that turn's
- * own opening.
+ * own turn: a run that finished after the turn that launched it (`run_notice`), or the person's
+ * answer to a proposed change of settings (`proposal_notice`). Stored as facts, never as a sentence:
+ * the thread words it in the reader's language (`ui/run-notice.tsx`). The next turn's replay words a
+ * run's in English for the model ({@link runNoticeModelText}); a change of settings is told by that
+ * turn's own opening.
  */
 
 import { z } from "zod";
@@ -46,7 +46,7 @@ export const runNoticeSchema = z.object({
 export type RunNotice = z.infer<typeof runNoticeSchema>;
 
 export const proposalNoticeSchema = z.object({
-  /** The proposals the person accepted, that no message was opened on. */
+  /** The proposals the person answered, that no message was opened on. */
   proposal_ids: z.array(z.string().min(1)).min(1),
   ...noMessageShape,
 });

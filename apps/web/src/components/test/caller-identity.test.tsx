@@ -54,25 +54,25 @@ describe("an agent", () => {
 
 describe("a caller no agent names", () => {
   it("has a neutral tile when a run made the call, faded once its agent is gone", () => {
-    const inline = draw({ ...NO_AGENT, origin: "inline_run", actor_name: "Marie" });
-    expect(inline).toContain("Run inline · Marie");
+    const inline = draw({ ...NO_AGENT, origin: "inline_run" });
+    expect(inline).toContain(">Run inline<");
     expect(inline).toContain("bg-muted");
     expect(inline).not.toContain("opacity-50");
-    const deleted = draw({ ...NO_AGENT, origin: "deleted_agent", actor_name: "Marie" });
+    const deleted = draw({ ...NO_AGENT, origin: "deleted_agent" });
     expect(deleted).toContain(">Agent supprimé<");
     expect(deleted).toContain("opacity-50");
   });
 
   it("has the glyph of a conversation or of an outside client", () => {
     const chat = draw({ ...API_CALL, origin: "chat" });
-    expect(chat).toContain("Conversation · Marie");
+    expect(chat).toContain(">Conversation<");
     expect(chat).toContain("lucide-message-square");
     const api = draw(API_CALL);
-    expect(api).toContain("API ou client MCP · Marie");
+    expect(api).toContain(">API ou client MCP<");
     expect(api).toContain("lucide-globe");
   });
 
   it("is worded for the calls it counts", () => {
-    expect(draw({ ...API_CALL, actor_name: null }, 2)).toContain("API et clients MCP");
+    expect(draw(API_CALL, 2)).toContain("API et clients MCP");
   });
 });

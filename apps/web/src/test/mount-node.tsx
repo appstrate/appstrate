@@ -56,6 +56,34 @@ function admitDialogs(at: HTMLElement) {
   Object.assign(globalThis, { Node: node.constructor });
 }
 
+/** What is drawn under `root`, read and worked as its reader does. */
+export function within(root: () => HTMLElement) {
+  const elements = () => elementsOf(root());
+  const buttons = () => elements().filter(({ tagName }) => tagName === "BUTTON");
+  const field = () => elements().find(({ tagName }) => tagName === "INPUT");
+  const pressed = (tag: string, label: string) => {
+    const target = elements().find(
+      (each) => each.tagName === tag && nameOf(each).startsWith(label),
+    )!;
+    const nativeEvent = { preventDefault() {}, stopPropagation() {} };
+    const event = { ...nativeEvent, nativeEvent, currentTarget: target, button: 0 };
+    return act(async () => propsOf(target).onClick(event));
+  };
+  return {
+    elements,
+    buttons,
+    field,
+    names: () => buttons().map(nameOf),
+    text: () => root().textContent ?? "",
+    type: (value: string, at = field()!) =>
+      act(async () => propsOf(at).onChange({ target: { value } })),
+    /** Presses the first button whose name starts with `label`. */
+    press: (label: string) => pressed("BUTTON", label),
+    /** Follows the first link whose name starts with `label`. */
+    follow: (label: string) => pressed("A", label),
+  };
+}
+
 /** Mounts `node` in `at`, at `address`, for a member of `spaces`: what it draws, and what its reader does. */
 export async function mountNode(
   at: HTMLElement,
@@ -79,17 +107,12 @@ export async function mountNode(
       </QueryClientProvider>,
     ),
   );
-  const elements = () => elementsOf(at);
-  const buttons = () => elements().filter(({ tagName }) => tagName === "BUTTON");
-  const field = () => elements().find(({ tagName }) => tagName === "INPUT");
   return {
+    ...within(() => at),
+    root: at,
     queryClient,
     unmount: () => act(() => root.unmount()),
-    elements,
     propsOf: <P,>(component: (props: P) => ReactNode) => givenTo(at, component),
-    buttons,
-    field,
-    names: () => buttons().map(nameOf),
     /** Lets the reads and writes land (bounded: one may never answer). */
     settle: async () => {
       for (let turn = 0, idle = 0; idle < 5 && turn < 100; turn += 1) {
@@ -99,17 +122,6 @@ export async function mountNode(
     },
     /** Where the router stands. */
     address: () => router.state.location.pathname,
-    text: () => at.textContent ?? "",
-    type: (value: string, at = field()!) =>
-      act(async () => propsOf(at).onChange({ target: { value } })),
-    /** Presses the first button whose name starts with `label`. */
-    press: async (label: string) => {
-      const button = buttons().find((candidate) => nameOf(candidate).startsWith(label))!;
-      const nativeEvent = { preventDefault() {}, stopPropagation() {} };
-      await act(async () =>
-        propsOf(button).onClick({ ...nativeEvent, nativeEvent, currentTarget: button }),
-      );
-    },
   };
 }
 

@@ -1,24 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Ban, CheckCircle2, CircleDashed, Clock, XCircle } from "lucide-react";
+import {
+  Ban,
+  CheckCircle2,
+  CircleDashed,
+  Clock,
+  MessageCircleQuestionIcon,
+  MessageCircleReplyIcon,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
+import type { RunStatus } from "@appstrate/core/run-status";
 import { cn } from "../cn.ts";
 import { Spinner } from "./spinner.tsx";
 
-const TONE = {
-  success: "text-success",
-  failed: "text-destructive",
-  running: "text-primary",
-  pending: "text-muted-foreground",
-  timeout: "text-warning",
-  cancelled: "text-muted-foreground",
-};
+interface StatusGlyph {
+  tone: string;
+  Icon: LucideIcon | typeof Spinner;
+}
 
-const STILL_ICON = {
-  pending: CircleDashed,
-  success: CheckCircle2,
-  failed: XCircle,
-  timeout: Clock,
-  cancelled: Ban,
+/** `answered`: a run whose question waits for nobody any more, though its status stays. */
+const GLYPH: Record<RunStatus | "answered", StatusGlyph> = {
+  pending: { tone: "text-muted-foreground", Icon: CircleDashed },
+  running: { tone: "text-primary", Icon: Spinner },
+  success: { tone: "text-success", Icon: CheckCircle2 },
+  input_required: { tone: "text-warning", Icon: MessageCircleQuestionIcon },
+  answered: { tone: "text-muted-foreground", Icon: MessageCircleReplyIcon },
+  failed: { tone: "text-destructive", Icon: XCircle },
+  timeout: { tone: "text-warning", Icon: Clock },
+  cancelled: { tone: "text-muted-foreground", Icon: Ban },
 };
 
 /**
@@ -27,11 +37,6 @@ const STILL_ICON = {
  * that no two differ by their tone alone. Nothing for an unknown status.
  */
 export function RunStatusIcon({ status, className }: { status: string; className?: string }) {
-  const tone = TONE[status as keyof typeof TONE];
-  if (!tone) return null;
-  if (status === "running") {
-    return <Spinner className={cn(tone, className)} />;
-  }
-  const Icon = STILL_ICON[status as keyof typeof STILL_ICON];
-  return <Icon className={cn(tone, className)} />;
+  const glyph = (GLYPH as Partial<Record<string, StatusGlyph>>)[status];
+  return glyph ? <glyph.Icon className={cn(glyph.tone, className)} /> : null;
 }

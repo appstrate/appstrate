@@ -6,7 +6,7 @@ import { CellPlaceholder, CellText } from "./table-cells";
 
 const LINE = "flex min-w-0 flex-1 items-center gap-2";
 
-/** Who made a call (`useCaller`), on one line: a table's cell, or a fact, whose name wraps. */
+/** What made a call (`useCaller`), on one line: a table's cell, or a fact, whose name wraps. */
 export function CallerIdentity({
   caller: { name, icon },
   strong,

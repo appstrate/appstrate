@@ -6,16 +6,20 @@ import type { PresentationSubject } from "@appstrate/core/mcp-presentation";
 import { cn } from "../cn.ts";
 import { IntegrationIcon } from "../components/integration-icon.tsx";
 import { TileStack } from "../components/tile-stack.tsx";
-import { subjectIconSrc } from "./tool-presentation.ts";
+import { subjectIconSrc, subjectName } from "./tool-presentation.ts";
 
-/** How a host draws an agent's tile (the chat knows its agents' icons); default: a bot glyph. */
-export type AgentGlyph = (subject: PresentationSubject, className: string) => React.ReactNode;
+/** How a host, which knows its agents' icons, draws one's tile; default: a bot glyph. */
+export type AgentGlyph = React.ComponentType<{
+  packageId: string;
+  label: string;
+  className?: string;
+}>;
 
 /** The glyph of what a call acted on: the integration's logo, the agent's tile, the user. */
 export function SubjectGlyph({
   subject,
   className = "size-4",
-  agentGlyph,
+  agentGlyph: Agent,
 }: {
   subject: PresentationSubject;
   className?: string;
@@ -30,8 +34,8 @@ export function SubjectGlyph({
         />
       );
     case "agent":
-      return agentGlyph ? (
-        agentGlyph(subject, className)
+      return Agent ? (
+        <Agent packageId={subject.id} label={subjectName(subject)} className={className} />
       ) : (
         <BotIcon className={`text-muted-foreground ${className} shrink-0`} />
       );

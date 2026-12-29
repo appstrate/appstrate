@@ -2,10 +2,10 @@
 
 /**
  * A tool call on one step line, wherever it is drawn (`CallLine`): the thread names it on a line
- * that opens it in the context panel (`ToolCallLine` given `onOpen`), the Journal and an agent's
- * page of that panel hold its detail under the same line (`CallStep`). Presentational: everything comes by props, so
- * it reads no chat host and no assistant-ui state. The line holds the lead, the line's control
- * (label, id), what follows it, and the failure's cross. What the failure says is detail: the
+ * that opens it in the side panel (`ToolCallLine` given `onOpen`), as a Trace does; a run drawn
+ * inside another holds its detail under the same line (`CallStep`). Presentational: everything comes
+ * by props, so it reads no chat host and no assistant-ui state. The line holds the lead, the line's
+ * control (label, id), what follows it, and the failure's cross. What the failure says is detail: the
  * context panel holds it, never the line.
  */
 
@@ -58,9 +58,17 @@ export function CallLine({
   lead,
   trailing,
   failure,
-}: CallLineFacts & { control: React.ReactNode }) {
+  current = false,
+}: CallLineFacts & {
+  control: React.ReactNode;
+  /** What it opens is on screen: the line is tinted, past its edges, and moves nothing. */
+  current?: boolean;
+}) {
   return (
-    <ActivityLine lead={lead}>
+    <ActivityLine
+      lead={lead}
+      className={current ? "bg-primary/15 text-primary -mx-1.5 w-fit rounded-md px-1.5" : undefined}
+    >
       {control}
       {trailing}
       {failure ? <FailedGlyph label={failure.label} /> : null}
@@ -98,7 +106,8 @@ export function CallStep({
         trailing={trailing}
         failure={failure}
         control={
-          <CollapsibleTrigger render={<ActivityTrigger />}>
+          // What follows it stands at the line's end, one under the other.
+          <CollapsibleTrigger render={<ActivityTrigger className="mr-auto" />}>
             <CallName label={label} idText={idText} running={running} />
             <ActivityChevron />
           </CollapsibleTrigger>

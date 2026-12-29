@@ -32,6 +32,7 @@ import {
 import { bounded } from "../../../lib/bounded.ts";
 import { logger } from "../../../lib/logger.ts";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { RunPlatformCeiling } from "@appstrate/db/schema";
 import {
   loadToolPolicy,
@@ -41,7 +42,9 @@ import {
 import type { ServedWithoutConnection } from "../../integration-connection-resolver.ts";
 import { latestVersionSince, readToolSnapshots } from "../../integration-tool-snapshot-reads.ts";
 import { recordRunObservedTools } from "../../run-observed-tools.ts";
+import { holdsAskUser } from "../../run-question.ts";
 import { runGoesWithout } from "../../run-tools-mcp.ts";
+import { specTools } from "../../run-tree.ts";
 import {
   readIntegrationManifestForRun,
   type ResolvedIntegrationVersion,
@@ -250,6 +253,7 @@ async function openSources(
   /** Opens the Appstrate tools `spec` selects; says which of them this run goes without. */
   const openAppstrateTools = async (
     spec: IntegrationSpawnSpec,
+    asksQuestions: boolean,
   ): Promise<Pick<AppstrateToolSource, "unavailable">> => {
     const { platformCeiling: ceiling, userId } = host;
     if (ceiling && userId) {
@@ -258,6 +262,7 @@ async function openSources(
         if (!connection) {
           connection = await openRunConnection({
             run: { id: host.id, orgId: host.orgId, spaceId: host.spaceId, userId },
+            asksQuestions,
             ceiling,
             signal: input.signal,
             connectDeadlineMs: input.connectDeadlineMs,
@@ -375,6 +380,10 @@ async function openSources(
     if (server?.platformEndpoint) {
       const selected = appstrateToolsOf(spec.toolAllowlist ?? []);
       const goesWithout = (name: string) => runGoesWithout(host, name);
+      // No server lists it: the loop's own (`run-question.ts`).
+      const asksBlocked =
+        spec.toolAllowlist?.includes(ASK_USER_TOOL_NAME) &&
+        spec.blockedTools?.includes(ASK_USER_TOOL_NAME);
       const runTools = spec.toolAllowlist && {
         toolAllowlist: spec.toolAllowlist.filter(
           (name) => !selected.includes(name) && !goesWithout(name),
@@ -389,14 +398,23 @@ async function openSources(
       });
       const own =
         selected.length > 0
-          ? await openAppstrateTools({ ...spec, toolAllowlist: selected })
+          ? await openAppstrateTools(
+              { ...spec, toolAllowlist: selected },
+              holdsAskUser(specTools([spec])),
+            )
           : { unavailable: [] };
-      // The selected tools the platform's own server cannot expose.
+      // The selected tools the run cannot be given.
       await recordRunObservedTools({
         run: { id: host.id, orgId: host.orgId, runOrigin: host.runOrigin },
         integrationId: spec.integrationId,
         connectionId: spec.connection?.id ?? null,
-        unavailable: [...source.exposure.unavailable, ...own.unavailable],
+        unavailable: [
+          ...source.exposure.unavailable,
+          ...own.unavailable,
+          ...(asksBlocked
+            ? [{ name: ASK_USER_TOOL_NAME, reason: "blocked_in_space" as const }]
+            : []),
+        ],
       });
       // Appstrate tools the run is not given leave it a warning, never a failed integration.
       const error =
@@ -421,6 +439,7 @@ async function openSources(
       run: host,
       connectDeadlineMs: input.connectDeadlineMs,
       snapshot: snapshot ?? null,
+      inFlight,
       ...(served ? { servedWithoutConnection: served } : {}),
     });
     sessions.push(source);

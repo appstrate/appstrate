@@ -475,8 +475,8 @@ describe("launch override — the bound set names the launch it came from", () =
     expect(row!.resolvedConnections).toMatchObject({
       [INTEGRATION]: [{ connectionId: picked, source: "schedule_override" }],
     });
-    // The pick lives on the schedule row; the run keeps only the caller's own overrides.
-    expect(row!.connectionOverrides).toBeNull();
+    // Kept on the run: the schedule may pick another before its question is answered.
+    expect(row!.connectionOverrides).toEqual({ [INTEGRATION]: [picked] });
     await waitForRunPipelineSettled();
   });
 

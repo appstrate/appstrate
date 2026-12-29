@@ -11,7 +11,8 @@
  * 2. A seat is taken, then the conversation's turn ({@link claimMessage}): from there on the message
  *    has a run, and every other message is refused.
  * 3. Only then is anything of it written: its attachments, the spaces it touches, its first entry. A
- *    refusal there takes the run back, and the conversation is what it was.
+ *    refusal there takes the run back, and the conversation is what it was. So does the refusal of the
+ *    run that gives an agent the reply the message holds, launched last.
  * 4. It is answered in this process (`answer.ts`).
  */
 
@@ -20,30 +21,26 @@ import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { prefixedId } from "@appstrate/db/ids";
 import { ensurePersonalSpace } from "@appstrate/db/provision-org";
-import {
-  chatSessions,
-  runs,
-  type RunMessageChoices,
-  type RunPlatformCeiling,
-} from "@appstrate/db/schema";
+import { runs, type RunMessageChoices, type RunPlatformCeiling } from "@appstrate/db/schema";
 import { ALL_SPACES, chatConversationPath } from "@appstrate/core/dashboard-addresses";
 import { parseManifestSkills } from "@appstrate/core/dependencies";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ModelChoice } from "@appstrate/core/model-generation";
 import type { UsageRejection } from "@appstrate/core/module";
 import type { SubmittedChatMessage } from "@appstrate/core/chat-message";
-import type { QuestionReply } from "@appstrate/core/question";
+import type { ChatQuestionReply } from "@appstrate/core/question";
 import {
   fitTranscriptEntry,
   platformPartOf,
   REPROMPT_PLATFORM_KEY,
+  type AgentAnswerPart,
   type PlatformPart,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { getEnv } from "@appstrate/env";
 import type { UploadResolution } from "@appstrate/shared-types/chat/attachments";
-import { citedSkills } from "@appstrate/shared-types/chat/message-text";
+import { citedSkills, userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import { conflict, forbidden, invalidRequest } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
 import { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
@@ -55,12 +52,22 @@ import { describeProposalAnswers } from "../assistant/proposals.ts";
 import { readAssistantState, type AssistantState } from "../assistant/settings.ts";
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
+import { readOpening } from "../run-opening.ts";
+import { exchangeWords, openingResponse, type Question } from "../run-question.ts";
+import { finalizeCutRun } from "../run-loop/platform-stop.ts";
 import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";
 import { recordRunUnavailableTools, runAgentIdentity } from "../state/runs.ts";
 import { appendTranscriptEntry, RunClosedError } from "../state/transcript.ts";
-import { resolveAgentLaunch } from "./agent-launch.ts";
-import { answerMessage, hostMessage, type AnswerInput } from "./answer.ts";
+import { agentAnswerIn } from "./agent-answer.ts";
+import { assertLaunches, resolveAgentLaunch } from "./agent-launch.ts";
+import {
+  answerMessage,
+  hostMessage,
+  openMessageRights,
+  type AnswerInput,
+  type MessageRights,
+} from "./answer.ts";
 import type { MessageAuthor } from "./author.ts";
 import { claimMessage, releaseMessage, type ClaimOutcome } from "./claim.ts";
 import {
@@ -78,6 +85,7 @@ import { untoldEnds } from "./owed-runs.ts";
 import {
   headMoved,
   onCurrentPath,
+  readHead,
   readReplaced,
   turnInFlight,
   type ReplacedMessage,
@@ -90,21 +98,15 @@ import {
   sectionsTold,
   systemPrompt,
 } from "./prompt.ts";
-import {
-  answeredBefore,
-  answeredStep,
-  answerEntry,
-  badAnswer,
-  checkReply,
-  openQuestion,
-  recordedOutcome,
-  replyOutcome,
-  type AnsweredQuestion,
-} from "./question.ts";
+import { answeredStep, judgeAnswer, questionOfHead, type AnsweredQuestion } from "./question.ts";
 import { openAuthorBearer, reachOf, turnSpacesOf } from "./reach.ts";
+import { giveReply } from "./run-tools.ts";
 import { acquirePiChatSlot, chatCapacityError } from "./seats.ts";
 import { readSurroundings } from "./surroundings.ts";
 import { userEntryOf, type UserEntryBody } from "./user-entry.ts";
+
+/** The error of a message that failed once the agent had the reply it holds. */
+const CUT_MESSAGE_ERROR = "The platform failed after the agent was given this reply.";
 
 /** The entry a message opens on, without what the platform says before it. */
 type OpeningEntry = UserEntryBody | Extract<TranscriptEntryBody, { kind: "step" }>;
@@ -119,7 +121,7 @@ interface Opening {
 /** What a person sends: a message, or an answer, on the head or in place of an earlier message. */
 export interface PersonOpening {
   message?: SubmittedChatMessage | undefined;
-  answer?: QuestionReply | undefined;
+  answer?: ChatQuestionReply | undefined;
   /** The message it is another version of; it says the same again when nothing else is given. */
   replaces?: string | undefined;
   /** The last message on their screen. */
@@ -151,8 +153,8 @@ export interface StartedMessage {
   runId: string;
   prompt: TurnPrompt;
   uploads: UploadResolution[];
-  /** The conversation had no title before it. */
-  first: boolean;
+  /** What the person opens a conversation that had no title on; absent, it takes none from this. */
+  titleWords?: string;
   /** Aborted once somebody stopped it. */
   signal: AbortSignal;
   /** What the conversation's title is written with. */
@@ -221,14 +223,7 @@ async function prepareAndStart(
       ? await readConversation(conversationRef, { to: sql`${conversation.headRunId}` })
       : read;
   const previousRunId = replaced ? replaced.previousRunId : conversation.headRunId;
-  const question = openQuestion(before, previousRunId);
-  if (answer) {
-    if (question?.turnId !== answer.turn_id) {
-      if (replaced) throw badAnswer("The message to replace did not follow this question.");
-      return { answered: await answeredBefore(conversationRef, answer) };
-    }
-    checkReply(question, answer);
-  }
+  const question = await questionOfHead(orgId, previousRunId);
   const again = replaced && !message && !answer ? sameOpening(replaced) : undefined;
   if (again && !again.entry) {
     throw invalidRequest(
@@ -236,10 +231,18 @@ async function prepareAndStart(
       "message",
     );
   }
-  const response =
-    question &&
-    (again?.response ??
-      answerEntry(question, answer ? replyOutcome(answer) : { in_message: true }));
+  // A reply to an agent is judged again when it is said again.
+  const replied = again?.entry && agentAnswerIn(again.entry);
+  const onCard = answer ?? (replied && { runId: replied.runId, ...replied.reply });
+  const judged =
+    onCard &&
+    (await judgeAnswer(conversationRef, user.id, onCard, {
+      previousRunId,
+      question,
+      replaces: replaced !== undefined,
+    }));
+  if (judged && "answered" in judged) return judged;
+  const response = question && (again?.response ?? openingResponse(question, judged?.outcome));
   const readAt = Date.now();
   const { assistant, state, scope } = answerer;
   const reach = reachOf(author, conversation);
@@ -311,6 +314,8 @@ async function prepareAndStart(
     return bound;
   }
   const { model } = bound;
+  const toAgent = judged?.toAgent;
+  if (toAgent) assertLaunches(tools);
   const preparedAt = Date.now();
 
   const slot = acquirePiChatSlot({ woken: said === undefined });
@@ -356,7 +361,9 @@ async function prepareAndStart(
       if (outcome.claimed) return undefined;
       // Two answers at once: this one lost to the other, or to a message.
       if (answer && !replaced && outcome.reason !== "moved") {
-        return { answered: await answeredBefore(conversationRef, answer) };
+        const head = await readHead(orgId, chatSessionId);
+        const first = await judgeAnswer(conversationRef, user.id, answer, { previousRunId: head });
+        if ("answered" in first) return first;
       }
       throw refusedClaim(outcome.reason, replaces !== undefined);
     })
@@ -382,25 +389,26 @@ async function prepareAndStart(
     personalSpaceId: reach.personalSpaceId,
     beforeResolve: turnSpaces.touch,
   };
+  let rights: MessageRights | undefined;
   try {
     hosted.beat();
     const lastRead = before.at(-1);
-    const [{ entries: tail }, opened] = await Promise.all([
+    const [{ entries: tail }, late, opened] = await Promise.all([
       // What a message that was still ending stored since, and the response the claim stored. The
       // turn is held: the next writer is this message's own first entry.
       readConversation(conversationRef, lastRead ? { afterId: Number(lastRead.id) } : {}),
+      // Asked by a message that was still ending when the conversation was read.
+      question ? undefined : questionOfHead(orgId, previousRunId),
       typeof opening === "function"
         ? opening(authorizationOver(reach.spaces), now).then((entry) => ({ ...entry, uploads: [] }))
         : message
           ? messageOpening(message, launch, (uri) => resolveChatAttachment({ ...attachments, uri }))
-          : { entry: again?.entry ?? answeredStep(), uploads: [], toldRunIds: [] },
+          : { entry: again?.entry ?? answerOpening(toAgent?.part), uploads: [], toldRunIds: [] },
       recordRunUnavailableTools(orgId, runId, tools.unavailable),
     ]);
     const history = [...before, ...tail];
-    // Asked by a message that was still ending when the conversation was read.
-    const late = question ? undefined : openQuestion(history, previousRunId);
     if (late) {
-      const body = answerEntry(late, { in_message: true });
+      const body = openingResponse(late);
       const id = await appendTranscriptEntry({ orgId }, { runId, whileOpen: true }, body);
       history.push({ ...body, id: String(id), turn_id: runId });
     }
@@ -431,11 +439,52 @@ async function prepareAndStart(
       opened.entry,
       platformPart({ now, timeZone: choices.timeZone }, sections, events, sectionsTold(history)),
     );
-    const position = await storeOpening(
-      { ...conversationRef, runId, userId: user.id },
-      entry,
-      picked.choose,
-    );
+    const words =
+      entry.kind === "message" ? userEntryTitleText(entry.parts) : openedOnCard(question, response);
+    const { generation } = picked;
+    const acting = {
+      author,
+      conversation: conversationRef,
+      run: {
+        id: runId,
+        ...scope,
+        packageId: runAgentIdentity({
+          packageId: assistant?.packageId ?? null,
+          agentScope: null,
+          agentName: null,
+        }),
+        versionRef: "draft",
+        actor: { type: "user", id: user.id } as const,
+        userId: user.id,
+        endUserId: null,
+        apiKeyId: null,
+        ofAssistant: true,
+        runOrigin: "platform" as const,
+        resolvedConnections: tools.resolved,
+        resolvedIntegrationVersions: tools.integrationVersions,
+        platformCeiling: ceiling,
+        messageSessionId: chatSessionId,
+      },
+      tools,
+      reach,
+      skills: surroundings.skills,
+    };
+    rights = openMessageRights(acting);
+    const { access } = rights;
+    const given =
+      toAgent &&
+      (await giveReply(
+        access,
+        turnSpaces,
+        { runId, opening: entry },
+        toAgent,
+        !!request.connectOffers,
+      ));
+    const position = await storeOpening({ ...conversationRef, runId, userId: user.id }, entry, {
+      words,
+      model: picked.choose,
+      stored: given !== undefined,
+    });
     // What `scripts/bench/chat` reads the time before the model from.
     logger.info("chat preamble", {
       chatSessionId,
@@ -448,34 +497,13 @@ async function prepareAndStart(
       preambleMs: Date.now() - now.getTime(),
     });
     const prompt: TurnPrompt = { ...entry, id: String(position), turn_id: runId };
-    const { generation } = picked;
     const ended = answerMessage({
+      ...acting,
       runLoop: request.runLoop ?? runMessageLoop,
       hosted,
       slot,
-      author,
-      conversation: conversationRef,
-      run: {
-        id: runId,
-        ...scope,
-        packageId: runAgentIdentity({
-          packageId: assistant?.packageId ?? null,
-          agentScope: null,
-          agentName: null,
-        }),
-        versionRef: "draft",
-        actor: { type: "user", id: user.id },
-        userId: user.id,
-        endUserId: null,
-        apiKeyId: null,
-        ofAssistant: true,
-        runOrigin: "platform",
-        resolvedConnections: tools.resolved,
-        resolvedIntegrationVersions: tools.integrationVersions,
-        platformCeiling: ceiling,
-        messageSessionId: chatSessionId,
-      },
-      tools,
+      rights,
+      opening: given,
       picked,
       model,
       ...(choices.inlineRunsUseChatModel === true
@@ -493,9 +521,7 @@ async function prepareAndStart(
         instructions: state?.instructions ?? "",
         skills: surroundings.skills,
       }),
-      skills: surroundings.skills,
       skillDrafts: surroundings.drafts,
-      reach,
       turnSpaces,
       readAttachment: (uri, options) => readChatAttachment({ ...attachments, uri, ...options }),
       ...(request.requestId ? { requestId: request.requestId } : {}),
@@ -505,7 +531,7 @@ async function prepareAndStart(
         runId,
         prompt,
         uploads: opened.uploads,
-        first: entry.kind === "message" && !conversation.titled,
+        ...(openedByPerson(entry) && !conversation.titled ? { titleWords: words } : {}),
         signal: hosted.signal,
         titleModel: {
           titleBinding: model.titleBinding,
@@ -516,16 +542,17 @@ async function prepareAndStart(
       },
     };
   } catch (err) {
-    await releaseMessage({ runId, scope, chatSessionId }, conversation.headRunId).catch(
-      (error: unknown) => {
+    rights?.close();
+    await releaseMessage({ runId, scope, chatSessionId }, conversation.headRunId)
+      .then((kept) => (kept ? finalizeCutRun(runId, CUT_MESSAGE_ERROR) : undefined))
+      .catch((error: unknown) => {
         // The watchdog closes it: nothing beats for it any more.
         logger.error("a refused message could not be taken back", {
           runId,
           chatSessionId,
           error: getErrorMessage(error),
         });
-      },
-    );
+      });
     release();
     notifySessionUpdate(chatSessionId, orgId, user.id);
     // Its run was deleted with the conversation, or closed, before its first entry.
@@ -568,11 +595,7 @@ function refusedClaim(
 /** The history a message sent on the head starts from, and the head it was read up to. */
 async function readShown(conversation: ConversationRef) {
   const { orgId, sessionId } = conversation;
-  const [row] = await db
-    .select({ headRunId: chatSessions.headRunId })
-    .from(chatSessions)
-    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)));
-  const headRunId = row?.headRunId ?? null;
+  const headRunId = await readHead(orgId, sessionId);
   return { headRunId, ...(await readConversation(conversation, { to: sql`${headRunId}` })) };
 }
 
@@ -610,17 +633,24 @@ async function refuseOffScreen(
  * in between, the answer is all there is, and no `entry` when it was in words that were lost.
  */
 function sameOpening({
-  opening: [first, second],
+  opening: { answer, next },
 }: ReplacedMessage): { response?: TranscriptEntryBody; entry?: OpeningEntry } | undefined {
-  const outcome = recordedOutcome(first);
-  const entry = outcome ? second : first;
-  const response = outcome ? { response: first } : {};
-  if (entry && openedByPerson(entry)) {
-    return { ...response, entry: withoutPlatformPart(entry as OpeningEntry) };
+  const response = answer ? { response: answer.entry } : {};
+  if (next && openedByPerson(next)) {
+    return { ...response, entry: withoutPlatformPart(next as OpeningEntry) };
   }
-  const answeredAlone = !entry || (entry.kind === "step" && entry.type === "turn_end");
-  if (!outcome || !answeredAlone) return undefined;
-  return "in_message" in outcome ? response : { ...response, entry: answeredStep() };
+  const answeredAlone = !next || (next.kind === "step" && next.type === "turn_end");
+  if (!answer || !answeredAlone) return undefined;
+  return "in_message" in answer.outcome ? response : { ...response, entry: answeredStep() };
+}
+
+/** What was asked and answered on the card a message opens on; "" for one that opens on none. */
+function openedOnCard(
+  question: Question | undefined,
+  response: TranscriptEntryBody | undefined,
+): string {
+  const { answer } = readOpening(response ? [response] : []);
+  return question && answer ? exchangeWords(question.questions, answer.outcome) : "";
 }
 
 function withoutPlatformPart(entry: OpeningEntry): OpeningEntry {
@@ -665,6 +695,10 @@ async function loadAnswerer({ user, org, viewAs }: MessageAuthor): Promise<Answe
 /** The skills the assistant shows whole on every message; one marked on demand is chosen. */
 const ownSkills = ({ manifest }: AssistantState): string[] =>
   parseManifestSkills(manifest).flatMap(({ id, on_demand }) => (on_demand ? [] : [id]));
+
+/** The entry of an answer given on a card: the reply to an agent, or the step after the assistant's. */
+const answerOpening = (part: AgentAnswerPart | undefined): OpeningEntry =>
+  part ? { kind: "message", role: "user", parts: [part] } : answeredStep();
 
 async function messageOpening(
   message: SubmittedChatMessage,

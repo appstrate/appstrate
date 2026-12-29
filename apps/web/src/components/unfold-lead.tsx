@@ -14,7 +14,7 @@ export function LevelIndent({ level }: { level: number }) {
     <span
       aria-hidden
       style={{ "--level": level } as CSSProperties}
-      className="w-[calc(min(var(--level),3)*0.75rem)] @lg/table:w-[calc(min(var(--level),5)*1.25rem)]"
+      className="w-[calc(min(var(--level),3)*0.75rem)] @max-xs/table:w-[calc(min(var(--level),3)*0.375rem)] @lg/table:w-[calc(min(var(--level),5)*1.25rem)]"
     />
   );
 }

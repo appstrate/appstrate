@@ -29,6 +29,7 @@
  *     time of `runtime_ready`: always, `→` on stdout
  *   - `run_launched` (the run a tool call launched, before its response):
  *     hidden in `quiet`, like the call; `→ run launched: <run> #<call>` otherwise
+ *   - the summary of a run that ended on a question (`input_required`): always, with the questions
  *
  * The sinks never touch the network and swallow no errors silently —
  * any thrown exception bubbles up to the run command's top-level handler.
@@ -53,6 +54,7 @@ import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime
 import { formatBytes } from "@appstrate/core/format";
 import { withoutProviderState, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
+import { askedQuestions, type AskedQuestion } from "@appstrate/core/question";
 import {
   formatToolArgsCompact,
   formatToolArgsVerbose,
@@ -184,6 +186,18 @@ function renderToolResponse(
   writeStdout(verbosity === "verbose" ? hang(head, resultText, 9) : `${head}${dim(resultText)}\n`);
 }
 
+/** The end of a run that waits for an answer; `asked` is empty when its questions could not be read. */
+function renderAsked(asked: readonly AskedQuestion[]): string {
+  const lines = asked.flatMap(({ question, choices, multiple }, index) => [
+    hang(`  ${index + 1}. `, question, 5),
+    ...(choices ?? []).map(({ label, help }) =>
+      hang("     - ", help ? `${label}: ${help}` : label, 7),
+    ),
+    ...(multiple ? ["     (several choices possible)\n"] : []),
+  ]);
+  return yellow("\n[waiting for an answer] the agent asks a question\n") + lines.join("");
+}
+
 /** The line a step prints, on its stream; `null` when the verbosity hides it. */
 function renderStep(
   step: StepEntry,
@@ -308,8 +322,9 @@ function createJsonlSink(opts: SinkOptions, writeStdout: Writer): EventSink {
 
 function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Writer): EventSink {
   const verbosity: Verbosity = opts.verbosity ?? "normal";
-  // A response names its call by id only: the name of a call still unanswered, by id.
-  const pendingToolNames = new Map<string, string>();
+  // The calls still unanswered, by id: a response names its call by id only, and the question a
+  // run ends on gets none.
+  const pendingCalls = new Map<string, ToolCallPart>();
 
   const renderEntry = (entry: TranscriptEntryBody): void => {
     if (entry.kind === "step") {
@@ -353,7 +368,7 @@ function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Wr
               );
               break;
             case "tool_call":
-              pendingToolNames.set(part.id, part.name);
+              pendingCalls.set(part.id, part);
               if (verbosity !== "quiet") renderToolCall(part, verbosity, writeStdout);
               break;
           }
@@ -361,8 +376,8 @@ function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Wr
         return;
       case "tool":
         for (const part of entry.parts) {
-          const toolName = pendingToolNames.get(part.id);
-          pendingToolNames.delete(part.id);
+          const toolName = pendingCalls.get(part.id)?.name;
+          pendingCalls.delete(part.id);
           if (verbosity !== "quiet") renderToolResponse(part, toolName, verbosity, writeStdout);
         }
         return;
@@ -388,10 +403,14 @@ function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Wr
       // Other event types stay quiet: JSONL mode exposes them fully.
     },
     async finalize(result: RunResult): Promise<void> {
-      const line = result.error
-        ? red(`\n[run failed] ${result.error.message}\n`)
-        : green(`\n[run complete]\n`);
-      writeStdout(line);
+      if (result.status === "input_required") {
+        const asked = [...pendingCalls.values()].findLast((call) => call.question);
+        writeStdout(renderAsked(askedQuestions(asked?.arguments)));
+      } else if (result.error) {
+        writeStdout(red(`\n[run failed] ${result.error.message}\n`));
+      } else {
+        writeStdout(green(`\n[run complete]\n`));
+      }
       await writeOutputIfRequested(opts.outputPath, result);
     },
   };

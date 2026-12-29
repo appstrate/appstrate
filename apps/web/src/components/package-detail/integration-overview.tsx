@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Layers, Plug, Wrench } from "lucide-react";
@@ -21,22 +22,23 @@ import { DetailSectionCard } from "../detail-section-card";
 import { SkeletonLine } from "../skeleton-line";
 import { OperationalStat } from "../operational-stat";
 import { isUsableToolStatus } from "../../lib/integration-tool-policy";
-import { AvailabilityCard, AvailabilityCardSkeleton } from "./availability-card";
+import { DefinitionCard } from "./definition-card";
+import { PackageCard, PackageCardSkeleton } from "./package-card";
+import type { PackageFacts } from "./package-detail-bar";
 import { useSheetPath, useStudioPath, useCurrentOrgId } from "../../hooks/use-scope";
 import { useSheetOpens } from "../../hooks/use-sheet-opens";
 
 export function IntegrationOverview({
-  packageId,
+  facts,
+  description,
   detail,
-  spaceIds,
   dependentIds,
   onOpenConnections,
   onConfigureAuth,
 }: {
-  packageId: string;
+  facts: PackageFacts;
+  description: ReactNode;
   detail: IntegrationDetailWire;
-  /** The spaces the integration is active in; `undefined` while they load. */
-  spaceIds?: readonly string[];
   /** The organization's agents depending on this integration, in every space. */
   dependentIds?: ReadonlyArray<string>;
   onOpenConnections: (authKey?: string) => void;
@@ -44,6 +46,7 @@ export function IntegrationOverview({
   onConfigureAuth?: (authKey: string) => void;
 }) {
   const { t } = useTranslation("settings");
+  const { id: packageId, spaceIds } = facts;
   const location = useLocation();
   const spanning = useSpansSpaces();
   const linkInSpace = useSpaceLink();
@@ -142,14 +145,6 @@ export function IntegrationOverview({
 
   return (
     <div className="flex flex-col gap-6" data-testid="integration-overview">
-      {/* The working space's: « Tous les espaces » has none to say. */}
-      {!spanning && (
-        <AvailabilityCard
-          type="integration"
-          packageId={packageId}
-          availability={detail.availability}
-        />
-      )}
       {issues.length > 0 && (
         <HealthCard
           title={t("integration.health.title")}
@@ -176,7 +171,11 @@ export function IntegrationOverview({
           </ul>
         </HealthCard>
       )}
-      <div className="grid items-start gap-4 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <DefinitionCard packageId={packageId} description={description} />
+        <PackageCard detail={facts} availability={detail.availability} />
+      </div>
+      <div className="grid items-start gap-6 lg:grid-cols-3">
         <DetailSectionCard
           title={t("integration.tabs.connections")}
           icon={Plug}
@@ -259,49 +258,48 @@ export function IntegrationOverview({
 }
 
 /**
- * The integration's overview while it loads: the availability card (in one space) and the three summary cards drawn by the same components, labels included. The health
- * card above them only exists when something needs fixing, so it is not drawn.
+ * The integration's overview while it loads: its cards drawn by the same components, labels
+ * included. The health card above them only exists when something needs fixing, so it is not drawn.
  */
-export function IntegrationOverviewSkeleton() {
+export function IntegrationOverviewSkeleton({ packageId }: { packageId: string | undefined }) {
   const { t } = useTranslation("settings");
-  const spanning = useSpansSpaces();
   const value = <SkeletonLine className="w-10" />;
   return (
-    <>
-      <div className="flex flex-col gap-6">
-        {/* Drawn out of « Tous les espaces », where the card exists. */}
-        {!spanning && <AvailabilityCardSkeleton />}
-        <div className="grid items-start gap-4 lg:grid-cols-3">
-          <DetailSectionCard
-            title={t("integration.tabs.connections")}
-            icon={Plug}
-            bodyClassName="p-0"
-          >
-            <dl className="divide-y">
-              <OperationalStat label={t("integration.summary.connections")} value={value} />
-              <OperationalStat label={t("integration.summary.reauthorize")} value={value} />
-            </dl>
-          </DetailSectionCard>
-          <DetailSectionCard
-            title={t("integration.summary.agents")}
-            icon={Layers}
-            bodyClassName="p-0"
-          >
-            <dl className="divide-y">
-              <OperationalStat label={t("integration.summary.agentsCount")} value={value} />
-              <OperationalStat
-                label={t("integration.summary.agentPreview")}
-                value={<SkeletonLine className="w-28 text-sm font-medium" />}
-              />
-            </dl>
-          </DetailSectionCard>
-          <DetailSectionCard title={t("integration.tabs.tools")} icon={Wrench} bodyClassName="p-0">
-            <dl className="divide-y">
-              <OperationalStat label={t("integration.summary.availableTools")} value={value} />
-            </dl>
-          </DetailSectionCard>
-        </div>
+    <div className="flex flex-col gap-6">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <DefinitionCard packageId={packageId} description={<SkeletonLine className="w-32" />} />
+        <PackageCardSkeleton packageId={packageId} />
       </div>
-    </>
+      <div className="grid items-start gap-6 lg:grid-cols-3">
+        <DetailSectionCard
+          title={t("integration.tabs.connections")}
+          icon={Plug}
+          bodyClassName="p-0"
+        >
+          <dl className="divide-y">
+            <OperationalStat label={t("integration.summary.connections")} value={value} />
+            <OperationalStat label={t("integration.summary.reauthorize")} value={value} />
+          </dl>
+        </DetailSectionCard>
+        <DetailSectionCard
+          title={t("integration.summary.agents")}
+          icon={Layers}
+          bodyClassName="p-0"
+        >
+          <dl className="divide-y">
+            <OperationalStat label={t("integration.summary.agentsCount")} value={value} />
+            <OperationalStat
+              label={t("integration.summary.agentPreview")}
+              value={<SkeletonLine className="w-28 text-sm font-medium" />}
+            />
+          </dl>
+        </DetailSectionCard>
+        <DetailSectionCard title={t("integration.tabs.tools")} icon={Wrench} bodyClassName="p-0">
+          <dl className="divide-y">
+            <OperationalStat label={t("integration.summary.availableTools")} value={value} />
+          </dl>
+        </DetailSectionCard>
+      </div>
+    </div>
   );
 }

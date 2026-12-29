@@ -5,9 +5,9 @@
  * per-run egress listener, handed to the runner as `HTTPS_PROXY`. What
  * travels in the tunnel is opaque to the proxy: it sees bytes.
  *
- * Copied unchanged into each system package that needs it, from the reference
- * in `scripts/system-packages-shared/` (`build:system-packages` refuses a copy
- * that differs). What a package does with it is written in its own `index.ts`.
+ * A package carries all its sources, so each one that needs this file has its
+ * own copy: `scripts/test/proxy-connect.test.ts` refuses two that differ. What
+ * a package does with it is written in its own `index.ts`.
  *
  * Two surfaces: the exports (`dial` opens a tunnel, `proxyUrlFromEnv` reads
  * the proxy URL), and the file run as a program, `bun <this file> <host>

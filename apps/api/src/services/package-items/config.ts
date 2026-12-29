@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { PackageType } from "@appstrate/core/validation";
+import { findUndeclaredMessageField, type PackageType } from "@appstrate/core/validation";
 import {
   checkSkillMarkdown,
   decodeSkillMarkdown,
@@ -20,6 +20,7 @@ import {
   findRuntimeBinding,
   findWorkspaceMountCollisions,
 } from "@appstrate/core/integration";
+import { findInvalidFilesMeta } from "@appstrate/core/mcp-result-file";
 import { PACKAGE_CONTENT_ENTRY, PACKAGE_MANIFEST_FILE } from "@appstrate/core/package-files";
 import { isAllowedInternalIdpHost } from "@appstrate/connect";
 import { validationFailed } from "../../lib/errors.ts";
@@ -70,6 +71,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
     type: "agent",
     storageFolder: "agents",
     labelSingular: "Agent",
+    checkManifest: findUndeclaredMessageField,
     manifestIsStoredFile: false,
   },
   skill: {
@@ -92,6 +94,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
       ...findConnectionlessVariables(manifest),
       ...findInvalidConnectionRequirement(manifest),
       ...findInvalidConnectMeta(manifest),
+      ...findInvalidFilesMeta(manifest),
       ...findUnsupportedRemoteTransport(manifest),
       ...findUnexposedDefaultTools(manifest),
       ...findRuntimeBinding(manifest),

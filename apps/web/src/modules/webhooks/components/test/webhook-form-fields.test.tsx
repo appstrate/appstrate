@@ -8,7 +8,7 @@ import { WebhookFormFields } from "../webhook-form-fields.tsx";
 await i18nReady;
 
 describe("WebhookFormFields", () => {
-  it("offers every event the API accepts, run.connection_missing included", () => {
+  it("offers every event the API accepts, run.connection_missing and run.input_required included", () => {
     const html = render(
       <WebhookFormFields
         selectedEvents={[]}
@@ -19,5 +19,6 @@ describe("WebhookFormFields", () => {
       />,
     );
     expect(html).toContain("event-run.connection_missing");
+    expect(html).toContain("event-run.input_required");
   });
 });

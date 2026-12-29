@@ -13,6 +13,7 @@ import {
 import type { OrgScope } from "../../lib/scope.ts";
 import type { ResolvedModel } from "../org-models.ts";
 import { opensTurn, type ConversationTurn, type RunContinuation } from "../run-continuation.ts";
+import { readOpening } from "../run-opening.ts";
 import { listConversationEntries } from "../state/transcript.ts";
 import type { PlatformPromptFacts } from "./prompt-builder.ts";
 
@@ -68,7 +69,8 @@ async function readConversationEntries(
 }
 
 /** How `turn` ended, when it did not succeed. */
-function unfinished({ status }: ConversationTurn) {
+function unfinished({ status, abandoned }: ConversationTurn) {
+  if (abandoned) return undefined;
   return status === "cancelled" || status === "failed" || status === "timeout" ? status : undefined;
 }
 
@@ -107,9 +109,7 @@ export async function loadRunHistory(
 }> {
   const { turns } = continuation;
   const entries = await readConversationEntries(scope, runId, continuation);
-  const answered = entries.some(
-    (entry) => entry.turn_id === runId && entry.kind === "message" && entry.role === "tool",
-  );
+  const { answer, results } = readOpening(entries.filter((entry) => entry.turn_id === runId));
   const previousEnd = unfinished(turns.at(-1)!);
   return {
     history: {
@@ -119,7 +119,8 @@ export async function loadRunHistory(
     continues: {
       known: readKnownContext(entries, platformToolName("pin")),
       ...(previousEnd ? { previousEnd } : {}),
-      ...(answered ? { answered } : {}),
+      ...(results ? { results } : {}),
+      ...(answer ? { question: "in_message" in answer.outcome ? "in_message" : "answered" } : {}),
     },
   };
 }

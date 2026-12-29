@@ -40,7 +40,7 @@ import {
 } from "../../../../src/services/chat-messages/open-tools.ts";
 import type { TurnSpaces } from "../../../../src/services/chat-messages/turn-spaces.ts";
 import type { AgentRun } from "../../../../src/services/chat-messages/owed-runs.ts";
-import { shownAnswerOf } from "../../../../../../packages/module-chat/src/ui/run-events.ts";
+import { shownRunOf } from "../../../../../../packages/module-chat/src/ui/run-events.ts";
 import {
   CONNECTION_RESOLUTION_WARNING_CODES,
   platformToolName,
@@ -740,21 +740,30 @@ const agentRun = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
   status: "success",
   ...over,
 });
-/** An agent's input as its detail serves it. */
+/**
+ * An agent's input as its detail serves it, `message` its message field when it is among its fields:
+ * a `hidden` one has a value this reader is not shown.
+ */
 const agentInputOf = (
   properties: Record<string, unknown>,
   {
     required = [],
     values = {},
     locked = [],
+    hidden = [],
   }: Record<"required" | "locked", string[]> & {
     values: Record<string, unknown>;
+    hidden?: string[];
   } = { required: [], values: {}, locked: [] },
 ) => ({
   schema: { type: "object", properties, required },
   values: {},
   locked_fields: locked,
-  in_force: { values, sources: {} },
+  in_force: {
+    values,
+    sources: Object.fromEntries([...Object.keys(values), ...hidden].map((name) => [name, "space"])),
+  },
+  ...("message" in properties ? { message_field: "message" } : {}),
 });
 
 /** How a run the platform launches ends; it succeeds on a text when nothing says otherwise. */
@@ -829,6 +838,7 @@ function runPlatform({
       }
       return [...last.values()];
     },
+    asked: async () => undefined,
     requireInFlight: async () => {},
   };
   return { fetch: platformFetch, organization, launches, details, touched };
@@ -3667,11 +3677,35 @@ describe("the run tools of a turn", () => {
           required: ["message", "tone", "account", "secret", "doc"],
           values: { account: "main" },
           locked: ["secret"],
+          hidden: ["secret"],
         },
       ),
     });
     expect(launches).toHaveLength(1);
   }, 30_000);
+
+  it.each([
+    ["a text", text, "Et en juillet ?", "Et en juillet ?"],
+    ["a number", { type: "number" }, "42", 42],
+  ])(
+    "gives the message to the field the agent names, %s",
+    async (_, field, said, taken) => {
+      const { launches } = await turnOf([toBrand], {
+        runs: [run("run_1")],
+        text: said,
+        agentInput: {
+          ...input(
+            { message: text, request: field },
+            { required: ["request"], values: {}, locked: [] },
+          ),
+          message_field: "request",
+        },
+      });
+      expect(launches[0]!.body).toMatchObject({ input: { request: taken } });
+      expect((launches[0]!.body as { input: object }).input).not.toHaveProperty("message");
+    },
+    30_000,
+  );
 
   const withStartRun = {
     start_run: {
@@ -3700,10 +3734,22 @@ describe("the run tools of a turn", () => {
       { runs: [run("run_0"), run("run_1", { status: "running" })] },
     ],
     [
-      "an agent that takes no message",
+      "an agent that names no message field, whatever its fields are called",
       "agent_has_no_message_input",
       {},
-      { agentInput: input({ topic: text }) },
+      { agentInput: { ...input({ message: text }), message_field: undefined } },
+      withStartRun,
+    ],
+    [
+      "an agent whose message the space locked",
+      "agent_has_no_message_input",
+      {},
+      {
+        agentInput: {
+          ...input({ message: text, topic: text }, { required: [], values: {}, locked: ["topic"] }),
+          message_field: "topic",
+        },
+      },
       withStartRun,
     ],
     [
@@ -3717,6 +3763,30 @@ describe("the run tools of a turn", () => {
         ),
       },
       withStartRun,
+    ],
+    ...["", null].map((empty): Refusal => [
+      `an agent whose required field is left at ${JSON.stringify(empty)}`,
+      "agent_requires_other_input",
+      { message: "Go on" },
+      {
+        agentInput: input(
+          { message: text, topic: text },
+          { required: ["topic"], values: { topic: empty }, locked: [] },
+        ),
+      },
+      withStartRun,
+    ]),
+    [
+      "an agent whose required field the space locks with no value, which no launch can give",
+      "agent_requires_other_input",
+      { message: "Go on" },
+      {
+        agentInput: input(
+          { message: text, topic: text },
+          { required: ["topic"], values: {}, locked: ["topic"] },
+        ),
+      },
+      { error: expect.stringContaining("no launch can give it") },
     ],
     ["a file with no text", "missing_argument", {}, { text: "", files: [fileOf("pdf")] }],
     ["a turn the end of a run opened", "missing_argument", {}, { wokenBy: "A run ended." }],
@@ -4247,7 +4317,7 @@ describe("the run tools of a turn", () => {
         expect(turn.results[0]).toMatchObject({ result: { message: "Answer of run_new_1" } });
         expect(response!.content).toHaveLength(2);
         expect(response!.content[1]!.text).toStartWith(`${NOTE}\n[turn budget]`);
-        expect(shownAnswerOf(response)).toBe("Answer of run_new_1");
+        expect(shownRunOf(response).answer).toBe("Answer of run_new_1");
       },
       30_000,
     );

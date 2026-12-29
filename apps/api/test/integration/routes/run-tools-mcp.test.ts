@@ -163,7 +163,7 @@ describe("run MCP server", () => {
     it("lists exactly the tools the shipped `@appstrate/platform` manifest declares", async () => {
       const manifest = (await Bun.file(
         new URL(
-          "../../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json",
+          "../../../../../scripts/system-packages/integration-platform-1.6.0/manifest.json",
           import.meta.url,
         ).pathname,
       ).json()) as { tools_policy: Record<string, unknown>; default_tools: string[] };
@@ -185,8 +185,8 @@ describe("run MCP server", () => {
         "notify",
       ]);
       // `start_run` and `cancel_run` drive child runs, which only a loop the platform hosts has;
-      // it alone gives the tools that act in Appstrate too. `propose_settings` is an assistant's,
-      // `ask_user` a chat message's.
+      // it alone gives the tools that act in Appstrate and `ask_user` too. `propose_settings` is an
+      // assistant's.
       expect(Object.keys(manifest.tools_policy).sort()).toEqual(
         [
           ...names,

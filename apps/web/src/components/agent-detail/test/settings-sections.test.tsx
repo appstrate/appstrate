@@ -55,7 +55,7 @@ const DETAIL: Versioned<AgentDetail> = {
   id: "@acme/worker",
   icon: null,
   color: null,
-  interaction_mode: null,
+  message_field: null,
   source: "local",
   dependencies: { skills: [], integrations: [] },
   input: {
@@ -72,7 +72,6 @@ const DETAIL: Versioned<AgentDetail> = {
   scope: "@acme",
   version: "1.0.0",
   definition: "draft",
-  published: false,
   home_space_id: "spc_home",
   home_writable: true,
   home_deletable: false,

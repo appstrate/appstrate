@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** A run's page and the runs around it: their lines in its Journal, and the way back to its parent. */
+/** A run's page and the runs around it: their lines in its transcript, and the way back to its parent. */
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
@@ -13,9 +13,9 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
-const { RunExecutionView } = await import("../run-execution-view.tsx");
-const { RunOriginLink, RunParentLink } = await import("../run-parent-link.tsx");
-const { useLaunchedRunFacts } = await import("../../../hooks/use-run-in-tree.ts");
+const { RunTrace } = await import("../run-trace.tsx");
+const { RunParentFact } = await import("../run-parent-fact.tsx");
+const { useLaunchedRunFacts, useLaunchedRuns } = await import("../../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../../hooks/use-run-tree.ts");
 const { ACROSS_SPACES, agentsKeys, runKeys } = await import("../../../lib/query-keys.ts");
 const { makeRun, makeSubRuns } = await import("../../../test/run-fixture.ts");
@@ -44,7 +44,7 @@ const queryOf = (queryClient: QueryClient, path: string) =>
     .getQueryCache()
     .getAll()
     .find((query) => query.queryKey[1] === path)!;
-/** The runs launched through MCP, by id; the page asks the same route for the ones that continue it. */
+/** The runs launched through MCP, by id; the page asks the same route for its exchange. */
 const listOf = (queryClient: QueryClient) =>
   queryClient
     .getQueryCache()
@@ -52,7 +52,7 @@ const listOf = (queryClient: QueryClient) =>
     .find(
       ({ queryKey }) =>
         queryKey[1] === "/api/orgs/{orgId}/runs" &&
-        !JSON.stringify(queryKey[2]).includes('"previous_response_id":'),
+        !JSON.stringify(queryKey[2]).includes('"conversation_id":'),
     )!;
 const isEnabled = (query: { options: object }) =>
   (query.options as { enabled?: unknown }).enabled !== false;
@@ -65,7 +65,7 @@ function fail(queryClient: QueryClient, query: { queryKey: readonly unknown[] })
     .setState({ status: "error", fetchStatus: "idle", error: new ApiError("internal", "x", 500) });
 }
 
-describe("a child's line in the Journal", () => {
+describe("a child's line in its parent's transcript", () => {
   const base = { turn_id: "trn_1" };
   /** `run_p` launched `run_c` without waiting, cancelled it, and was told so by `cancel_run` alone. */
   const cancelled: PublicTranscriptEntry[] = [
@@ -106,13 +106,18 @@ describe("a child's line in the Journal", () => {
       ],
     },
   ];
-  const journal = (
+  const drawn = (
     queryClient: QueryClient,
     entries: PublicTranscriptEntry[] = cancelled,
     over: Partial<EnrichedRun> = { sub_runs: makeSubRuns() },
-  ) =>
-    inAtelier(
-      <RunExecutionView
+  ) => {
+    return inAtelier(
+      <RunTrace
+        opening={{}}
+        over={null}
+        onOpenLine={() => {}}
+        onOpenFile={() => {}}
+        title="Run #1"
         run={published({ id: "run_p", status: "success", ...over })}
         transcript={
           {
@@ -128,6 +133,7 @@ describe("a child's line in the Journal", () => {
     )
       .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ");
+  };
   const treeKey = runTreeQuery("org_1", "run_p").queryKey;
   const reads = (queryClient: QueryClient) => ({
     tree: isEnabled(queryClient.getQueryCache().find({ queryKey: treeKey })!),
@@ -148,7 +154,7 @@ describe("a child's line in the Journal", () => {
   it("says how the child ended off the page's own tree, no other read", () => {
     const queryClient = memberSpaceClient(SPACES);
     queryClient.setQueryData(treeKey, [child({ status: "cancelled", root_run_id: "run_p" })]);
-    expect(journal(queryClient)).toContain("annulé");
+    expect(drawn(queryClient)).toContain("annulé");
     expect(reads(queryClient)).toEqual({ tree: true, mcp: false });
   });
 
@@ -164,7 +170,7 @@ describe("a child's line in the Journal", () => {
         sub_runs: makeSubRuns({ total: 3, failed: 1 }),
       }),
     ]);
-    const text = journal(queryClient);
+    const text = drawn(queryClient);
     expect(text).toContain("Rapport trimestriel");
     expect(text).toContain("terminé · 1 min 12 s · 14 outils · 3 sous-runs (1 échec)");
   });
@@ -176,10 +182,11 @@ describe("a child's line in the Journal", () => {
       child({ ...deep, id: "run_c", origin_run_id: "run_p" }),
       child({ ...deep, id: "run_d", origin_run_id: "run_c", agent_name: "Fiche" }),
     ]);
-    const facts: [string, string | null][] = [];
+    const facts: unknown[] = [];
     function Probe() {
       const run = published({ id: "run_p", sub_runs: makeSubRuns({ total: 2 }) });
-      for (const [id, { name }] of useLaunchedRunFacts(run, cancelled)) facts.push([id, name]);
+      for (const [id, { name }] of useLaunchedRunFacts(useLaunchedRuns(run, cancelled)))
+        facts.push([id, name]);
       return null;
     }
     inAtelier(<Probe />, queryClient);
@@ -191,7 +198,7 @@ describe("a child's line in the Journal", () => {
 
   it("asks for the runs launched through MCP, which no tree holds, and for no tree", () => {
     const queryClient = memberSpaceClient(SPACES);
-    journal(queryClient, throughMcp, { sub_runs: null });
+    drawn(queryClient, throughMcp, { sub_runs: null });
     expect(reads(queryClient)).toEqual({ tree: false, mcp: true });
     queryClient.setQueryData(listOf(queryClient).queryKey, {
       object: "list",
@@ -199,33 +206,35 @@ describe("a child's line in the Journal", () => {
       total: 1,
       hasMore: false,
     });
-    const text = journal(queryClient, throughMcp, { sub_runs: null });
+    const text = drawn(queryClient, throughMcp, { sub_runs: null });
     expect(text).toContain("Relance");
     expect(text).toContain("terminé · 1 min 12 s");
   });
 
   it("asks for nothing when the run launched none", () => {
     const queryClient = memberSpaceClient(SPACES);
-    journal(queryClient, [], { sub_runs: null });
+    drawn(queryClient, [], { sub_runs: null });
     expect(reads(queryClient)).toEqual({ tree: false, mcp: false });
   });
 });
 
-describe("RunOriginLink", () => {
+describe("RunParentFact", () => {
   const PARENT_PATH = "/api/orgs/{orgId}/runs/{id}";
   // No `root_run_id`: launched through the MCP server, and listed by the parent's card all the same.
   const launched = child({ origin_run_id: "run_p", root_run_id: null });
   const link = (queryClient: QueryClient, run = launched) =>
-    inAtelier(<RunOriginLink run={run} />, queryClient);
+    inAtelier(<RunParentFact run={run} parent={undefined} />, queryClient);
 
-  it("opens a sub-run's parent the same way, where its page puts it", () => {
+  it("names a sub-run's parent from its tree, with no read", () => {
+    const queryClient = memberSpaceClient(SPACES);
     const html = inAtelier(
-      <RunParentLink parent={parent} spaceId="spc_a" className="md:hidden" />,
-      memberSpaceClient(SPACES),
+      <RunParentFact run={child({ origin_run_id: "run_p" })} parent={parent} />,
+      queryClient,
     );
     expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_p"');
-    expect(html).toContain('title="Lancé par reporter #3"');
-    expect(html).toContain("md:hidden");
+    expect(html).toContain(">Run parent</dt>");
+    expect(html).toContain(">reporter #3</a>");
+    expect(isEnabled(queryOf(queryClient, PARENT_PATH))).toBe(false);
   });
 
   it("reads and draws nothing for a run no run launched", () => {
@@ -244,26 +253,24 @@ describe("RunOriginLink", () => {
     const html = link(queryClient);
     expect(html).toContain('href="/o/acme/s/spc_b/agents/@acme/reporter/runs/run_p"');
     // The stamped name stands in until the agents are read, then the name the card shows.
-    expect(html).toContain('title="Lancé par reporter #3"');
+    expect(html).toContain(">reporter #3</a>");
     queryClient.setQueryData(agentsKeys.list("org_1", ACROSS_SPACES), [
       { id: "@acme/reporter", display_name: "Rapport trimestriel" },
     ]);
-    const named = link(queryClient);
-    expect(named).toContain('title="Lancé par Rapport trimestriel #3"');
-    expect(named).toContain('<span class="truncate">Lancé par Rapport trimestriel #3</span>');
+    expect(link(queryClient)).toContain(">Rapport trimestriel #3</a>");
   });
 
   it("takes the parent from its page just left, with no read", () => {
     const queryClient = memberSpaceClient(SPACES);
     queryClient.setQueryData(runKeys.detail("org_1", "spc_a", "run_p"), parent);
-    expect(link(queryClient)).toContain("Lancé par reporter #3");
+    expect(link(queryClient)).toContain(">reporter #3</a>");
     expect(queryOf(queryClient, PARENT_PATH).isStale()).toBe(false);
   });
 
   it("takes the parent its own row names, with no read, an inline one without its number", () => {
     const queryClient = memberSpaceClient(SPACES);
     const named = { ...launched, origin_run: { ...parent, runNumber: 1, package_ephemeral: true } };
-    expect(link(queryClient, named)).toContain('title="Lancé par reporter"');
+    expect(link(queryClient, named)).toContain(">reporter</a>");
     expect(isEnabled(queryOf(queryClient, PARENT_PATH))).toBe(false);
   });
 

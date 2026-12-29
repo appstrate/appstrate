@@ -40,6 +40,9 @@ const COLUMNS: DataColumn<Row>[] = [
   },
 ];
 
+/** The « … » column: no head. */
+const ROW_END: DataColumn<Row> = { id: "end", header: "", width: 48, cell: () => null };
+
 function table(props: Partial<Parameters<typeof DataTable<Row>>[0]> = {}) {
   return render(
     <DataTable
@@ -187,16 +190,16 @@ describe("controls and the row's end", () => {
 });
 
 describe("a head that is not drawn", () => {
-  const columns = COLUMNS.map((c) => (c.id === "when" ? { ...c, hideHeader: true as const } : c));
+  const columns = COLUMNS.map((c) => (c.id === "num" ? { ...c, hideHeader: true as const } : c));
   const html = table({ columns });
 
   it("keeps its word for screen readers only", () => {
-    expect(html).toMatch(/<th[^>]*data-column="when"[^>]*>\s*<span class="sr-only">Date<\/span>/);
+    expect(html).toMatch(/<th[^>]*data-column="num"[^>]*>\s*<span class="sr-only">#<\/span>/);
   });
 
   it("keeps its column and its resize handle", () => {
     expect([...html.matchAll(/<th /g)]).toHaveLength(COLUMNS.length);
-    expect(html).toContain('aria-label="Redimensionner la colonne Date"');
+    expect(html).toContain('aria-label="Redimensionner la colonne #"');
   });
 });
 
@@ -237,12 +240,44 @@ describe("a column narrower in a narrow table", () => {
   });
 });
 
+describe("a column a narrow table goes without", () => {
+  const columns = COLUMNS.map((c) => (c.id === "when" ? { ...c, wideOnly: true as const } : c));
+  const cellsOf = (html: string, id: string) =>
+    (html.match(/<t[hd][^>]*>/g) ?? []).filter((at) => at.includes(`data-column="${id}"`));
+
+  it("takes no room there and shows nothing, head and cells alike", () => {
+    const html = table({ columns });
+    const cells = cellsOf(html, "when");
+    expect(cells.length).toBeGreaterThan(1);
+    for (const cell of cells) {
+      expect(cell).toContain("@max-lg/table:invisible @max-lg/table:p-0");
+    }
+    expect(cells[0]).toContain("--dt-w:96px;--dt-w-narrow:0px");
+    expect(html).toContain("--dt-floor:272px;--dt-floor-narrow:176px");
+    for (const cell of cellsOf(html, "name")) expect(cell).not.toContain("invisible");
+  });
+
+  it("stays away there though its reader widened it", () => {
+    storage.setItem("appstrate:web:columnWidths:wider", JSON.stringify({ when: 140 }));
+    const html = table({ columns: [...columns, ROW_END], tableId: "wider" });
+    expect(cellsOf(html, "when")[0]).toContain("--dt-w:140px;--dt-w-narrow:0px");
+  });
+});
+
 describe("resizing", () => {
-  it("gives every head a named handle", () => {
+  it("gives every head but the last a named handle", () => {
     const html = table();
-    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(COLUMNS.length);
+    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(COLUMNS.length - 1);
     expect(html).toContain('aria-label="Redimensionner la colonne Nom"');
+    expect(html).not.toContain('aria-label="Redimensionner la colonne Date"');
     expect(html).toContain("cursor-col-resize");
+  });
+
+  it("draws the last column at its declared width, whatever was stored for it", () => {
+    storage.setItem("appstrate:web:columnWidths:last", JSON.stringify({ when: 140 }));
+    const html = table({ tableId: "last" });
+    expect(html).toContain("width:96px");
+    expect(html).not.toContain("width:140px");
   });
 
   it("offers none on a fixed control or on the row's end", () => {
@@ -263,6 +298,40 @@ describe("resizing", () => {
     expect([...html.matchAll(/role="separator"/g)]).toHaveLength(1);
   });
 
+  it("leaves a column that is not resizable at its declared width, without a handle", () => {
+    storage.setItem("appstrate:web:columnWidths:icon", JSON.stringify({ num: 80 }));
+    const columns = COLUMNS.map((c) => (c.id === "num" ? { ...c, resizable: false as const } : c));
+    const html = table({ columns, tableId: "icon" });
+    expect(html).toContain("width:56px");
+    expect(html).not.toContain("width:80px");
+    expect(html).not.toContain('aria-label="Redimensionner la colonne #"');
+    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(1);
+  });
+
+  it("gives the room left to the last column with a head once the reader fixed the elastic one", () => {
+    storage.setItem("appstrate:web:columnWidths:fixed", JSON.stringify({ name: 300 }));
+    const heads =
+      table({ columns: [...COLUMNS, ROW_END], tableId: "fixed" }).match(/<th[^>]*>/g) ?? [];
+    const widthOf = (id: string) =>
+      heads.find((h) => h.includes(`data-column="${id}"`))?.match(/[";]width:(\d+)px/)?.[1];
+    expect(["num", "name", "when", "end"].map(widthOf)).toEqual(["56", "300", undefined, "48"]);
+  });
+
+  it("keeps the handle of an elastic control once the reader sized it", () => {
+    storage.setItem("appstrate:web:columnWidths:control", JSON.stringify({ role: 200 }));
+    const role: DataColumn<Row> = {
+      id: "role",
+      header: "Rôle",
+      width: 140,
+      elastic: true,
+      control: true,
+      cell: () => <button type="button">Choisir</button>,
+    };
+    const html = table({ columns: [...COLUMNS, role, ROW_END], tableId: "control" });
+    expect(html).toContain("width:200px");
+    expect(html).toContain('aria-label="Redimensionner la colonne Rôle"');
+  });
+
   it("keeps the chosen width when the table's accessible label changes language", () => {
     storage.setItem("appstrate:web:columnWidths:measured", JSON.stringify({ name: 321 }));
     const french = table({ tableId: "measured", label: "Mesuré" });
@@ -280,8 +349,8 @@ describe("resizing", () => {
   });
 
   it("never goes under the declared width", () => {
-    storage.setItem("appstrate:web:columnWidths:narrow", JSON.stringify({ when: 10 }));
-    expect(table({ tableId: "narrow" })).toContain("width:96px");
+    storage.setItem("appstrate:web:columnWidths:narrow", JSON.stringify({ num: 10 }));
+    expect(table({ tableId: "narrow" })).toContain("width:56px");
   });
 });
 

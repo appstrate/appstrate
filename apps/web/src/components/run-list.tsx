@@ -48,6 +48,8 @@ interface RunListProps {
   agent?: string;
   period?: RunPeriod;
   unread?: boolean;
+  /** Only the runs that wait for the reader's answer. */
+  awaitingAnswer?: boolean;
   /** Also the messages of the reader's own conversations. */
   messages?: boolean;
   /** Only the messages of conversations, or only the other runs. */
@@ -80,6 +82,7 @@ export function RunList({
   agent,
   period,
   unread,
+  awaitingAnswer,
   messages,
   inConversation,
   spanning = false,
@@ -107,6 +110,7 @@ export function RunList({
     search: querySearch || undefined,
     period,
     unread,
+    awaitingAnswer,
     messages,
     inConversation,
   };

@@ -153,7 +153,7 @@ export function ModelPickList({
         onCheckedChange={(v) => onSelectionChange([...rows], Boolean(v))}
       />
       <div className="divide-y rounded-md border">
-        <div className="max-h-64 divide-y overflow-y-auto">
+        <div className="relative max-h-64 divide-y overflow-y-auto">
           {isLoading ? (
             <TextSkeleton lines={4} className="p-3" />
           ) : rows.length === 0 ? (

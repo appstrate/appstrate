@@ -35,7 +35,11 @@ import {
   _resetRunCapacityReadyForTesting,
   markRunCapacityReady,
 } from "../../../src/services/orchestrator/agent-runtime-readiness.ts";
-import { listServedEntries, NOTHING_WITHHELD } from "../../../src/services/state/transcript.ts";
+import {
+  appendTranscriptEntry,
+  listServedEntries,
+  NOTHING_WITHHELD,
+} from "../../../src/services/state/transcript.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
@@ -48,8 +52,10 @@ import {
   useChatScript,
   type ModelRequest,
 } from "../../helpers/chat.ts";
+import { PERIOD } from "../../helpers/conversation-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import {
+  askedCall,
   END,
   said,
   seedConversation,
@@ -199,6 +205,17 @@ describe("the messages the platform opens", () => {
       // Told once: there is nothing left to say.
       await wake();
       expect(requests).toHaveLength(1);
+    });
+
+    it("tell the questions of a run that asked, and the chat's own way to answer", async () => {
+      const { requests } = script(() => "Vu.");
+      const runId = await ended({ status: "input_required" });
+      await appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, askedCall("call_ask", PERIOD));
+      await wake();
+      const prompt = lastUserText(requests[0]!);
+      expect(prompt).toContain(PERIOD.question);
+      expect(prompt).toContain("`answer` of `appstrate_platform__continue_run`");
+      expect(prompt).not.toContain('kind: \\"answer');
     });
 
     it("name the run as its agent is named, whatever that name holds", async () => {

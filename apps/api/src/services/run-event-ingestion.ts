@@ -25,12 +25,13 @@
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { recordAnswer } from "./chat-messages/conversation.ts";
 import { cutMessageEnd } from "./chat-messages/turn-end.ts";
+import { questionOf } from "./run-question.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
 import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, type RunResultPayload } from "@appstrate/db/schema";
-import { TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
+import { COMPLETED_RUN_STATUSES, TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
 import { runEventFromEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
@@ -40,7 +41,7 @@ import {
   type TerminalRunResult,
 } from "@appstrate/afps-runtime/runner";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { activeRunStatusValues, type TerminalRunStatus } from "@appstrate/core/run-status";
+import { activeRunStatusValues, type ReportedRunStatus } from "@appstrate/core/run-status";
 import { logger } from "../lib/logger.ts";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { rowValueErrorCode, type Tx } from "../lib/db-helpers.ts";
@@ -317,9 +318,10 @@ async function ingestInner(
  *   3. Derive the authoritative terminal status, starting from the
  *      runner's required `result.status`:
  *        a. If "success": validate output against manifest schema (if
- *           declared) — failure overrides to "failed".
- *        b. If still "success": apply the "zero tokens" rule (no LLM
- *           roundtrip ever happened) — overrides to "failed".
+ *           declared) — failure overrides to "failed". Of an
+ *           "input_required" run, only the output it gave: it owes none yet.
+ *        b. If still "success" or "input_required": apply the "zero tokens"
+ *           rule (no LLM roundtrip ever happened) — overrides to "failed".
  *   4. Build the result payload (`{ output }`) in the
  *      platform shape; consumers of `runs.result` get the same structure
  *      whether the run executed in-process or came from a remote runner.
@@ -388,6 +390,8 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   let status = result.status;
   let errorMessage: string | null = result.error?.message ?? null;
   let outputValidationErrors: string[] | null = null;
+  const outputEmitted = isPlainRecord(result.output);
+  const outputJudged = status === "success" || (status === "input_required" && outputEmitted);
 
   if (effective?.status === "version_deleted") {
     // The pinned `package_versions` snapshot was deleted mid-run while the
@@ -395,10 +399,10 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     // cannot be read. Optional chaining here used to skip validation entirely
     // and let the run land on `success` — a verdict rendered against a contract
     // nobody read. Fail it instead, naming the same cause the run-token guards
-    // name. Only a `success` verdict is rewritten: a run that already terminated
-    // non-success carries its own, more specific cause (watchdog kill,
+    // name. Only a run whose output is judged is rewritten: one that failed or
+    // was stopped carries its own, more specific cause (watchdog kill,
     // cancellation, runner-declared failure) and must keep it.
-    if (status === "success") {
+    if (outputJudged) {
       status = "failed";
       errorMessage = runPinnedVersionGoneDetail(effective);
     }
@@ -407,7 +411,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     // `agent_deleted` is a designed state (see `runAgentIdentity` in
     // `state/runs.ts`). Failing the run here would fabricate a verdict about
     // work that may have completed fine, so the runner's own status stands.
-  } else if (status === "success" && outputSchema) {
+  } else if (outputJudged && outputSchema) {
     // Distinguish two failure shapes that both surface as a schema mismatch:
     //   1. the agent never called `output` (`result.output` is null) — the
     //      empty `{}` only fails because required fields are absent, so a bare
@@ -417,7 +421,6 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     // A schema with no required fields still validates an empty `{}` as valid,
     // so a side-effect-only run (output schema, nothing required) stays success
     // in both branches — only the error string differs.
-    const outputEmitted = isPlainRecord(result.output);
     const outputRecord = isPlainRecord(result.output) ? result.output : {};
     const validation = validateOutput(outputRecord, asJSONSchemaObject(outputSchema));
     // A run that handed a call over owes no output yet: the run that has the result gives it.
@@ -488,7 +491,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   // metric event and clobber a newer snapshot with the stale read. The read
   // below is what the terminal ledger row is PRICED from (`runs.model_cost` ×
   // these counters) — see the barrier below.
-  const preserveLastKnownUsage = validatedUsage === null && status !== "success";
+  const preserveLastKnownUsage = validatedUsage === null && !COMPLETED_RUN_STATUSES.has(status);
   if (preserveLastKnownUsage) {
     validatedUsage = await readLastKnownUsage(run.id);
   }
@@ -500,7 +503,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   }
 
   // A message says itself whether its model answered.
-  if (status === "success" && !message) {
+  if (COMPLETED_RUN_STATUSES.has(status) && !message) {
     if (runHadZeroTokens(validatedUsage) && !result.cutAtDeadline) {
       status = "failed";
       errorMessage = LLM_UNREACHABLE_MESSAGE;
@@ -578,6 +581,10 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //     message: await those still metered in this process (bounded). A row
   //     landing later re-caches the spend itself (`refreshSettledRunSpend`).
   if (status !== "cancelled") await awaitRunProxyMetering(run.id);
+
+  // Read while a failure still leaves the run open to be finalized again.
+  const asked =
+    status === "input_required" && !message ? await questionOf(scope, run.id) : undefined;
 
   const now = new Date();
   const packageEphemeral = isInlineShadowPackageId(run.packageId);
@@ -663,7 +670,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
         // The run's read state (`run_reads`) and its bell entry commit WITH the
         // terminal status: the status change is what tells a client the run is
         // over, and a run-detail page marks the run read on that signal.
-        await recordRunFinished(scope, run.id, tx);
+        await recordRunFinished(scope, run.id, tx, asked?.questions);
       }
       // The run's last transcript entry commits with its terminal status: a run's transcript
       // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.
@@ -740,6 +747,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const broadcastExtra: Record<string, unknown> = {};
   if (errorMessage) broadcastExtra.error = errorMessage;
   if (resultToPersist && status === "success") broadcastExtra.result = resultToPersist;
+  if (asked) broadcastExtra.questions = asked.questions;
   const broadcastParams: RunStatusChangeParams = {
     ...terminalParams,
     ...(Object.keys(broadcastExtra).length > 0 ? { extra: broadcastExtra } : {}),
@@ -783,7 +791,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
 export async function synthesiseFinalize(
   runId: string,
   terminal: {
-    status: TerminalRunStatus;
+    status: ReportedRunStatus;
     error?: { message: string };
     durationMs?: number;
   },

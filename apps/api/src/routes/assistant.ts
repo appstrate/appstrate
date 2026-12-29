@@ -30,7 +30,12 @@ import {
   deleteAssistantMemory,
   listAssistantMemories,
 } from "../services/assistant/memories.ts";
-import { acceptProposal, getProposal, refuseProposal } from "../services/assistant/proposals.ts";
+import {
+  acceptProposal,
+  getProposal,
+  refuseProposal,
+  type ProposalWire,
+} from "../services/assistant/proposals.ts";
 import {
   assistantVersion,
   assistantWire,
@@ -72,6 +77,15 @@ async function requireOwnChat(c: Context<AppEnv>, next: Next) {
 }
 
 const owner = (c: Context<AppEnv>) => ({ orgId: c.get("orgId"), userId: c.get("user").id });
+
+/**
+ * The card as answered, its conversation going on. Once the answer is committed: a message being
+ * written ends after that, and then finds the card itself.
+ */
+function answered(c: Context<AppEnv>, proposal: ProposalWire) {
+  void wakeConversation({ orgId: c.get("orgId"), sessionId: proposal.chat_session_id });
+  return c.json(proposal);
+}
 
 /** Acts in the personal space the assistant lives in: its permissions are those of what follows. */
 async function enter(c: Context<AppEnv>, assistant: Assistant): Promise<void> {
@@ -178,16 +192,11 @@ export function createAssistantRouter() {
     const { orgId, userId } = owner(c);
     const assistant = await findAssistant(orgId, userId);
     if (assistant) await enter(c, assistant);
-    const proposal = await acceptProposal(c, owner(c), c.req.param("id"));
-    // Once committed: a message being written ends after that, and then finds the card itself.
-    if (proposal.status === "applied") {
-      void wakeConversation({ orgId, sessionId: proposal.chat_session_id });
-    }
-    return c.json(proposal);
+    return answered(c, await acceptProposal(c, owner(c), c.req.param("id")));
   });
 
   router.post("/:orgId/assistant/proposals/:id/refuse", ...own, rateLimit(60), async (c) =>
-    c.json(await refuseProposal(owner(c), c.req.param("id"))),
+    answered(c, await refuseProposal(owner(c), c.req.param("id"))),
   );
 
   return router;

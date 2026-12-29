@@ -28,12 +28,10 @@ export function turnModelSentenceKey(message: unknown): "model.answeredBy" | "mo
 }
 
 /**
- * `next` is one more reply of the same model (a turn its ended runs started): it holds the footer
- * for `message` too. A turn still running names no model yet and counts as the same one, so the
- * footer does not come and go; a settled reply naming none (a run's notice, an agent's answer) does
- * not, or the model would be named nowhere.
+ * Whether `next`, the reply that goes on from `message`, signs for both: the same model answered,
+ * through the same connection. One still running names none yet and counts as the same.
  */
-export function sameModelContinues(message: unknown, next: unknown): boolean {
+export function signsForBoth(message: unknown, next: unknown): boolean {
   const source = chatSourceOf(next);
   if (source?.role !== "assistant") return false;
   return (

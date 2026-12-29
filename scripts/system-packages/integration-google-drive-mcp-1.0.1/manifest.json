@@ -1,0 +1,209 @@
+{
+  "name": "@appstrate/google-drive-mcp",
+  "version": "1.0.1",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Google Drive",
+  "icon": "logos:google-drive",
+  "description": "Google Drive through Google's hosted MCP server (drivemcp.googleapis.com). It connects to `/mcp/v1self`, the endpoint Google provides for clients that cannot answer its approval prompts (MCP elicitation), as Appstrate cannot. Google refuses a call that needs the user's approval, such as changing a file shared outside the organization or moving a file to the trash, and this endpoint has no tool to share a file or list shared drives. The default selection only reads; the tools that create, copy or change a file are selected per agent.",
+  "keywords": ["storage", "productivity"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://drivemcp.googleapis.com/mcp/v1self",
+      "transport": "streamable-http"
+    }
+  },
+  "setup_guide": {
+    "steps": [
+      {
+        "label": "Créer ou sélectionner un projet Google Cloud",
+        "url": "https://console.cloud.google.com/projectcreate"
+      },
+      {
+        "label": "Activer l'API Google Drive",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=drive.googleapis.com"
+      },
+      {
+        "label": "Activer le service MCP de Google Drive",
+        "url": "https://console.cloud.google.com/flows/enableapi?apiid=drivemcp.googleapis.com"
+      },
+      {
+        "label": "Configurer l'écran de consentement OAuth",
+        "url": "https://console.cloud.google.com/auth/overview"
+      },
+      {
+        "label": "Créer un ID client OAuth de type « Application Web » en cochant « Use this client for an AI-powered agent » (exigé par Google pour ses serveurs MCP)",
+        "url": "https://console.cloud.google.com/auth/clients"
+      }
+    ]
+  },
+  "auths": {
+    "primary": {
+      "type": "oauth2",
+      "issuer": "https://accounts.google.com",
+      "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_endpoint": "https://oauth2.googleapis.com/token",
+      "userinfo_endpoint": "https://openidconnect.googleapis.com/v1/userinfo",
+      "required_scopes": ["openid", "email", "https://www.googleapis.com/auth/userinfo.email"],
+      "token_endpoint_auth_method": "client_secret_post",
+      "authorization_params": {
+        "access_type": "offline",
+        "prompt": "consent"
+      },
+      "identity_claims": {
+        "account_id": "$.email",
+        "sub": "$.sub",
+        "email": "$.email",
+        "name": "$.name",
+        "picture": "$.picture"
+      },
+      "scope_catalog": [
+        {
+          "value": "openid",
+          "label": "Identity (OpenID)",
+          "description": "Identifies the connected Google account."
+        },
+        {
+          "value": "email",
+          "label": "Email address",
+          "description": "The connected account's email address."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/userinfo.email",
+          "label": "Email address (Google canonical scope)",
+          "description": "Google's canonical form of the OIDC `email` scope — returned in token responses in place of `email`.",
+          "implies": ["email"]
+        },
+        {
+          "value": "https://www.googleapis.com/auth/drive.readonly",
+          "label": "Read-only access",
+          "description": "Search, read and download all files of the Drive."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/drive.file",
+          "label": "Per-file access",
+          "description": "Create files, and work on the files this app created or the user opened with it."
+        },
+        {
+          "value": "https://www.googleapis.com/auth/drive",
+          "label": "Full access",
+          "description": "Read, create, copy, change and trash all files of the Drive.",
+          "implies": [
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/drive.file"
+          ]
+        }
+      ],
+      "authorized_uris": ["https://drivemcp.googleapis.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "new_connection_params": {
+            "prompt": "select_account"
+          }
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "download_file_content",
+    "get_file_metadata",
+    "get_file_permissions",
+    "get_shared_drive_metadata",
+    "list_file_revisions",
+    "list_recent_files",
+    "read_file_content",
+    "search_files"
+  ],
+  "tools_policy": {
+    "copy_file": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive"]
+      }
+    },
+    "create_file": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.file"]
+      }
+    },
+    "download_file_content": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "get_file_metadata": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "get_file_permissions": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "get_shared_drive_metadata": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "list_file_revisions": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "list_recent_files": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "read_file_content": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "search_files": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive.readonly"]
+      }
+    },
+    "trash_file": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive"]
+      }
+    },
+    "update_file": {
+      "required_scopes": {
+        "primary": ["https://www.googleapis.com/auth/drive"]
+      }
+    }
+  },
+  "_meta": {
+    "dev.appstrate/files": {
+      "tools": {
+        "download_file_content": {
+          "result": {
+            "data": "$.content",
+            "mime_type": "$.mimeType",
+            "name": "$.title"
+          }
+        }
+      }
+    },
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

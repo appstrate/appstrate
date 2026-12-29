@@ -386,7 +386,7 @@ const config: KnipConfig = {
         "scripts/system-packages/**/server/index.ts",
         // Its tests import it by a path that carries the package version.
         "scripts/system-packages/integration-sql-*/server/postgresql.ts",
-        // The HTTP CONNECT tunnel helper, copied into each system package that
+        // The HTTP CONNECT tunnel helper, the same in each system package that
         // needs it. A package's `index.ts` may import from it, but the file is
         // ALSO a program in its own right, run as `bun …/proxy-connect.ts
         // <host> <port>` from a command string (the SSH server's OpenSSH
@@ -394,10 +394,6 @@ const config: KnipConfig = {
         // Listed as an entry so its subprocess surface is judged as reachable,
         // which is what it is.
         "scripts/system-packages/**/server/proxy-connect.ts",
-        // References of the files copied into several system packages:
-        // `build:system-packages` reads them off disk and refuses a package
-        // whose copy differs, so nothing imports them.
-        "scripts/system-packages-shared/**/*.ts",
         // Browser-side instrumentation of the chat bench's `ui` scenario:
         // `scripts/bench/chat/ui.ts` reads it off disk and injects its text
         // into the page (Playwright `addInitScript`), so nothing imports it.
@@ -432,6 +428,8 @@ const config: KnipConfig = {
         "src/modules/firecracker/guest/supervisor.ts",
         "src/modules/firecracker/runner/daemon.ts",
         "src/modules/firecracker/scripts/dev/smoke.ts",
+        // Run by `.github/workflows/firecracker-dnat.yml`.
+        "src/modules/firecracker/scripts/dev/guest-dns-netns.ts",
         // The smoke's guest probe program: `scripts/dev/runner-egress.ts`
         // reads it off disk by path and ships it as the probe integrations'
         // `server.js`, so no import edge reaches it.

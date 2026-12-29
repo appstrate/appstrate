@@ -14,7 +14,11 @@ Gmail is Google's email service. Appstrate ships two Gmail integrations. They ar
 
 Both use Google OAuth 2.0 and need an OAuth client registered by an administrator. For the model behind this page, see [How integrations work](/integrations/how-integrations-work).
 
-With the MCP integration, a connect asks for the OAuth scopes the selected tools need, so connecting a new account for an agent that only searches mail asks for no write access. Those scopes are [not a limit](/integrations/agent-access#scopes-are-not-a-limit) on a connection that already holds more. No tool in its catalogue sends a message: agents create drafts.
+With the MCP integration, a connect asks for the OAuth scopes the selected tools need, so connecting a new account for an agent that only searches mail asks for no write access. Those scopes are [not a limit](/integrations/agent-access#scopes-are-not-a-limit) on a connection that already holds more.
+
+Google asks for the user's approval before some actions, and Appstrate cannot relay that question: Google then refuses the call. The MCP integration therefore has no tool to send, reply to or forward a message: have the agent create a draft, or use the direct API, which these approvals do not cover. A move to the trash is refused too.
+
+On Google Workspace, an administrator's policy can also require that approval to read an email from outside the organization. If an agent misses such emails, the administrator sets **External data access** to **Allow** ([Google's guide](https://developers.google.com/workspace/guides/mcp-elicitation#admin-policies)). A personal Google account has no such limit.
 
 ## Connect Gmail
 
@@ -28,6 +32,8 @@ Create or select a Google Cloud project ([open](https://console.cloud.google.com
 
 Enable the API you need in that project.
 
+For the MCP integration, enable its MCP service as well ([open](https://console.cloud.google.com/flows/enableapi?apiid=gmailmcp.googleapis.com)).
+
 </Step>
 <Step>
 
@@ -37,6 +43,8 @@ Configure the OAuth consent screen ([open](https://console.cloud.google.com/auth
 <Step>
 
 Create an OAuth client ID of type "Web application" and register the Appstrate redirect URI ([open](https://console.cloud.google.com/apis/credentials)).
+
+For the MCP integration, select **Use this client for an AI-powered agent** on that client: Google refuses the calls of a client without it. If the client also serves other uses, create a separate one.
 
 </Step>
 <Step>

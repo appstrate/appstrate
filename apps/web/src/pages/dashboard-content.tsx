@@ -33,7 +33,7 @@ import { useChatCan } from "../modules/chat/use-chat-runtime";
 import { useCanReach } from "../hooks/use-can-reach";
 import { useSpaces } from "../hooks/use-spaces";
 import { useCopyToClipboard } from "@appstrate/ui/use-copy-to-clipboard";
-import { chatHandoffState } from "../lib/creation-handoff";
+import { chatDraftState } from "../lib/creation-handoff";
 import { ScheduledAt } from "../components/scheduled-at";
 import { dashboardSections } from "../lib/dashboard-sections";
 import { scheduleRest } from "../lib/addresses";
@@ -108,7 +108,7 @@ export function DashboardHeader({
 
   const openChat = () => {
     setAssistOpen(false);
-    navigate(chat(), { state: chatHandoffState({ draft: t("dashboard.askAi.draft") }) });
+    navigate(chat(), { state: chatDraftState(t("dashboard.askAi.draft")) });
   };
 
   const copyCodingAgentSetup = async () => {
@@ -326,16 +326,19 @@ function UpcomingSchedules({
 
 function runFigures({ total, data }: NonNullable<DashboardData["figures"]>, t: TFunction) {
   const running = data.filter((run) => run.status === "running").length;
-  const terminal = data.filter(
-    (run) => !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status),
+  // A run that ended on a question is neither a success nor a failure: no part of the rate.
+  const judged = data.filter(
+    (run) =>
+      !(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status) &&
+      run.status !== "input_required",
   );
-  const successful = terminal.filter((run) => run.status === "success").length;
+  const successful = judged.filter((run) => run.status === "success").length;
   return {
     runs: { value: total, detail: t("dashboard.metric.runsDetail", { count: running }) },
     success: {
-      // No finished run has no rate: « 0 % » would read as every run failing.
-      value: terminal.length ? formatPercent(successful / terminal.length) : "—",
-      detail: t("dashboard.metric.successDetail", { successful, count: terminal.length }),
+      // No run to judge has no rate: « 0 % » would read as every run failing.
+      value: judged.length ? formatPercent(successful / judged.length) : "—",
+      detail: t("dashboard.metric.successDetail", { successful, count: judged.length }),
     },
   };
 }

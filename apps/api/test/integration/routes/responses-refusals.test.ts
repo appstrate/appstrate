@@ -266,19 +266,25 @@ describe("what the Responses API refuses", () => {
 
     const TEXT = { type: "string" };
 
-    it("one without `history`, with or without `message`, when there is some", async () => {
+    it("one without a `history` left for them, whatever takes the message, when there is some", async () => {
       const input: ResponseInput = [
         { role: "user", content: "Hi" },
         { role: "assistant", content: "Hello" },
         { role: "user", content: "Again" },
       ];
       const reader = await seedServedAgent(api.ctx, "reader", { fields: { question: TEXT } });
-      for (const model of [api.agent, reader]) {
+      const listener = await seedServedAgent(api.ctx, "listener", {
+        fields: { history: CONVERSATION_FIELDS.history },
+        _meta: { "dev.appstrate/interaction": { message_field: "history" } },
+      });
+      for (const model of [api.agent, reader, listener]) {
         expect(await create({ model, input })).toMatchObject({
           status: 400,
           code: "agent_has_no_history_input",
           param: "input",
-          message: expect.stringContaining("`history`"),
+          message: expect.stringContaining(
+            "declare a list named `history`, of objects with `role` and `text`, beside its message field",
+          ),
         });
       }
     });
@@ -390,7 +396,7 @@ describe("what the Responses API refuses", () => {
       },
     );
 
-    it("an input its own schema refuses, `message` declared", async () => {
+    it("an input its own schema refuses, whatever its message field took", async () => {
       const strict = await seedServedAgent(api.ctx, "strict", {
         input: {
           schema: {
@@ -399,6 +405,7 @@ describe("what the Responses API refuses", () => {
             required: ["message", "topic"],
           },
         },
+        _meta: { "dev.appstrate/interaction": { message_field: "message" } },
       });
       for (const input of ["Hi", '{"topic":"rain"}']) {
         expect(await create({ model: strict, input })).toMatchObject({

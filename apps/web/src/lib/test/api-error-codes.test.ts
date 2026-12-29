@@ -113,6 +113,8 @@ const NOT_SURFACED = new Set([
   "run_tree_skill_not_held",
   "run_tree_tool_not_held",
   "run_tree_version_mismatch",
+  // A refusal of `continue_run`, which the tool answers to the chat's model (`run-tools.ts`).
+  "invalid_argument",
   // Request headers only an API client sets (Idempotency-Key, Appstrate-Version, Appstrate-User).
   "header_not_allowed",
   "idempotency_conflict",
@@ -145,6 +147,7 @@ const NOT_SURFACED = new Set([
   // Refusals of a chat turn, worded by the chat's turn errors (`chat:turn.error.*`).
   "agent_launch_not_held",
   "chat_turn_scope_changed",
+  "no_enabled_model",
   // A refused role preview ends the preview with its own copy (`viewAs.stopped.<code>`).
   "invalid_view_as",
   "view_as_forbidden",

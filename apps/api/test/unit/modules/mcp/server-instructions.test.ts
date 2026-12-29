@@ -324,7 +324,7 @@ describe("MCP server instructions — served to a run", () => {
       "integrations:read",
     ]),
   ];
-  const served = (audience: "run" | "client") => {
+  const served = (audience: "run" | "chat" | "client", asksQuestions?: boolean) => {
     const held = unionSurface(spaces);
     const instructions = buildServerInstructions(
       spaces[0]!.permissions,
@@ -332,9 +332,27 @@ describe("MCP server instructions — served to a run", () => {
       audience === "run" ? { ...held, runs: false, composes: false } : held,
       audience,
       { reachable: spaces, current: spaces[0]! },
+      false,
+      asksQuestions,
     );
     return instructions.slice(0, instructions.indexOf(OPERATION_INDEX_HEADING));
   };
+
+  it("has a run or a message that can ask do it with `ask_user`, where the choice arises", () => {
+    for (const audience of ["run", "chat"] as const) {
+      const told = served(audience, true);
+      expect(told).toContain("Then ask with your own `ask_user` tool which of those spaces");
+      expect(told).toContain("Then ask with your own `ask_user` tool, never in a message");
+      expect(told).toContain("ask with your own `ask_user` tool which of the team spaces");
+      expect(told).not.toContain("Reply with the reason");
+      expect(told).not.toContain("Nobody answers you during the run");
+    }
+    for (const audience of ["run", "chat", "client"] as const) {
+      const told = served(audience);
+      expect(told).not.toContain("ask_user");
+      expect(told).toContain("Reply with the reason and every option below");
+    }
+  });
 
   it("says that nobody answers, and sends it to neither a connect link nor the server's `start_run`", () => {
     const told = served("run");

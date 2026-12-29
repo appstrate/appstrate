@@ -41,6 +41,7 @@ import {
 import { getOrgScope, type SpaceScope, type OrgScope } from "../../lib/scope.ts";
 import { assertSpaceId } from "../../lib/ids.ts";
 import { closedSet } from "../../lib/list-query.ts";
+import { assertCatalogPackageAccess } from "../../lib/package-access.ts";
 import { validateSpaceInOrg } from "../../lib/space-lookup.ts";
 import { listResponse, parseListLimit, parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../../lib/pagination-link.ts";
@@ -217,6 +218,7 @@ export function createWebhooksRouter() {
       if (data.level === "space" && !credentialAdmitsSpace(c, data.spaceId)) {
         throw forbidden("Credential scope does not include this space");
       }
+      if (data.packageId != null) await assertCatalogPackageAccess(c, data.packageId);
 
       const result = await createWebhook(
         data.level === "org"
@@ -243,7 +245,12 @@ export function createWebhooksRouter() {
         action: "webhook.created",
         resourceType: "webhook",
         resourceId: result.id,
-        after: { url: data.url, events: data.events, level: data.level },
+        after: {
+          url: data.url,
+          events: data.events,
+          level: data.level,
+          packageId: result.packageId,
+        },
       });
       return c.json(result, 201);
     },
@@ -336,6 +343,9 @@ export function createWebhooksRouter() {
     rateLimit(10),
     withAuthorizedRow(authorizedWebhook("write"), async (c, webhook) => {
       const data = await readJsonBody(c, updateWebhookSchema);
+      // Sent back unchanged, the filter may name a package deleted since.
+      if (data.packageId != null && data.packageId !== webhook.packageId)
+        await assertCatalogPackageAccess(c, data.packageId);
 
       const result = await updateWebhook(webhookScope(c), webhook.id, data);
       await recordAuditFromContext(c, {

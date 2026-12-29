@@ -25,8 +25,7 @@ import {
   ListPageSkeleton,
   NotificationDetailSkeleton,
   PackageDetailSkeleton,
-  RunConversationSkeleton,
-  RunDetailSkeleton,
+  RunRouteSkeleton,
   ScheduleDetailSkeleton,
   SettingsPageSkeleton,
   SettingsSkeleton,
@@ -61,10 +60,6 @@ const IntegrationFromMcpUrlPage = lazyPage(
 );
 const RunDetailPage = lazyPage(() => import("../pages/run-detail"), "RunDetailPage");
 const RunsPage = lazyPage(() => import("../pages/runs-page"), "RunsPage");
-const RunConversationPage = lazyPage(
-  () => import("../pages/run-conversation"),
-  "RunConversationPage",
-);
 const FilesPage = lazyPage(() => import("../pages/files"), "FilesPage");
 const FileReaderPage = lazyPage(() => import("../pages/file-reader"), "FileReaderPage");
 const SchedulesListPage = lazyPage(() => import("../pages/schedules-list"), "SchedulesListPage");
@@ -139,13 +134,9 @@ const STUDIO: Record<StudioPagePath, PageEntry> = {
   },
   "/o/:org/s/:space/agents/:scope/:name/runs/:runId": {
     page: <RunDetailPage />,
-    skeleton: <RunDetailSkeleton />,
+    skeleton: <RunRouteSkeleton />,
   },
   "/o/:org/s/:space/runs": { page: <RunsPage />, skeleton: list.runs },
-  "/o/:org/s/:space/runs/conversations/:conversationId": {
-    page: <RunConversationPage />,
-    skeleton: <RunConversationSkeleton />,
-  },
   "/o/:org/s/:space/files": { page: <FilesPage />, skeleton: list.files },
   "/o/:org/s/:space/files/:fileId": { page: <FileReaderPage />, skeleton: <FileReaderSkeleton /> },
   "/o/:org/s/:space/schedules": { page: <SchedulesListPage />, skeleton: list.schedules },

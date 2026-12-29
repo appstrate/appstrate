@@ -13,7 +13,7 @@ Routes live under `/api/webhooks` (`routes.ts`): create, list, read, update, del
 | `webhooks`           | Subscription rows (URL, event list, secret, optional package filter, payload mode, enabled flag, org + space). |
 | `webhook_deliveries` | One row per delivery attempt with status code, latency, error, attempt count.                                  |
 
-Both tables live in the **core** schema (`packages/db/src/schema/webhooks.ts`) and migrate with core. The module owns no tables, per the contract in [`../README.md`](../README.md). Deleting a space deletes its webhooks; deleting a package sets a webhook's package filter to null.
+Both tables live in the **core** schema (`packages/db/src/schema/webhooks.ts`) and migrate with core. The module owns no tables, per the contract in [`../README.md`](../README.md). Deleting a space deletes its webhooks. Deleting a package switches off the webhooks limited to it (`apps/api/src/services/package-webhooks.ts`) and leaves their filter as it is (`package_id` is not a foreign key).
 
 ## Space scoping
 
@@ -38,11 +38,11 @@ Every route picks its resource from the webhook's own level: the `level` field o
 
 ## Events listened to
 
-| Module event                    | Delivery event                                                             | Note                                                                               |
-| ------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `onRunStatusChange`             | `run.started`, `run.success`, `run.failed`, `run.timeout`, `run.cancelled` | One per run lifecycle transition; none for a chat message (`messageSessionId` set) |
-| `onRunConnectionMissing`        | `run.connection_missing`                                                   | Refused launch; no run row                                                         |
-| `onCredentialNeedsReconnection` | `credential.needs_reconnection`                                            | A stored credential died                                                           |
+| Module event                    | Delivery event                                                                                   | Note                                                                               |
+| ------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `onRunStatusChange`             | `run.started`, `run.success`, `run.input_required`, `run.failed`, `run.timeout`, `run.cancelled` | One per run lifecycle transition; none for a chat message (`messageSessionId` set) |
+| `onRunConnectionMissing`        | `run.connection_missing`                                                                         | Refused launch; no run row                                                         |
+| `onCredentialNeedsReconnection` | `credential.needs_reconnection`                                                                  | A stored credential died                                                           |
 
 Each matching subscription (enabled, event listed, package filter matching) gets its own job, so delivery is asynchronous and isolated.
 

@@ -30,6 +30,8 @@ interface AgentInputFormProps {
   /** Current caller-editable values (locked fields are never part of this). */
   value: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
+  /** The first control asked for takes the focus: the form loads after the dialog has placed its own. */
+  autoFocus?: boolean;
   ref?: Ref<AgentInputFormHandle>;
 }
 
@@ -45,7 +47,14 @@ interface AgentInputFormProps {
  * A locked field is DISPLAYED, never hidden (the run will use that value), as a value
  * with a lock rather than a greyed-out input: "imposed" and "disabled" must not look alike.
  */
-export function AgentInputForm({ wrapper, settings, value, onChange, ref }: AgentInputFormProps) {
+export function AgentInputForm({
+  wrapper,
+  settings,
+  value,
+  onChange,
+  autoFocus,
+  ref,
+}: AgentInputFormProps) {
   const { t } = useTranslation(["agents"]);
   const labels = useSchemaFormLabels();
   const upload = useUploadClient();
@@ -118,6 +127,7 @@ export function AgentInputForm({ wrapper, settings, value, onChange, ref }: Agen
         <div data-testid="prompted-input-fields">
           <SchemaForm
             ref={promptedRef}
+            autoFocus={autoFocus}
             wrapper={promptedWrapper}
             formData={pick(value, partition.prompted)}
             upload={upload}

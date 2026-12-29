@@ -28,6 +28,15 @@ export interface AgentLaunch {
   instructions: string;
 }
 
+/** Refuses, `409`, what launches an agent for a message that does not hold `start_run`. */
+export function assertLaunches(tools: { names: ReadonlySet<string> }): void {
+  if (tools.names.has(START_RUN_TOOL)) return;
+  throw conflict(
+    "agent_launch_not_held",
+    "This assistant cannot launch agents: check the `start_run` tool of Appstrate on its page.",
+  );
+}
+
 /**
  * The agent launch a submitted message carries, its instructions what `prompts/get` answers. An
  * unknown or unlaunchable name, or instructions over {@link AGENT_LAUNCH_MAX_BYTES} (counted as
@@ -42,12 +51,7 @@ export async function resolveAgentLaunch(
   const part = parts.find(({ type }) => type === AGENT_PROMPT_PART_TYPE);
   const launch = agentPromptDataSchema.safeParse(part?.data);
   if (!launch.success) return null;
-  if (!(await tools).names.has(START_RUN_TOOL)) {
-    throw conflict(
-      "agent_launch_not_held",
-      "This assistant cannot launch agents: check the `start_run` tool of Appstrate on its page.",
-    );
-  }
+  assertLaunches(await tools);
   const { name, title } = launch.data;
   const instructions = await withCallerClient(
     openCaller,

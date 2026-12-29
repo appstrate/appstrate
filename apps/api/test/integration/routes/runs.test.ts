@@ -550,7 +550,7 @@ describe("Runs API", () => {
       const packageId = "@runorg/filtered-agent";
       await seedAgent({ id: packageId, orgId: ctx.orgId, createdBy: ctx.user.id });
       await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, packageId);
-      for (const status of ["success", "failed", "timeout"] as const) {
+      for (const status of ["success", "failed", "input_required"] as const) {
         await seedRun({
           packageId,
           orgId: ctx.orgId,
@@ -560,14 +560,14 @@ describe("Runs API", () => {
         });
       }
 
-      const res = await app.request(`/api/agents/${packageId}/runs?status=failed,timeout`, {
+      const res = await app.request(`/api/agents/${packageId}/runs?status=failed,input_required`, {
         headers: authHeaders(ctx),
       });
 
       expect(res.status).toBe(200);
       const body = (await res.json()) as { data: Array<{ status: string }>; total: number };
       expect(body.total).toBe(2);
-      expect(body.data.map((run) => run.status).sort()).toEqual(["failed", "timeout"]);
+      expect(body.data.map((run) => run.status).sort()).toEqual(["failed", "input_required"]);
     });
 
     it("searches an agent's runs by error text and run number", async () => {

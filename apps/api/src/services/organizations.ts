@@ -640,26 +640,6 @@ async function removeMemberInTx(
     }),
   );
 
-  // No FK on the polymorphic recipient, and runs (their source) stay as history.
-  await tx
-    .delete(notifications)
-    .where(
-      and(
-        eq(notifications.orgId, orgId),
-        eq(notifications.recipientType, "user"),
-        eq(notifications.recipientId, userId),
-      ),
-    );
-  await tx
-    .delete(runReads)
-    .where(
-      and(
-        eq(runReads.orgId, orgId),
-        eq(runReads.recipientType, "user"),
-        eq(runReads.recipientId, userId),
-      ),
-    );
-
   // Recipient rows cascade from the user, not the membership; a request nobody is left to answer goes.
   await tx
     .delete(connectionRequestRecipients)
@@ -698,6 +678,28 @@ async function removeMemberInTx(
       }),
     )
     .returning({ id: modelProviderCredentials.id });
+
+  // No FK on the polymorphic recipient, and runs (their source) stay as history. After the
+  // credentials, whose deletion waits for the runs they served: whoever settles or ends a run holds
+  // it, then its notice.
+  await tx
+    .delete(notifications)
+    .where(
+      and(
+        eq(notifications.orgId, orgId),
+        eq(notifications.recipientType, "user"),
+        eq(notifications.recipientId, userId),
+      ),
+    );
+  await tx
+    .delete(runReads)
+    .where(
+      and(
+        eq(runReads.orgId, orgId),
+        eq(runReads.recipientType, "user"),
+        eq(runReads.recipientId, userId),
+      ),
+    );
   await tx
     .delete(modelProviderPairings)
     .where(and(eq(modelProviderPairings.orgId, orgId), eq(modelProviderPairings.userId, userId)));

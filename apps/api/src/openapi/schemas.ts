@@ -12,6 +12,7 @@ import {
 } from "@appstrate/db/schema";
 import { MODEL_CREDENTIAL_OWNERS, MODEL_PAYERS } from "@appstrate/core/model-payer";
 import { SANDBOX_EGRESS_MODES } from "@appstrate/core/sandbox-egress";
+import { ANSWER_TEXT_MAX_CHARS } from "@appstrate/core/question";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "./needs-reconnection-record.ts";
 import { API_ACCESS_PROPERTIES, assistantSchemas } from "./assistant-schemas.ts";
@@ -34,7 +35,6 @@ import {
 } from "@appstrate/core/model-generation";
 import { MAX_TOKEN_USAGE_TIERS, TOKEN_USAGE_COUNTERS } from "@appstrate/afps-shared/token-usage";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
-import { AGENT_INTERACTION_MODES } from "@appstrate/core/validation";
 import {
   APPEARANCE_COLORS,
   ICON_IMAGE_MAX_BYTES,
@@ -296,20 +296,12 @@ export const APPEARANCE_PROPERTIES = {
   },
 } as const;
 
-/** How an agent is meant to be used, on the surfaces that describe the agent itself. */
-const AGENT_INTERACTION_MODE = extensibleEnum(AGENT_INTERACTION_MODES, {
-  nullable: true,
+/** The field a person's message goes to, on the surfaces that describe the agent itself. */
+const AGENT_MESSAGE_FIELD = {
+  type: ["string", "null"],
   description:
-    'How the agent is meant to be used, a hint for the screens that changes nothing in how it runs. `conversation`: it is made to be talked to. Read from its saved manifest, `_meta["dev.appstrate/interaction"].mode`, so it applies on save; null when the manifest sets none or an unknown value.',
-});
-
-const AGENT_PUBLISHED = {
-  type: "boolean",
-  description:
-    "True when the agent has a published version other than a prerelease (or is a system agent) — " +
-    "run it via `runAgent` with `version` omitted. False means a draft or prereleases only: " +
-    "omitting `version` answers 404 `no_published_version`.",
-} as const;
+    'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version.',
+};
 
 export const ORG_SETTINGS_PROPERTIES = {
   restrict_package_copy: {
@@ -365,10 +357,23 @@ export const inForce = (value: object, description: string) =>
 
 /** A run another run's row names (`RelatedRun`): `origin_run` and `previous_run`. */
 const RELATED_RUN_SHAPE = {
-  required: ["id", "runNumber", "spaceId", "packageId", "agent_name", "package_ephemeral"],
+  required: [
+    "id",
+    "runNumber",
+    "status",
+    "spaceId",
+    "packageId",
+    "agent_name",
+    "package_ephemeral",
+  ],
   properties: {
     id: { type: "string" },
     runNumber: { type: ["integer", "null"] },
+    status: {
+      type: "string",
+      enum: [...runStatusValues],
+      description: "As it is now, not as it was at launch.",
+    },
     spaceId: { type: "string" },
     packageId: {
       type: ["string", "null"],
@@ -971,6 +976,20 @@ export const schemas = {
         description:
           "What the run gave: `{ output }`, the payload of its `output` call, or, when it made none, `{ message }`, the text of its last message. Absent when it gave neither, and when `truncated` replaces it.",
       },
+      question: {
+        type: "object",
+        description: "What a run that ended `input_required` asks; absent on any other.",
+        required: ["questions", "how_to_answer"],
+        additionalProperties: false,
+        properties: {
+          questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
+          how_to_answer: {
+            type: "string",
+            description:
+              "Told to the model: the `start_run` call that answers them, or that the run waits for the person when the caller may not.",
+          },
+        },
+      },
       error: { type: "string", description: "The run's own failure; never a wait outcome." },
       files: {
         type: "array",
@@ -996,6 +1015,46 @@ export const schemas = {
       result_size_bytes: { type: "integer", minimum: 0 },
       result_head: { type: "string" },
       message: { type: "string", description: "How to read a truncated result." },
+    },
+    additionalProperties: false,
+  },
+  QuestionAnswer: {
+    type: "object",
+    description: "The answer to one question; `{}` leaves that one without an answer.",
+    properties: {
+      choices: {
+        type: "array",
+        minItems: 1,
+        items: { type: "string" },
+        description:
+          "The `label` of the choice taken, or of several when the question is `multiple`.",
+      },
+      text: {
+        type: "string",
+        minLength: 1,
+        maxLength: ANSWER_TEXT_MAX_CHARS,
+        description: "The answer in one's own words, beside a choice or instead of one.",
+      },
+    },
+    additionalProperties: false,
+  },
+  AskedQuestion: {
+    type: "object",
+    required: ["question"],
+    description: "One question a run asks, as its model wrote it.",
+    properties: {
+      question: { type: "string" },
+      choices: {
+        type: "array",
+        description: "The answers offered; absent when the answer is to be written.",
+        items: {
+          type: "object",
+          required: ["label"],
+          properties: { label: { type: "string" }, help: { type: "string" } },
+          additionalProperties: false,
+        },
+      },
+      multiple: { type: "boolean", description: "Several choices may be taken together." },
     },
     additionalProperties: false,
   },
@@ -1407,7 +1466,7 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "interaction_mode",
+      "message_field",
       "source",
       "type",
       "running_runs",
@@ -1427,7 +1486,7 @@ export const schemas = {
       home_space_id: PACKAGE_HOME_PROPERTIES.home_space_id,
       space_ids: INDEX_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
-      interaction_mode: AGENT_INTERACTION_MODE,
+      message_field: AGENT_MESSAGE_FIELD,
       display_name: { type: "string" },
       description: { type: "string" },
       schema_version: { type: "string" },
@@ -1440,7 +1499,13 @@ export const schemas = {
           "Scope from manifest name, including the leading `@` (e.g. `@myorg` from `@myorg/name`). Directly usable as the `{scope}` path parameter of package/agent operations.",
       },
       version: { type: ["string", "null"], description: "Version from manifest" },
-      published: AGENT_PUBLISHED,
+      published: {
+        type: "boolean",
+        description:
+          "True when the agent has a published version other than a prerelease (or is a system agent) — " +
+          "run it via `runAgent` with `version` omitted. False means a draft or prereleases only: " +
+          "omitting `version` answers 404 `no_published_version`.",
+      },
       is_assistant: {
         type: "boolean",
         description:
@@ -1535,12 +1600,11 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "interaction_mode",
+      "message_field",
       "source",
       "scope",
       "version",
       "definition",
-      "published",
       "dependencies",
       "input",
       "running_runs",
@@ -1557,7 +1621,7 @@ export const schemas = {
     properties: {
       id: { type: "string" },
       ...APPEARANCE_PROPERTIES,
-      interaction_mode: AGENT_INTERACTION_MODE,
+      message_field: AGENT_MESSAGE_FIELD,
       display_name: {
         type: "string",
         description:
@@ -1578,7 +1642,6 @@ export const schemas = {
           "The definition that the fields read from the manifest come from: `draft` is the working copy, `published` a published version, the `latest` one or the one `version` names.\n\n" +
           'Without `version`, a caller who may write the agent receives its draft, and everybody else its latest published version. When nothing is published, everybody receives the draft: `definition: "draft"` with `home_writable: false` means that the agent was never published. A launch that names no version then answers `404 no_published_version`.',
       },
-      published: AGENT_PUBLISHED,
       manifest: {
         type: "object",
         additionalProperties: true,
@@ -1610,6 +1673,11 @@ export const schemas = {
             required: ["schema", "organization", "in_force"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
+              message_field: {
+                type: "string",
+                description:
+                  "The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's.",
+              },
               in_force: {
                 type: "object",
                 required: ["values", "sources"],
@@ -1721,12 +1789,12 @@ export const schemas = {
       last_run: {
         type: ["object", "null"],
         description: "Summary of the most recent run (null if never run)",
-        // When present, the serializer always sets all four (id/status/started_at
-        // are NOT NULL columns; duration is nullable but always emitted).
-        required: ["id", "status", "started_at", "duration"],
+        // When present, the serializer always sets all of them (duration is nullable).
+        required: ["id", "status", "answered", "started_at", "duration"],
         properties: {
           id: { type: "string" },
           status: { type: "string" },
+          answered: { type: "boolean", description: "`answered` of that run." },
           started_at: { type: "string", format: "date-time" },
           duration: { type: ["integer", "null"] },
         },
@@ -1931,7 +1999,7 @@ export const schemas = {
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
     // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt`,
-    // `final_message` (added by `getRunFull`) and `can_reply` are detail-only and stay optional. Keeping this
+    // `final_message` (added by `getRunFull`), `can_reply`, `can_message` and `question` are detail-only and stay optional. Keeping this
     // list exhaustive lets the SPA consume the generated `Run` type with no
     // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
     required: [
@@ -1981,7 +2049,8 @@ export const schemas = {
       "previous_response_id",
       "conversation_id",
       "message_session_id",
-      "interaction_mode",
+      "message_field",
+      "of_assistant",
       "tool_call_count",
       "user_name",
       "end_user_name",
@@ -1997,6 +2066,8 @@ export const schemas = {
       "file_counts",
       "origin_run",
       "previous_run",
+      "answered",
+      "answered_by_run_id",
       "sub_runs",
       "conversation",
     ],
@@ -2017,7 +2088,7 @@ export const schemas = {
         type: "string",
         enum: [...runStatusValues],
         description:
-          "`pending`, then `running`, then one of `success`, `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.",
+          "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.",
       },
       input: {
         type: ["object", "null"],
@@ -2262,6 +2333,68 @@ export const schemas = {
         description:
           "Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module.",
       },
+      can_message: {
+        type: "boolean",
+        description:
+          "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a text alone: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and a value for `message_field` only. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here or needs a value besides the message (a file is never required), and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.",
+      },
+      question: {
+        type: ["object", "null"],
+        description:
+          "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
+        required: ["asked", "answer", "awaiting", "can_answer", "can_abandon"],
+        properties: {
+          asked: {
+            type: ["object", "null"],
+            description: "Null once the run's transcript was deleted: it can only be abandoned.",
+            required: ["call_id", "questions"],
+            properties: {
+              call_id: { type: "string", description: "The `id` of its call in the transcript." },
+              questions: { type: "array", items: { $ref: "#/components/schemas/AskedQuestion" } },
+            },
+          },
+          answer: {
+            description:
+              "How the run `answered_by_run_id` names answers it: one item per question in their order, `skipped`, or `in_message`, by the message that run was given. Null when there is no such run, or once its transcript was deleted.",
+            oneOf: [
+              {
+                type: "object",
+                required: ["answers"],
+                properties: {
+                  answers: {
+                    type: "array",
+                    items: { $ref: "#/components/schemas/QuestionAnswer" },
+                  },
+                },
+                additionalProperties: false,
+              },
+              ...["skipped", "in_message"].map((way) => ({
+                type: "object",
+                required: [way],
+                properties: { [way]: { type: "boolean", const: true } },
+                additionalProperties: false,
+              })),
+              { type: "null" },
+            ],
+          },
+          awaiting: {
+            type: ["string", "null"],
+            enum: ["user", "end_user", "run", "chat", null],
+            description:
+              "Whom the run waits for: the person (`user`) or the end-user it was launched for, the run or the chat that launched it, and its person or end-user once that launcher was deleted. Null once it was answered or abandoned, and when nobody is left who may answer.",
+          },
+          can_answer: {
+            type: "boolean",
+            description:
+              "Whether the caller is the one the run waits for and holds the permissions to answer. The launch may still be refused for a reason of its own.",
+          },
+          can_abandon: {
+            type: "boolean",
+            description:
+              "Whether the caller is the one the run waits for and may end the wait without an answer (`POST /api/runs/{id}/cancel`).",
+          },
+        },
+      },
       unread: {
         type: "boolean",
         description:
@@ -2297,7 +2430,7 @@ export const schemas = {
       },
       connection_overrides: {
         type: ["object", "null"],
-        description: `Per-integration connection picks for this run (the launch-override layer). Map of sets: \`{ "@scope/integration": ["<connection_id>", ...] }\` — 0..${MAX_CONNECTIONS_PER_INTEGRATION} connections per integration (\`[]\` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (\`[]\` = no addition), and a connection outside the floor only when the admin pin allows additions (\`override_outranked\` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only.`,
+        description: `Per-integration connection picks this run was launched with, by its caller or by the schedule that fired it (the launch-override layer). Map of sets: \`{ "@scope/integration": ["<connection_id>", ...] }\` — 0..${MAX_CONNECTIONS_PER_INTEGRATION} connections per integration (\`[]\` = none, see the set schema); each chosen connection carries its own authKey. Under an admin pin or an enforced org default it names additions to the imposed floor, which binds whole whatever it says (\`[]\` = no addition), and a connection outside the floor only when the admin pin allows additions (\`override_outranked\` otherwise); ungoverned, it beats member pins, a soft org default and the fallback. A set is stored as named, imposed ids included: the dashboard writes the additions only.`,
         additionalProperties: connectionIdSetJsonSchema,
       },
       dependency_overrides: {
@@ -2309,7 +2442,7 @@ export const schemas = {
       origin_run_id: {
         type: ["string", "null"],
         description:
-          "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). At most one of `origin_run_id` and `origin_chat_session_id` is set; both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
+          "The run whose tool call launched this run: a call to this platform's MCP server, or to the native `start_run` tool of `@appstrate/platform` (then `root_run_id` is set too). When that run is a chat message, `origin_chat_session_id` names its conversation. Both are null for a launch from REST, the CLI, a schedule or an external MCP client. Set by the platform, never by the caller.",
       },
       origin_chat_session_id: {
         type: ["string", "null"],
@@ -2341,11 +2474,16 @@ export const schemas = {
         description:
           "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`).",
       },
-      interaction_mode: extensibleEnum(AGENT_INTERACTION_MODES, {
-        nullable: true,
+      message_field: {
+        type: ["string", "null"],
         description:
-          "How the agent is meant to be used, copied from its saved manifest when the run started, whatever version the run executes. `conversation`: the agent is made to be talked to. Changing the agent does not change its past runs. Null when the agent carried no mark, or for a run launched before this was recorded.",
-      }),
+          'The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded.',
+      },
+      of_assistant: {
+        type: "boolean",
+        description:
+          "Whether the agent was its owner's personal assistant when the run was launched.",
+      },
       tool_call_count: {
         type: ["integer", "null"],
         minimum: 0,
@@ -2364,6 +2502,16 @@ export const schemas = {
           "The run named by `previous_response_id`, for display. Null when this run continues none or one deleted since (`previous_response_id` is then null too), and when the caller may not read that run in the spaces this request covers (`previous_response_id` is then still set).",
         ...RELATED_RUN_SHAPE,
       },
+      answered: {
+        type: "boolean",
+        description:
+          "Whether a run or a chat message continues this run's question, one the caller may not read included. False for a run that asked nothing, or whose question was abandoned.",
+      },
+      answered_by_run_id: {
+        type: ["string", "null"],
+        description:
+          "On a run that ended on a question, the run that answered it: the first to continue it. Null while none does, when it was answered in a chat, and when the caller may not read that run in the spaces this request covers.",
+      },
       sub_runs: {
         type: ["object", "null"],
         description:
@@ -2377,7 +2525,7 @@ export const schemas = {
       conversation: {
         type: ["object", "null"],
         description:
-          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent carried no `conversation` mark (`interaction_mode`), it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
         required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
         properties: {
           total: {
@@ -4150,6 +4298,8 @@ const {
   inline_prompt: _inlinePrompt,
   final_message: _finalMessage,
   can_reply: _canReply,
+  can_message: _canMessage,
+  question: _question,
   ...runListRowProperties
 } = schemas.Run.properties;
 /** A run list row: `Run` without its detail-only fields, only `id` guaranteed (`?fields=`). */

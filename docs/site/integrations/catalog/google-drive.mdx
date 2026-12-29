@@ -1,15 +1,26 @@
 ---
 title: Google Drive
-description: Connect Google Drive to your Appstrate agents.
+description: Connect Google Drive to your Appstrate agents, with the direct API integration or Google's hosted MCP server.
 ---
 
 ## Overview
 
-Google Drive is Google's cloud file storage. The integration lets agents list, read, upload and organize files through the Drive API, including resumable uploads.
+Google Drive is Google's cloud file storage. Appstrate ships two Google Drive integrations. They are separate packages with separate connections.
 
-Integration: `@appstrate/google-drive`, reached through the `api_call` tool. For how this works, see [How integrations work](/integrations/how-integrations-work).
+| Integration                   | Source     | How the agent reaches Google Drive                                                       |
+| ----------------------------- | ---------- | ---------------------------------------------------------------------------------------- |
+| `@appstrate/google-drive`     | `api_call` | Calls the Drive REST API directly, resumable uploads included                            |
+| `@appstrate/google-drive-mcp` | Remote MCP | Uses Google's hosted Drive MCP server (`drivemcp.googleapis.com`) and its tool catalogue |
 
-By default the integration asks for the `drive.file` scope, which covers only the files the app created or the user opened with it. To read the rest of the Drive, add `https://www.googleapis.com/auth/drive.readonly` under `scopes`.
+Both use Google OAuth 2.0 and need an OAuth client registered by an administrator. For the model behind this page, see [How integrations work](/integrations/how-integrations-work).
+
+An agent that selects no tool of the MCP integration can search and read files, not change them. Google asks for the user's approval before some actions, and Appstrate cannot relay that question: Google then refuses the call. This is the case for a change to a file shared outside the organization, and for every move to the trash. The MCP integration has no tool to share a file or to list shared drives. For all of these, use the direct API, which these approvals do not cover.
+
+With the MCP integration, a file that the agent downloads with `download_file_content` is written to its workspace, up to 10 MiB (Preview). Without a workspace, the agent reads a text file, and gets only the type and size of any other. Use the direct API for a larger file.
+
+On Google Workspace, reading a file that an account outside the organization owns or shared also needs that approval by default. A search leaves it out, and reading it is refused, until a Workspace administrator sets **External data access** to **Allow** ([Google's guide](https://developers.google.com/workspace/guides/mcp-elicitation#admin-policies)). A personal Google account has no such limit.
+
+By default the direct API integration asks for the `drive.file` scope, which covers only the files the app created or the user opened with it. To read the rest of the Drive, add `https://www.googleapis.com/auth/drive.readonly` under `scopes`.
 
 ## Connect Google Drive
 
@@ -25,6 +36,8 @@ Create or select a Google Cloud project ([open](https://console.cloud.google.com
 
 Enable the API you need in that project.
 
+For the MCP integration, enable its MCP service as well ([open](https://console.cloud.google.com/flows/enableapi?apiid=drivemcp.googleapis.com)).
+
 </Step>
 <Step>
 
@@ -34,6 +47,8 @@ Configure the OAuth consent screen ([open](https://console.cloud.google.com/auth
 <Step>
 
 Create an OAuth client ID of type "Web application" and register the Appstrate redirect URI ([open](https://console.cloud.google.com/apis/credentials)).
+
+For the MCP integration, select **Use this client for an AI-powered agent** on that client: Google refuses the calls of a client without it. If the client also serves other uses, create a separate one.
 
 </Step>
 <Step>
@@ -50,7 +65,7 @@ In Appstrate, open the integration and register the OAuth client (client ID and 
 
 ## Use it in an agent
 
-Excerpt of the agent manifest:
+Direct API. Excerpt of the agent manifest:
 
 ```json
 {
@@ -60,6 +75,21 @@ Excerpt of the agent manifest:
   "integrations_configuration": {
     "@appstrate/google-drive": {
       "tools": ["api_call"]
+    }
+  }
+}
+```
+
+Hosted MCP server, selecting tools. Excerpt of the agent manifest:
+
+```json
+{
+  "dependencies": {
+    "integrations": { "@appstrate/google-drive-mcp": "^1.0.0" }
+  },
+  "integrations_configuration": {
+    "@appstrate/google-drive-mcp": {
+      "tools": ["search_files", "read_file_content", "create_file"]
     }
   }
 }

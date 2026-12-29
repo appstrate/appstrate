@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, exists, inArray, isNull, count, desc, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, count, desc, not, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import type { AppearanceColor } from "@appstrate/core/appearance";
+import type { AskedQuestion } from "@appstrate/core/question";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { asRecord } from "@appstrate/core/safe-json";
 import { readAgentAppearance } from "@appstrate/core/validation";
@@ -26,6 +27,7 @@ import {
   orgOrSystemFilter,
 } from "../../lib/package-helpers.ts";
 import type { SpaceScope, SpacesScope } from "../../lib/scope.ts";
+import { actorRunSpaces } from "../../lib/space-lookup.ts";
 import { placedSql } from "../package-activation.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import type { ListEnvelope, RunModelError } from "@appstrate/shared-types";
@@ -62,6 +64,7 @@ interface NotificationSubject {
 /** What the `packageId` of each kind's payload names. */
 const SUBJECT_TYPE: Record<NotificationType, NotificationSubject["type"]> = {
   run_failed: "agent",
+  run_input_required: "agent",
   agent_message: "agent",
   credential_needs_reconnection: "integration",
   integration_tools_review: "integration",
@@ -82,12 +85,12 @@ interface NotificationDto {
   createdAt: string;
 }
 
-/** The longest text of a failure a notice carries, in characters. */
-const FAILURE_TEXT_MAX = 300;
+/** The longest text of a run (its failure, its question) a notice carries, in characters. */
+const RUN_TEXT_MAX = 300;
 
 /** Cut on a code point, never through a surrogate pair. */
-function cutFailureText(text: string | null): string | null {
-  return text && [...text.slice(0, FAILURE_TEXT_MAX * 2)].slice(0, FAILURE_TEXT_MAX).join("");
+function cutRunText(text: string | null): string | null {
+  return text && [...text.slice(0, RUN_TEXT_MAX * 2)].slice(0, RUN_TEXT_MAX).join("");
 }
 
 function needsAttention(status: RunStatus): status is RunAlertStatus {
@@ -125,10 +128,10 @@ export async function notifyRunFinished(
     packageId: run.packageId,
     agent_name: run.agentName,
     status,
-    error: cutFailureText(run.error),
+    error: cutRunText(run.error),
     model_error: run.modelError && {
       ...run.modelError,
-      message: cutFailureText(run.modelError.message),
+      message: cutRunText(run.modelError.message),
     },
     failures: 1,
     first_failed_at: now,
@@ -150,6 +153,50 @@ export async function notifyRunFinished(
         'failures', (${notifications.payload}->>'failures')::int + 1,
         'first_failed_at', ${notifications.payload}->'first_failed_at'
       )`);
+}
+
+/** Tell `recipient` that a run waits for their answer, in the transaction that ends it. */
+export async function notifyRunAsked(
+  scope: SpaceScope,
+  run: { id: string; packageId: string | null; agentName: string | null },
+  recipient: Actor,
+  questions: readonly AskedQuestion[],
+  executor: DbOrTx,
+): Promise<void> {
+  const payload: NotificationPayloads["run_input_required"] = {
+    packageId: run.packageId,
+    agent_name: run.agentName,
+    question: cutRunText(questions[0]?.question ?? null),
+    questions_count: questions.length,
+  };
+  await executor
+    .insert(notifications)
+    .values({
+      ...scope,
+      recipientType: recipient.type,
+      recipientId: recipient.id,
+      type: "run_input_required",
+      runId: run.id,
+      payload: toPgSafe(payload),
+    })
+    .onConflictDoNothing();
+}
+
+/**
+ * The question of `runId` was answered or abandoned: its notice stops asking, in the transaction
+ * that settles it, which holds the run (`settleAskingRun`). Nothing else reads it while it waits.
+ */
+export async function readQuestionNotice(executor: DbOrTx, runId: string): Promise<void> {
+  await executor
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        eq(notifications.runId, runId),
+        eq(notifications.type, "run_input_required"),
+        isNull(notifications.readAt),
+      ),
+    );
 }
 
 /** One order for the statements that write several recipients' notices of one thing: two of them never deadlock. */
@@ -547,9 +594,20 @@ export async function getNotification(
 }
 
 /**
+ * The notices their reader does not read away: an unread question is one that waits, and it asks
+ * until it is settled ({@link readQuestionNotice}). A reader who may no longer run agents in the
+ * space can settle none, and reads theirs as any other.
+ */
+async function heldNotices(scope: SpaceScope, actor: Actor): Promise<SQL> {
+  const settles = await actorRunSpaces(actor, scope.orgId, [scope.spaceId]);
+  return settles.has(scope.spaceId) ? eq(notifications.type, "run_input_required") : sql`false`;
+}
+
+/**
  * Mark a single notification read. Idempotent for the recipient (already-read
  * → still `true`); returns `false` only when the notification does not exist or
- * does not belong to the caller, which the route maps to `404`.
+ * does not belong to the caller, which the route maps to `404`. One of
+ * {@link heldNotices} is the caller's too: `true`, and it stays as it is.
  *
  * Single atomic UPDATE … RETURNING: `COALESCE(read_at, now())` preserves the
  * original read timestamp on a re-ack and makes an already-read row still
@@ -562,9 +620,12 @@ export async function markNotificationRead(
   actor: Actor,
 ): Promise<boolean> {
   if (!isUuid(notificationId)) return false;
+  const held = await heldNotices(scope, actor);
   const updated = await db
     .update(notifications)
-    .set({ readAt: sql`COALESCE(${notifications.readAt}, now())` })
+    .set({
+      readAt: sql`CASE WHEN ${held} THEN ${notifications.readAt} ELSE COALESCE(${notifications.readAt}, now()) END`,
+    })
     .where(
       scopedWhere(notifications, {
         orgId: scope.orgId,
@@ -576,7 +637,9 @@ export async function markNotificationRead(
   return updated.length > 0;
 }
 
+/** How many it read: {@link heldNotices} are left unread. */
 export async function markAllNotificationsRead(scope: SpaceScope, actor: Actor): Promise<number> {
+  const held = await heldNotices(scope, actor);
   const updated = await db
     .update(notifications)
     .set({ readAt: sql`now()` })
@@ -584,7 +647,7 @@ export async function markAllNotificationsRead(scope: SpaceScope, actor: Actor):
       scopedWhere(notifications, {
         orgId: scope.orgId,
         spaceId: scope.spaceId,
-        extra: [recipientFilter(actor), isNull(notifications.readAt)],
+        extra: [recipientFilter(actor), isNull(notifications.readAt), not(held)],
       }),
     )
     .returning({ id: notifications.id });

@@ -23,11 +23,13 @@ import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../../lib/agen
 import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
+import { shownRunStatus } from "../../lib/shown-run-status";
 import { searchOf } from "../../lib/url-search";
 import { OperationalStat } from "../operational-stat";
 import { DetailSectionCard } from "../detail-section-card";
 import { SkeletonBadge, SkeletonLine } from "../skeleton-line";
-import { AvailabilityCard, AvailabilityCardSkeleton } from "../package-detail/availability-card";
+import { PackageCard, PackageCardSkeleton } from "../package-detail/package-card";
+import { agentFacts } from "./agent-facts";
 import { DefinitionCard } from "../package-detail/definition-card";
 
 /** A figure read from a query: a placeholder while it loads, « unknown » when the read failed. */
@@ -57,9 +59,29 @@ export function AgentOverviewTab({
 }) {
   return (
     <div className="flex flex-col gap-8">
-      <AgentDefinitionCard packageId={packageId} detail={detail} />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <AgentDefinitionCard packageId={packageId} detail={detail} />
+        <AgentPackageCard packageId={packageId} detail={detail} />
+      </div>
       <OperationalSummary packageId={packageId} detail={detail} />
     </div>
+  );
+}
+
+/** Its « Package » card, which a summary read (`agents:run` without `agents:read`) serves too. */
+export function AgentPackageCard({
+  packageId,
+  detail,
+}: {
+  packageId: string;
+  detail: AgentDetail;
+}) {
+  return (
+    <PackageCard
+      detail={agentFacts(packageId, detail)}
+      availability={detail.availability}
+      conversation={!!detail.message_field}
+    />
   );
 }
 
@@ -124,12 +146,7 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
   const active = useAgentRunsInFlightAcross(packageId, { enabled: spanning });
   const latestRun = latest.data?.data[0];
   const lastRun = spanning
-    ? latestRun && {
-        id: latestRun.id,
-        status: latestRun.status,
-        started_at: latestRun.started_at,
-        spaceId: latestRun.spaceId,
-      }
+    ? latestRun
     : detail.last_run && { ...detail.last_run, spaceId: undefined };
   const runningRuns = spanning ? active.total : detail.running_runs;
   const {
@@ -167,158 +184,149 @@ function OperationalSummary({ packageId, detail }: { packageId: string; detail: 
     (pinned?.length ?? 0) + (memories?.length ?? 0) > 0 ? destination("#memory") : undefined;
 
   return (
-    <div className="flex flex-col gap-8" data-agent-operational-overview>
-      {/* The working space's: « Tous les espaces » has none to say. */}
-      {!spanning && detail.availability && (
-        <AvailabilityCard type="agent" packageId={packageId} availability={detail.availability} />
-      )}
-      <div className="grid gap-6 xl:grid-cols-3">
-        <DetailSectionCard title={t("detail.overview.runs")} icon={PlayCircle} bodyClassName="p-0">
-          {/* A container for the compact status below: it follows the card's width. */}
-          <dl className="@container grid h-full divide-y">
-            <OperationalStat
-              size="sm"
-              label={
-                <span className="flex flex-wrap items-center gap-2">
-                  {t("detail.overview.lastRun")}
-                  {lastRun && <RunStatusBadge status={lastRun.status} compact />}
-                </span>
-              }
-              value={
-                <QueryValue
-                  loading={spanning && latest.isLoading}
-                  error={spanning && latest.isError}
-                  skeleton="w-32"
-                >
-                  {lastRun?.started_at ? (
-                    formatDateField(lastRun.started_at, "datetime")
-                  ) : lastRun ? (
-                    // A run not started yet: its badge says so.
-                    "—"
-                  ) : (
-                    <span className="text-muted-foreground">{t("detail.overview.noRuns")}</span>
-                  )}
-                </QueryValue>
-              }
-              target={
-                lastRun
-                  ? {
-                      to: linkedSpacePath(studio(runRest(packageId, lastRun.id)), lastRun.spaceId),
-                    }
-                  : undefined
-              }
-            />
-            <OperationalStat
-              size="sm"
-              label={t("schedule.paramNextRun")}
-              value={
-                schedulesLoading ? (
-                  <SkeletonLine className="w-32" />
-                ) : nextSchedule?.next_run_at ? (
-                  <ScheduledAt at={nextSchedule.next_run_at} timeZone={nextSchedule.timezone} />
+    <div className="grid gap-6 xl:grid-cols-3" data-agent-operational-overview>
+      <DetailSectionCard title={t("detail.overview.runs")} icon={PlayCircle} bodyClassName="p-0">
+        {/* A container for the compact status below: it follows the card's width. */}
+        <dl className="@container grid h-full divide-y">
+          <OperationalStat
+            size="sm"
+            label={
+              <span className="flex flex-wrap items-center gap-2">
+                {t("detail.overview.lastRun")}
+                {lastRun && <RunStatusBadge status={shownRunStatus(lastRun)} compact />}
+              </span>
+            }
+            value={
+              <QueryValue
+                loading={spanning && latest.isLoading}
+                error={spanning && latest.isError}
+                skeleton="w-32"
+              >
+                {lastRun?.started_at ? (
+                  formatDateField(lastRun.started_at, "datetime")
+                ) : lastRun ? (
+                  // A run not started yet: its badge says so.
+                  "—"
                 ) : (
-                  <span className="text-muted-foreground">
-                    {t(schedulesError ? "detail.overview.unknown" : "detail.overview.noSchedule")}
-                  </span>
-                )
-              }
-              target={
-                nextSchedule?.next_run_at
-                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
-                  : undefined
-              }
-            />
-          </dl>
-        </DetailSectionCard>
+                  <span className="text-muted-foreground">{t("detail.overview.noRuns")}</span>
+                )}
+              </QueryValue>
+            }
+            target={
+              lastRun
+                ? {
+                    to: linkedSpacePath(studio(runRest(packageId, lastRun.id)), lastRun.spaceId),
+                  }
+                : undefined
+            }
+          />
+          <OperationalStat
+            size="sm"
+            label={t("schedule.paramNextRun")}
+            value={
+              schedulesLoading ? (
+                <SkeletonLine className="w-32" />
+              ) : nextSchedule?.next_run_at ? (
+                <ScheduledAt at={nextSchedule.next_run_at} timeZone={nextSchedule.timezone} />
+              ) : (
+                <span className="text-muted-foreground">
+                  {t(schedulesError ? "detail.overview.unknown" : "detail.overview.noSchedule")}
+                </span>
+              )
+            }
+            target={
+              nextSchedule?.next_run_at
+                ? { to: agentConfigurationHref(location.pathname, "schedules") }
+                : undefined
+            }
+          />
+        </dl>
+      </DetailSectionCard>
 
-        <DetailSectionCard
-          title={t("detail.overview.activity")}
-          icon={ChartNoAxesCombined}
-          bodyClassName="p-0"
-        >
-          <dl className="grid h-full grid-cols-2 divide-x xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
-            <OperationalStat
-              label={t("detail.overview.runningRuns")}
-              value={
-                <QueryValue
-                  loading={spanning && active.isLoading}
-                  error={spanning && active.isError}
-                >
-                  {String(runningRuns ?? 0)}
-                </QueryValue>
-              }
-              target={
-                (runningRuns ?? 0) > 0
-                  ? { to: destination("#runs", [AGENT_RUN_PARAMS.status, "running"]) }
-                  : undefined
-              }
-            />
-            <OperationalStat
-              label={t("detail.overview.activeSchedules")}
-              value={
-                <QueryValue loading={schedulesLoading} error={schedulesError || !schedulesSuccess}>
-                  {String(activeScheduleCount)}
-                </QueryValue>
-              }
-              target={
-                activeScheduleCount && activeScheduleCount > 0
-                  ? { to: agentConfigurationHref(location.pathname, "schedules") }
-                  : undefined
-              }
-            />
-          </dl>
-        </DetailSectionCard>
+      <DetailSectionCard
+        title={t("detail.overview.activity")}
+        icon={ChartNoAxesCombined}
+        bodyClassName="p-0"
+      >
+        <dl className="grid h-full grid-cols-2 divide-x xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
+          <OperationalStat
+            label={t("detail.overview.runningRuns")}
+            value={
+              <QueryValue loading={spanning && active.isLoading} error={spanning && active.isError}>
+                {String(runningRuns ?? 0)}
+              </QueryValue>
+            }
+            target={
+              (runningRuns ?? 0) > 0
+                ? { to: destination("#runs", [AGENT_RUN_PARAMS.status, "running"]) }
+                : undefined
+            }
+          />
+          <OperationalStat
+            label={t("detail.overview.activeSchedules")}
+            value={
+              <QueryValue loading={schedulesLoading} error={schedulesError || !schedulesSuccess}>
+                {String(activeScheduleCount)}
+              </QueryValue>
+            }
+            target={
+              activeScheduleCount && activeScheduleCount > 0
+                ? { to: agentConfigurationHref(location.pathname, "schedules") }
+                : undefined
+            }
+          />
+        </dl>
+      </DetailSectionCard>
 
-        <DetailSectionCard
-          title={t("detail.overview.memoryActivity")}
-          icon={Database}
-          bodyClassName="p-0"
-          headerAction={
-            memoryTo ? { label: t("detail.overview.openMemory"), to: memoryTo } : undefined
-          }
-        >
-          <dl className="grid h-full grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
-            <OperationalStat
-              label={t("detail.overview.pinnedItems")}
-              value={
-                <QueryValue loading={pinnedLoading} error={pinnedError}>
-                  {String(pinned?.length ?? 0)}
-                </QueryValue>
-              }
-              target={
-                pinned && pinned.length > 0
-                  ? { to: destination("#memory", ["agentMemory", "pinned"]) }
-                  : undefined
-              }
-            />
-            <OperationalStat
-              label={t("detail.overview.archivedItems")}
-              value={
-                <QueryValue loading={memoriesLoading} error={memoriesError}>
-                  {String(memories?.length ?? 0)}
-                </QueryValue>
-              }
-              target={
-                memories && memories.length > 0
-                  ? { to: destination("#memory", ["agentMemory", "archive"]) }
-                  : undefined
-              }
-            />
-            <OperationalStat
-              label={t("detail.overview.lastUpdated")}
-              value={
-                <QueryValue
-                  loading={pinnedLoading || memoriesLoading}
-                  error={pinnedError || memoriesError}
-                  skeleton="w-32"
-                >
-                  {latestMemory ? formatDateField(latestMemory, "datetime") : "—"}
-                </QueryValue>
-              }
-            />
-          </dl>
-        </DetailSectionCard>
-      </div>
+      <DetailSectionCard
+        title={t("detail.overview.memoryActivity")}
+        icon={Database}
+        bodyClassName="p-0"
+        headerAction={
+          memoryTo ? { label: t("detail.overview.openMemory"), to: memoryTo } : undefined
+        }
+      >
+        <dl className="grid h-full grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
+          <OperationalStat
+            label={t("detail.overview.pinnedItems")}
+            value={
+              <QueryValue loading={pinnedLoading} error={pinnedError}>
+                {String(pinned?.length ?? 0)}
+              </QueryValue>
+            }
+            target={
+              pinned && pinned.length > 0
+                ? { to: destination("#memory", ["agentMemory", "pinned"]) }
+                : undefined
+            }
+          />
+          <OperationalStat
+            label={t("detail.overview.archivedItems")}
+            value={
+              <QueryValue loading={memoriesLoading} error={memoriesError}>
+                {String(memories?.length ?? 0)}
+              </QueryValue>
+            }
+            target={
+              memories && memories.length > 0
+                ? { to: destination("#memory", ["agentMemory", "archive"]) }
+                : undefined
+            }
+          />
+          <OperationalStat
+            label={t("detail.overview.lastUpdated")}
+            value={
+              <QueryValue
+                loading={pinnedLoading || memoriesLoading}
+                error={pinnedError || memoriesError}
+                skeleton="w-32"
+              >
+                {latestMemory ? formatDateField(latestMemory, "datetime") : "—"}
+              </QueryValue>
+            }
+          />
+        </dl>
+      </DetailSectionCard>
     </div>
   );
 }
@@ -329,98 +337,96 @@ function StatValueSkeleton({ size = "md" }: { size?: "md" | "sm" }) {
 }
 
 /**
- * The overview panel while the agent loads (`PackageDetailSkeleton`): the three summary cards
- * drawn by the very components the loaded panel uses, labels included — only the values wait.
+ * The overview panel while the agent loads (`PackageDetailSkeleton`): its cards drawn by the very
+ * components the loaded panel uses, labels included — only the values wait.
  */
 export function AgentOverviewSkeleton() {
   const { t } = useTranslation(["agents", "common"]);
-  const spanning = useSpansSpaces();
   // The page's own guess before the detail answers: without `agents:read` the Aperçu is the role's
   // notice, not the definition.
   const { fullRead } = useAgentReach();
   const { scope, name } = useParams<{ scope: string; name: string }>();
-  if (!fullRead) return <Skeleton className="h-[3.25rem] w-full rounded-lg" />;
+  const packageId = scope && name ? `${scope}/${name}` : undefined;
+  if (!fullRead)
+    return (
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-[3.25rem] w-full rounded-lg" />
+        <PackageCardSkeleton packageId={packageId} />
+      </div>
+    );
   return (
     <div className="flex flex-col gap-8">
-      <DefinitionCard
-        packageId={scope && name ? `${scope}/${name}` : undefined}
-        description={<StatValueSkeleton size="sm" />}
-      >
-        <OperationalStat
-          size="sm"
-          label={t("common:nav.skills")}
-          value={<StatValueSkeleton size="sm" />}
-        />
-        <OperationalStat
-          size="sm"
-          label={t("common:nav.integrations")}
-          value={<StatValueSkeleton size="sm" />}
-        />
-      </DefinitionCard>
-      <div className="flex flex-col gap-8">
-        {/* Drawn out of « Tous les espaces », where the card exists. */}
-        {!spanning && <AvailabilityCardSkeleton />}
-        <div className="grid gap-6 xl:grid-cols-3">
-          <DetailSectionCard
-            title={t("detail.overview.runs")}
-            icon={PlayCircle}
-            bodyClassName="p-0"
-          >
-            <dl className="grid h-full divide-y">
-              <OperationalStat
-                size="sm"
-                label={
-                  <span className="flex flex-wrap items-center gap-2">
-                    {t("detail.overview.lastRun")}
-                    <SkeletonBadge className="w-16 gap-1" />
-                  </span>
-                }
-                value={<StatValueSkeleton size="sm" />}
-              />
-              <OperationalStat
-                size="sm"
-                label={t("schedule.paramNextRun")}
-                value={<StatValueSkeleton size="sm" />}
-              />
-            </dl>
-          </DetailSectionCard>
-          <DetailSectionCard
-            title={t("detail.overview.activity")}
-            icon={ChartNoAxesCombined}
-            bodyClassName="p-0"
-          >
-            <dl className="grid h-full grid-cols-2 divide-x xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
-              <OperationalStat
-                label={t("detail.overview.runningRuns")}
-                value={<StatValueSkeleton />}
-              />
-              <OperationalStat
-                label={t("detail.overview.activeSchedules")}
-                value={<StatValueSkeleton />}
-              />
-            </dl>
-          </DetailSectionCard>
-          <DetailSectionCard
-            title={t("detail.overview.memoryActivity")}
-            icon={Database}
-            bodyClassName="p-0"
-          >
-            <dl className="grid h-full grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
-              <OperationalStat
-                label={t("detail.overview.pinnedItems")}
-                value={<StatValueSkeleton />}
-              />
-              <OperationalStat
-                label={t("detail.overview.archivedItems")}
-                value={<StatValueSkeleton />}
-              />
-              <OperationalStat
-                label={t("detail.overview.lastUpdated")}
-                value={<StatValueSkeleton size="sm" />}
-              />
-            </dl>
-          </DetailSectionCard>
-        </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <DefinitionCard packageId={packageId} description={<StatValueSkeleton size="sm" />}>
+          <OperationalStat
+            size="sm"
+            label={t("common:nav.skills")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+          <OperationalStat
+            size="sm"
+            label={t("common:nav.integrations")}
+            value={<StatValueSkeleton size="sm" />}
+          />
+        </DefinitionCard>
+        <PackageCardSkeleton packageId={packageId} />
+      </div>
+      <div className="grid gap-6 xl:grid-cols-3">
+        <DetailSectionCard title={t("detail.overview.runs")} icon={PlayCircle} bodyClassName="p-0">
+          <dl className="grid h-full divide-y">
+            <OperationalStat
+              size="sm"
+              label={
+                <span className="flex flex-wrap items-center gap-2">
+                  {t("detail.overview.lastRun")}
+                  <SkeletonBadge className="w-16 gap-1" />
+                </span>
+              }
+              value={<StatValueSkeleton size="sm" />}
+            />
+            <OperationalStat
+              size="sm"
+              label={t("schedule.paramNextRun")}
+              value={<StatValueSkeleton size="sm" />}
+            />
+          </dl>
+        </DetailSectionCard>
+        <DetailSectionCard
+          title={t("detail.overview.activity")}
+          icon={ChartNoAxesCombined}
+          bodyClassName="p-0"
+        >
+          <dl className="grid h-full grid-cols-2 divide-x xl:grid-cols-1 xl:divide-x-0 xl:divide-y">
+            <OperationalStat
+              label={t("detail.overview.runningRuns")}
+              value={<StatValueSkeleton />}
+            />
+            <OperationalStat
+              label={t("detail.overview.activeSchedules")}
+              value={<StatValueSkeleton />}
+            />
+          </dl>
+        </DetailSectionCard>
+        <DetailSectionCard
+          title={t("detail.overview.memoryActivity")}
+          icon={Database}
+          bodyClassName="p-0"
+        >
+          <dl className="grid h-full grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
+            <OperationalStat
+              label={t("detail.overview.pinnedItems")}
+              value={<StatValueSkeleton />}
+            />
+            <OperationalStat
+              label={t("detail.overview.archivedItems")}
+              value={<StatValueSkeleton />}
+            />
+            <OperationalStat
+              label={t("detail.overview.lastUpdated")}
+              value={<StatValueSkeleton size="sm" />}
+            />
+          </dl>
+        </DetailSectionCard>
       </div>
     </div>
   );

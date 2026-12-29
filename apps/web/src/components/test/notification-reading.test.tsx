@@ -32,8 +32,10 @@ const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { Popover } = await import("@appstrate/ui/components/popover");
 const { NotificationBell, NotificationContent } = await import("../notification-bell.tsx");
 const { NotificationItem } = await import("../notification-item.tsx");
+const { TableRowActions } = await import("../table-row-actions.tsx");
 const { NotificationDetailPage } = await import("../../pages/notification-detail.tsx");
 const { HeaderSlotOutlet, ShellFrameProvider } = await import("../shell-header-slots.tsx");
+const { ShellBreadcrumb } = await import("../shell-breadcrumb.tsx");
 const { RunMessageNotice } = await import("../run-detail/run-message-notice.tsx");
 
 await i18nReady;
@@ -157,6 +159,24 @@ describe("following a row", () => {
     expect(await follow(read, "onClick", {})).toBe(1);
     expect(written()).toEqual([]);
   });
+
+  it("offers no menu entry to read a question: it asks until it is settled", async () => {
+    for (const [type, offered] of [
+      ["run_failed", true],
+      ["run_input_required", false],
+    ] as const) {
+      unmount();
+      const notification = makeNotification(type);
+      const row = await mountNode(
+        container(),
+        <NotificationItem notification={notification} menu />,
+        SPACES,
+      );
+      unmount = row.unmount;
+      const [{ actions } = { actions: undefined }] = row.propsOf(TableRowActions);
+      expect(actions!.some(({ id, hidden }) => id === "mark-read" && !hidden)).toBe(offered);
+    }
+  });
 });
 
 describe("a run's page showing its agent's message", () => {
@@ -234,7 +254,7 @@ describe("a notification's own page", () => {
     const page = await mountNode(
       container(),
       <ShellFrameProvider>
-        <HeaderSlotOutlet slot="lead" />
+        <ShellBreadcrumb />
         <HeaderSlotOutlet slot="actions" />
         <Routes>
           <Route path="/o/:org/s/:space/notifications/:id" element={<NotificationDetailPage />} />
@@ -260,7 +280,7 @@ describe("a notification's own page", () => {
     await open(makeNotification("agent_message"));
     expect(breadcrumbStore.getState().entries).toEqual([
       { label: "Notifications", href: "/o/acme/me/notifications" },
-      { label: "Factures prêtes" },
+      { label: "Factures prêtes", slot: true },
     ]);
   });
 

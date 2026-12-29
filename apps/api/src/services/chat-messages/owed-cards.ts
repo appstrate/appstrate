@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The accepted changes of settings a conversation goes on for by itself: those that give its
- * assistant more on an integration (`givesMoreIntegration`).
+ * The proposed changes of settings a conversation goes on for by itself, once the person answered:
+ * applied, refused, or accepted too late.
  *
- * A card on the conversation's current path is OWED a message from its acceptance until one is told
+ * A card on the conversation's current path is OWED a message from its answer until one is told
  * of it, or its notice says why none was. Nothing is stored to say so: it is read from the card, the
  * messages and the notices. After a message under a role preview it opens nothing: that role holds
  * no assistant.
@@ -15,12 +15,11 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
 import { assistantProposals, chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
-import { givesMoreIntegration } from "../assistant/proposals.ts";
 import type { ConversationRef } from "./conversation.ts";
 import { onPath, pathTo } from "./path.ts";
 
 /**
- * How far back an acceptance is looked for: far past what a refusal that may pass holds a card
+ * How far back an answer is looked for: far past what a refusal that may pass holds a card
  * (`MESSAGE_WAIT_MS`), and the bound of what the sweep reads. Later, the person's next message
  * tells it.
  */
@@ -48,12 +47,11 @@ const settledByNotice = sql`EXISTS (
     )
 )`;
 
-/** The conversation of each owed card that `which` keeps, the first accepted first. */
-async function owed(which: SQL | undefined, until: Date, client: Pick<typeof db, "select">) {
-  const rows = await client
+/** The conversation of each owed card that `which` keeps, the first answered first. */
+function owed(which: SQL | undefined, until: Date, client: Pick<typeof db, "select">) {
+  return client
     .select({
       id: assistantProposals.id,
-      changes: assistantProposals.changes,
       orgId: chatSessions.orgId,
       sessionId: chatSessions.id,
     })
@@ -66,7 +64,6 @@ async function owed(which: SQL | undefined, until: Date, client: Pick<typeof db,
     .innerJoin(head, eq(head.id, chatSessions.headRunId))
     .where(
       and(
-        eq(assistantProposals.status, "applied"),
         gt(assistantProposals.decidedAt, new Date(Date.now() - OWED_CARD_MS)),
         lte(assistantProposals.decidedAt, until),
         which,
@@ -80,10 +77,9 @@ async function owed(which: SQL | undefined, until: Date, client: Pick<typeof db,
       ),
     )
     .orderBy(asc(assistantProposals.decidedAt), asc(assistantProposals.id));
-  return rows.filter(givesMoreIntegration);
 }
 
-/** The cards accepted up to `until` that the conversation is owed on its current path, by id. */
+/** The cards answered up to `until` that the conversation is owed on its current path, by id. */
 export async function owedCards(
   { orgId, sessionId }: ConversationRef,
   until = new Date(),
@@ -93,7 +89,7 @@ export async function owedCards(
   return (await owed(mine, until, client)).map(({ id }) => id);
 }
 
-/** The conversations no message holds that are owed a card accepted up to `until`. */
+/** The conversations no message holds that are owed a card answered up to `until`. */
 export async function conversationsOwedCards(until: Date): Promise<ConversationRef[]> {
   const rows = await owed(idleConversation, until, db);
   return [

@@ -13,20 +13,24 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { RunDetailPage } = await import("../run-detail.tsx");
+const { RunSnapshotInspector } =
+  await import("../../components/run-detail/run-snapshot-inspector.tsx");
 const { useRunInTree } = await import("../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../hooks/use-run-tree.ts");
 const { runKeys } = await import("../../lib/query-keys.ts");
-const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
+const { makeRun, makeRunView, makeSubRuns } = await import("../../test/run-fixture.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces("chat");
 
 const SPACES = [testSpace("spc_a", ["runs:read", "agents:read"])];
 
 const named = (id: string): RelatedRun => ({
   id,
   runNumber: 4,
+  status: "success",
   spaceId: "spc_a",
   packageId: "@acme/reporter",
   agent_name: id,
@@ -52,8 +56,8 @@ const sub = (id: string, parent: string, over: Partial<EnrichedRun> = {}) =>
 /** The run that launched it was deleted. */
 const ORPHAN = sub("b", "a", { origin_run_id: null, origin_run: null });
 
-/** The page of `shown`; `tree` answers the read of its tree. */
-function page(shown: EnrichedRun, tree?: EnrichedRun[] | "failed") {
+/** The page of `shown`, or its Overview; `tree` answers the read of its tree. */
+function page(shown: EnrichedRun, tree?: EnrichedRun[] | "failed", element = <RunDetailPage />) {
   const queryClient: QueryClient = memberSpaceClient(SPACES);
   queryClient.setQueryData(runKeys.detail("org_1", "spc_a", shown.id), shown);
   const treeKey = runTreeQuery("org_1", shown.root_run_id ?? shown.id).queryKey;
@@ -61,10 +65,7 @@ function page(shown: EnrichedRun, tree?: EnrichedRun[] | "failed") {
   const draw = () =>
     renderInSpace(
       <Routes>
-        <Route
-          path="/o/:org/s/:space/agents/:scope/:name/runs/:runId"
-          element={<RunDetailPage />}
-        />
+        <Route path="/o/:org/s/:space/agents/:scope/:name/runs/:runId" element={element} />
       </Routes>,
       { spanning: false, queryClient, rest: `agents/@acme/reporter/runs/${shown.id}` },
     );
@@ -130,24 +131,43 @@ describe("the root of a sub-run whose parent was deleted", () => {
 });
 
 describe("the cost on a run's page", () => {
+  /** The Overview of the page's panel, which a static render keeps closed. */
+  const overview = (shown: EnrichedRun, tree?: EnrichedRun[] | "failed") => {
+    function Overview() {
+      const { run, below } = useRunInTree(shown, { subRuns: 0, mcpRuns: [] });
+      return (
+        <RunSnapshotInspector
+          view={makeRunView(run, { below, launched: null })}
+          turnsDetail={{ open: false, onOpen: () => {}, onClose: () => {} }}
+          onSelectTab={() => {}}
+          onOpenFile={() => {}}
+        />
+      );
+    }
+
+    return page(shown, tree, <Overview />);
+  };
   const root = run("root", { sub_runs: makeSubRuns({ cost: 0.2, cost_pricing_status: "priced" }) });
 
   it("is the run's own alone when nothing is below it", () => {
-    const { text } = page(run("solo"));
+    const { text } = overview(run("solo"));
     expect(text).toMatch(/Coût estimé de ce run 0,10/);
     expect(text).not.toContain("avec ses sous-runs");
   });
 
   it("is the total of the row until the tree answers, then of the tree", () => {
-    expect(page(root).text).toMatch(/Coût estimé avec ses sous-runs 0,30/);
-    const answered = page(root, [sub("a", "root", { cost: 0.5 }), sub("b", "a", { cost: 0.4 })]);
+    expect(overview(root).text).toMatch(/Coût estimé avec ses sous-runs 0,30/);
+    const answered = overview(root, [
+      sub("a", "root", { cost: 0.5 }),
+      sub("b", "a", { cost: 0.4 }),
+    ]);
     expect(answered.text).toMatch(/Coût estimé de ce run 0,10/);
     expect(answered.text).toMatch(/Coût estimé avec ses sous-runs 1,00/);
     expect(answered.text).toMatch(/Arbre d’exécution 3 runs · 1,00/);
   });
 
   it("stands with the rest of the page when the tree cannot be read", () => {
-    const { text } = page(root, "failed");
+    const { text } = overview(root, "failed");
     expect(text).toMatch(/Coût estimé avec ses sous-runs 0,30/);
     expect(text).toContain("Les sous-runs n’ont pas pu être chargés.");
     expect(text).toContain("Réessayer");

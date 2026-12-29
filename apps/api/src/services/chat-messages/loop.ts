@@ -10,6 +10,7 @@
 import {
   createAbortRace,
   createModelRequestMeter,
+  isOpeningMessage,
   loadPiCodingAgentSdk,
   piSessionId,
   PiRunner,
@@ -27,7 +28,7 @@ import {
 } from "@appstrate/core/chat-turn-metadata";
 import { applyOperationIndexPolicy } from "../../lib/operation-index.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, platformToolName } from "@appstrate/core/integration";
 import {
   platformPartOf,
   platformPartText,
@@ -64,6 +65,7 @@ import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
 import { conversationHost, userModelText, type ConversationHostOptions } from "./history.ts";
 import { afterSummary } from "./after-summary.ts";
+import { START_RUN_TOOL } from "./run-tools.ts";
 import { answeredBy, turnEndStep } from "./turn-end.ts";
 import { loopModelOptions } from "../run-loop/loop-model.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
@@ -76,8 +78,7 @@ type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
 export type TurnPrompt = UserEntry | Extract<TranscriptEntry, { kind: "step" }>;
 
 /** How a message ended, for its run: the closing step, and what it used up to there. */
-export interface MessageEnding {
-  finishReason: LoopEnding["finishReason"];
+export interface MessageEnding extends Pick<LoopEnding, "finishReason" | "asked"> {
   /** The conversation's last entry of the message, stored as its run ends. */
   step: TranscriptStep;
   error?: RunError;
@@ -252,7 +253,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   let failure: ClientTurnError | undefined;
   /** The integration whose failure to start ended the message. */
   let failedIntegration: string | undefined;
-  let ending: Pick<LoopEnding, "finishReason"> | undefined;
+  let ending: Pick<LoopEnding, "finishReason" | "asked"> | undefined;
 
   /** The failure of a turn that threw; the provider's own words stay in the server log. */
   const describeFailure = (error: unknown): RunError => {
@@ -284,7 +285,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     const unmet = loop.finishReason === "cancelled" ? unavailableError() : undefined;
     if (unmet) describeFailure(unmet);
     const finishReason = unmet ? "error" : loop.finishReason;
-    ending = { finishReason };
+    ending = { ...loop, finishReason };
     if (error && !failure) {
       failure = classifyClientTurnError(error.message, input.requestId);
       logger.warn("chat turn failed on a model error", {
@@ -301,11 +302,14 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
     }
     return {
       finish_reason: finishReason,
-      ...answeredBy({
-        id: input.presetId,
-        label: input.modelLabel,
-        connectionLabel: input.connectionLabel ?? null,
-      }),
+      // The agent given the person's reply left the model nothing to say.
+      ...(finishReason === "stop" && loop.modelCalls === 0
+        ? {}
+        : answeredBy({
+            id: input.presetId,
+            label: input.modelLabel,
+            connectionLabel: input.connectionLabel ?? null,
+          })),
       step_count: loop.modelCalls,
       tool_step_budget: CHAT_TOOL_STEP_BUDGET,
       tool_step_budget_reached: loop.callLimitReached,
@@ -357,10 +361,11 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         graceMs: windDownGraceMs,
       });
     }
-    const { finishReason = "error" } = ending ?? {};
+    const { finishReason = "error", asked } = ending ?? {};
     await sink
       .end({
         finishReason,
+        ...(asked ? { asked } : {}),
         step: turnEndStep(data),
         ...used,
         // The provider's own words stay in the server log.
@@ -537,10 +542,11 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
 
     const countCalls: ExtensionFactory = (pi) => {
       pi.on("message_start", ({ message }) => {
-        if (message.role === "assistant") modelCalls += 1;
+        if (message.role === "assistant" && !isOpeningMessage(message)) modelCalls += 1;
       });
     };
     const platform = prompt.kind === "step" ? platformPartOf(prompt) : undefined;
+    const { opening } = input.tools;
     const runner = new PiRunner({
       noWorkspace: true,
       ...loopModelOptions(input.model, modelBinding, input.generation),
@@ -577,6 +583,15 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       // One retry: a person watches the wait; a failure that repeats should surface fast.
       maxModelRetries: 1,
       maxModelCalls: CHAT_MAX_STEPS,
+      ...(opening
+        ? {
+            openingCall: {
+              id: opening.toolCallId,
+              name: platformToolName(START_RUN_TOOL),
+              arguments: opening.args,
+            },
+          }
+        : {}),
       ...(input.question ? { question: input.question } : {}),
       onDeadline: "answer",
       stopGraceMs: windDownGraceMs,

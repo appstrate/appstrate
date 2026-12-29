@@ -521,7 +521,7 @@ export async function assertPackageMutationAccess(
  * {@link mayDecideTools}. `false`, never a throw. `enters`: the space the read addresses, as
  * {@link packageAccessSpaces} takes it, so a read judges authority from the reach it read with.
  */
-async function holdsPackageWriteAuthority(
+export async function holdsPackageWriteAuthority(
   c: Context<AppEnv>,
   packageId: string,
   enters?: string,

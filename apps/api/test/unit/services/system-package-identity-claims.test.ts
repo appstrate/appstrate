@@ -205,6 +205,24 @@ const CASES: Record<string, Case> = {
     accountId: "user@gmail.com",
     source_doc: "accounts.google.com/.well-known/openid-configuration",
   },
+  "@appstrate/google-calendar-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
+  "@appstrate/google-drive-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
+  "@appstrate/google-sheets-mcp": {
+    authKey: "primary",
+    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
+    accountId: "user@gmail.com",
+    source_doc: "accounts.google.com/.well-known/openid-configuration",
+  },
   // The five Google integrations below carry no `userinfo_endpoint`: they
   // request the `openid`+`email` scopes, so the claims arrive in the
   // `id_token` the token response already contains and no extra call is made.

@@ -2,7 +2,7 @@
 
 /** A run in its tree: what is above and below it, off the tree's one read (`use-run-tree.ts`). */
 
-import { useMemo } from "react";
+import { createContext, useMemo } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
@@ -13,7 +13,7 @@ import { runLaunches, type RunLaunches } from "../lib/run-transcript-facts";
 import { useMcpRuns } from "./use-mcp-runs";
 import { useRunAgentName } from "./use-run-agent-name";
 import { useRunOfOrg } from "./use-run-of-org";
-import { runsBelow, useRunTree, type RunsBelow } from "./use-run-tree";
+import { runsBelow, useRunTree, type RunsBelow, type TreeRun } from "./use-run-tree";
 
 /** What a run's row says of its place in its tree. */
 export type LaunchingRun = Pick<
@@ -30,8 +30,8 @@ const rowNamesAncestors = (run: EnrichedRun) =>
   run.root_run_id === null || run.origin_run?.id === run.root_run_id;
 
 /** The tree `run` is in. */
-const useTreeOf = (run: LaunchingRun | undefined, enabled: boolean) =>
-  useRunTree(run ? (run.root_run_id ?? run.id) : "", { enabled });
+const useTreeOf = (run: LaunchingRun, enabled: boolean) =>
+  useRunTree(run.root_run_id ?? run.id, { enabled });
 
 export interface RunInTree {
   /** The run, its `sub_runs` those of the tree's rows once read: they follow it live. */
@@ -47,19 +47,17 @@ export interface RunInTree {
  * read only when it says more than the run's own row, and the root itself only when the tree does
  * not name it: the run between them was deleted.
  */
-export function useRunInTree(
-  run: EnrichedRun | undefined,
-  launches: RunLaunches | null,
-): RunInTree | undefined {
-  const tree = useTreeOf(run, !!run && (expectsBelow(run, launches) || !rowNamesAncestors(run)));
-  const below =
-    run && runsBelow(tree, run, { expected: run.sub_runs?.total ?? 1, isUnfolded: () => true });
-  const ancestors = run ? runAncestors(run, tree.data ?? []) : [];
-  const rootId = run?.root_run_id ?? null;
+export function useRunInTree(run: EnrichedRun, launches: RunLaunches | null): RunInTree {
+  const tree = useTreeOf(run, expectsBelow(run, launches) || !rowNamesAncestors(run));
+  const below = runsBelow(tree, run, {
+    expected: run.sub_runs?.total ?? 1,
+    isUnfolded: () => true,
+  });
+  const ancestors = runAncestors(run, tree.data ?? []);
+  const rootId = run.root_run_id;
   const rootMissing =
-    rootId !== null && ancestors[0]?.id !== rootId && (below?.known || tree.isError);
-  const root = useRunOfOrg(rootMissing ? rootId : null, run?.spaceId).data;
-  if (!run || !below) return undefined;
+    rootId !== null && ancestors[0]?.id !== rootId && (below.known || tree.isError);
+  const root = useRunOfOrg(rootMissing ? rootId : null, run.spaceId).data;
 
   const waited = expectsBelow(run, launches) && (below.loading > 0 || below.failure !== undefined);
   return {
@@ -74,36 +72,54 @@ export function useRunInTree(
 const NO_RUNS: never[] = [];
 
 /**
- * What the lines of a run's transcript say of the runs it names, whatever their depth, by id: its
- * tree's rows, and those it launched through MCP. The agents are named as far as another surface
- * read them.
+ * The runs a run's transcript names, whatever their depth: its tree's rows, and those it launched
+ * through MCP.
  */
-export function useLaunchedRunFacts(
+export function useLaunchedRuns(
   run: LaunchingRun,
   entries: readonly PublicTranscriptEntry[],
-): ReadonlyMap<string, RunFacts> {
+): readonly TreeRun[] {
   const launches = useMemo(() => runLaunches(entries), [entries]);
   const inTree = useTreeOf(run, expectsBelow(run, launches)).data ?? NO_RUNS;
   const throughMcp = useMcpRuns(run.id, launches.mcpRuns).data?.runs ?? NO_RUNS;
-  const runs = useMemo(() => [...inTree, ...throughMcp], [inTree, throughMcp]);
-  const agentName = useRunAgentName({
-    spanning: runs.some((launched) => launched.spaceId !== run.spaceId),
-    enabled: false,
-  });
+  return useMemo(() => [...inTree, ...throughMcp], [inTree, throughMcp]);
+}
+
+/**
+ * What the lines of a transcript say of the runs `launched`, by id. The agents are named from the
+ * list their tiles are read from, as far as a surface read it.
+ */
+export function useLaunchedRunFacts(launched: readonly TreeRun[]): ReadonlyMap<string, RunFacts> {
+  const agentName = useRunAgentName({ spanning: true, enabled: false });
   return useMemo(
     () =>
       new Map(
-        runs.map((launched) => [
-          launched.id,
+        launched.map((run) => [
+          run.id,
           {
-            status: launched.status,
-            name: agentName(launched),
-            duration: launched.duration,
-            toolCalls: launched.tool_call_count,
-            subRuns: launched.sub_runs,
+            status: run.status,
+            name: agentName(run),
+            duration: run.duration,
+            toolCalls: run.tool_call_count,
+            subRuns: run.sub_runs,
+            answered: run.answered,
           },
         ]),
       ),
-    [runs, agentName],
+    [launched, agentName],
   );
+}
+
+/** The rows of {@link useLaunchedRuns}, for what stands among the lines of that transcript. */
+export const LaunchedRunsContext = createContext<readonly TreeRun[]>(NO_RUNS);
+
+/**
+ * The runs still going below `run`, whatever their depth, as `SubRunsPill` counts them. Asks for
+ * nothing: they are those of its tree once the page read it; until then its own row counts them.
+ */
+export function useGoingSubRuns(run: LaunchingRun): { count: number; runs: readonly TreeRun[] } {
+  const below = runsBelow(useTreeOf(run, false), run, { expected: 0, isUnfolded: () => true });
+  if (!below.known) return { count: run.sub_runs?.active ?? 0, runs: NO_RUNS };
+  const runs = below.rows.flatMap((row) => (isInFlight(row.run) ? [row.run] : []));
+  return { count: runs.length, runs };
 }

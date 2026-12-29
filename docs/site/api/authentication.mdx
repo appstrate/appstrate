@@ -114,13 +114,13 @@ Only API keys can impersonate: with a session cookie or an OIDC token the answer
 
 ## Errors
 
-| Status | `code`               | Meaning                                                                                          |
-| ------ | -------------------- | ------------------------------------------------------------------------------------------------ |
-| 401    | `unauthorized`       | No credential, an invalid or expired key, or no valid session                                    |
-| 403    | `forbidden`          | The credential is valid but lacks the permission, or a context header contradicts the credential |
-| 403    | `not_a_space_member` | The caller holds no role in the requested space                                                  |
-| 404    | `not_found`          | The requested space does not exist, or is private and the caller is not in it                    |
-| 400    | `header_not_allowed` | A header such as `Appstrate-User` was sent with a credential that cannot honor it                |
-| 429    | `rate_limited`       | Too many requests. See [Rate limits](/self-hosting/rate-limits)                                  |
+| Status | `code`               | Meaning                                                                                            |
+| ------ | -------------------- | -------------------------------------------------------------------------------------------------- |
+| 401    | `unauthorized`       | No credential, an invalid or expired key, or no valid session                                      |
+| 403    | `forbidden`          | The credential is valid but lacks the permission, or a context header contradicts the credential   |
+| 403    | `not_a_space_member` | The caller holds no role in the requested space                                                    |
+| 404    | `not_found`          | The requested space does not exist, or is private and the caller is not in it                      |
+| 400    | `header_not_allowed` | A header such as `Appstrate-User` was sent with a credential, or on a route, that does not take it |
+| 429    | `rate_limited`       | Too many requests. See [Rate limits](/self-hosting/rate-limits)                                    |
 
 All errors are RFC 9457 problem documents. See [Errors](/api/errors).

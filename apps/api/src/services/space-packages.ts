@@ -47,7 +47,7 @@ import {
   type IntegrationManifest,
   type IntegrationSourceKind,
 } from "@appstrate/core/integration";
-import type { PackageType } from "@appstrate/core/validation";
+import { readAgentMessageField, type PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { spaceListingOrder } from "./space-lookup.ts";
@@ -862,8 +862,10 @@ async function listActivePackageHints<T extends PackageHint>(
 
 /** One entry in the active-agent hint exposed via get_me. */
 interface ActiveAgentHint extends PackageHint {
-  /** Whether the agent declares an input schema with at least one property. */
+  /** Whether the selector-less launch's definition declares an input schema with at least one property. */
   takes_input: boolean;
+  /** The field of that input that holds what a person says to the agent (`readAgentMessageField`). */
+  message_field: string | null;
   /** Required integrations not active here, in the selector-less launch's definition. */
   inactive_required_integrations: string[];
 }
@@ -890,18 +892,16 @@ export async function listActiveAgentHints(
   const { items, rows, truncated, total } = await listActivePackageHints(
     scope,
     "agent",
-    (base, manifest) => {
-      const properties = asRecord(asRecord(asRecord(manifest.input).schema).properties);
-      return { ...base, takes_input: Object.keys(properties).length > 0 };
-    },
+    (base) => base,
     opts,
   );
-  const inactive = await inactiveRequiredIntegrationIds(
-    await selectorlessLaunchManifests(rows),
-    scope,
-  );
+  const launched = await selectorlessLaunchManifests(rows);
+  const inactive = await inactiveRequiredIntegrationIds(launched, scope);
   const data = items.map((item, i) => ({
     ...item,
+    takes_input:
+      Object.keys(asRecord(asRecord(asRecord(launched[i]!.input).schema).properties)).length > 0,
+    message_field: readAgentMessageField(launched[i]),
     inactive_required_integrations: inactive[i]!,
   }));
   return { data, truncated, total };

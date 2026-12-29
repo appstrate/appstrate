@@ -21,7 +21,6 @@ import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
-import type { AgentInteractionMode } from "@appstrate/core/validation";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { ModelErrorCategory } from "@appstrate/core/model-error";
 import type { PricingStatus } from "../pricing-status.ts";
@@ -224,9 +223,9 @@ export const runs = pgTable(
     // column existed), and stays NULL.
     toolCallCount: integer("tool_call_count"),
     runNumber: integer("run_number"),
-    // Per-run integration connection overrides — the caller's explicit
-    // choice at run kickoff (e.g. "for this run, use my Gmail-Boulot AND my
-    // Gmail-Perso"). Shape: { "@scope/integration": ["<connection_id>", ...] }.
+    // Per-run integration connection overrides — the explicit choice of the
+    // caller, or of the schedule that fired it, at run kickoff (e.g. "for this
+    // run, use my Gmail-Boulot AND my Gmail-Perso"). Shape: { "@scope/integration": ["<connection_id>", ...] }.
     // Under an admin pin or an enforced org default the set that layer imposes
     // is a floor, bound whole: the override only adds to it (`[]` adds
     // nothing), where the admin pin allows additions; elsewhere an id outside
@@ -290,9 +289,10 @@ export const runs = pgTable(
     // No FK: it outlives that run, so a chain that lost a run (this set, `previous_run_id` NULL) is
     // told from a first turn (both NULL). The conversation of any run is this, or its own id.
     conversationId: text("conversation_id"),
-    // How the agent is meant to be used, copied at launch from its saved manifest whatever version
-    // the run executes. NULL when it carries no mark, or for a run created before the column.
-    interactionMode: text("interaction_mode").$type<AgentInteractionMode>(),
+    // The input field that holds what the person says, named by the manifest the run executes
+    // (`readAgentMessageField`). NULL when it names none, or for a run created before the column.
+    // An assistant's may name none: `ofAssistant` tells its runs (`runRowToWireDto`, apps/api).
+    messageField: text("message_field"),
     // The tools the calling application declared at launch and executes itself, as it sent them.
     // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.
     clientTools: jsonb("client_tools").$type<ClientTool[]>(),

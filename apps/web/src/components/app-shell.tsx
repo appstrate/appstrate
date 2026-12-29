@@ -59,7 +59,7 @@ export function AppSidebar({ product }: { product: "studio" | "chat" }) {
     <Sidebar id={APP_SIDEBAR_ID} className={KEYBOARD_VIEWPORT_CLASS}>
       {/* The frame never scrolls: it is the resize handle's containing block, so the handle spans
           its whole height whatever the column below it scrolls to. */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
         {/* At the header's height so the two rules meet across the shell. */}
         <SidebarHeader className="border-sidebar-border h-header flex-row items-center gap-1 border-b px-2 py-0">
           <div className="min-w-0 flex-1">

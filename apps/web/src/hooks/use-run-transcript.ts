@@ -7,7 +7,7 @@ import {
   useRunTranscript,
   type RunTranscriptPageReader,
 } from "@appstrate/ui/transcript/run-transcript";
-import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import { handsOverCalls, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import type { TranscriptText } from "@appstrate/ui/transcript/transcript-text";
 import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
@@ -15,15 +15,15 @@ import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
-import { ApiError } from "../api/errors";
-import { invalidateOrgDetail, invalidatePaths, runKeys } from "../lib/query-keys";
+import { ApiError, isUnreadable } from "../api/errors";
+import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
+import { isInFlight } from "../lib/run-timeline";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
-import { runRest } from "../lib/addresses";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
-import { useReachableSpaceLink } from "./use-can-reach";
+import { useRunPageLink } from "./use-run-page-href";
 import { useSpaceReadScope } from "./use-org-scope";
-import { useCurrentOrgId, useStudioPath } from "./use-scope";
+import { useCurrentOrgId } from "./use-scope";
 
 /** The words a transcript is drawn with: the `chat` namespace its keys name, in the reader's language. */
 export function useTranscriptWords(runsAs?: TranscriptText["runsAs"]): TranscriptText {
@@ -74,6 +74,20 @@ export function useRunTranscriptIn(
   });
 }
 
+/** The lines of `run`'s transcript, what is being written (`live`) after what is recorded. */
+export function useRunItems(
+  run: Parameters<typeof handsOverCalls>[0] & Pick<EnrichedRun, "status">,
+  entries: TranscriptReading["entries"],
+  live: TranscriptReading["live"],
+) {
+  const running = isInFlight(run);
+  const handsOver = handsOverCalls(run);
+  return useMemo(
+    () => transcriptItems(entries, live, { running, handsOver }),
+    [entries, live, running, handsOver],
+  );
+}
+
 /** Where an agent's action stands for its reader; `unavailable`: its run, or it, is not theirs to read. */
 export type ActionReading =
   | { state: "reading" }
@@ -110,9 +124,7 @@ export function useCallAction({
   }
   const error: unknown = read.error;
   if (!error) return { state: "reading" };
-  return error instanceof ApiError && (error.status === 403 || error.status === 404)
-    ? { state: "unavailable" }
-    : { state: "failed", error };
+  return isUnreadable(error) ? { state: "unavailable" } : { state: "failed", error };
 }
 
 /**
@@ -125,8 +137,7 @@ export function useNestedRunHost(
 ): NestedRunHost | null {
   const orgId = useCurrentOrgId();
   const viewAs = useViewAsHeader();
-  const linkInSpace = useReachableSpaceLink();
-  const studio = useStudioPath();
+  const runPage = useRunPageLink();
   return useMemo(
     () =>
       orgId && spaceId
@@ -137,11 +148,11 @@ export function useNestedRunHost(
             readPage: readRunTranscriptPage,
             onStreamRejected: endPreviewIfRefused,
             runs,
-            runHref: ({ runId, spaceId: runSpace, packageId }) =>
-              (packageId && linkInSpace(studio(runRest(packageId, runId)), runSpace)) || undefined,
+            runHref: ({ runId, spaceId: runSpace, packageId = null }) =>
+              runPage({ id: runId, spaceId: runSpace, packageId }),
           }
         : null,
-    [orgId, spaceId, viewAs, runs, linkInSpace, studio],
+    [orgId, spaceId, viewAs, runs, runPage],
   );
 }
 
@@ -149,16 +160,24 @@ export function useNestedRunHost(
  * Re-reads what a file run `runId` published moves: the file lists, the run's file counts, the
  * organization's storage use.
  */
-export function useRefreshPublishedFiles(
-  runId: string | undefined,
-  spaceId: string | null | undefined,
-) {
+function useRefreshPublishedFiles(runId: string | undefined, spaceId: string | null | undefined) {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   return () => {
     void invalidatePaths(qc, ["/api/files"]);
     void qc.invalidateQueries({ queryKey: runKeys.detail(orgId, spaceId, runId) });
     void invalidateOrgDetail(qc);
+  };
+}
+
+/** {@link useRefreshPublishedFiles} for a run another one launched: the row it is listed by counts them. */
+export function useRefreshSubRunFiles(runId: string | undefined, spaceId: string | undefined) {
+  const qc = useQueryClient();
+  const refresh = useRefreshPublishedFiles(runId, spaceId);
+  return () => {
+    refresh();
+    void qc.invalidateQueries({ queryKey: runTreeKeys.all });
+    void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
   };
 }
 

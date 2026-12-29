@@ -55,6 +55,7 @@ import {
   seedLaunchedRun,
   seedMessage,
 } from "../../helpers/message-fixtures.ts";
+import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
 
 /** What a request holds of the conversation: who said what, in order. */
@@ -287,14 +288,8 @@ describe("a conversation that goes back", () => {
           : "Bien.",
       ));
       const q = await said("facture");
-      const call = (await chat.transcript(id)).flatMap((entry) =>
-        entry.kind === "message" && entry.role === "assistant"
-          ? entry.parts.filter((part) => part.type === "tool_call")
-          : [],
-      )[0]!;
       const answer = (label: string) => ({
-        turn_id: q,
-        call_id: call.id,
+        runId: q,
         answers: [{ choices: [label] }],
       });
       const result = () =>
@@ -312,7 +307,7 @@ describe("a conversation that goes back", () => {
       const a3 = await replaced(a2, {});
       expect(result()).toContain("Chosen: Canada");
       const a4 = await replaced(a3, { message: messageOf("la Suisse") });
-      expect(result()).toContain("a message of their own");
+      expect(result()).toContain("Answered by the message that follows.");
       expect(await pathOf()).toEqual({
         head_turn_id: a4,
         versions: [{ turn_id: a4, turn_ids: [a, a2, a3, a4] }],
@@ -326,13 +321,8 @@ describe("a conversation that goes back", () => {
       const other = await said("facture");
       await edit(other, "autre chose");
       await shown(other);
-      const [openCall] = (await chat.transcript(id)).flatMap((entry) =>
-        entry.turn_id === other && entry.kind === "message" && entry.role === "assistant"
-          ? entry.parts.filter((part) => part.type === "tool_call")
-          : [],
-      );
       const run = await chat.open(id, {
-        answer: { turn_id: other, call_id: openCall!.id, skipped: true },
+        answer: { runId: other, skipped: true },
       });
       expect(run).toMatchObject({ status: "success", previousRunId: other });
     });
@@ -666,8 +656,9 @@ describe("a conversation that goes back", () => {
     expect(left).toMatchObject({ status: "open" });
     await shown(b);
     expect((await accept()).status).toBe(200);
-    // Its answer is told on that path, not on the other.
-    await said("alors ?");
+    // Its answer is told on that path, by the message it opens, not on the other.
+    await waitUntil("the message it opens", async () => (await headOf()) !== b);
+    expect((await runEnded(await headOf())).previousRunId).toBe(b);
     expect(platformTextOf(requests.at(-1)!)).toContain(card.id);
     await shown(b2);
     await said("et là ?");

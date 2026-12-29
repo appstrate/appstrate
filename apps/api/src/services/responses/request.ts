@@ -11,6 +11,7 @@ import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form"
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
 import { compileCached } from "@appstrate/core/schema-validation";
+import { readAgentMessageField } from "@appstrate/core/validation";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { ApiError, invalidRequest, parseBody } from "../../lib/errors.ts";
 import { runInputSchema } from "../../lib/launch-schemas.ts";
@@ -325,7 +326,7 @@ function parseJson(text: string): unknown {
  * `text` as the value of the field `name`: the JSON it holds where the field takes that and not the
  * text. A field that takes neither is given the one of its type, for the launch to refuse.
  */
-function fieldValue(schema: JSONSchemaObject, name: string, text: string): unknown {
+export function fieldValue(schema: JSONSchemaObject, name: string, text: string): unknown {
   const value = parseJson(text);
   if (value === undefined) return text;
   let errorsOf: ReturnType<typeof fieldJudge>;
@@ -348,7 +349,7 @@ const declaredFields = (schema: JSONSchemaObject): string[] => [
 ];
 
 /**
- * The input a text makes for an agent that declares no `message`. Only what the schema declares
+ * The input a text makes for an agent that names no message field. Only what the schema declares
  * counts: a value or a lock stored for a field later must not change how a client's text is read.
  */
 function readText(agentId: string, schema: JSONSchemaObject, text: string) {
@@ -377,15 +378,19 @@ export function toAgentInput(
   if (message === undefined) return undefined;
   const schema = asJSONSchemaObject(agent.manifest.input?.schema ?? {});
   const declared = declaredFields(schema);
-  if (earlier.length > 0 && !declared.includes("history")) {
+  const named = readAgentMessageField(agent.manifest);
+  if (earlier.length > 0 && (!declared.includes("history") || named === "history")) {
     throw new ApiError({
       status: 400,
       code: "agent_has_no_history_input",
       title: "Agent Takes No History",
-      detail: `Agent '${agent.id}' takes no earlier message: send the last message alone, continue a response with \`previous_response_id\`, or declare a list named \`history\`, of objects with \`role\` and \`text\`, in its input schema`,
+      detail: `Agent '${agent.id}' takes no earlier message: send the last message alone, continue a response with \`previous_response_id\`, or declare a list named \`history\`, of objects with \`role\` and \`text\`, beside its message field`,
       param: "input",
     });
   }
-  const said = declared.includes("message") ? { message } : readText(agent.id, schema, message);
+  const said =
+    named !== null
+      ? { [named]: fieldValue(schema, named, message) }
+      : readText(agent.id, schema, message);
   return earlier.length > 0 ? { ...said, history: earlier } : said;
 }

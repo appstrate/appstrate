@@ -23,6 +23,7 @@ import {
   UNNAMED_FILE,
 } from "@appstrate/shared-types/chat/run-notice";
 import type { AttachmentImages } from "@appstrate/runner-pi/attachment-inputs";
+import { repliedText } from "./agent-answer.ts";
 import { AGENT_LAUNCH_REPLAY_BUDGET_CHARS, droppedLaunchText } from "./agent-launch.ts";
 
 type UserEntry = Extract<TranscriptEntry, { kind: "message"; role: "user" }>;
@@ -96,6 +97,8 @@ export function userModelText(
       }
       case "file":
         return [attachmentLine(entry.id, part, context)];
+      case "agent_answer":
+        return [repliedText(part)];
       case "platform":
         return [platformPartText(part)];
       case "integration_resumed":

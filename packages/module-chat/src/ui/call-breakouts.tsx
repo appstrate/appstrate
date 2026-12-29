@@ -2,15 +2,13 @@
 
 /**
  * What a call of the conversation keeps in view under its activity's line, whatever the fold (the
- * shared renderer's `breakout` slot): the connect card of a connect kickoff or of a launch refused
- * for a missing connection, the link to a package the call created, the chip of a skill it read, the
- * memory it wrote, the card of the settings it proposes to change.
- * Every other call keeps nothing: its line says it all.
+ * shared renderer's `breakout` slot): what a call keeps in any transcript (`keptByCall`), and what the
+ * chat alone acts on: the connect card of a connect kickoff or of a launch refused for a missing
+ * connection, the card of the settings it proposes to change.
  */
 
 import * as React from "react";
-import { ArrowUpRightIcon } from "lucide-react";
-import { ActivityId, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { CreatedPackageLine } from "@appstrate/ui/transcript/call-cards";
 import { unwrapToolResult } from "@appstrate/ui/transcript/tool-result";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { platformOwnName } from "@appstrate/core/integration";
@@ -18,90 +16,57 @@ import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { useChatHost } from "./runtime-context.ts";
 import { OAuthConnectCard } from "./oauth-connect-card.tsx";
 import { extractAuthOffers, isStartedRunResult } from "./auth-offer.ts";
-import {
-  packageCreatedByImport,
-  packageCreatedByOperation,
-  type CreatedPackage,
-} from "./package-created.ts";
 import { connectPackageIdOf, isConnectOperation } from "@appstrate/core/connect-offer";
-import { callPhase, callSpaceOf } from "./chat-call.ts";
-import { SkillReadBreakout } from "./skill-load.tsx";
-import { MemoryBreakout } from "./memory-line.tsx";
+import {
+  callPhase,
+  callSpaceOf,
+  keptByCall,
+  type CreatedPackage,
+} from "@appstrate/ui/transcript/call-outcome";
+import { SkillLoad } from "./skill-load.tsx";
+import { ChatMemoryLine } from "./memory-line.tsx";
 
-function InvokeOperationBreakout({ item }: { item: ToolCallItem }) {
-  const opId = asRecordOrNull(item.arguments)?.operation_id;
-  const operation = typeof opId === "string" ? opId : "";
-  const phase = callPhase(item);
-  const result = item.response?.response;
-
-  if (isConnectOperation(operation)) {
-    const packageId = connectPackageIdOf(item.arguments);
-    if (!packageId) return null;
-    // One connect card: each connect route mints a single link.
-    const offer = extractAuthOffers(result)[0];
-    if (!offer && phase !== "running") return null;
-    return (
-      <OAuthConnectCard
-        spaceId={callSpaceOf(item)}
-        authUrl={offer?.authUrl}
-        state={offer?.state}
-        packageId={packageId}
-        toolCallId={item.callId}
-        expiresAt={offer?.expiresAt}
-        offeredAt={offer?.offeredAt}
-      />
-    );
-  }
-
-  const created =
-    phase === "success" ? packageCreatedByOperation(operation, unwrapToolResult(result)) : null;
-  return created ? (
-    <CreatedPackageLink created={created} toolCallId={item.callId} spaceId={callSpaceOf(item)} />
-  ) : null;
+function ConnectBreakout({ item }: { item: ToolCallItem }) {
+  const operation = asRecordOrNull(item.arguments)?.operation_id;
+  if (typeof operation !== "string" || !isConnectOperation(operation)) return null;
+  const packageId = connectPackageIdOf(item.arguments);
+  if (!packageId) return null;
+  // One connect card: each connect route mints a single link.
+  const offer = extractAuthOffers(item.response?.response)[0];
+  if (!offer && callPhase(item) !== "running") return null;
+  return (
+    <OAuthConnectCard
+      spaceId={callSpaceOf(item)}
+      authUrl={offer?.authUrl}
+      state={offer?.state}
+      packageId={packageId}
+      toolCallId={item.callId}
+      expiresAt={offer?.expiresAt}
+      offeredAt={offer?.offeredAt}
+    />
+  );
 }
 
 /** Tool calls whose package write the host was already told about, this page life. */
 const announcedPackageWrites = new Set<string>();
 
-/** The package a call created, one click away; mounting it tells the host once per call. */
-function CreatedPackageLink({
-  created,
-  toolCallId,
-  spaceId,
+/** The package a call created, one click away; drawing it tells the host once per call. */
+function CreatedPackageBreakout({
+  item,
+  created: { type, packageId },
 }: {
+  item: ToolCallItem;
   created: CreatedPackage;
-  toolCallId: string;
-  spaceId: string | undefined;
 }) {
-  const { t, onPackagesChanged, packageHref } = useChatHost();
+  const { onPackagesChanged, packageHref } = useChatHost();
+  const { callId } = item;
   React.useEffect(() => {
-    if (announcedPackageWrites.has(toolCallId)) return;
-    announcedPackageWrites.add(toolCallId);
+    if (announcedPackageWrites.has(callId)) return;
+    announcedPackageWrites.add(callId);
     onPackagesChanged();
-  }, [toolCallId, onPackagesChanged]);
-  const href = packageHref(created.type, created.packageId, spaceId);
-  if (!href) return null;
-  return (
-    <ActivityLine lead={<ArrowUpRightIcon aria-hidden className="text-primary" />}>
-      <a
-        href={href}
-        className="text-primary flex min-w-0 items-center gap-1.5 font-medium hover:underline"
-      >
-        {t("tool.packageCreated.open")}
-        <ActivityId>{created.packageId}</ActivityId>
-      </a>
-    </ActivityLine>
-  );
-}
-
-function ImportPackageBreakout({ item }: { item: ToolCallItem }) {
-  const created =
-    item.state === "success"
-      ? packageCreatedByImport(unwrapToolResult(item.response?.response))
-      : null;
-  return created ? (
-    <CreatedPackageLink created={created} toolCallId={item.callId} spaceId={callSpaceOf(item)} />
-  ) : null;
+  }, [callId, onPackagesChanged]);
+  const href = packageHref(type, packageId, callSpaceOf(item));
+  return href ? <CreatedPackageLine packageId={packageId} href={href} /> : null;
 }
 
 /**
@@ -128,8 +93,6 @@ function RunConnectOffers({ item }: { item: ToolCallItem }) {
   ));
 }
 
-const RunConnectOffersBreakout = React.memo(RunConnectOffers);
-
 /** The card is the host's, drawn from what the platform stored: the call only says which one. */
 function ProposalBreakout({ item }: { item: ToolCallItem }) {
   const { ProposalCard } = useChatHost();
@@ -140,23 +103,24 @@ function ProposalBreakout({ item }: { item: ToolCallItem }) {
   ) : null;
 }
 
-const MemoryWriteBreakout = React.memo(MemoryBreakout);
-
 const BREAKOUTS: Partial<Record<string, React.ComponentType<{ item: ToolCallItem }>>> = {
-  invoke_operation: React.memo(InvokeOperationBreakout),
-  import_package_file: React.memo(ImportPackageBreakout),
-  start_run: RunConnectOffersBreakout,
-  continue_run: RunConnectOffersBreakout,
-  read_resource: React.memo(SkillReadBreakout),
-  read: React.memo(SkillReadBreakout),
-  note: MemoryWriteBreakout,
-  edit_note: MemoryWriteBreakout,
-  pin: MemoryWriteBreakout,
-  propose_settings: React.memo(ProposalBreakout),
+  invoke_operation: ConnectBreakout,
+  start_run: RunConnectOffers,
+  continue_run: RunConnectOffers,
+  propose_settings: ProposalBreakout,
 };
 
 /** What `item` keeps in view; nothing for most calls. */
-export function CallBreakout({ item }: { item: ToolCallItem }) {
+export const CallBreakout = React.memo(function CallBreakout({ item }: { item: ToolCallItem }) {
+  const kept = keptByCall(item);
+  switch (kept?.kind) {
+    case "package":
+      return <CreatedPackageBreakout item={item} created={kept} />;
+    case "skill":
+      return <SkillLoad skill={kept} phase={callPhase(item)} />;
+    case "memory":
+      return <ChatMemoryLine memory={kept} />;
+  }
   const Breakout = BREAKOUTS[platformOwnName(item.name)];
   return Breakout ? <Breakout item={item} /> : null;
-}
+});

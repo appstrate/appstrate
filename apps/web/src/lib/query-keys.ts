@@ -59,12 +59,17 @@ export function invalidateOrgPackageSettings(qc: QueryClient): Promise<unknown> 
 export const runKeys = {
   /** Prefix — every run-detail entry. */
   all: ["run"] as const,
+  /** Prefix — the run-detail entries of one organization. */
+  inOrg: (orgId: Id) => ["run", orgId] as const,
   /** Prefix — every run-detail entry of one space. */
   inSpace: (orgId: Id, spaceId: Id) => ["run", orgId, spaceId] as const,
   detail: (orgId: Id, spaceId: Id, runId: Id) => ["run", orgId, spaceId, runId] as const,
 };
 
-/** Refetch every cached run detail when the file's container is unknown at the call site: deleting a produced file changes `file_counts` (tab badge, single-file rule). */
+/**
+ * Every cached run detail, when the call site cannot name the runs it moves: deleting a produced file
+ * changes `file_counts` (tab badge, single-file rule), a write to an agent `can_message`.
+ */
 export function invalidateRunDetails(qc: QueryClient) {
   return qc.invalidateQueries({ queryKey: runKeys.all });
 }
@@ -76,6 +81,7 @@ interface RunListFilters {
   kind?: string;
   status?: string;
   unread?: boolean;
+  awaitingAnswer?: boolean;
   messages?: boolean;
   period?: RunPeriod;
   spaceKind?: RunSpaceScope["spaceKind"];

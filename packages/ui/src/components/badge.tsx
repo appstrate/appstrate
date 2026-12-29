@@ -18,6 +18,7 @@ const badgeVariants = cva(
         outline: "text-foreground",
         success: "border-transparent bg-success/20 text-success",
         warning: "border-transparent bg-warning/20 text-warning",
+        input_required: "border-warning/60 bg-warning/10 text-warning",
         running: "border-transparent bg-primary/20 text-primary",
         pending: "border-transparent bg-muted text-muted-foreground",
         timeout: "border-transparent bg-warning/20 text-warning",

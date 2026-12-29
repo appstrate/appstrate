@@ -2,30 +2,44 @@
 
 import { z } from "zod";
 import { Hono } from "hono";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
 import {
   getRun,
   getRunFull,
+  runAgentIdentity,
   deletePackageRuns,
   listPackageRuns,
   listGlobalRuns,
   summarizeGlobalRuns,
 } from "../services/state/runs.ts";
 import {
-  inlineScope,
+  continuesAs,
+  inlineAsked,
   launchAgentRun,
+  launchAnswer,
   launchInlineRun,
   readRunInRequestSpace,
-  requestedContinuation,
 } from "../services/request-run-launch.ts";
 import { cancelRun } from "../services/run-cancel.ts";
-import { rateLimit, rateLimitAgentLaunch } from "../middleware/rate-limit.ts";
+import { readAskedRun, readRunQuestion, type AskedRun } from "../services/asked-run.ts";
+import { abandonRun } from "../services/run-abandon.ts";
+import {
+  rateLimit,
+  rateLimitAgentLaunch,
+  rateLimitInlineLaunch,
+} from "../middleware/rate-limit.ts";
+import { guardWhen } from "../middleware/handler-marker.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { notFound, conflict, type ResolutionFieldError } from "../lib/errors.ts";
 import { assertRunVisible, messageReader, readNamedRun } from "../lib/named-run.ts";
-import { runReadCondition, runVisibilityFilter, requireRunsRead } from "../lib/run-visibility.ts";
+import {
+  continuesRun,
+  runReadCondition,
+  runVisibilityFilter,
+  requireRunsRead,
+} from "../lib/run-visibility.ts";
 import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
@@ -48,7 +62,7 @@ import {
   assertContextFilesFieldAvailable,
   normalizeContextFileUris,
 } from "../services/inline-run.ts";
-import { agentReadIsSummary, assertLaunchDependenciesAccessible } from "../lib/package-access.ts";
+import { agentReadIsSummary, holdsPackageWriteAuthority } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
@@ -69,9 +83,12 @@ import { SCOPED_PACKAGE_ROUTE } from "./scoped-package-route.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
 import { CANCELLED_BY_USER } from "@appstrate/core/run-status";
 import { modelGenerationSettingsSchema } from "@appstrate/core/model-generation";
+import { questionReplySchema, questionReplyShape } from "@appstrate/core/question";
 import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/core/transcript-page";
 import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
+import { isChatMessage } from "../services/chat-messages/is-chat-message.ts";
 import { canReply } from "../services/chat-messages/reply.ts";
+import { canMessage } from "../services/run-message.ts";
 import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts";
 
 /**
@@ -144,7 +161,35 @@ const inlineRunBodySchema = z
   })
   .strict();
 
+/** Body of `POST /runs/{id}/answer`: the reply, and the connections to launch with instead. */
+export const runAnswerBodySchema = questionReplyShape
+  .extend({ connection_overrides: connectionOverridesSchema.optional() })
+  .transform(({ connection_overrides: connectionOverrides, ...fields }, ctx) => {
+    const { data: reply, error } = questionReplySchema.safeParse(fields);
+    if (reply) return { reply, connectionOverrides };
+    ctx.addIssue({ code: "custom", message: error.issues[0]!.message });
+    return z.NEVER;
+  });
+
 // --- Router ---
+
+/** The run each answer names, read ahead of the guards that judge its launch. */
+const askedRuns = new WeakMap<Context, AskedRun>();
+const askedOf = (c: Context) => askedRuns.get(c)!;
+
+/** A run its caller may not continue is a missing one, as at every door that continues one. */
+const readAsked: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const run = await readAskedRun(getSpaceScope(c), c.req.param("id")!);
+  if (!run || !continuesRun(callerPermissions(c), getActor(c), run))
+    throw notFound("Run not found");
+  askedRuns.set(c, run);
+  return next();
+};
+
+const ofSavedAgent = (guard: MiddlewareHandler<AppEnv>) =>
+  guardWhen((c) => !askedOf(c).inline, guard);
+const ofInlineRun = (guard: MiddlewareHandler<AppEnv>) =>
+  guardWhen((c) => askedOf(c).inline, guard);
 
 /** A launch body as the idempotency cache keeps it: no connect link on `warnings`. */
 function storedLaunchBody(body: Record<string, unknown>): Record<string, unknown> {
@@ -251,7 +296,8 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
 
   const row = await read();
   if (!row) throw notFound("Run not found");
-  if (waitMs === 0 || TERMINAL_RUN_STATUSES.has(row.status)) return c.json(await withReply(c, row));
+  if (waitMs === 0 || TERMINAL_RUN_STATUSES.has(row.status))
+    return c.json(await runDetail(c, row, grants));
 
   const apiKeyId = c.get("apiKeyId");
   await waitForRunTerminal({
@@ -270,23 +316,29 @@ export async function respondRun(c: Context<AppEnv>, orgId: string, grants: Spac
   // The run can be deleted mid-wait (e.g. DELETE agent runs): the same 404.
   const fresh = await read();
   if (!fresh) throw notFound("Run not found");
-  return c.json(await withReply(c, fresh));
+  return c.json(await runDetail(c, fresh, grants));
 }
 
-/** A run as its page reads it: with whether its reader may reply to it. */
-const withReply = async (c: Context<AppEnv>, run: EnrichedRun): Promise<EnrichedRun> => ({
-  ...run,
-  can_reply: await canReply(c, run),
-});
+/** A run as its page reads it: with what its reader may do of it. */
+async function runDetail(
+  c: Context<AppEnv>,
+  run: EnrichedRun,
+  grants: readonly SpaceGrant[] = [callerSpaceGrant(c)],
+): Promise<EnrichedRun> {
+  const permissions = grants.find((g) => g.spaceId === run.spaceId)?.permissions ?? new Set();
+  const [can_reply, question] = await Promise.all([
+    canReply(c, run),
+    readRunQuestion(run, continuesAs(c), permissions, (id) =>
+      holdsPackageWriteAuthority(c, id, run.spaceId),
+    ),
+  ]);
+  const can_message = await canMessage(c, run, question, permissions);
+  return { ...run, can_reply, can_message, question };
+}
 
-/**
- * Cancel the run `runId` for the request's caller; resolves to the run as it ended. The route asks
- * for `runs:cancel`; which runs the caller may name is judged here.
- */
-export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Promise<EnrichedRun> {
-  const scope = getSpaceScope(c);
-
-  const run = await getRun(scope, runId);
+/** The run `runId`, for a caller who may cancel it: the route asks for `runs:cancel`. */
+async function runToCancel(c: Context<AppEnv>, runId: string) {
+  const run = await getRun(getSpaceScope(c), runId);
   if (!run) {
     throw notFound("Run not found");
   }
@@ -296,6 +348,15 @@ export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Pro
   // operator — cancels only what it may read, and a run it may not read 404s
   // rather than 403s. Scope alone (org+space) is not enough here.
   await assertRunVisible(c, run);
+  return run;
+}
+
+/**
+ * Cancel the run `runId` for the request's caller; resolves to the run as it ended. One
+ * that asked has ended: `POST /runs/{id}/cancel` alone ends its wait.
+ */
+export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Promise<EnrichedRun> {
+  const run = await runToCancel(c, runId);
 
   // Verify cancellable
   if (run.status !== "pending" && run.status !== "running") {
@@ -309,19 +370,26 @@ export async function cancelRequestedRun(c: Context<AppEnv>, runId: string): Pro
   if (!closed) {
     throw conflict("not_cancellable", "This run cannot be cancelled");
   }
+  return cancelledRun(c, run);
+}
 
+/** Record that the caller ended `run`; resolves to the run as it ended. */
+async function cancelledRun(
+  c: Context<AppEnv>,
+  run: Awaited<ReturnType<typeof runToCancel>>,
+): Promise<EnrichedRun> {
   await recordAuditFromContext(c, {
     action: "run.cancelled",
     resourceType: "run",
-    resourceId: runId,
+    resourceId: run.id,
     before: { status: run.status },
     after: { status: "cancelled", packageId: run.packageId },
   });
 
-  // Return the bare updated run resource — read AFTER synthesiseFinalize so
+  // Return the bare updated run resource — read once it is written, so
   // the response reflects the terminal state (`status: "cancelled"`, cost,
   // completed_at). Same DTO and serializer as GET /runs/:id.
-  const row = await readRunInRequestSpace(c, runId);
+  const row = await readRunInRequestSpace(c, run.id);
   if (!row) {
     // The run was readable above; a miss here means a concurrent delete
     // raced the finalize. The resource is gone — surface the same 404 a
@@ -436,7 +504,7 @@ export function createRunsRouter() {
     return c.json(progress);
   });
 
-  // POST /api/runs/:id/cancel — cancel a running/pending run
+  // POST /api/runs/:id/cancel — cancel a running/pending run, or end the wait of one that asked
   //
   // Funnels through `cancelRun` → `synthesiseFinalize` so the cancellation traverses the
   // exact same terminal-state pipeline as success/timeout/fail: cost is
@@ -445,8 +513,39 @@ export function createRunsRouter() {
   // once. Pre-fix, this route wrote `status='cancelled'` and closed the sink
   // directly — no terminal broadcast fired and a billing module never debited
   // credits for cancelled runs that had already burned LLM tokens.
-  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) =>
-    c.json(await withReply(c, await cancelRequestedRun(c, c.req.param("id")!))),
+  //
+  // A run that asked went through it already: `abandonRun` only settles its question, for whoever
+  // may answer it. A chat message is answered in its conversation alone, and refused as any that ended.
+  router.post("/runs/:id/cancel", requirePermission("runs", "cancel"), async (c) => {
+    const run = await runToCancel(c, c.req.param("id")!);
+    if (run.status !== "input_required" || isChatMessage(run)) {
+      return c.json(await runDetail(c, await cancelRequestedRun(c, run.id)));
+    }
+    await abandonRun(getSpaceScope(c), run.id, continuesAs(c));
+    return c.json(await runDetail(c, await cancelledRun(c, run)));
+  });
+
+  // POST /api/runs/:id/answer — launch the run that answers one that asked. Its guards are those of
+  // the launch it stands for: the agent's, or the inline one.
+  router.post(
+    "/runs/:id/answer",
+    requirePermission("agents", "run"),
+    requireRunsRead,
+    readAsked,
+    ofSavedAgent(rateLimitAgentLaunch((c) => runAgentIdentity(askedOf(c)))),
+    ofSavedAgent(requireAgent((c) => runAgentIdentity(askedOf(c)))),
+    // An exchange stays in its space: no other one could launch this run instead.
+    ofSavedAgent(requireActiveAgent(async () => [])),
+    ofInlineRun(rateLimitInlineLaunch(getInlineRunLimits().rate_per_min)),
+    ofInlineRun(requireInlineCompose()),
+    runLaunchIdempotency(),
+    async (c) => {
+      const body = await readJsonBody(c, runAnswerBodySchema);
+      const asked = askedOf(c);
+      const agent = asked.inline ? undefined : c.get("package");
+      const { run, warnings } = await launchAnswer(c, asked, agent, body);
+      return c.json({ ...run, warnings }, 201);
+    },
   );
 
   // POST /api/runs/inline — execute an inline (no persisted package) agent.
@@ -461,7 +560,7 @@ export function createRunsRouter() {
     // Dedicated rate limit — the cap is loaded from INLINE_RUN_LIMITS
     // each time the middleware is constructed. We read it at route-build
     // time; changes to the env require a reboot.
-    rateLimit(getInlineRunLimits().rate_per_min),
+    rateLimitInlineLaunch(getInlineRunLimits().rate_per_min),
     // Composing: mirror of `canComposeInline` (@appstrate/core/permissions),
     // one guard per grant so a refusal names the one missing.
     requireInlineCompose(),
@@ -495,20 +594,10 @@ export function createRunsRouter() {
     requirePermission("agents", "write"),
     requirePermission("agents", "run"),
     async (c) => {
-      const orgId = c.get("orgId");
-      const spaceId = c.get("spaceId");
-      const actor = getActor(c);
       const body = await readJsonBody(c, inlineRunBodySchema);
 
-      await requestedContinuation(c, body.previous_response_id);
-      const { agent, warnings } = await runInlinePreflight({
-        orgId,
-        spaceId,
-        actor,
-        body: inlineScope(c, body).body,
-        mode: "accumulate",
-        authorizeDependencies: (manifest) => assertLaunchDependenciesAccessible(c, manifest),
-      });
+      const { modelIds, preflight } = await inlineAsked(c, body);
+      const { agent, warnings } = await runInlinePreflight({ ...preflight, mode: "accumulate" });
       // Same reserved-name rule as the run endpoint — a manifest that validates
       // here must be runnable there.
       assertContextFilesFieldAvailable(body.manifest, body.input);
@@ -516,10 +605,10 @@ export function createRunsRouter() {
 
       const skillWarnings = await declaredSkillsFillContextWarnings({
         agentManifest: agent.manifest as Record<string, unknown>,
-        orgId,
-        dependencyOverrides: null,
+        orgId: c.get("orgId"),
+        dependencyOverrides: preflight.dependencyOverrides ?? null,
         packageId: agent.manifest.name,
-        modelIds: body.modelId ? [body.modelId] : [],
+        modelIds,
         payerUserId: requestPayerUserId(c),
       });
       // Failures never reach this line — the preflight throws problem+json

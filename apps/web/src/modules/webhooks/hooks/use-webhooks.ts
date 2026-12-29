@@ -24,6 +24,7 @@ export type WebhookEvent = Extract<CreateWebhookBody, { level: "space" }>["event
 const WEBHOOK_EVENT_SET: Record<WebhookEvent, true> = {
   "run.started": true,
   "run.success": true,
+  "run.input_required": true,
   "run.failed": true,
   "run.timeout": true,
   "run.cancelled": true,

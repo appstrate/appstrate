@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { QuestionAnswer } from "@appstrate/core/question";
+import type { AskedQuestion, QuestionAnswer, QuestionOutcome } from "@appstrate/core/question";
 import { useTranscriptText } from "./transcript-text.ts";
 
 /** What the person answered to one question: the choices taken, their own words, or neither. */
-export function AnswerLines({ answer: { choices, text } }: { answer: QuestionAnswer }) {
+function AnswerLines({ answer: { choices, text } }: { answer: QuestionAnswer }) {
   const { t } = useTranscriptText();
   if (!choices?.length && !text) {
     return <p className="text-muted-foreground italic">{t("question.noAnswer")}</p>;
@@ -13,6 +13,63 @@ export function AnswerLines({ answer: { choices, text } }: { answer: QuestionAns
     <div className="flex flex-col gap-1 font-medium break-words">
       {!!choices?.length && <p>{choices.join(", ")}</p>}
       {text && <p className="whitespace-pre-wrap">{text}</p>}
+    </div>
+  );
+}
+
+/** The questions with what was answered to each, or the choices nobody took. */
+function QuestionAnswers({
+  questions,
+  answers,
+}: {
+  questions: readonly AskedQuestion[];
+  answers: readonly QuestionAnswer[] | null;
+}) {
+  return (
+    <dl className="flex flex-col gap-4">
+      {questions.map(({ question, choices }, index) => {
+        return (
+          <div key={index} className="flex min-w-0 flex-col gap-1">
+            <dt className={answers ? "text-muted-foreground break-words" : "break-words"}>
+              {question}
+            </dt>
+            {answers ? (
+              <dd>
+                <AnswerLines answer={answers[index] ?? {}} />
+              </dd>
+            ) : (
+              choices?.map(({ label }) => (
+                <dd key={label} className="text-muted-foreground break-words">
+                  {label}
+                </dd>
+              ))
+            )}
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+/** What was answered to an agent, for whoever reads it, under its questions when they are known. */
+export function GivenAnswer({
+  questions,
+  outcome,
+}: {
+  questions?: readonly AskedQuestion[] | undefined;
+  outcome: QuestionOutcome;
+}) {
+  const { t } = useTranscriptText();
+  const answers = "answers" in outcome ? outcome.answers : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {questions?.length ? (
+        <QuestionAnswers questions={questions} answers={answers} />
+      ) : (
+        answers?.map((answer, index) => <AnswerLines key={index} answer={answer} />)
+      )}
+      {"skipped" in outcome && <p>{t("transcript.question.skipped")}</p>}
+      {"in_message" in outcome && <p>{t("transcript.question.inMessage")}</p>}
     </div>
   );
 }

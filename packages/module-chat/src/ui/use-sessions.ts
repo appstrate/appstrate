@@ -92,26 +92,18 @@ export function useSessions(transport?: ChatTransport, q = "") {
 /**
  * One conversation by id, whatever the list's filter (`null`: none): the same cache entry as the
  * chat page's history, so the shell's title, spaces and info read what the thread holds.
- * `enabled: false` holds the read under the same key: what the cache already holds still shows.
  */
-export function useSessionDetail(
-  id: string | null,
-  { enabled = true }: { enabled?: boolean } = {},
-) {
-  return useSessionDetailQuery(useChatTransport(), id, enabled);
+export function useSessionDetail(id: string | null) {
+  return useSessionDetailQuery(useChatTransport(), id);
 }
 
-function useSessionDetailQuery(
-  transport: ChatTransport | undefined | null,
-  id: string | null,
-  enabled = true,
-) {
+function useSessionDetailQuery(transport: ChatTransport | undefined | null, id: string | null) {
   const project = usePendingSessionLimits(transport?.orgId);
   // A conversation whose first turn has just left is not on the server yet.
   const awaitingCreation = useSessionAwaitingCreation(id);
   return useQuery({
     ...sessionQuery(transport, id),
-    enabled: enabled && !awaitingCreation,
+    enabled: !awaitingCreation,
     select: (row) => row && project(row),
   });
 }
@@ -150,13 +142,20 @@ export function useActiveSessionRead(
  * `unread` is server-computed per session; this shares the sessions query (same
  * key → one request) with the in-chat list, so the badge and the sidebar dots
  * stay consistent (loaded pages only: an unread reply bumps its session to the head).
- * The viewed conversation is kept read by ChatPage, so it is not counted. Pass
- * `enabled: false` when the chat feature is off.
+ * `activeId`, the open conversation, is never counted, as the list never dots it.
+ * Pass `enabled: false` when the chat feature is off.
  */
-export function useChatUnreadCount(transport?: ChatTransport, enabled = true): number {
+export function useChatUnreadCount(
+  transport: ChatTransport | undefined,
+  enabled: boolean,
+  activeId: string | null,
+): number {
   // The badge is mounted on every page, including before a space is picked.
   const { data } = useInfiniteQuery(sessionsQuery(transport, enabled));
-  return useMemo(() => (data ?? []).filter((s) => s.unread).length, [data]);
+  return useMemo(
+    () => (data ?? []).filter((s) => s.unread && s.id !== activeId).length,
+    [data, activeId],
+  );
 }
 
 /**

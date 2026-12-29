@@ -73,9 +73,10 @@ const spaceReach = (c: Context<AppEnv>) => spacesOf(getSpaceScope(c));
 
 /**
  * The recipient's notification feed — the dashboard bell: what needs their
- * attention (a failed run, an agent's message, tools to review). Opening the run
- * of a `run_failed` reads it (`PUT /api/runs/{id}/read`); every kind is read
- * with `PUT /api/notifications/{id}/read`.
+ * attention (a failed run, a question or a message of an agent, tools to review).
+ * Opening the run of a `run_failed` reads it (`PUT /api/runs/{id}/read`); every
+ * kind is read with `PUT /api/notifications/{id}/read`, but the question of a
+ * run that waits, which answers `204` and stays unread.
  */
 export function createNotificationsRouter() {
   const router = new Hono<AppEnv>();

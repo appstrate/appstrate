@@ -62,10 +62,11 @@ export function pickModel(models: readonly OrgModelInfo[], modelId?: string): Li
       "The selected model can no longer serve inference: its credential must be reconnected (Settings › Me here › My model keys for your own, Settings › Organization settings › Models for the organization's).",
     );
   }
-  throw invalidRequest(
-    modelId
-      ? `Model "${modelId}" is not an enabled model on this instance.`
-      : "No enabled model is configured (Settings › Organization settings › Models).",
+  if (modelId) throw invalidRequest(`Model "${modelId}" is not an enabled model on this instance.`);
+  // A 409, not a 400: the chat words the code of a refusal the person can act on (`refusalCode`).
+  throw conflict(
+    "no_enabled_model",
+    "No enabled model is configured (Settings › Organization settings › Models).",
   );
 }
 

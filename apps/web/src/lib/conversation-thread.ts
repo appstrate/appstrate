@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { branchEnd } from "@appstrate/core/run-branch";
 import type { EnrichedRun } from "@appstrate/shared-types";
 
 type MessageRow = Pick<EnrichedRun, "id" | "previous_response_id" | "conversation_id">;
@@ -19,15 +20,8 @@ interface Placed<T> {
   children: Placed<T>[];
 }
 
-/**
- * The branch of a conversation that `target` is in, oldest first, down to its most recent end.
- * `messages`: all those the reader may read, newest first, as the run lists order them. A null or
- * unknown `target` is the most recent one.
- */
-export function conversationThread<T extends MessageRow>(
-  messages: readonly T[],
-  target: string | null,
-): ConversationTurn<T>[] {
+/** Each of `messages`, newest first, under the one it continues. */
+function place<T extends MessageRow>(messages: readonly T[]) {
   const placed = new Map<string, Placed<T>>();
   /** What the messages that continue an unreadable one hang from, by the id of that one. */
   const aboveUnreadable = new Map<string, Placed<T> | null>();
@@ -57,14 +51,29 @@ export function conversationThread<T extends MessageRow>(
     placed.set(message.id, latest);
   }
 
-  const start = (target !== null && placed.get(target)) || latest;
-  const branch: Placed<T>[] = [];
-  for (let at = start; at; at = at.parent) branch.unshift(at);
-  const latestChild = (of: Placed<T> | null) => of?.children[of.children.length - 1];
-  for (let at = latestChild(start); at; at = latestChild(at)) branch.push(at);
-  return branch.map(({ message, gap, parent }) => ({
-    message,
-    gap,
-    choices: (parent?.children ?? roots).map((sibling) => sibling.message),
+  return { placed, roots };
+}
+
+/**
+ * The branch the message `target` is on, oldest first: what led to it, it, and what follows it, down
+ * to the last message under it ({@link branchEnd}). `messages`: all those of its conversation the
+ * reader may read, newest first, as the run lists order them.
+ */
+export function conversationThread<T extends MessageRow>(
+  messages: readonly T[],
+  target: string,
+): ConversationTurn<T>[] {
+  const { placed, roots } = place(messages);
+  const listed = [...placed.values()].map(({ message, parent }) => ({
+    id: message.id,
+    parentId: parent?.message.id ?? null,
   }));
+  let at = placed.get(branchEnd(listed, target)) ?? null;
+  const thread: ConversationTurn<T>[] = [];
+  for (; at; at = at.parent) {
+    const { message, gap, parent } = at;
+    const choices = (parent?.children ?? roots).map((sibling) => sibling.message);
+    thread.unshift({ message, gap, choices });
+  }
+  return thread;
 }

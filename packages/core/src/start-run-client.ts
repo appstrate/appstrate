@@ -7,6 +7,12 @@ import { terminalRunStatusValues } from "./run-status.ts";
 import { PLATFORM_INTEGRATION_ID, PLATFORM_INTEGRATION_RANGE } from "./integration.ts";
 import { AFPS_SCHEMA_URLS, AFPS_SCHEMA_VERSION } from "./validation.ts";
 import {
+  ANSWER_TEXT_MAX_CHARS,
+  QUESTION_REPLY_FORMS,
+  readQuestionReply,
+  type QuestionReply,
+} from "./question.ts";
+import {
   MODEL_REASONING_LEVELS,
   modelReasoningLevelSchema,
   type ModelGenerationSettings,
@@ -39,6 +45,18 @@ export const START_RUN_CHAT_RESUME =
   "result. Launch a run that needs that result in that later turn, not now. With nothing else to " +
   "do, end your turn with one short sentence telling the user what is under way, and no tool " +
   "call: that is how you wait. Neither a second launch nor `getRun` makes the result come sooner.";
+
+/** How to answer a run that ended on a question, told beside its questions wherever they are read. */
+export const START_RUN_HOW_TO_ANSWER =
+  'Answer with `start_run`: `kind: "answer"`, `previous_response_id` the `id` of this run, ' +
+  `\`answer\`: ${QUESTION_REPLY_FORMS}, and \`space_id\`, if you take one, the space it ran in. ` +
+  "Answer what you know; ask the person for what only they know, then answer. The run you launch " +
+  "goes on from there.";
+
+/** The same, where the run waits for the person and its reader may not answer: a run, in their place. */
+export const START_RUN_NOT_YOURS_TO_ANSWER =
+  "It waits for the person you act for, and refuses your answer: put its question, with every " +
+  "option, in your own result.";
 
 /**
  * Inline ceiling for a run's `result`, and for its `error`, inside a tool result (≈8k tokens):
@@ -127,10 +145,12 @@ export interface StartRunClientOptions {
   inlineRunModel?: InlineRunModel;
   /** As in {@link ShapeStartRunOptions}. */
   textAnswer?: boolean;
+  /** The run of the call, launched already: it is followed, and nothing is launched. */
+  launched?: StartRunLaunch;
 }
 
-/** What a `start_run` call launches, its arguments checked and its inline manifest completed. */
-export type StartRunRequest = {
+/** What a call launches of its own, beside the agent or the inline run it names. */
+interface NewRunRequest {
   input?: Record<string, unknown>;
   /** The map's values are the launch's to validate. */
   connectionOverrides?: Record<string, unknown>;
@@ -140,19 +160,27 @@ export type StartRunRequest = {
   generation?: ModelGenerationSettings;
   /** The run to continue, for the launch to judge. */
   previousResponseId?: string;
-} & (
-  | {
+}
+
+/** What a `start_run` call launches, its arguments checked and its inline manifest completed. */
+export type StartRunRequest =
+  | (NewRunRequest & {
       kind: "agent";
       packageId: string;
       version?: string;
-    }
-  | {
+    })
+  | (NewRunRequest & {
       kind: "inline";
       manifest: Record<string, unknown>;
       prompt: string;
       contextFiles?: unknown[];
-    }
-);
+    })
+  /** The run that answers `previousResponseId`, which says all of what it runs. */
+  | (Pick<NewRunRequest, "connectionOverrides"> & {
+      kind: "answer";
+      previousResponseId: string;
+      answer: QuestionReply;
+    });
 
 interface ShapeStartRunOptions {
   /**
@@ -330,6 +358,7 @@ const START_RUN_ARGUMENTS = [
   "modelId",
   "reasoning_level",
   "previous_response_id",
+  "answer",
 ] as const;
 export type StartRunArgument = (typeof START_RUN_ARGUMENTS)[number];
 
@@ -354,6 +383,20 @@ function unknownArgumentsError(
       "An unrecognised argument is not applied, so it is refused here rather than ignored.",
     arguments: unknown,
   };
+}
+
+/** What `kind: "answer"` takes, beside its caller's own arguments. */
+const ANSWER_ARGUMENTS: readonly StartRunArgument[] = [
+  "kind",
+  "previous_response_id",
+  "answer",
+  "connection_overrides",
+];
+
+/** Whether an argument says anything: a model may fill those it leaves out with nothing. */
+export function saysSomething(value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  return typeof value !== "object" || Object.keys(value).length > 0;
 }
 
 /** Why a launch was refused before dispatch: an argument absent, undeclared, or malformed. */
@@ -522,13 +565,15 @@ export function isStartRunTerminalStatus(status: unknown): boolean {
 
 /**
  * Project a run record onto the documented start_run payload —
- * `{ id, packageId, status, done, result?, error? }` (`result`/`error` only once
+ * `{ id, packageId, status, done, result?, question?, error? }` (the last three only once
  * `done`). A run that gave no `result` has its last message for one, `{ message }`
- * (`final_message` of the run resource). The full run resource also carries operational fields
- * (cost, token usage, timestamps) the model has no use for: the
- * chat UI already renders live progress and metrics from the run's SSE stream,
- * and a model that sees a cost or a duration tends to quote it back at the
- * user. A caller that genuinely needs the full resource reads `getRun`.
+ * (`final_message` of the run resource). One that ended `input_required` has its `question`,
+ * `{ questions, how_to_answer }`, from the `question` of the record: what it asked, and whether its
+ * reader is the one it waits for. The full run resource also
+ * carries operational fields (cost, token usage, timestamps) the model has no use for: the chat UI
+ * already renders live progress and metrics from the run's SSE stream, and a model that sees a cost
+ * or a duration tends to quote it back at the user. A caller that genuinely needs the full resource
+ * reads `getRun`.
  * A key added here must be added to the API's closed `StartRunResult` component too (parity test).
  */
 export function projectStartRunPayload(
@@ -545,6 +590,15 @@ export function projectStartRunPayload(
   const message = asString(run?.final_message);
   if (run?.result !== undefined && run.result !== null) payload.result = run.result;
   else if (message) payload.result = { message };
+  const question = asRecordOrUndefined(run?.question);
+  const questions = asRecordOrUndefined(question?.asked)?.questions;
+  if (Array.isArray(questions)) {
+    const notYours = question?.can_answer === false && asString(question.awaiting) !== undefined;
+    payload.question = {
+      questions,
+      how_to_answer: notYours ? START_RUN_NOT_YOURS_TO_ANSWER : START_RUN_HOW_TO_ANSWER,
+    };
+  }
   const error = asString(run?.error);
   if (error) payload.error = error;
   return payload;
@@ -687,7 +741,7 @@ function waitQueryForRemainingMs(remainingMs: number): string {
 /** The tool's `modelId` and `reasoning_level` arguments, as the launch bodies carry them. */
 function modelArguments(
   args: Record<string, unknown>,
-): Pick<StartRunRequest, "modelId" | "generation"> | { error: string; argument: string } {
+): Pick<NewRunRequest, "modelId" | "generation"> | { error: string; argument: string } {
   const { modelId, reasoning_level: level } = args;
   if (modelId !== undefined && !asString(modelId)) {
     return { error: "`modelId` must be the id of a model, as a string.", argument: "modelId" };
@@ -750,13 +804,19 @@ export function shapeStartRun(
     );
   }
 
+  const { overrides } = connectionOverrides;
+  if (kind === "answer") return shapeAnswer(args, overrides);
+  if (saysSomething(args.answer)) {
+    return refuseArguments("invalid_argument", "`answer` is only supported for kind:'answer'.", [
+      "answer",
+    ]);
+  }
+
   const contextFiles = contextFilesArg.uris;
   const shared = {
     ...model,
     ...(inputArg.input ? { input: inputArg.input } : {}),
-    ...(connectionOverrides.overrides
-      ? { connectionOverrides: connectionOverrides.overrides }
-      : {}),
+    ...(overrides ? { connectionOverrides: overrides } : {}),
     ...(previousResponseId ? { previousResponseId } : {}),
   };
   if (kind === "agent") {
@@ -853,12 +913,55 @@ export function shapeStartRun(
       },
     };
   }
-  return refuseUnusable(args, ["kind"], "`kind` must be 'agent' or 'inline'.");
+  return refuseUnusable(args, ["kind"], "`kind` must be 'agent', 'inline' or 'answer'.");
+}
+
+function shapeAnswer(
+  args: Record<string, unknown>,
+  connectionOverrides: Record<string, unknown> | undefined,
+): { ok: true; request: StartRunRequest } | StartRunFailureResult {
+  const others = START_RUN_ARGUMENTS.filter(
+    (name) => !ANSWER_ARGUMENTS.includes(name) && saysSomething(args[name]),
+  );
+  if (others.length > 0) {
+    return refuseArguments(
+      "invalid_argument",
+      `${others.map((name) => `\`${name}\``).join(", ")} cannot be set for kind:'answer': the run ` +
+        "that answers runs what the run that asked ran, under the same settings.",
+      others,
+    );
+  }
+  const previousResponseId = asString(args.previous_response_id);
+  if (!previousResponseId) {
+    return refuseUnusable(
+      args,
+      ["previous_response_id"],
+      "`previous_response_id` is required for kind:'answer': the `id` of the run that asked.",
+    );
+  }
+  const answer = readQuestionReply(args.answer);
+  if (!answer) {
+    return refuseUnusable(
+      args,
+      ["answer"],
+      `\`answer\` is required for kind:'answer': ${QUESTION_REPLY_FORMS}. A text holds ` +
+        `${ANSWER_TEXT_MAX_CHARS} characters at most.`,
+    );
+  }
+  return {
+    ok: true,
+    request: {
+      kind: "answer",
+      previousResponseId,
+      answer,
+      ...(connectionOverrides ? { connectionOverrides } : {}),
+    },
+  };
 }
 
 /** Refuse a model or a level that is not the one the user chose for the conversation's inline runs. */
 function refuseOverUserModel(
-  { modelId, generation }: StartRunRequest,
+  { modelId, generation }: NewRunRequest,
   chosen: InlineRunModel,
 ): StartRunFailureResult | undefined {
   const level = generation?.reasoning_level;
@@ -880,7 +983,17 @@ function launchCall(
   request: StartRunRequest,
   inlineRunModel: InlineRunModel | undefined,
 ): { path: string; body: Record<string, unknown> } {
-  const { input, connectionOverrides, previousResponseId } = request;
+  const { connectionOverrides, previousResponseId } = request;
+  if (request.kind === "answer") {
+    return {
+      path: `/api/runs/${encodeURIComponent(request.previousResponseId)}/answer`,
+      body: {
+        ...request.answer,
+        ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
+      },
+    };
+  }
+  const { input } = request;
   const modelId = inlineRunModel?.modelId ?? request.modelId;
   const generation = { ...request.generation, ...inlineRunModel?.generation };
   const shared = {
@@ -921,10 +1034,12 @@ export async function launchStartRun(
 
   const shaped = shapeStartRun(rawArgs, { textAnswer: opts.textAnswer });
   if (!shaped.ok) return shaped;
-  const chosen = shaped.request.kind === "inline" ? opts.inlineRunModel : undefined;
-  const refusal = chosen && refuseOverUserModel(shaped.request, chosen);
+  const { request } = shaped;
+  const chosen = request.kind === "inline" ? opts.inlineRunModel : undefined;
+  const refusal =
+    request.kind === "inline" && chosen ? refuseOverUserModel(request, chosen) : undefined;
   if (refusal) return refusal;
-  const { path, body } = launchCall(shaped.request, chosen);
+  const { path, body } = launchCall(request, chosen);
   // Launch-only: `waitForStartRunCompletion` polls with `opts.headers`, so the
   // opt-in cannot leak onto a request that has no 409 to enrich.
   const headers = jsonHeaders(opts.headers);
@@ -1048,13 +1163,17 @@ export async function* startRunSteps(
   rawArgs: unknown,
   opts: StartRunClientOptions,
 ): AsyncGenerator<StartRunStep> {
-  const launch = await launchStartRun(rawArgs, opts);
-  if (!launch.ok) {
-    yield launch.step;
-    return;
+  let { launched } = opts;
+  if (!launched) {
+    const launch = await launchStartRun(rawArgs, opts);
+    if (!launch.ok) {
+      yield launch.step;
+      return;
+    }
+    launched = launch.launch;
   }
-  yield { payload: launch.launch.preliminary };
-  yield await waitForStartRunCompletion(launch.launch, opts);
+  yield { payload: launched.preliminary };
+  yield await waitForStartRunCompletion(launched, opts);
 }
 
 /**

@@ -226,7 +226,7 @@ describe("the body of a turn", () => {
 
   it("says again, edits or answers with what each needs and nothing more", () => {
     const settings = turnBody({ ...base, content: {} });
-    const answer = { turn_id: "trn_1", call_id: "call_1", skipped: true as const };
+    const answer = { runId: "run_1", skipped: true as const };
     for (const content of [
       { replaces_turn_id: "trn_2" },
       { message, replaces_turn_id: "trn_2" },

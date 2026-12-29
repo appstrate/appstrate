@@ -17,16 +17,23 @@ An answer meant for you is shown as the agent wrote it, in a coloured frame unde
 
 Any saved agent can be talked to. To have yours answer directly, see [An agent people talk to](/features/agents#an-agent-people-talk-to). For it to know your name, your language and the address of the conversation, its author selects the [`run_context`](/features/tools#run-context) tool (Preview).
 
-### Start from the agent
+### Choose the agent
 
-An agent [marked as a conversation agent](/features/agents#an-agent-people-talk-to) has a **Discuss** button on its page, its card and its table row (Preview). It opens a new conversation with the agent already in the message box, as if you had picked it with `/`. Nothing is sent: write your message after its name, or remove it.
+Type [`/`](/using-appstrate/chat#commands) in the message box and pick the agent, or name it in your message. You talk to the version **Run** would launch: your draft if you can edit the agent, else its latest published version (Preview). In a space other than the agent's home, the chat always uses the published version. If an account is not connected, the conversation offers the connection.
 
-- You talk to the version **Run** would launch: your draft if you can edit the agent, else its latest published version. In a space other than the agent's home, the chat always uses the published version.
-- Under **All spaces**, an agent offered in several spaces asks which one first.
-- The button does not depend on what the agent needs to run. If an account is not connected, the conversation offers the connection.
-- If the chat cannot use the agent, the message box stays as it is and a notice says so.
+To talk with one agent without your assistant, click **Run** on the agent, write your message and [go on in the Journal](/features/continuing-runs#read-a-conversation) of its run (Preview).
 
-Without the button, choose the agent with `/` in the message box, or name it in your message.
+### When an agent asks you
+
+An agent can end its answer on 1 to 4 [questions](/features/tools#asking-a-question), on a card under its line (Preview). The card works like [the assistant's own](/using-appstrate/chat#answer-the-assistants-questions): pick, write or skip. Your answer is a message of yours.
+
+- **What you answer on the card reaches the agent at once, as you gave it.** The assistant has no part in it, so the answer cannot be changed afterwards: write a message to correct it.
+- **If the agent cannot go on**, the card says why and keeps what you filled in. For a missing connection, it links to the page that connects the account. Fix it, then answer again.
+- **Or just write.** The assistant passes on what you say. For a single question, your message can be the answer.
+- **The question stays open** while you talk about something else. The card says when the agent had its answer another way, or no longer waits for one.
+- **The agent wrote the question, not Appstrate.** Never answer with a password, a key or a code.
+
+An agent the assistant launched for its own work asks the assistant, which answers from what it knows or asks you itself.
 
 ## When the assistant answers instead
 

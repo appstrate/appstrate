@@ -11,6 +11,7 @@ import type { Page } from "@playwright/test";
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf, atPath, runRest } from "../../helpers/addresses.ts";
 import { memoryRow, stubAssistant } from "../../helpers/assistant.ts";
+import { questionEntry, stubConversation } from "../../helpers/chat-path.ts";
 import { offeredTool, pickModel, toolStep, withLocalChatModel } from "../../helpers/chat-model.ts";
 import {
   assistantText,
@@ -254,9 +255,16 @@ test("a conversation offers to delete a memory just written and to apply a propo
     return below!.y - above!.y - above!.height;
   };
   expect(await gap()).toBe(24);
-  await page.getByRole("button", { name: "Appliquer", exact: true }).click();
+  const { height } = (await card.boundingBox())!;
+  const [apply, refuse] = ["Appliquer", "Refuser"].map((name) =>
+    card.getByRole("button", { name, exact: true }),
+  );
+  await apply!.click();
   await expect(page.getByText("Appliquée", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refuser", exact: true })).toHaveCount(0);
+  // Answered, it is the same card: its buttons stay, out of use, and nothing under it moves.
+  await expect(apply!).toBeDisabled();
+  await expect(refuse!).toBeDisabled();
+  expect((await card.boundingBox())!.height).toBe(height);
   await expect(card.getByRole("status")).toBeFocused();
 
   expect(writes).toEqual(["DELETE /memories/1", "POST /proposals/prp_1/accept"]);
@@ -272,13 +280,13 @@ test("accepting the card of an integration opens a message that calls its tool, 
   const integration = `@${orgSlug}/agenda`;
   const ASK = "Qu'ai-je demain ?";
   // What the platform tells the model in the message it opens.
-  const ACCEPTED = "The user accepted a change of your settings";
+  const ANSWERED = "The user answered a change of your settings";
   const PROPOSED = "Je regarderai dès que vous aurez accepté.";
   const ANSWER = "Un rendez-vous à 9 h.";
   let calls = 0;
   const reply: Parameters<typeof withLocalChatModel>[1]["reply"] = (body) => {
     const messages = JSON.stringify(body.messages);
-    if (messages.includes(ACCEPTED)) {
+    if (messages.includes(ANSWERED)) {
       const step = toolStep(body, "list_events");
       return step ?? (messages.includes("Dentiste") ? ANSWER : "Missing tool result");
     }
@@ -343,7 +351,7 @@ test("accepting the card of an integration opens a message that calls its tool, 
         expect(read.filter(({ role }) => role === "user")).toHaveLength(1);
         const [asked, opened] = endsOf(read).map((end) => end.turn_id);
         expect(read.filter(({ type }) => type === "reprompt")).toMatchObject([
-          { turn_id: opened, data: { reason: "proposal_accepted" } },
+          { turn_id: opened, data: { reason: "proposal_answered" } },
         ]);
         expect(read.find(({ role }) => role === "user")!.turn_id).toBe(asked);
         const called = read
@@ -422,15 +430,19 @@ test("a model is picked for one conversation, not for the others", async ({
   );
 });
 
-test("« Répondre » opens the conversation that continues the run", async ({
+test("« Répondre » opens the conversation that continues the run, its question to answer on the card", async ({
   authedPage: page,
   orgOnlyClient,
   browserCtx,
 }) => {
   const { orgId, defaultSpaceId } = browserCtx.org;
-  const created = await orgOnlyClient.post(`/orgs/${orgId}/chat/sessions`, { title: "Point" });
-  expect(created.status()).toBe(201);
-  const session = (await created.json()) as { id: string };
+  // Of a run that is no message, no `turn_end` closes what it did.
+  const format = { question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] };
+  const chat = await stubConversation(page, orgOnlyClient, orgId, [
+    [userEntry(1, "Fais la veille"), questionEntry(2, [format])],
+  ]);
+  const read = await orgOnlyClient.get(`/orgs/${orgId}/chat/sessions/${chat.id}`);
+  const session = (await read.json()) as { id: string };
   await stubRunTree(page, defaultSpaceId, { can_reply: true });
   let body: unknown;
   await page.route(`**/api/orgs/${orgId}/chat/sessions`, (route) => {
@@ -443,4 +455,13 @@ test("« Répondre » opens the conversation that continues the run", async ({
   await page.getByRole("button", { name: "Répondre", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.chat(ALL_SPACES, session.id)));
   expect(body).toEqual({ reply_to_run_id: "veille" });
+
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-phase", "open");
+  await card.getByText("PDF", { exact: true }).click();
+  await expect(card).toHaveAttribute("data-phase", "answered");
+  await expect(page.getByText(NOTED)).toBeVisible();
+  expect(chat.sends).toMatchObject([
+    { answer: { runId: "trn_1", answers: [{ choices: ["PDF"] }] } },
+  ]);
 });

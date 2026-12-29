@@ -15,9 +15,10 @@ import { MessageProvider, type ThreadMessage } from "@assistant-ui/react";
 
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { ChatHostProvider, ChatTransportProvider } from "../src/ui/runtime-context.ts";
-import { skillLoadOf, type StoredSkills } from "../src/ui/chat-skills.ts";
-import { SkillReadBreakout } from "../src/ui/skill-load.tsx";
+import type { StoredSkills } from "../src/ui/chat-skills.ts";
+import { CallBreakout } from "../src/ui/call-breakouts.tsx";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
   ConversationSkillsProvider,
   type ConversationSkillsState,
@@ -109,7 +110,9 @@ function render(
         <ChatTransportProvider value={transport}>
           <ConversationSkillsProvider value={conversation}>
             <MessageProvider message={MESSAGE} index={0}>
-              <SkillReadBreakout item={item} />
+              <TranscriptTextContext value={{ t: host.t, locale: "en" }}>
+                <CallBreakout item={item} />
+              </TranscriptTextContext>
             </MessageProvider>
           </ConversationSkillsProvider>
         </ChatTransportProvider>
@@ -118,25 +121,8 @@ function render(
   );
 }
 
-describe("skillLoadOf", () => {
-  it("names the skill a SKILL.md read loads, published or draft", () => {
-    expect(skillLoadOf({ uri: SKILL_MD })).toEqual({ packageId: "@acme/tone", name: "brand-tone" });
-    expect(skillLoadOf({ uri: "skill://spc_a/acme/tone@draft/brand-tone/SKILL.md" })).toEqual({
-      packageId: "@acme/tone",
-      name: "brand-tone",
-    });
-  });
-
-  it("is null for a file of a skill, another resource, or a malformed input", () => {
-    expect(skillLoadOf({ uri: "skill://spc_a/acme/tone/brand-tone/refs/guide.md" })).toBeNull();
-    expect(skillLoadOf({ uri: "appfile://spc_a/fil_1" })).toBeNull();
-    expect(skillLoadOf({ uri: 42 })).toBeNull();
-    expect(skillLoadOf(undefined)).toBeNull();
-  });
-});
-
-describe("SkillReadBreakout", () => {
-  const chip = (html: string) => html.match(/<span[^>]*data-testid="directive-chip"[^>]*>/)?.[0];
+describe("a skill read in the thread", () => {
+  const chip = (html: string) => html.match(/<span[^>]*data-testid="reference-chip"[^>]*>/)?.[0];
   const live = (html: string) =>
     html.match(/<span[^>]*data-testid="skill-load-live"[^>]*>([^<]*)</);
   const caption = (html: string) =>
@@ -147,15 +133,14 @@ describe("SkillReadBreakout", () => {
   it("draws a read as the user's skill chip, named in the live region, with no caption", () => {
     const html = render(done);
     expect(html).toContain('data-phase="success"');
-    expect(html).toContain('data-state="read"');
-    expect(chip(html)).toContain('data-directive-type="skill"');
+    expect(html).toContain("lucide-book-open");
     expect(chip(html)).not.toContain("border-dashed");
     expect(html).toContain(">brand-tone<");
     expect(html).not.toContain("animate-pulse");
     const region = live(html)!;
     expect(region[0]).toContain('aria-live="polite"');
     expect(region[0]).toContain("sr-only");
-    expect(region[1]).toBe("skills.load.live.read name=brand-tone");
+    expect(region[1]).toBe("skills.load.live.success name=brand-tone");
     expect(caption(html)).toBeNull();
   });
 
@@ -201,7 +186,6 @@ describe("SkillReadBreakout", () => {
   it("marks a load still running as pending", () => {
     const html = render({ args: { uri: SKILL_MD }, status: { type: "running" } });
     expect(html).toContain('data-phase="running"');
-    expect(html).toContain('data-state="running"');
     expect(chip(html)).toContain("motion-safe:animate-pulse");
     expect(live(html)![1]).toBe("skills.load.live.running name=brand-tone");
     expect(caption(html)).toBeNull();
@@ -217,7 +201,6 @@ describe("SkillReadBreakout", () => {
       status: { type: "incomplete" },
     });
     expect(html).toContain('data-phase="error"');
-    expect(html).toContain('data-state="error"');
     expect(chip(html)).toContain("border-dashed");
     expect(live(html)![1]).toBe("skills.load.live.error name=brand-tone");
     expect(caption(html)![1]).toBe("skills.load.error");
@@ -232,7 +215,7 @@ describe("SkillReadBreakout", () => {
       result: { content: [{ type: "text", text: "meta" }] },
       status: { type: "complete" },
     });
-    expect(skill).toContain('data-state="read"');
+    expect(skill).toContain('data-phase="success"');
     expect(skill).toContain(">brand-tone<");
     const file = render({
       toolName: "read",

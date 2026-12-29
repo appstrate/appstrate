@@ -11,6 +11,7 @@
 
 import { describe, it, expect, beforeEach } from "bun:test";
 import {
+  EXIT_INPUT_REQUIRED,
   runRemote,
   RemoteRunError,
   type RunRemoteOptions,
@@ -946,6 +947,51 @@ describe("runRemote — non-success terminals", () => {
     );
     expect(outcome.status).toBe("timeout");
     expect(outcome.exitCode).toBe(1);
+  });
+
+  it("returns an exit code of its own on `input_required`, with the question and where to answer it", async () => {
+    const asks = {
+      id: "1",
+      turn_id: "run_q",
+      kind: "message",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool_call",
+          id: "c1",
+          name: "ask_user",
+          arguments: { questions: [{ question: "Which mailbox?" }] },
+          question: true,
+        },
+      ],
+    };
+    const fetchImpl = makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_q" } },
+        "GET /api/runs/run_q/transcript": [
+          { body: { object: "list", data: [asks], hasMore: false } },
+          { body: { object: "list", data: [], hasMore: false } },
+        ],
+        "GET /api/runs/run_q": {
+          status: 200,
+          body: recordSummary({ id: "run_q", status: "input_required", result: null }),
+        },
+      },
+      [],
+    );
+    const baseOpts = buildBaseOpts({ fetchImpl, outputPath: "/tmp/asks.json" });
+    const outcome = await runToTerminal(
+      withCapturedWriters(baseOpts),
+      new AbortController().signal,
+    );
+    expect(outcome.exitCode).toBe(EXIT_INPUT_REQUIRED);
+    const page = "/o/org_1/s/spc_1/agents/@system/hello-world/runs/run_q";
+    expect(writers.stdout.join("")).toEndWith(
+      `  1. Which mailbox?\n  Answer on the run's page: ${new URL(page, baseOpts.instance).href}\n`,
+    );
+    expect(JSON.parse(writers.files["/tmp/asks.json"]!)).toMatchObject({
+      status: "input_required",
+    });
   });
 });
 

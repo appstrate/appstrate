@@ -14,8 +14,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { eq, ne } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { getEnv } from "@appstrate/env";
-import type { ResolvedConnectionMap } from "@appstrate/core/integration";
+import { PLATFORM_INTEGRATION_ID, type ResolvedConnectionMap } from "@appstrate/core/integration";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
+import { START_RUN_NOT_YOURS_TO_ANSWER } from "@appstrate/core/start-run-client";
 import { actorFromIds } from "../../../src/lib/actor.ts";
 import { getMcpOrgResourceUri } from "../../../src/lib/audiences.ts";
 import {
@@ -46,6 +47,7 @@ import { MCP_ACCEPT, mintMcpInstanceToken, type JsonRpcEnvelope } from "../../he
 import { assistantOf } from "../../helpers/assistant.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
+import { scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -269,6 +271,35 @@ describe("a run calling the platform's own MCP endpoint", () => {
     }
     // Nothing went over the network to another server.
     expect(elsewhereHits).toEqual([]);
+  }, 60_000);
+
+  it("is told that a run it launched there waits for the person, and may not answer it", async () => {
+    const modelId = await seedScriptedModel(ctx.orgId);
+    const restoreNetwork = scriptModel(async () => ({
+      name: "ask_user",
+      arguments: { questions: [{ question: "Which period?" }] },
+    }));
+    const spec = await seedParentRun(getMcpOrgResourceUri(ctx.orgId), [`${appOrigin}/**`]);
+    const { sources, tools } = await openSources(spec);
+    const startRun = async (args: Record<string, unknown>) =>
+      JSON.stringify(await tools.get("self__start_run")!.execute("toolu_1", args));
+    try {
+      const manifest = {
+        ...inlineAgentManifest([PLATFORM_INTEGRATION_ID]),
+        integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ["ask_user"] } },
+      };
+      const asked = await startRun({ ...LAUNCH, manifest, modelId, wait: 30 });
+      expect(asked).toContain("input_required");
+      expect(asked).toContain(START_RUN_NOT_YOURS_TO_ANSWER);
+      expect(asked).not.toContain("previous_response_id");
+      const [child] = await childRuns();
+      const answer = { kind: "answer", previous_response_id: child!.id, answer: "Monthly" };
+      const refused = await startRun(answer).catch(String);
+      expect(refused).toContain("run_answer_not_yours");
+    } finally {
+      restoreNetwork();
+      await sources.close();
+    }
   }, 60_000);
 
   it("launches no assistant from a run, which reaches it with its person's own token", async () => {

@@ -8,7 +8,13 @@
 
 import type { Page } from "@playwright/test";
 import type { ApiClient } from "./api-client.ts";
-import { assistantText, turnEnd, type TranscriptEntry } from "./chat-transcript.ts";
+import {
+  assistantText,
+  toolCallEntry,
+  toolResultEntry,
+  turnEnd,
+  type TranscriptEntry,
+} from "./chat-transcript.ts";
 
 interface Turn {
   id: string;
@@ -21,16 +27,16 @@ export interface ChatSend {
   head_turn_id?: string;
   replaces_turn_id?: string;
   message?: { parts: Array<Record<string, unknown>> };
-  answer?: Record<string, unknown> & { call_id: string };
+  answer?: { runId: string; answers?: unknown[]; skipped?: true };
 }
 
 const inTurn = (id: string, entries: TranscriptEntry[]) =>
   entries.map((entry) => ({ ...entry, turn_id: id }));
 
-const problem = (status: number, code: string) => ({
+const problem = (status: number, code: string, errors?: object[]) => ({
   status,
   contentType: "application/problem+json",
-  json: { type: "about:blank", title: code, status, code },
+  json: { type: "about:blank", title: code, status, code, errors },
 });
 
 /** The assistant's question, as the entry that asks it. */
@@ -49,6 +55,24 @@ export const questionEntry = (id: number, questions: unknown[]): TranscriptEntry
     },
   ],
 });
+
+/** An agent the assistant launched for the person, whose run `runId` ends on `questions`. */
+export function agentQuestionEntries(
+  id: number,
+  runId: string,
+  questions: unknown[],
+): TranscriptEntry[] {
+  const callId = `call_${id}`;
+  const args = { kind: "agent", scope: "@acme", name: "facturier", answer_to: "user" };
+  const run = { id: runId, status: "input_required", done: true, question: { questions } };
+  return [
+    toolCallEntry(id, { id: callId, name: "start_run", arguments: args }),
+    toolResultEntry(id + 1, callId, {
+      content: [{ type: "text", text: JSON.stringify(run) }],
+      shownToUser: true,
+    }),
+  ];
+}
 
 /** A new conversation holding `turns`, one following the other, open on the last. */
 export async function stubConversation(
@@ -75,7 +99,7 @@ export async function stubConversation(
   const sends: ChatSend[] = [];
   const switches: { turn_id: string; head_turn_id: string }[] = [];
   /** What the next sends are refused with, in order; `null`: the connection is cut. */
-  const refusals: ([status: number, code: string] | null)[] = [];
+  const refusals: (Parameters<typeof problem> | null)[] = [];
   let reply: TranscriptEntry[] = [assistantText(0, "C'est noté.")];
 
   const turnOf = (turn: string | null) => held.find((one) => one.id === turn);
@@ -103,7 +127,7 @@ export async function stubConversation(
     const opening = sent.message
       ? [userEntryOf(sent.message)]
       : sent.answer
-        ? answerEntries(sent.answer)
+        ? answerEntries(sent.answer, held)
         : replaced!.entries.filter((entry) => entry.role === "user" || entry.role === "tool");
     const entries = inTurn(turn, opening).map(numbered);
     const user_entry_id = entries.at(-1)!.id;
@@ -182,24 +206,42 @@ function userEntryOf(message: NonNullable<ChatSend["message"]>): TranscriptEntry
     turn_id: "",
     kind: "message",
     role: "user",
-    parts: message.parts.map((part) =>
-      part.type === "file"
-        ? { type: "file", uri: part.url, mime_type: part.mediaType, name: part.filename }
-        : { type: "text", content: part.text },
-    ),
+    parts: message.parts.map((part) => {
+      if (part.type === "file")
+        return { type: "file", uri: part.url, mime_type: part.mediaType, name: part.filename };
+      return { type: "text", content: part.text };
+    }),
   };
 }
 
-function answerEntries({ call_id, answers, skipped }: NonNullable<ChatSend["answer"]>) {
-  const response = { content: [], ...(skipped ? { skipped } : { answers }) };
+/** The questions the agent's run `runId` ended on, off the result of the call that launched it. */
+function askedByAgent(turns: readonly Turn[], runId: string): unknown {
+  const parts = turns.flatMap(({ entries }) => entries).flatMap((entry) => entry.parts ?? []);
+  for (const { response } of parts) {
+    const text = (response as { content?: { text: string }[] } | undefined)?.content?.[0]?.text;
+    if (text?.includes(`"id":"${runId}"`)) return JSON.parse(text).question.questions;
+  }
+}
+
+/** What opens a message that answers the question of `runId`: one of `turns`, else an agent's run. */
+function answerEntries(
+  { runId, ...reply }: NonNullable<ChatSend["answer"]>,
+  turns: readonly Turn[],
+): TranscriptEntry[] {
+  const asking = turns.find(({ id }) => id === runId);
+  if (!asking) {
+    const questions = askedByAgent(turns, runId);
+    const part = { type: "agent_answer", runId, agent: "facturier", questions, reply };
+    return [{ id: "0", turn_id: "", kind: "message", role: "user", parts: [part] }];
+  }
+  const id = asking.entries.flatMap(({ parts = [] }) => parts).find(({ question }) => question)?.id;
+  const response = { content: [], ...reply };
   const answer: TranscriptEntry = {
     id: "0",
     turn_id: "",
     kind: "message",
     role: "tool",
-    parts: [
-      { type: "tool_call_response", id: call_id, name: "ask_user", response, is_error: false },
-    ],
+    parts: [{ type: "tool_call_response", id, name: "ask_user", response, is_error: false }],
   };
   const step: TranscriptEntry = {
     id: "0",

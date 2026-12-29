@@ -52,7 +52,7 @@ const PROBE_ENV_ALLOWLIST = [
 ] as const;
 
 /** Copy only the allowlisted, non-secret system vars from `process.env`. */
-function buildProbeEnv(): Record<string, string> {
+export function buildProbeEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of PROBE_ENV_ALLOWLIST) {
     const value = process.env[key];
@@ -105,7 +105,7 @@ export async function probeLocalServer(
       env.APPSTRATE_WORKSPACE = workspace;
     }
 
-    return await runProbe(entryAbs, env, startedAt);
+    return await probeStdioServer(["bun", "--no-install", entryAbs], { env });
   } catch (err) {
     return {
       ok: false,
@@ -117,11 +117,13 @@ export async function probeLocalServer(
   }
 }
 
-async function runProbe(
-  entryAbs: string,
-  env: Record<string, string>,
-  startedAt: number,
+/** The handshake itself, against the server `command` starts. Never throws. */
+export async function probeStdioServer(
+  command: string[],
+  options: { env: Record<string, string>; cwd?: string; timeoutMs?: number },
 ): Promise<LocalServerProbeResult> {
+  const startedAt = performance.now();
+  const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const withDuration = (r: LocalServerProbeResult): LocalServerProbeResult => ({
     ...r,
     durationMs: Math.round(performance.now() - startedAt),
@@ -129,18 +131,19 @@ async function runProbe(
 
   let proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
   try {
-    proc = Bun.spawn(["bun", "--no-install", entryAbs], {
+    proc = Bun.spawn(command, {
+      cwd: options.cwd,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       // SECURITY: never forward the full process.env to third-party MCP
       // code — pass only a minimal, non-secret system allowlist.
-      env,
+      env: options.env,
     });
   } catch (err) {
     return withDuration({
       ok: false,
-      reason: `failed to spawn bun: ${err instanceof Error ? err.message : String(err)}`,
+      reason: `failed to spawn ${command[0]}: ${err instanceof Error ? err.message : String(err)}`,
     });
   }
 
@@ -196,7 +199,8 @@ async function runProbe(
             continue;
           }
           if (msg.id === 1 && msg.result) {
-            // initialize succeeded — fire tools/list.
+            // initialize succeeded — acknowledge it, then fire tools/list.
+            writeLine({ jsonrpc: "2.0", method: "notifications/initialized" });
             writeLine({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
           }
           if (msg.id === 2 && msg.result) {
@@ -227,8 +231,8 @@ async function runProbe(
 
   const timeout = new Promise<LocalServerProbeResult>((resolve) => {
     const timer = setTimeout(
-      () => resolve({ ok: false, reason: `probe timed out after ${PROBE_TIMEOUT_MS}ms` }),
-      PROBE_TIMEOUT_MS,
+      () => resolve({ ok: false, reason: `probe timed out after ${timeoutMs}ms` }),
+      timeoutMs,
     );
     timer.unref?.();
   });

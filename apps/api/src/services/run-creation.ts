@@ -250,6 +250,7 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
       apiKeyId,
       agentScope: agentDenorm.scope,
       agentName: agentDenorm.name,
+      messageField: agentDenorm.messageField,
       runOrigin: "remote",
       modelId: null,
       inferenceRoute: null,

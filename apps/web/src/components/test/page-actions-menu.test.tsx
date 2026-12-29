@@ -93,7 +93,7 @@ describe("PageActionsMenu", () => {
     );
 
     expect(html.match(/max-sm:size-8/g)).toHaveLength(2);
-    expect(html).toContain('<span class="max-sm:sr-only">Catalogue</span>');
-    expect(html).toContain('<span class="max-sm:sr-only">Actions</span>');
+    expect(html).toMatch(/<span class="max-sm:sr-only[^"]*">Catalogue<\/span>/);
+    expect(html).toMatch(/<span class="max-sm:sr-only[^"]*">Actions<\/span>/);
   });
 });

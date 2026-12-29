@@ -87,6 +87,15 @@ export function runResponse(
   };
 }
 
+/** The stored response of a run that asks: the person, when `shown`. */
+export function askingRunResponse(runId: string, questions: AskedQuestion[], shown = true) {
+  const run = { id: runId, packageId: "@acme/digest", status: "input_required", done: true };
+  return {
+    content: [{ type: "text", text: JSON.stringify({ ...run, question: { questions } }) }],
+    ...(shown ? { shownToUser: true } : {}),
+  };
+}
+
 export function toolEntry(id: string, parts: ToolResponseFixture[]): Entry {
   return { id, turn_id: "trn_1", kind: "message", role: "tool", parts };
 }

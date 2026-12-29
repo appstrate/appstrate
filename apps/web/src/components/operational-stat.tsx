@@ -3,13 +3,19 @@ import type { ReactNode } from "react";
 import { cn } from "@appstrate/ui/cn";
 import { TargetArrow, TargetLink, type ActionTarget } from "./action-target";
 
-const TARGET_CLASS =
-  "group hover:bg-muted/50 focus-visible:ring-ring relative flex size-full min-h-20 flex-col justify-center px-4 py-4 pr-10 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset";
+const VALUE_CLASS = {
+  md: "mt-1 text-xl font-semibold tabular-nums",
+  sm: "mt-1 truncate text-sm",
+  text: "mt-1 text-sm break-words",
+  tile: "mt-auto text-base font-semibold tabular-nums",
+};
 
 /**
  * One figure of a summary strip: a label over its value, inside a `<dl>`.
  * With a target the whole tile leads there, arrow included.
- * `size="sm"` is for a value that is a sentence or a date rather than a count.
+ * `size="sm"` is for a value that is a line or a date rather than a count, `"text"` for one read
+ * whole, over as many lines as it takes, `"tile"` for a figure in a frame of its own, without the
+ * arrow.
  */
 export function OperationalStat({
   label,
@@ -20,33 +26,40 @@ export function OperationalStat({
 }: {
   label: ReactNode;
   value: ReactNode;
-  size?: "md" | "sm";
+  size?: keyof typeof VALUE_CLASS;
   className?: string;
   target?: ActionTarget;
 }) {
   const content = (
     <>
       <dt className="text-muted-foreground w-full text-xs font-medium">{label}</dt>
-      <dd
-        className={cn(
-          "mt-1 w-full",
-          size === "md" ? "text-xl font-semibold tabular-nums" : "truncate text-sm",
-        )}
-      >
-        {value}
-      </dd>
+      <dd className={cn("w-full", VALUE_CLASS[size])}>{value}</dd>
     </>
+  );
+  const tile = size === "tile";
+  const box = cn(
+    "flex size-full flex-col",
+    tile ? "rounded-lg border px-3 py-2" : "min-h-20 justify-center px-4 py-4",
   );
 
   return (
     <div className={cn("min-w-0", className)}>
       {target ? (
-        <TargetLink target={target} className={TARGET_CLASS}>
+        <TargetLink
+          target={target}
+          className={cn(
+            box,
+            "group hover:bg-muted/50 focus-visible:ring-ring relative text-left transition-colors outline-none focus-visible:ring-2",
+            !tile && "pr-10 focus-visible:ring-inset",
+          )}
+        >
           {content}
-          <TargetArrow className="text-muted-foreground/45 absolute top-1/2 right-4 size-4 -translate-y-1/2 opacity-70 group-hover:opacity-100 group-focus-visible:opacity-100" />
+          {!tile && (
+            <TargetArrow className="text-muted-foreground/45 absolute top-1/2 right-4 size-4 -translate-y-1/2 opacity-70 group-hover:opacity-100 group-focus-visible:opacity-100" />
+          )}
         </TargetLink>
       ) : (
-        <div className="flex h-full min-h-20 flex-col justify-center px-4 py-4">{content}</div>
+        <div className={box}>{content}</div>
       )}
     </div>
   );

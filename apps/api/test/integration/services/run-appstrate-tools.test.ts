@@ -313,6 +313,21 @@ describe("Appstrate's tools in a run", () => {
     expect(manualOf(first!)).not.toContain(personal);
   });
 
+  it("tells a run to ask with `ask_user` when it holds it, else in its result", async () => {
+    const manualOf = async (name: string, tools: string[]) => {
+      serve({ [name]: [() => "Bonjour."] });
+      await runEnded(await launch(await seedAssistant(name, { tools })));
+      return turns[name]![0]!.body;
+    };
+    const RESULT = "Nobody answers you during the run";
+    const asking = await manualOf("alice", ["search", "ask_user"]);
+    expect(asking).toContain("ask with your own `ask_user` tool, the options as its `choices`");
+    expect(asking).not.toContain(RESULT);
+    const silent = await manualOf("bruno", ["search"]);
+    expect(silent).toContain(RESULT);
+    expect(silent).not.toContain("ask_user");
+  });
+
   it("creates a space, then acts in it, as the person", async () => {
     let created = "";
     serve({
@@ -637,6 +652,7 @@ describe("Appstrate's tools in a run", () => {
     const { signal } = new AbortController();
     const connection = await openRunConnection({
       run: { id: run.id, orgId: owner.orgId, spaceId: personal, userId: person.user.id },
+      asksQuestions: false,
       ceiling: { permissions: null, spaceIds: null, chatSessionId: null },
       signal,
       connectDeadlineMs: 10_000,

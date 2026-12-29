@@ -68,12 +68,12 @@ test("a Studio skills row opens the skill's Studio page, « Voir le package » i
     .click();
   await expect(page).toHaveURL(atPath(at.studio(packageRest("skill", id))));
   await expect(page).toHaveTitle(`Test Skill ${skill} · Appstrate`);
-  // One tab, Aperçu, and its two cards; the agents using the skill are the sheet's « Utilisé par ».
-  // The Studio's header sits in its `<main>`, so it is no banner: the page's tabs are its only ones.
-  await expect(page.getByRole("tab")).toHaveText(["Aperçu"]);
-  const panel = page.getByRole("tabpanel", { name: "Aperçu" });
-  await expect(panel.getByRole("heading", { name: "Définition" })).toBeVisible();
-  await expect(panel.getByRole("heading", { name: "Disponibilité" })).toBeVisible();
+  // Two cards and no tab; the agents using the skill are the sheet's « Utilisé par ».
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Définition" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "Package" })).toBeVisible();
+  await expect(main.locator("code", { hasText: id })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
   // The trail leads back to the Studio list the page is a row of.
   const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
   await expect(trail.getByRole("link", { name: "Skills", exact: true })).toHaveAttribute(
@@ -81,11 +81,10 @@ test("a Studio skills row opens the skill's Studio page, « Voir le package » i
     at.studio(packageListRest("skill")),
   );
 
-  await panel.getByRole("link", { name: "Voir le package", exact: true }).click();
+  await main.getByRole("link", { name: "Voir le package", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.packageSheet(id)));
   await expect(page).toHaveTitle(`Test Skill ${skill} · Appstrate`);
   // The sheet's trail leads back to the catalogue's list; the package itself is not a link.
-  // The current page is drawn as a disabled link (`aria-disabled`, no `href`): one real link.
   await expect(trail.locator("a[href]")).toHaveCount(1);
   await expect(trail).toContainText(`Test Skill ${skill}`);
   await trail.getByRole("link", { name: "Skills", exact: true }).click();
@@ -214,10 +213,6 @@ test("« Voir le package » leads from the Studio agent page to its sheet, « Ou
   await createAgent(apiClient, scope, name);
 
   await page.goto(at.studio(packageRest("agent", id)));
-  // The header's id is a chip leading to the same sheet.
-  await expect(
-    page.getByRole("link", { name: `Voir dans le catalogue : ${id}`, exact: true }),
-  ).toHaveAttribute("href", at.packageSheet(id));
   await page.getByRole("link", { name: "Voir le package", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.packageSheet(id)));
 
@@ -231,9 +226,7 @@ test("« Voir le package » leads from the Studio agent page to its sheet, « Ou
   const { id: integration } = await createIntegration(apiClient, scope, `conn-${Date.now()}`);
   const integrationPage = at.studio(packageRest("integration", integration));
   await page.goto(integrationPage);
-  await page
-    .getByRole("link", { name: `Voir dans le catalogue : ${integration}`, exact: true })
-    .click();
+  await page.getByRole("link", { name: "Voir le package", exact: true }).click();
   await expect(page).toHaveURL(atPath(at.packageSheet(integration)));
   await page.goto(integrationPage);
   await page.getByRole("tab", { name: "Connexions", exact: true }).click();

@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { Bell, Clock, KeyRound, MessageSquare, Plug, Unplug, Wrench, X } from "lucide-react";
+import {
+  Bell,
+  CircleHelp,
+  Clock,
+  KeyRound,
+  MessageSquare,
+  Plug,
+  Unplug,
+  Wrench,
+  X,
+} from "lucide-react";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { makeNotification } from "../../test/notification-fixture.ts";
 import { notificationHref, notificationRow, type NotificationItem } from "../notification-row";
@@ -64,6 +74,28 @@ describe("notificationRow", () => {
       link: null,
     } as const;
     expect(read(newer)).toEqual(neutral);
+  });
+
+  it("says what a run asked, and how many more questions it has", () => {
+    const row = read(makeNotification("run_input_required"));
+    expect(row).toEqual({
+      icon: CircleHelp,
+      tone: "warning",
+      kind: "Question d'un agent",
+      title: "Worker",
+      detail: "Quelle période ?",
+      sender: null,
+      target: RUN,
+      action: "Voir l'exécution",
+      link: null,
+    });
+    const asked = { packageId: "@acme/worker", agent_name: null };
+    const several = { ...asked, question: "Quelle période ?", questions_count: 3 };
+    const none = { ...asked, question: null, questions_count: 0 };
+    const detail = (payload: typeof several | typeof none) =>
+      read(makeNotification("run_input_required", { payload })).detail;
+    expect(detail(several)).toBe("Quelle période ? · 2 autres questions");
+    expect(detail(none)).toBe("Attend votre réponse");
   });
 
   it("says a failed run by its agent, and leads to the run", () => {

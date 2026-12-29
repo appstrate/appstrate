@@ -67,7 +67,7 @@ function ArtifactAction({
       <TooltipTrigger
         render={
           <Button
-            type="button"
+            type={props.render ? undefined : "button"}
             variant="ghost"
             size="icon-sm"
             className={cn("text-muted-foreground hover:text-foreground", className)}

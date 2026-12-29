@@ -5,14 +5,22 @@ import { bindExternalStoreMessage } from "@assistant-ui/react";
 
 import {
   providedByMembers,
+  refusalState,
   turnErrorState as turnErrorStateOf,
 } from "../src/ui/turn-error-state.ts";
 import { classifyClientTurnError } from "@appstrate/shared-types/chat/turn-error";
 import { convertChatMessage, type ChatThreadMessage } from "../src/ui/chat-thread.ts";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
-/** Echo the key so a test asserts WHICH sentence was chosen, not its wording. */
-const t = (key: string) => key;
+/**
+ * Echo the key so a test asserts WHICH sentence was chosen, not its wording. A code this app has no
+ * sentence for takes the default it is asked with, as i18next does.
+ */
+const UNKNOWN_CODES = ["whatever", "invented_later", "toString"];
+const t = (key: string, params?: Record<string, string | number>) =>
+  UNKNOWN_CODES.some((code) => key === `common:apiError.${code}`)
+    ? String(params?.defaultValue)
+    : key;
 
 /**
  * `thread`'s last message as `turnErrorState` reads it: the assistant-ui message converted from
@@ -46,6 +54,7 @@ const failed = (error: unknown) =>
         {
           localId: "l1",
           parts: [{ type: "text", content: "x" }],
+          after: "0",
           userEntryId: null,
           refusal: error,
         },
@@ -187,6 +196,35 @@ describe("turnErrorState", () => {
     expect(refused(409, { field: "skills.@acme/notes" })!.text).toBe("turn.error.unknown");
   });
 
+  it("names the integration an agent could not go on without, never the assistant's page", () => {
+    const refused = (error: object) =>
+      refusalState(
+        { status: 409, errors: [{ field: "integrations.@acme/docs", ...error }] },
+        t,
+        member,
+        orgHref,
+        true,
+        true,
+      );
+    const said = {
+      text: { sentence: "question.integrationRequired", integration: "@acme/docs" },
+      retryable: true,
+      requestId: undefined,
+    };
+    expect(refused({})).toEqual(said);
+    for (const code of ["override_connection_unavailable", "override_outranked"]) {
+      expect(refused({ code })!.text).toEqual({
+        sentence: "question.accountReplaced",
+        integration: "@acme/docs",
+      });
+    }
+    const href = "https://app.example.com/connect/start?token=t";
+    expect(refused({ connect_url: href })).toEqual({
+      ...said,
+      action: { label: "turn.error.connectIntegration", href, newTab: true },
+    });
+  });
+
   it("names a runtime-version refusal without a retry", () => {
     // The provider refused the model for the client version the SDK announces
     // (#2148): only a platform release clears it, so neither a retry nor a
@@ -311,7 +349,7 @@ describe("turnErrorState", () => {
         member,
         true,
       ),
-    ).toMatchObject({ text: "turn.error.rateLimited", requestId: "req_429" });
+    ).toMatchObject({ text: "common:apiError.rate_limited", requestId: "req_429" });
     expect(
       turnErrorState(failed(problem({ status: 500, requestId: "req_500" })), t, member, true),
     ).toEqual({ text: "turn.error.unknown", retryable: true, requestId: "req_500" });
@@ -337,25 +375,37 @@ describe("turnErrorState", () => {
     expect(turnErrorState(turn({ finish_reason: "deadline" }), t, member, true)).toBeNull();
   });
 
-  it("reads a pre-stream 429 as rate limiting", () => {
-    // The route's rate limit answers 429 before the stream opens: waiting clears it.
-    const refusal = failed(problem({ status: 429, code: "rate_limited" }));
-    expect(turnErrorState(refusal, t, manager, true)).toEqual({
-      text: "turn.error.rateLimited",
-      retryable: true,
-      requestId: undefined,
-    });
-  });
-
+  // None is the model's own rate limit: this server refused, before any model was asked.
   it.each([
+    [429, "rate_limited"],
     [429, "chat_capacity"],
+    [429, "org_run_concurrency_exceeded"],
     [409, "chat_head_moved"],
-  ])("reads a %i %s by its own sentence, with a retry", (status, code) => {
+    [404, "agent_not_active"],
+    [503, "run_capacity_starting"],
+  ])("reads a %i %s by the app's own sentence, with a retry", (status, code) => {
     expect(turnErrorState(failed(problem({ status, code })), t, manager, true)).toEqual({
       text: `common:apiError.${code}`,
       retryable: true,
       requestId: undefined,
     });
+  });
+
+  it("gives the app's sentence the detail it may quote, and the field it blames", () => {
+    const said = (key: string, params?: object) => `${key} ${JSON.stringify(params)}`;
+    const refusal = { status: 422, code: "dependency_unresolved", message: "No version 2." };
+    expect(turnErrorState(failed(refusal), said, member, true)!.text).toStartWith(
+      'common:apiError.dependency_unresolved {"message":"No version 2.","context":"nofield"',
+    );
+    const blamed = {
+      status: 400,
+      code: "invalid_input",
+      message: "Too long.",
+      param: "input.note",
+    };
+    expect(turnErrorState(failed(blamed), said, member, true)!.text).toStartWith(
+      'common:apiError.invalid_input {"message":"Too long.","field":"note","defaultValue"',
+    );
   });
 
   /** A refusal as rendered: no retry, no request id. */
@@ -375,6 +425,22 @@ describe("turnErrorState", () => {
     expect(turnErrorState(refusal, t, member, true)).toEqual(
       refused(`${text} turn.error.contactAdmin`),
     );
+  });
+
+  it("keeps the message of a send no model could answer: the fix opens beside it, the retry stays", () => {
+    const refusal = failed(problem({ status: 409, code: "no_enabled_model" }));
+    const resendable = { retryable: true, requestId: undefined };
+    expect(turnErrorState(refusal, t, modelAdmin, undefined)).toEqual({
+      ...resendable,
+      text: "turn.error.noEnabledModel",
+      action: { ...MODELS, newTab: true },
+    });
+    for (const reader of [member, credentialsOnly]) {
+      expect(turnErrorState(refusal, t, reader, undefined)).toEqual({
+        ...resendable,
+        text: "turn.error.noEnabledModelMember",
+      });
+    }
   });
 
   describe("a revoked subscription, the organization's or the caller's own", () => {

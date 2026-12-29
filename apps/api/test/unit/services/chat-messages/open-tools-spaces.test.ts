@@ -228,6 +228,7 @@ function organizationOf(
       return space ? `spc_${space}` : undefined;
     },
     lastRuns: async () => [],
+    asked: async () => undefined,
     requireInFlight: async () => {},
   };
 }

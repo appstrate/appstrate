@@ -24,7 +24,13 @@ import { assistantOf } from "../../helpers/assistant.ts";
 import { memberContext, orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
 import { chatOf, messageOf, seedChat, useChatScript, wordsOf } from "../../helpers/chat.ts";
 import { flushRedis } from "../../helpers/redis.ts";
-import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import {
+  askedCall,
+  END,
+  said,
+  seedConversation,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
@@ -151,23 +157,10 @@ describeRequiresPostgres("a message and another change at once", () => {
     const CALL = "call_country";
     const question: TranscriptEntryBody[] = [
       said("user", "prépare la facture"),
-      {
-        kind: "message",
-        role: "assistant",
-        parts: [
-          {
-            type: "tool_call",
-            id: CALL,
-            name: "ask_user",
-            question: true,
-            arguments: {
-              questions: [
-                { question: "Pays ?", choices: [{ label: "France" }, { label: "Canada" }] },
-              ],
-            },
-          },
-        ],
-      },
+      askedCall(CALL, {
+        question: "Pays ?",
+        choices: [{ label: "France" }, { label: "Canada" }],
+      }),
       END,
     ];
 
@@ -197,7 +190,11 @@ describeRequiresPostgres("a message and another change at once", () => {
         const base = await message("base", null, at);
         const other = await message("autre", base, at);
         const asking = (
-          await seedMessage(ctx, packageId, at, { previousRunId: base, entries: question })
+          await seedMessage(ctx, packageId, at, {
+            status: "input_required",
+            previousRunId: base,
+            entries: question,
+          })
         ).id;
         const round: Round = {
           at,
@@ -206,7 +203,7 @@ describeRequiresPostgres("a message and another change at once", () => {
           asking,
           answer: (label) =>
             chat.post(at, {
-              answer: { turn_id: asking, call_id: CALL, answers: [{ choices: [label] }] },
+              answer: { runId: asking, answers: [{ choices: [label] }] },
             }),
         };
         const lead = (i - ROUNDS / 2) * 3;

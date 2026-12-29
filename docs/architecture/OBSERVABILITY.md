@@ -214,7 +214,8 @@ both derive from the one histogram.
 
 - **Run latency** — `appstrate.run.duration` (p50/p95/p99 by status).
 - **Run failure rate** — `appstrate.run.terminal` filtered by
-  `status="failed"|"timeout"` over total.
+  `status="failed"|"timeout"` over the total without `status="input_required"`: a run that ended
+  on a question to the person is neither a success nor a failure.
 - **Sandbox start** — `appstrate.run.container_spawn`.
 - **Scheduler backlog** — `appstrate.scheduler.queue_depth`.
 - **LLM proxy latency** — `appstrate.llm.latency`.

@@ -14,8 +14,10 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { db } from "@appstrate/db/client";
 import { auditEvents } from "@appstrate/db/schema";
 import { and, eq } from "drizzle-orm";
+import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
+import { seedAgent, seedApiKey, seedEndUser, seedRun } from "../../helpers/seed.ts";
 import { recordAudit } from "../../../src/services/audit.ts";
 import type { AuditPayload } from "@appstrate/core/module";
 
@@ -213,5 +215,49 @@ describe("recordAudit", () => {
     expect(rows).toHaveLength(3);
     expect(rows.filter((r) => r.action === "api_key.created")).toHaveLength(1);
     expect(rows.filter((r) => r.action === "api_key.used")).toHaveLength(2);
+  });
+});
+
+describe("recordAuditFromContext", () => {
+  const app = getTestApp();
+
+  beforeEach(async () => {
+    await truncateAll();
+  });
+
+  it("names the key as the actor, and the end-user it acts for in `after.endUserId`", async () => {
+    const ctx = await createTestContext({ orgSlug: "audit-end-user" });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const packageId = "@audit-end-user/agent";
+    await seedAgent({ id: packageId, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+    const endUser = await seedEndUser(scope);
+    const key = await seedApiKey({
+      ...scope,
+      createdBy: ctx.user.id,
+      scopes: ["runs:read", "runs:cancel"],
+    });
+    const asKey = { Authorization: `Bearer ${key.rawKey}` };
+
+    const cancelled = async (
+      owner: { userId: string } | { endUserId: string },
+      headers: Record<string, string>,
+    ) => {
+      const run = await seedRun({ ...scope, packageId, status: "running", ...owner });
+      const res = await app.request(`/api/runs/${run.id}/cancel`, { method: "POST", headers });
+      expect(res.status).toBe(200);
+      const [event] = await db.select().from(auditEvents).where(eq(auditEvents.resourceId, run.id));
+      return event!;
+    };
+
+    const forEndUser = await cancelled(
+      { endUserId: endUser.id },
+      { ...asKey, "Appstrate-User": endUser.id },
+    );
+    expect(forEndUser).toMatchObject({ actorType: "api_key", actorId: key.id });
+    expect(forEndUser.after).toEqual({ status: "cancelled", packageId, endUserId: endUser.id });
+
+    const alone = await cancelled({ userId: ctx.user.id }, asKey);
+    expect(alone).toMatchObject({ actorType: "api_key", actorId: key.id });
+    expect(alone.after).toEqual({ status: "cancelled", packageId });
   });
 });

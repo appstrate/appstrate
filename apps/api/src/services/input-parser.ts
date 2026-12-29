@@ -51,6 +51,8 @@ import {
   normalizeMime,
   type UploadMeta,
 } from "./uploads.ts";
+import type { QuestionOutcome } from "@appstrate/core/question";
+import { openingAnswer } from "./run-opening.ts";
 import { getRun } from "./state/runs.ts";
 import {
   resolveFilesAcrossSpaces,
@@ -364,7 +366,11 @@ export function assertDocsWithinCap(files: { size: number }[], maxBytes: number)
 
 /** A run a launch replays: its input, and the run it was itself the continuation of, if any. */
 export interface ReplayedRun {
-  input: Record<string, unknown>;
+  runId: string;
+  /** `undefined`: it took none, the answer it opened on being all it was given. */
+  input: Record<string, unknown> | undefined;
+  /** How it answered the run it continued, when that one asked. */
+  answer: QuestionOutcome | undefined;
   /** `runId` is null once that run is deleted. */
   continued: { runId: string | null } | null;
 }
@@ -379,7 +385,8 @@ export interface ReplayedRun {
  * (`continuesRun`); any other, another space's included, is answered as for a missing run. The run
  * must also belong to the agent being triggered (its input schema is the one the replayed input was
  * validated against). The returned input flows through the exact same consume + validation pipeline
- * as a fresh request and the JSON is re-validated against the current schema.
+ * as a fresh request and the JSON is re-validated against the current schema. A run that opened on an
+ * answer is given that answer again.
  */
 export async function resolveReplayedRun(
   c: Context<AppEnv>,
@@ -397,7 +404,8 @@ export async function resolveReplayedRun(
   if (rerunFrom.length === 0) {
     throw invalidRequest("`rerun_from` must be a run id", "rerun_from");
   }
-  const prior = await getRun({ orgId: c.get("orgId"), spaceId: c.get("spaceId") }, rerunFrom);
+  const scope = { orgId: c.get("orgId"), spaceId: c.get("spaceId") };
+  const prior = await getRun(scope, rerunFrom);
   if (!prior || !continuesRun(callerPermissions(c), getActor(c), prior)) {
     throw notFound("Run not found");
   }
@@ -410,7 +418,7 @@ export async function resolveReplayedRun(
   if (prior.clientTools !== null) {
     throw conflict(
       "run_has_client_tools",
-      `Run '${rerunFrom}' was launched with an application's own tools, or its results of their calls: send the request again from that application`,
+      `Run '${rerunFrom}' was launched with an application's own tools, or its results of their calls: continue it with \`previous_response_id\`, or send a new request from that application`,
     );
   }
   const input = prior.input;
@@ -419,8 +427,12 @@ export async function resolveReplayedRun(
     // is untyped jsonb — never replay a malformed snapshot.
     throw invalidRequest(`Run '${rerunFrom}' has no replayable input`, "rerun_from");
   }
+  const answer = prior.previousRunId === null ? undefined : await openingAnswer(scope, rerunFrom);
+  const answeredAlone = answer !== undefined && !("in_message" in answer) && input === null;
   return {
-    input: (input as Record<string, unknown> | null) ?? {},
+    runId: rerunFrom,
+    input: answeredAlone ? undefined : ((input as Record<string, unknown> | null) ?? {}),
+    answer,
     continued: prior.conversationId === null ? null : { runId: prior.previousRunId },
   };
 }

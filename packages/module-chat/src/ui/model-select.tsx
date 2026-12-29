@@ -141,7 +141,7 @@ export function ModelPanel({
           return fit ? <FitNote fit={fit} /> : null;
         }}
         labels={buildModelPickerLabels(translateSettings)}
-        // The module imports no router: the host's own page, a full navigation.
+        // The module imports no router: the host follows the link.
         fixLink={(label) => (
           <a href={orgHref("me/models")} className="underline underline-offset-2">
             {label}

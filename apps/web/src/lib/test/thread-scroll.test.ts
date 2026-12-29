@@ -1,0 +1,638 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** Where a thread stands as its content grows and its reader scrolls, in a card of 500px. */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import {
+  createThreadScroll,
+  threadLineId,
+  threadPartId,
+  threadQuestionId,
+  threadVersionsId,
+} from "../thread-scroll.ts";
+
+/** The heights of the parts, by run, in order. */
+let heights: Record<string, number> = {};
+let listeners = new Map<string, (event: object) => void>();
+let resized = () => {};
+let scrollTop = 0;
+/** How far down the screen the thread starts: the header above it. */
+let header = 0;
+/** The lines drawn, by their entry: how far in their part, and how tall. */
+let entries: Record<string, { part: string; at: number; height: number }> = {};
+
+const total = () => Object.values(heights).reduce((sum, height) => sum + height, 0);
+const offsetOf = (id: string) => {
+  const ids = Object.keys(heights);
+  return ids.slice(0, ids.indexOf(id)).reduce((sum, above) => sum + heights[above]!, 0);
+};
+
+/** The buttons of a version switch, and the one that has the focus. */
+let focused = "";
+const button = (step: string) => ({
+  enabled: true,
+  getAttribute: () => step,
+  focus: () => {
+    focused = step;
+  },
+});
+let steps = [button("previous"), button("next")];
+
+const elementAt = (offset: () => number, height: () => number, isConnected: () => boolean) => ({
+  get isConnected() {
+    return isConnected();
+  },
+  getBoundingClientRect: () => ({ top: header + offset() - scrollTop, height: height() }),
+  querySelectorAll: () => steps.filter(({ enabled }) => enabled),
+});
+const partOf = (id: string) =>
+  id in heights
+    ? {
+        ...elementAt(
+          () => offsetOf(id),
+          () => heights[id]!,
+          () => id in heights,
+        ),
+        id,
+        focus: ({ preventScroll }: FocusOptions) => {
+          focused = preventScroll ? id : `scrolled to ${id}`;
+        },
+      }
+    : null;
+
+const drawnLine = (id: string, line: (typeof entries)[string]) => ({
+  ...elementAt(
+    () => offsetOf(line.part) + line.at,
+    () => line.height,
+    () => entries[id] === line,
+  ),
+  focus: () => {
+    focused = `line ${id}`;
+  },
+});
+/** One element per line drawn. */
+const drawnLines = new WeakMap<object, ReturnType<typeof drawnLine>>();
+const entryOf = (id: string) => {
+  const line = entries[id];
+  if (!line) return null;
+  if (!drawnLines.has(line)) drawnLines.set(line, drawnLine(id, line));
+  return drawnLines.get(line)!;
+};
+
+/** What holds the parts, as tall as they are unless room is made under them. */
+const column = {
+  ...elementAt(
+    () => 0,
+    () => total(),
+    () => true,
+  ),
+  style: { marginBottom: "" },
+};
+const card = {
+  clientHeight: 500,
+  firstElementChild: column,
+  // `[data-item-id="7"]`, whichever line is marked as the open one.
+  querySelector: (selector: string) => entryOf(selector.match(/"(.*)"/)![1]!),
+  children: [],
+  get scrollHeight() {
+    return Math.max(500, total() + (Number.parseFloat(column.style.marginBottom) || 0));
+  },
+  get scrollTop() {
+    return scrollTop;
+  },
+  set scrollTop(top: number) {
+    scrollTop = Math.max(0, Math.min(top, this.scrollHeight - 500));
+  },
+  contains: () => true,
+  getBoundingClientRect: () => ({ top: header, left: 0, width: 100 }),
+  addEventListener: (name: string, listen: (event: object) => void) => listeners.set(name, listen),
+  removeEventListener: (name: string) => listeners.delete(name),
+};
+
+const saved = ["document", "ResizeObserver", "CSS"].map(
+  (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
+);
+beforeAll(() => {
+  const installed = {
+    document: {
+      body: "body",
+      get activeElement() {
+        const lends = { link: "a,", tab: "[role=tab]", back: "[data-panel-back]" }[focused];
+        return focused
+          ? { matches: (selector: string) => !!lends && selector.includes(lends) }
+          : "body";
+      },
+      // The line of `b` (`-b`) and the card of its question (`?b`) are parts of their own here; a switch, its part.
+      getElementById: (elementId: string) =>
+        partOf(
+          Object.keys(heights).find((id) =>
+            [
+              threadPartId(id),
+              threadVersionsId(id),
+              id.replace(/^\?(.*)/, (_, run) => threadQuestionId(run)),
+              id.replace(/^-(.*)/, (_, run) => threadLineId(run)),
+            ].includes(elementId),
+          ) ?? "",
+        ),
+      // What stands under the top of the card.
+      elementFromPoint: () =>
+        partOf(
+          Object.keys(heights)
+            .filter((id) => offsetOf(id) <= scrollTop + 1)
+            .pop()!,
+        ),
+    },
+    ResizeObserver: class {
+      constructor(report: () => void) {
+        resized = report;
+      }
+      observe() {}
+      disconnect() {}
+    },
+    CSS: { escape: (text: string) => text },
+  };
+  for (const [name, value] of Object.entries(installed)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+});
+afterAll(() => {
+  for (const [name, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    else Reflect.deleteProperty(globalThis, name);
+  }
+});
+beforeEach(() => {
+  listeners = new Map();
+  scrollTop = 0;
+  header = 0;
+  entries = {};
+  focused = "";
+  steps = [button("previous"), button("next")];
+  column.style.marginBottom = "";
+});
+
+function attached(parts: Record<string, number>) {
+  heights = parts;
+  const scroll = createThreadScroll();
+  scroll.attach(card as unknown as HTMLElement);
+  return scroll;
+}
+const grow = (id: string, height: number) => {
+  heights[id] = height;
+  resized();
+};
+const scrollTo = (top: number) => {
+  card.scrollTop = top;
+  listeners.get("scroll")!({});
+};
+/** A press on a fold, or on a line that is none (`expanded: null`). */
+const press = (el: ReturnType<typeof elementAt>, expanded: "true" | "false" | null) => {
+  const pressed = Object.assign(el, { getAttribute: () => expanded });
+  const closest = (selector: string) =>
+    expanded !== null || selector.includes("[data-item-id]") ? pressed : null;
+  listeners.get("click")!({ target: { closest } });
+};
+const foldAt = (offset: number) =>
+  elementAt(
+    () => offset,
+    () => 20,
+    () => true,
+  );
+
+describe("a header that grows over the thread", () => {
+  const headerTakes = (height: number) => {
+    header = height;
+    resized();
+  };
+
+  it("leaves what is read where it is on screen, and gives it back its place", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    scrollTo(700);
+    headerTakes(12);
+    expect(scrollTop).toBe(712);
+    headerTakes(0);
+    expect(scrollTop).toBe(700);
+  });
+
+  it("keeps a run it opened on at the head, under it", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "head");
+    headerTakes(12);
+    expect(scrollTop).toBe(1000);
+  });
+});
+
+describe("a thread opened at its end", () => {
+  it("stays there until the reader leaves it, and again once they are back", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    const told: boolean[] = [];
+    scroll.subscribe(() => told.push(scroll.isFollowing()));
+    scroll.open("b", null, "end");
+    expect(scrollTop).toBe(1500);
+    grow("b", 1200);
+    expect(scrollTop).toBe(1700);
+
+    scrollTo(1000);
+    grow("b", 1400);
+    expect(scrollTop).toBe(1000);
+
+    scrollTo(1900);
+    grow("c", 300);
+    expect(scrollTop).toBe(2200);
+    expect(told).toEqual([false, true]);
+  });
+
+  it("does not move away from what the reader unfolds", () => {
+    attached({ a: 1000, b: 1000 }).open("b", null, "end");
+    press(foldAt(1800), "false");
+    grow("b", 1800);
+    expect(scrollTop).toBe(1500);
+  });
+
+  it("is followed again on demand, and left on demand", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    scroll.follow(false);
+    grow("b", 1300);
+    expect(scrollTop).toBe(1500);
+    scroll.follow(true);
+    expect(scrollTop).toBe(1800);
+  });
+});
+
+describe("a thread the browser pulls back, its content shorter for a moment", () => {
+  /** `b` drawn twice, shorter then taller, before the scroll of the first is told. */
+  const redraw = () => {
+    heights.b = 100;
+    card.scrollTop = scrollTop;
+    heights.b = 1080;
+    listeners.get("scroll")!({});
+  };
+
+  it("keeps the place it was given, at its end or on a part", () => {
+    for (const [start, place] of [
+      ["end", 1580],
+      ["head", 1000],
+    ] as const) {
+      const scroll = attached({ a: 1000, b: 1000 });
+      scroll.open("b", null, start);
+      redraw();
+      expect(scrollTop).toBe(place);
+      expect(scroll.isFollowing()).toBe(start === "end");
+    }
+  });
+
+  it("does not fight its reader, whose scroll measures what it reaches", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    listeners.get("wheel")!({});
+    heights.b = 1300;
+    scrollTo(900);
+    expect(scrollTop).toBe(900);
+    expect(scroll.isFollowing()).toBe(false);
+  });
+});
+
+describe("a thread opened on a run", () => {
+  it("stands on its head while what is above loads, until the reader scrolls", () => {
+    attached({ a: 1000, b: 1000, c: 1000 }).open("b", null, "head");
+    expect(scrollTop).toBe(1000);
+    grow("a", 1400);
+    expect(scrollTop).toBe(1400);
+    // Past the head of `b`: it is what is read that holds, not where the thread was opened.
+    scrollTo(1500);
+    grow("a", 1600);
+    expect(scrollTop).toBe(1700);
+  });
+
+  it("does not move for the same run opened again, nor for the thread's own run going on", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "head");
+    scrollTo(300);
+    scroll.open("b", null, "end");
+    expect(scrollTop).toBe(300);
+  });
+
+  it("moves for another run only when its line is out of view", () => {
+    const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 100, "-c": 20, c: 1000 });
+    scroll.open("a", null, "top");
+    scrollTo(300);
+    scroll.open("b", null, "head");
+    expect(scrollTop).toBe(300);
+    scroll.open("a", null, "top");
+    expect(scrollTop).toBe(0);
+    scroll.open("c", null, "head");
+    expect(scrollTop).toBe(760);
+    // It goes on, or waits for the reader: there is something to follow.
+    scrollTo(300);
+    scroll.open("b", null, "end");
+    expect(scrollTop).toBe(1260);
+  });
+
+  it("does not move for a run picked in the thread, wherever its line is, once", () => {
+    const scroll = attached({ "-a": 20, a: 600, "-b": 20, b: 1000 });
+    scroll.open("b", null, "end");
+    for (const start of ["top", "end"] as const) {
+      scrollTo(300);
+      scroll.pick("a");
+      scroll.open("a", null, start);
+      expect(scrollTop).toBe(300);
+      scroll.open("b", null, "end");
+      expect(scrollTop).toBe(1140);
+    }
+  });
+
+  it("does not move for being hidden, then shown again where it was", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "head");
+    scrollTo(300);
+    scroll.attach(card as unknown as HTMLElement)();
+    scroll.attach(card as unknown as HTMLElement);
+    scroll.open("b", null, "head");
+    expect(scrollTop).toBe(300);
+  });
+
+  it("goes to the end for the next run, sent from where the reader stood", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "head");
+    scrollTo(300);
+    heights.c = 400;
+    scroll.open("c", null, "end");
+    expect(scrollTop).toBe(1900);
+  });
+});
+
+describe("runs drawn on a side of those that were", () => {
+  it("move nothing in view, before nor after they are read, and have the focus under the line", () => {
+    const scroll = attached({ button: 60, "-b": 20, b: 1000 });
+    scroll.open("b", null, "top");
+    scroll.extend("b", () => (heights = { a: 300, "-b": 20, b: 1000, button: 60 }));
+    expect([scrollTop, focused]).toEqual([240, "b"]);
+    grow("a", 1000);
+    expect(scrollTop).toBe(940);
+
+    // At the end, where the button is.
+    scrollTo(1580);
+    scroll.extend("c", () => (heights = { a: 1000, "-b": 20, b: 1000, "-c": 20, c: 100 }));
+    expect([scrollTop, focused]).toEqual([1580, "c"]);
+    grow("c", 900);
+    expect(scrollTop).toBe(1580);
+    grow("b", 1200);
+    expect(scrollTop).toBe(1780);
+  });
+
+  it("are given room under a run too short to stay where it is, until the thread goes elsewhere", () => {
+    const scroll = attached({ button: 60, "-b": 20, b: 100 });
+    scroll.open("b", null, "top");
+    scroll.extend("b", () => (heights = { a: 300, "-b": 20, b: 100 }));
+    expect([scrollTop, card.scrollHeight]).toEqual([240, 740]);
+    grow("a", 1000);
+    expect([scrollTop, card.scrollHeight]).toEqual([940, 1440]);
+    // What comes at its end takes the room.
+    grow("b", 300);
+    expect([scrollTop, card.scrollHeight]).toEqual([940, 1440]);
+    // A reader who has scrolled keeps their place too.
+    scrollTo(800);
+    grow("b", 100);
+    expect([scrollTop, card.scrollHeight]).toEqual([800, 1300]);
+    grow("a", 1400);
+    expect([scrollTop, card.scrollHeight]).toEqual([800, 1520]);
+    scroll.follow(true);
+    expect([scrollTop, card.scrollHeight]).toEqual([1020, 1520]);
+  });
+});
+
+describe("a thread opened on an entry", () => {
+  it("centers it once it is drawn, and holds it, whatever the run does", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    scroll.open("b", "7", "end");
+    expect(scrollTop).toBe(0);
+    entries = { "7": { part: "b", at: 1000, height: 100 } };
+    resized();
+    expect(scrollTop).toBe(1800);
+    grow("a", 1200);
+    expect(scrollTop).toBe(2000);
+  });
+
+  it("gives it the focus of the link, once, and takes none from the reader", () => {
+    const line = { "7": { part: "b", at: 1000, height: 100 } };
+    const scroll = attached({ a: 1000, b: 2000 });
+    scroll.open("b", "7", "end");
+    expect(focused).toBe("");
+    entries = line;
+    resized();
+    expect(focused).toBe("line 7");
+    focused = "";
+    grow("a", 1200);
+    expect(focused).toBe("");
+    // The link is still there for a moment when its panel closes on the line it names.
+    focused = "link";
+    scroll.open("b", null, "end");
+    scroll.open("b", "7", "end");
+    expect(focused).toBe("line 7");
+    // The reader went elsewhere before it was drawn.
+    for (const leave of [() => void (focused = "search"), () => scrollTo(100)]) {
+      entries = {};
+      focused = "";
+      scroll.open("b", null, "end");
+      scroll.open("b", "7", "end");
+      leave();
+      const before = focused;
+      entries = line;
+      resized();
+      expect(focused).toBe(before);
+    }
+  });
+
+  it("leaves it where it is when the reader has it in view already", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = {
+      "7": { part: "b", at: 1000, height: 100 },
+      "8": { part: "b", at: 1150, height: 20 },
+      "9": { part: "b", at: 1300, height: 20 },
+    };
+    scroll.open("b", "7", "end");
+    expect(scrollTop).toBe(1800);
+    scroll.open("b", "8", "end");
+    expect(scrollTop).toBe(1800);
+    // Past the end of what is seen.
+    scroll.open("b", "9", "end");
+    expect(scrollTop).toBe(2060);
+  });
+
+  it("goes on following the end while the line it is on is in view, and leaves it for one that is not", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = {
+      "7": { part: "b", at: 1900, height: 20 },
+      "8": { part: "b", at: 1000, height: 20 },
+    };
+    scroll.open("b", null, "end");
+    scroll.open("b", "7", "end");
+    grow("b", 2100);
+    expect(scrollTop).toBe(2600);
+    scroll.open("b", "8", "end");
+    grow("b", 2200);
+    expect(scrollTop).toBe(1760);
+  });
+
+  it("does not move for the line the reader pressed", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = { "7": { part: "b", at: 990, height: 40 } };
+    scroll.open("b", null, "head");
+    scrollTo(2000);
+    press(entryOf("7")!, null);
+    scroll.open("b", "7", "head");
+    expect(scrollTop).toBe(2000);
+  });
+
+  it("gives it the focus the head of its panel has for want of a line", () => {
+    for (const head of ["tab", "back"]) {
+      const scroll = attached({ a: 1000, b: 2000 });
+      entries = { "7": { part: "b", at: 1000, height: 100 } };
+      focused = head;
+      scroll.open("b", "7", "end");
+      expect(focused).toBe("line 7");
+    }
+  });
+
+  it("holds the line whose detail is opened, whatever folds above it", () => {
+    const scroll = attached({ a: 1000, b: 2000 });
+    entries = {
+      "7": { part: "b", at: 1000, height: 100 },
+      "9": { part: "b", at: 1200, height: 20 },
+    };
+    scroll.open("b", "7", "end");
+    press(entryOf("9")!, null);
+    // The address names it now, not for the thread to move; the group of the one linked to folds.
+    scroll.open("b", null, "end");
+    entries["9"]!.at = 1100;
+    resized();
+    expect(scrollTop).toBe(1700);
+  });
+});
+
+describe("a thread opened on a question", () => {
+  it("stands on the head of a card taller than the view, the last of it below", () => {
+    const scroll = attached({ a: 1000, b: 300 });
+    scroll.open("b", null, "question");
+    // Until the card is drawn, the end: nothing above is shown in passing.
+    expect(scrollTop).toBe(800);
+    grow("?b", 900);
+    expect(scrollTop).toBe(1300);
+    grow("a", 1200);
+    expect(scrollTop).toBe(1500);
+    expect(scroll.isFollowing()).toBe(false);
+  });
+
+  it("is left by who no longer sees it, not by who reads within it, and gone back to", () => {
+    const scroll = attached({ a: 1000, b: 300, "?b": 900 });
+    scroll.open("b", null, "question");
+    expect(scroll.isAway()).toBe(false);
+    // Within it, then above, its head still in view.
+    for (const at of [1500, 900]) {
+      scrollTo(at);
+      expect(scroll.isAway()).toBe(false);
+    }
+    const told: boolean[] = [];
+    scroll.subscribe(() => told.push(scroll.isAway()));
+    scrollTo(100);
+    scroll.toQuestion("b");
+    expect(told).toEqual([true, false]);
+    // What unfolds above pushes it out of view.
+    scrollTo(900);
+    heights.b = 700;
+    resized();
+    expect(scroll.isAway()).toBe(true);
+  });
+
+  it("shows whole a card that fits", () => {
+    const scroll = attached({ a: 1000, b: 300, "?b": 200 });
+    scroll.open("b", null, "question");
+    expect(scrollTop).toBe(1000);
+  });
+
+  it("follows the run watched to the question it stops on, never who reads above", () => {
+    const watched = attached({ a: 1000, b: 300 });
+    watched.open("b", null, "end");
+    heights["?b"] = 900;
+    watched.open("b", null, "question");
+    expect(scrollTop).toBe(1300);
+
+    const read = attached({ a: 1000, b: 300 });
+    read.open("b", null, "end");
+    scrollTo(100);
+    heights["?b"] = 900;
+    read.open("b", null, "question");
+    expect(scrollTop).toBe(100);
+    expect([watched.isAway(), read.isAway()]).toEqual([false, true]);
+    // Asked for by name.
+    read.toQuestion("b");
+    expect(scrollTop).toBe(1300);
+  });
+});
+
+describe("the focus, on a link that goes away with the run it was on", () => {
+  it("lands on the run opened, its question first, the thread where it stands", () => {
+    const scroll = attached({ a: 1000, b: 700 });
+    scroll.open("b", null, "head");
+    // The page opens: nothing was pressed.
+    expect(focused).toBe("");
+    heights = { a: 1000, c: 700 };
+    scroll.open("c", null, "head");
+    expect(focused).toBe("c");
+    focused = "";
+    heights = { a: 1000, d: 700, "?d": 100 };
+    scroll.open("d", null, "question");
+    expect(focused).toBe("?d");
+  });
+
+  it("stays where it is when it is still there", () => {
+    const scroll = attached({ a: 1000, b: 700, c: 700 });
+    scroll.open("b", null, "head");
+    focused = "the message box";
+    scroll.open("c", null, "end");
+    expect(focused).toBe("the message box");
+  });
+});
+
+describe("a version taking the place of another", () => {
+  it("stands where the other was, its shorter part being read included", () => {
+    const scroll = attached({ a: 1000, b: 700 });
+    scroll.open("b", null, "end");
+    expect(scrollTop).toBe(1200);
+    scroll.hold("b", "c", "next");
+    heights = { a: 1000, c: 100 };
+    // The browser cannot stand past the end of a shorter thread.
+    card.scrollTop = scrollTop;
+    scroll.open("c", null, "end");
+    grow("c", 900);
+    expect(scrollTop).toBe(1200);
+    grow("a", 1100);
+    expect(scrollTop).toBe(1300);
+  });
+
+  it("stays where it is until the run is read, whatever the address says meanwhile", () => {
+    const scroll = attached({ a: 1000, b: 700, c: 700 });
+    scroll.open("b", "7", "head");
+    scrollTo(1100);
+    scroll.hold("b", "d", "next");
+    scroll.open("b", null, "head");
+    expect([scrollTop, focused]).toEqual([1100, ""]);
+    heights = { a: 1000, d: 900 };
+    scroll.open("d", null, "head");
+    expect([scrollTop, focused]).toEqual([1100, "next"]);
+  });
+
+  it("leaves the focus on the button pressed, or on the other at an end", () => {
+    const scroll = attached({ a: 1000, b: 700, c: 700 });
+    scroll.open("b", null, "head");
+    scroll.hold("b", "c", "next");
+    scroll.open("c", null, "head");
+    expect(focused).toBe("next");
+    steps[1]!.enabled = false;
+    scroll.hold("c", "b", "next");
+    scroll.open("b", null, "head");
+    expect(focused).toBe("previous");
+  });
+});

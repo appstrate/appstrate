@@ -19,9 +19,9 @@ import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
 import { isLineUnread, runRowKey } from "../lib/run-conversation";
 import { runReference } from "../lib/run-title";
+import { shownRunStatus } from "../lib/shown-run-status";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
-import { RunConversationLink } from "./run-conversation-link";
 import { lineCost } from "./run-cost";
 import { SpendReadout } from "./run-total-cost";
 import { RunStatusMark } from "./status-badge";
@@ -86,7 +86,8 @@ export function useRunColumns({
       hideHeader: true,
       // The 16px icon plus the cell's padding (12px each side), which the unread dot overflows into.
       width: 40,
-      cell: ({ run }) => <RunStatusMark status={run.status} unread={isLineUnread(run)} />,
+      resizable: false,
+      cell: ({ run }) => <RunStatusMark status={shownRunStatus(run)} unread={isLineUnread(run)} />,
       placeholder: <Skeleton className="size-4 shrink-0 rounded-full" />,
     },
     {
@@ -143,12 +144,8 @@ export function useRunColumns({
       header: t("runs.column.trigger"),
       width: 200,
       cell: ({ kind, run }) =>
-        kind === "line" ? (
-          <RunTrigger run={run} agentName={agentName} />
-        ) : (
-          // The rows above a sub-run already say what launched it.
-          <RunConversationLink run={run} name={runReference(agentName(run), run)} />
-        ),
+        // The rows above a sub-run already say what launched it.
+        kind === "line" && <RunTrigger run={run} agentName={agentName} />,
     },
   ];
 }

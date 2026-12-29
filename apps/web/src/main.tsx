@@ -13,7 +13,7 @@ import {
 } from "@appstrate/ui/transcript/transcript-markdown";
 import { appRoutes } from "./routes/session";
 import { TranslatedUiLabels } from "./components/translated-ui-labels";
-import { Markdown } from "./components/markdown";
+import { markdownIn } from "./components/transcript-markdown";
 import { queryClient } from "./lib/query-client";
 import { startAuthBootstrap } from "./hooks/use-auth";
 import { sessionExpected } from "./lib/session-read";
@@ -55,11 +55,7 @@ if (window.__APP_CONFIG__?.features?.chat) {
 
 // What the model wrote, wherever the app draws a transcript (a run's Journal, the chat and the runs
 // nested in either), in the chat answer's prose.
-const transcriptMarkdown = (text: string) => (
-  <Markdown noRemoteImages prose={TRANSCRIPT_PROSE_CLASS}>
-    {text}
-  </Markdown>
-);
+const transcriptMarkdown = markdownIn(TRANSCRIPT_PROSE_CLASS);
 
 // Wait for the language's namespaces so the UI never flashes raw keys; render anyway on failure.
 void i18nReady

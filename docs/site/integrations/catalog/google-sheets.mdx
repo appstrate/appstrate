@@ -1,13 +1,22 @@
 ---
 title: Google Sheets
-description: Connect Google Sheets to your Appstrate agents.
+description: Connect Google Sheets to your Appstrate agents, with the direct API integration or Google's hosted MCP server.
 ---
 
 ## Overview
 
-Google Sheets is Google's online spreadsheet. The integration lets agents read and write spreadsheet data through the Sheets API.
+Google Sheets is Google's online spreadsheet. Appstrate ships two Google Sheets integrations. They are separate packages with separate connections.
 
-Integration: `@appstrate/google-sheets`, reached through the `api_call` tool. For how this works, see [How integrations work](/integrations/how-integrations-work).
+| Integration                    | Source     | How the agent reaches Google Sheets                                                        |
+| ------------------------------ | ---------- | ------------------------------------------------------------------------------------------ |
+| `@appstrate/google-sheets`     | `api_call` | Calls the Sheets REST API directly                                                         |
+| `@appstrate/google-sheets-mcp` | Remote MCP | Uses Google's hosted Sheets MCP server (`sheetsmcp.googleapis.com`) and its tool catalogue |
+
+Both use Google OAuth 2.0 and need an OAuth client registered by an administrator. For the model behind this page, see [How integrations work](/integrations/how-integrations-work).
+
+An agent that selects no tool of the MCP integration can read spreadsheets, not change them. Google asks for the user's approval before some actions, and Appstrate cannot relay that question: Google then refuses the call. This is the case for a change to a spreadsheet shared outside the organization: use the direct API, which these approvals do not cover. The MCP integration works on existing spreadsheets: to create one, add `create_file` of `@appstrate/google-drive-mcp`.
+
+On Google Workspace, reading a spreadsheet that an account outside the organization owns or shared also needs that approval by default. A search leaves it out, and reading it is refused, until a Workspace administrator sets **External data access** to **Allow** ([Google's guide](https://developers.google.com/workspace/guides/mcp-elicitation#admin-policies)). A personal Google account has no such limit.
 
 ## Connect Google Sheets
 
@@ -23,6 +32,8 @@ Create or select a Google Cloud project ([open](https://console.cloud.google.com
 
 Enable the API you need in that project.
 
+For the MCP integration, enable its MCP service as well ([open](https://console.cloud.google.com/flows/enableapi?apiid=sheetsmcp.googleapis.com)).
+
 </Step>
 <Step>
 
@@ -32,6 +43,8 @@ Configure the OAuth consent screen ([open](https://console.cloud.google.com/auth
 <Step>
 
 Create an OAuth client ID of type "Web application" and register the Appstrate redirect URI ([open](https://console.cloud.google.com/apis/credentials)).
+
+For the MCP integration, select **Use this client for an AI-powered agent** on that client: Google refuses the calls of a client without it. If the client also serves other uses, create a separate one.
 
 </Step>
 <Step>
@@ -48,7 +61,7 @@ In Appstrate, open the integration and register the OAuth client (client ID and 
 
 ## Use it in an agent
 
-Excerpt of the agent manifest:
+Direct API. Excerpt of the agent manifest:
 
 ```json
 {
@@ -65,6 +78,21 @@ Excerpt of the agent manifest:
 ```
 
 `api_call` has no per-tool scopes, so scopes beyond the defaults are listed explicitly (here `https://www.googleapis.com/auth/spreadsheets`).
+
+Hosted MCP server, selecting tools. Excerpt of the agent manifest:
+
+```json
+{
+  "dependencies": {
+    "integrations": { "@appstrate/google-sheets-mcp": "^1.0.0" }
+  },
+  "integrations_configuration": {
+    "@appstrate/google-sheets-mcp": {
+      "tools": ["get_spreadsheet", "get_values", "append_values"]
+    }
+  }
+}
+```
 
 Example prompt:
 

@@ -32,8 +32,10 @@ const TONE = {
 } as const;
 
 /** The badge is cut out of what the tile stands on: a list's surface, a page's head. */
-const RING = { sm: "ring-card", md: "ring-background" } as const;
-const TILE = { sm: "size-8 rounded-lg", md: "size-10 rounded-[10px]" } as const;
+/** A row's tile, and the header's on the notification's page. */
+const RING = { row: "ring-card", bar: "ring-canvas" } as const;
+const TILE = { row: "size-8 rounded-lg", bar: "size-7 rounded-md" } as const;
+
 /**
  * A row's text, on the width it has. Narrow (the bell's panel, a phone): the title and the dot, the
  * detail, then the space, the date and the action. From `@md`: the date joins the title's line. The
@@ -79,7 +81,7 @@ export function NotificationTile({
           name={subject.display_name}
           icon={subject.icon}
           color={subject.color}
-          size={size}
+          size="sm"
           className={TILE[size]}
         />
       ) : (
@@ -108,8 +110,8 @@ export function NotificationTile({
 type PressedKeys = Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">;
 
 /**
- * A row's handlers: following it reads the notification however it opens, and `onLeave` runs only
- * when this tab goes there. A keyboard activation and a click with a modifier both fire `click`;
+ * A row's handlers: `onRead` runs however the row is followed, and `onLeave` only when this tab goes
+ * there. A keyboard activation and a click with a modifier both fire `click`;
  * a middle click fires `auxclick`, as does a right click, which follows nothing.
  */
 function followHandlers(onRead: () => void, onLeave?: () => void) {
@@ -163,7 +165,7 @@ export function NotificationItem({
           "focus-visible:ring-ring min-w-0 flex-1 outline-none focus-visible:ring-2 focus-visible:ring-inset",
         )}
       >
-        <NotificationTile subject={notification.subject} kind={row.kind} size="sm" />
+        <NotificationTile subject={notification.subject} kind={row.kind} size="row" />
         <div className={TEXT_CLASS}>
           <span className="sr-only">
             {unread
@@ -239,7 +241,8 @@ function NotificationMenu({
             id: "mark-read",
             label: t("notifications.markRead"),
             icon: Check,
-            hidden: notification.read_at !== null,
+            // A question asks until it is settled.
+            hidden: notification.read_at !== null || notification.type === "run_input_required",
             onSelect: () => read(notification),
           },
         ]}
@@ -253,7 +256,7 @@ export function NotificationItemSkeleton({ menu = false }: { menu?: boolean }) {
   return (
     <div className="flex">
       <div className={cn(ROW_CLASS, "min-w-0 flex-1")}>
-        <Skeleton className={cn("shrink-0", TILE.sm)} />
+        <Skeleton className={cn("shrink-0", TILE.row)} />
         <div className={TEXT_CLASS}>
           <div className={GRID_CLASS}>
             <div className={TITLE_CLASS}>

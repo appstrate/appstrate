@@ -62,6 +62,12 @@ describe("subsetWrapper", () => {
     expect(subset!.property_order).toEqual(["query", "tone"]);
   });
 
+  it("names the message field where it is kept", () => {
+    const wrapper = { ...WRAPPER, message_field: "query" };
+    expect(subsetWrapper(wrapper, ["query"])!.message_field).toBe("query");
+    expect(subsetWrapper(wrapper, ["tone"])!).not.toHaveProperty("message_field");
+  });
+
   it("drops `required` entries the subset does not contain", () => {
     // `folder` is required but lives in another section — keeping it would make
     // this form permanently invalid on a field it does not even render.

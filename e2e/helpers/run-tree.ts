@@ -10,7 +10,7 @@ type RunRow =
 /** What a run's own read adds to it. */
 type RunDetail = Pick<
   paths["/api/runs/{id}"]["get"]["responses"][200]["content"]["application/json"],
-  "can_reply"
+  "can_reply" | "can_message"
 >;
 
 type RunsSummary =
@@ -37,6 +37,8 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   message_session_id: null,
   origin_run: null,
   previous_run: null,
+  answered: false,
+  answered_by_run_id: null,
   sub_runs: null,
   conversation: null,
   unread: false,
@@ -103,7 +105,13 @@ export async function stubRunTree(
     ({
       origin_run_id: origin.id,
       root_run_id: "veille",
-      origin_run: { ...origin, spaceId, packageId: `@acme/${origin.id}`, package_ephemeral: false },
+      origin_run: {
+        ...origin,
+        status: "success",
+        spaceId,
+        packageId: `@acme/${origin.id}`,
+        package_ephemeral: false,
+      },
     }) satisfies Partial<RunRow>;
   const veille = { id: "veille", runNumber: 42, agent_name: "Veille concurrentielle" };
   const rapport = { id: "rapport", runNumber: 16, agent_name: "Rapport comparatif" };

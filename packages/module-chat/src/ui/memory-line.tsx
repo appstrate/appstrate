@@ -8,20 +8,11 @@
 
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useAuiState } from "@assistant-ui/react";
-import { BrainIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Spinner } from "@appstrate/ui/components/spinner";
-import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
-import { memoryTitle } from "./memory-title.ts";
-import { memoryWriteOf, type MemoryWrite } from "./memory-write.ts";
+import { MemoryLine } from "@appstrate/ui/transcript/call-cards";
+import type { MemoryWrite } from "@appstrate/ui/transcript/call-outcome";
 import { useChatHost } from "./runtime-context.ts";
-
-const LINE_KEY = {
-  written: "memory.written",
-  changed: "memory.changed",
-  deleted: "memory.deleted",
-} as const;
 
 /** Deleted from a line, this page life: no line of the same memory offers it again. */
 const deletedHere = new Set<number>();
@@ -31,7 +22,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-function MemoryLine({ memory }: { memory: MemoryWrite }) {
+export function ChatMemoryLine({ memory }: { memory: MemoryWrite }) {
   const { t, deleteMemory } = useChatHost();
   const lastReply = useAuiState((s) => s.message.isLast);
   const line = useRef<HTMLSpanElement>(null);
@@ -39,8 +30,6 @@ function MemoryLine({ memory }: { memory: MemoryWrite }) {
   const deleted = useSyncExternalStore(subscribe, isDeleted, isDeleted);
   const [deleting, setDeleting] = useState(false);
   const action = deleted ? "deleted" : memory.action;
-  const text = memory.text?.replace(/\s+/g, " ").trim();
-  const said = [memory.key && memoryTitle(memory.key, t), text].filter(Boolean).join(" · ");
 
   const remove = async () => {
     if (!deleteMemory || deleting) return;
@@ -59,17 +48,7 @@ function MemoryLine({ memory }: { memory: MemoryWrite }) {
   };
 
   return (
-    <ActivityLine lead={<BrainIcon aria-hidden />}>
-      <span
-        ref={line}
-        tabIndex={-1}
-        title={text || undefined}
-        className="flex min-w-0 outline-none"
-      >
-        <ActivityLabel>
-          {said ? `${t(LINE_KEY[action])} · ${said}` : t(LINE_KEY[action])}
-        </ActivityLabel>
-      </span>
+    <MemoryLine memory={{ ...memory, action }} ref={line}>
       {deleteMemory && lastReply && action !== "deleted" && (
         <Button
           type="button"
@@ -85,11 +64,6 @@ function MemoryLine({ memory }: { memory: MemoryWrite }) {
           {t("memory.delete")}
         </Button>
       )}
-    </ActivityLine>
+    </MemoryLine>
   );
-}
-
-export function MemoryBreakout({ item }: { item: ToolCallItem }) {
-  const memory = item.state === "success" ? memoryWriteOf(item) : null;
-  return memory && <MemoryLine memory={memory} />;
 }

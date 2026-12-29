@@ -25,8 +25,7 @@ const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { createChatSessionInvalidator } = await import("../../hooks/use-global-run-sync.ts");
 const { mountNode, nameOf } = await import("../../test/mount-node.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
-const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
-const { ConversationFileRow } = await import("./conversation-file-row.tsx");
+const { testSpace } = await import("../../test/space-context.ts");
 const { ConversationFiles } = await import("./conversation-files-tab.tsx");
 const { useReplyFiles } = await import("./use-conversation-lists.ts");
 const { useConversationTabs } = await import("./use-conversation-tabs.ts");
@@ -115,20 +114,16 @@ const WHOLE = { context_chat_session_id: "chs_1", limit: 100 };
 
 /** The tab beside what else reads the list: the replies and the tabs' counts. */
 function Panel({ onMount }: { onMount: (setView: Dispatch<SetStateAction<View>>) => void }) {
-  const [view, setView] = useState<View>({ conversationId: "chs_1", active: true, covered: false });
+  const [view, setView] = useState<View>({ conversationId: "chs_1", covered: false });
   useEffect(() => onMount(setView), [onMount]);
-  const files = useReplyFiles(view.conversationId, view.active);
-  const { tabs } = useConversationTabs("files", view.conversationId, view.active);
+  const files = useReplyFiles(view.conversationId, true);
+  const { tabs } = useConversationTabs("files", view.conversationId);
   return (
     <>
       <output>{`replies:${files?.length} count:${tabs.find(({ id }) => id === "files")?.count}`}</output>
       <Activity mode={view.covered ? "hidden" : "visible"}>
         <main>
-          <ConversationFiles
-            conversationId={view.conversationId}
-            active={view.active}
-            dispatch={() => {}}
-          />
+          <ConversationFiles conversationId={view.conversationId} dispatch={() => {}} />
         </main>
       </Activity>
     </>
@@ -136,7 +131,6 @@ function Panel({ onMount }: { onMount: (setView: Dispatch<SetStateAction<View>>)
 }
 interface View {
   conversationId: string;
-  active: boolean;
   /** A file's page is open over the tab. */
   covered: boolean;
 }
@@ -232,16 +226,6 @@ describe("the files of a conversation", () => {
     // One more page for all three: a reply names a file of any page loaded.
     expect(tab.readers()).toBe("replies:140 count:140");
   });
-
-  it("wait while the panel is closed, without an empty list", async () => {
-    api = { chs_1: [] };
-    const tab = await open();
-    expect(tab.text()).toBe(i18n.t("chat:context.files.empty"));
-    await tab.show({ conversationId: "chs_2", active: false });
-    expect(asked()).toEqual([WHOLE]);
-    expect(tab.waits()).toBe(true);
-    expect(tab.text()).not.toContain(i18n.t("chat:context.files.empty"));
-  });
 });
 
 describe("a file's line", () => {
@@ -288,15 +272,6 @@ describe("a file's line", () => {
     expect((await open()).text()).not.toContain("Atelier");
     unmount();
     expect((await open({ spaces: ["spc_a", "spc_b"] })).text()).toContain("Atelier");
-  });
-
-  it("leaves the agent out where the page is the agent's", () => {
-    const html = renderInSpace(
-      <ConversationFileRow file={produced("a.md")} named={false} onSelect={() => {}} />,
-      { queryClient: memberSpaceClient([]), spanning: false },
-    );
-    expect(html).toContain(formatDateField(now, "date"));
-    expect(html).not.toContain("Rédacteur");
   });
 });
 

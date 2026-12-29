@@ -35,7 +35,7 @@ export function UserBubble({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The agent's side: what it did and answered ({@link AgentTurnBody}), then what a host adds. */
+/** The agent's side: what it did and answered ({@link AgentTurnBody}), then its row (`turn-footer.tsx`). */
 export function AgentTurn({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div {...props} className={cn(THREAD_WIDTH_CLASS, "group flex flex-col py-2", className)} />

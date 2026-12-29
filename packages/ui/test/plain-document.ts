@@ -82,6 +82,7 @@ class PlainNode {
   removeEventListener = noop;
   scrollIntoView = noop;
   focus = noop;
+  getAnimations = () => [];
   closest = () => null;
   querySelector = () => null;
   querySelectorAll = () => [];
@@ -95,6 +96,8 @@ class PlainDocument {
   readonly documentElement = this.body;
   addEventListener = noop;
   removeEventListener = noop;
+  getElementById = () => null;
+  querySelector = () => null;
   createElement = (name: string) => new PlainNode(this, 1, name.toUpperCase());
   createElementNS = (_: string, name: string) => new PlainNode(this, 1, name);
   createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));
@@ -102,6 +105,13 @@ class PlainDocument {
 
 export type Drawn = HTMLElement &
   Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
+
+/** No layout: no size ever changes. */
+class SilentResizeObserver {
+  observe = noop;
+  unobserve = noop;
+  disconnect = noop;
+}
 
 /** Every element under `at`. */
 export function elementsOf(at: HTMLElement): Drawn[] {
@@ -113,7 +123,7 @@ export function elementsOf(at: HTMLElement): Drawn[] {
 /** What React runs: the plain document dispatches nothing. */
 export const propsOf = (node: Drawn) =>
   node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
-    "onClick" | "onChange",
+    "onClick" | "onChange" | "onKeyDown",
     (event?: object) => void
   >;
 
@@ -137,6 +147,7 @@ export function installPlainDocument(): () => HTMLElement {
       transitionDuration: "0s",
     }),
     requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    getSelection: () => null,
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
     addEventListener: noop,
     removeEventListener: noop,
@@ -147,14 +158,20 @@ export function installPlainDocument(): () => HTMLElement {
     const installed = {
       ...browser,
       window: { ...window, ...browser },
+      ResizeObserver: SilentResizeObserver,
+      CSS: { escape: (text: string) => text },
       IS_REACT_ACT_ENVIRONMENT: true,
+      // `getAnimations` answers the application's own reads: Base UI's wait for more of a browser.
+      BASE_UI_ANIMATIONS_DISABLED: true,
     };
     for (const [name, value] of Object.entries(installed)) {
       saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
       Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     }
   });
-  afterAll(() => {
+  afterAll(async () => {
+    // What React had posted as the last test ended still reads `window`.
+    await new Promise(setImmediate);
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);

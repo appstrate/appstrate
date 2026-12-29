@@ -14,7 +14,7 @@ import agentsFr from "../../../locales/fr/agents.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
 import type { RunTurnRow } from "../../../lib/run-transcript-facts.ts";
 import { render } from "../../../test/render.tsx";
-import { makeRun } from "../../../test/run-fixture.ts";
+import { makeRun, makeRunView } from "../../../test/run-fixture.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../../test/space-context.ts";
 import { RunSnapshotInspector } from "../run-snapshot-inspector.tsx";
@@ -22,27 +22,18 @@ import { RunSnapshotInspector } from "../run-snapshot-inspector.tsx";
 installSpaStorage();
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces("chat");
 
 const inspector = (
   run: EnrichedRun,
-  turns: RunTurnRow[] = [],
+  turnRows: RunTurnRow[] = [],
   errorReason: ModelErrorReason | null = null,
 ) => (
   <RunSnapshotInspector
-    run={run}
-    turns={turns}
-    journalCounts={{ messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 }}
-    below={null}
-    mcpLaunches={[]}
-    externalResults={[]}
-    structuredOutput={null}
-    journalLoading={false}
-    memoryChangeCount={0}
-    memoryLoading={false}
-    modelFallback={null}
-    errorReason={errorReason}
-    onOpenJournal={() => {}}
-    onOpenResults={() => {}}
+    view={makeRunView(run, { turnRows, errorReason })}
+    turnsDetail={{ open: false, onOpen: () => {}, onClose: () => {} }}
+    onSelectTab={() => {}}
+    onOpenFile={() => {}}
   />
 );
 
@@ -78,10 +69,20 @@ describe("RunSnapshotInspector — the run's facts", () => {
       expect(html).toContain(">veille</a>");
     });
 
-    it("leads nowhere when it is inline, deleted, or not the reader's to open", () => {
-      expect(executed({ packageId: "@inline/x", package_ephemeral: true })).toBe("veille");
-      expect(executed({ packageId: null })).toBe("veille");
-      expect(executed({}, ["runs:read"])).toBe("veille");
+    it("leads nowhere when it is inline or deleted, which it says, or not the reader's to open", () => {
+      const said = (...of: Parameters<typeof executed>) => {
+        const html = executed(...of);
+        expect(html).not.toContain("<a");
+        return html
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      };
+      expect(said({ packageId: "@inline/x", package_ephemeral: true })).toBe(
+        `veille ${agentsFr["runs.inlineBadge"]}`,
+      );
+      expect(said({ packageId: null })).toBe(`veille ${agentsFr["runs.deletedAgentBadge"]}`);
+      expect(said({}, ["runs:read"])).toBe("veille");
     });
   });
 
@@ -186,7 +187,7 @@ describe("RunSnapshotInspector — the run's facts", () => {
       });
     const refused = "ne donne pas accès aux valeurs d’entrée de ce run";
     const none = agentsFr["run.snapshotNoInput"];
-    const bare = { input: null, file_counts: { input: 0, output: 0 } };
+    const bare = { spaceId: "spc_a", input: null, file_counts: { input: 0, output: 0 } };
 
     const runner = read(published(bare), [], "runner");
     expect(runner).toContain(refused);

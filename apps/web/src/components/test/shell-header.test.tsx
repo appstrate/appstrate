@@ -111,32 +111,20 @@ describe("the shells' header", () => {
     expect(html).not.toContain('aria-label="Notifications"');
   });
 
-  it("gives a title block row two's full width on a phone, its controls a row of their own under it", () => {
+  it("keeps a page's controls on its one row, as tall as the rails' top rows", () => {
     const html = renderAt(
       <ShellFrameProvider>
         <ShellHeader />
       </ShellFrameProvider>,
       { initialEntries: ["/login"] },
     );
-    const classOf = (marker: string) =>
+    const actions =
       html
-        .match(new RegExp(`<div[^>]* ${marker}="[^"]*"[^>]*>`))?.[0]
+        .match(/<div[^>]* data-header-actions="[^"]*"[^>]*>/)?.[0]
         .match(/class="([^"]*)"/)?.[1] ?? "";
-    const WITH_LEAD = "group-has-[[data-header-lead]:not(:empty)]/header";
-    expect(classOf("data-header-lead").split(" ")).toContain("max-md:col-span-3");
-    const actions = classOf("data-header-actions").split(" ");
-    // Below `md`: row three, across the band, from its start, wrapping.
-    for (const rule of [
-      "row-start-3",
-      "col-start-1",
-      "col-span-3",
-      "justify-self-start",
-      "flex-wrap",
-    ])
-      expect(actions).toContain(`max-md:${WITH_LEAD}:${rule}`);
-    // From `md` up: row two's right end, level with the title.
-    for (const rule of ["row-start-2", "col-span-2", "justify-self-end"])
-      expect(actions).toContain(`md:${WITH_LEAD}:${rule}`);
+    expect(actions.split(" ")).toContain("row-start-1");
+    // The trail's cell sets the row's height; nothing else in the header may.
+    expect(html.match(/class="[^"]*\bh-header\b[^"]*col-start-1 row-start-1/g)).toHaveLength(1);
   });
 });
 

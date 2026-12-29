@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurn, THREAD_WIDTH_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
+import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { PlusIcon, SearchIcon } from "lucide-react";
 import {
@@ -13,7 +14,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@appstrate/ui/components/sidebar";
-import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
+import { COMPOSER_BUTTON_CLASS, USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
   COMPOSER_ROW_CLASS,
@@ -28,6 +29,25 @@ import {
 
 /** The box of the composer's `size="icon-sm"` buttons: 44 px on touch, 32 px under a mouse. */
 const COMPOSER_BUTTON_BOX_CLASS = cn("desktop-pointer:size-8 size-11", COMPOSER_BUTTON_CLASS);
+
+/** One exchange, in the boxes of the live one: each side with the row under it, empty. */
+function ExchangeSkeleton({
+  said,
+  ...answer
+}: { said: string } & ComponentProps<typeof AgentTurnSkeleton>) {
+  return (
+    <>
+      <UserTurn>
+        <UserTurnSkeleton width={said} />
+        <div className={USER_ACTION_BAR_CLASS} />
+      </UserTurn>
+      <AgentTurn>
+        <AgentTurnSkeleton {...answer} />
+        <TurnFooter />
+      </AgentTurn>
+    </>
+  );
+}
 
 /**
  * A saved conversation while its history loads: the turns it will show, in
@@ -54,11 +74,9 @@ export function ConversationSkeleton({
       className={cn("flex size-full flex-col overflow-hidden", THREAD_SIDE_PADDING_CLASS)}
     >
       {/* The side padding sits outside the thread's column, as on its viewport. */}
-      <div className={cn("mx-auto flex min-h-0 flex-1 flex-col gap-6 pt-8", THREAD_WIDTH_CLASS)}>
-        <UserTurnSkeleton width="w-2/5" />
-        <AgentTurnSkeleton activity="w-40" lines={["w-full", "w-11/12", "w-3/5"]} />
-        <UserTurnSkeleton width="w-1/3" />
-        <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-2/5"]} />
+      <div className={cn("mx-auto flex min-h-0 flex-1 flex-col pt-6", THREAD_WIDTH_CLASS)}>
+        <ExchangeSkeleton said="w-2/5" activity="w-40" lines={["w-full", "w-11/12", "w-3/5"]} />
+        <ExchangeSkeleton said="w-1/3" activity="w-28" lines={["w-full", "w-2/5"]} />
       </div>
       {placeholder === null ? (
         // A reader's footer is the read-only note (`Composer`'s `chat:write` branch).

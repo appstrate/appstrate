@@ -10,15 +10,15 @@ import type { FileDto } from "../../hooks/use-files";
 import type { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { formatBytes } from "../../lib/format-bytes";
 import { formatDateField } from "../../lib/format-date";
-import type { StoredSidebarFile } from "./conversation-sidebar-state";
+import type { StoredPanelFile } from "../../components/side-panel/file-page";
 
 const ROW_CLASS = "flex min-h-16 w-full items-center gap-3 px-4 py-3";
 
 /** Whom a file comes from: the agent that produced it, where `agentName` names it, or who attached it. */
-function useOrigin(file: FileDto, agentName: ReturnType<typeof useRunAgentName> | undefined) {
+function useOrigin(file: FileDto, agentName: ReturnType<typeof useRunAgentName>) {
   const { t } = useTranslation(["chat", "agents"]);
   if (file.purpose === "agent_output") {
-    return agentName?.({
+    return agentName({
       packageId: file.packageId,
       package_ephemeral: false,
       agent_name: file.agent_name ?? t("agents:runs.deletedAgent"),
@@ -32,22 +32,21 @@ function useOrigin(file: FileDto, agentName: ReturnType<typeof useRunAgentName> 
 }
 
 /**
- * A file on one row of the context panel, wherever it lists files (the Files tab, an agent's
- * page): what it is, its size, its date unless a heading says it (`grouped`), whom it comes from,
- * its space when `named`. Without `agentName`, the agent is the page's own: the row leaves it out.
+ * A file on one row of the Files tab: what it is, its size, its date unless a heading says it
+ * (`grouped`), whom it comes from, its space when `named`.
  */
 export function ConversationFileRow({
   file,
   named,
-  grouped = false,
+  grouped,
   agentName,
   onSelect,
 }: {
   file: FileDto;
   named: boolean;
-  grouped?: boolean;
-  agentName?: ReturnType<typeof useRunAgentName>;
-  onSelect: (file: StoredSidebarFile) => void;
+  grouped: boolean;
+  agentName: ReturnType<typeof useRunAgentName>;
+  onSelect: (file: StoredPanelFile) => void;
 }) {
   const origin = useOrigin(file, agentName);
   const facts = [

@@ -417,11 +417,11 @@ describe("GET /api/integrations/:packageId", () => {
       };
       expect(body.tool_catalog.map((tool) => tool.name)).toContain("log");
       for (const tool of body.tool_catalog) expect(tool.description).toBeTruthy();
-      // Who picks one of these for an agent reads that only an assistant is given it.
-      for (const name of ["propose_settings", "ask_user"]) {
-        const tool = body.tool_catalog.find((entry) => entry.name === name);
-        expect(tool!.description).toContain("any other agent");
-      }
+      // Who picks one of these for an agent reads whom it is given to, or what it makes of a run.
+      const told = (name: string) =>
+        body.tool_catalog.find((entry) => entry.name === name)!.description;
+      expect(told("propose_settings")).toContain("any other agent");
+      expect(told("ask_user")).toContain("until then the work waits");
       // And which ones a conversation goes without; the chat has a `start_run` of its own.
       const withoutInChat = body.tool_catalog.filter((tool) =>
         tool.description!.includes("goes without it in a chat conversation"),
@@ -961,6 +961,35 @@ describe("connect/fields — templated authorized_uris render at connect time", 
       ]);
       expect(problem.detail).toContain("credentials.site_url");
       expect(await rowsOf("@myorg/wp")).toHaveLength(0);
+    });
+  }
+
+  // Not a local runner's rule alone: every `api_call` to such a host answers `blocked_target`, the
+  // operator's allowlist notwithstanding (`credential-proxy-injection.test.ts`).
+  for (const [entry, bad] of [
+    ["{$credential.site_url}/**", "http://192.168.1.10:8080"],
+    ["{$credential.site_url}", "https://127.0.0.1/hook?key=k"],
+  ] as const) {
+    it(`refuses a private host in ${entry} for an integration without a server`, async () => {
+      const id = "@myorg/api-only";
+      await seedIntegration(ctx.orgId, {
+        ...templatedManifest(id, [entry]),
+        source: { kind: "none" },
+        default_tools: undefined,
+      });
+      const res = await connect(id, bad);
+      expect(res.status).toBe(400);
+      const text = await res.text();
+      expect(text).not.toContain(new URL(bad).hostname);
+      expect((JSON.parse(text) as { errors: unknown }).errors).toEqual([
+        {
+          field: "credentials.site_url",
+          code: "egress_blocked",
+          title: "Invalid Connection Field",
+          message: expect.stringMatching(/^must name a public host/),
+        },
+      ]);
+      expect(await rowsOf(id)).toHaveLength(0);
     });
   }
 

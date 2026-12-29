@@ -11,6 +11,7 @@
 
 import { deliverySchema } from "@afps-spec/schema";
 import type { ApiAccess } from "./api-access.ts";
+import type { ResultFilePaths } from "./mcp-result-file.ts";
 import { z } from "zod";
 import { scopeTokenSchema, type IntegrationManifest } from "./integration.ts";
 import { MAX_REQUIRED_SCOPES } from "./www-authenticate.ts";
@@ -592,6 +593,11 @@ export interface IntegrationSpawnSpec {
     inputSchema: Record<string, unknown>;
   }>;
   /**
+   * The tools of a `remote` integration that answer a file inside their JSON, by upstream name, and
+   * where it is (`resultFileTools`, `@appstrate/core/mcp-result-file`).
+   */
+  resultFiles?: Readonly<Record<string, ResultFilePaths>>;
+  /**
    * Fingerprints the organization approved, per gated tool: every selected tool holding an approval
    * (declared or not, closed or open catalog), and every selected tool the manifest does not
    * declare on a closed catalog (`allow_undeclared_tools` absent). The run is given such a tool
@@ -687,6 +693,7 @@ export type SidecarIntegrationSpec = Omit<
   IntegrationSpawnSpec,
   | "apiCalls"
   | "declaredTools"
+  | "resultFiles"
   | "toolAllowlist"
   | "hiddenTools"
   | "blockedTools"

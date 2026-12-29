@@ -25,10 +25,10 @@ import { cn } from "@appstrate/ui/cn";
 import { ConversationSkeleton } from "./conversation-skeleton.tsx";
 import { THREAD_SIDE_PADDING_CLASS } from "./phone-text.ts";
 import { Thread } from "./thread.tsx";
-import type { ComposerHandoff } from "./initial-composer-agent.tsx";
 import {
   ChatTransportProvider,
   ChatHostProvider,
+  ReplyTraceProvider,
   SelectConversationProvider,
   useChatHost,
 } from "./runtime-context.ts";
@@ -39,6 +39,7 @@ import type {
   ChatTransport,
   OpenFile,
   OpenThreadItem,
+  ReplyTrace,
   SelectConversation,
   UploadFile,
   UseConversationFiles,
@@ -58,12 +59,12 @@ export type {
   OpenFileTarget,
   OpenThreadItem,
   RenderSpaces,
+  ReplyTrace,
   RunFollower,
   SelectConversation,
   ThreadItem,
   UseConversationFiles,
 } from "./runtime-context.ts";
-export type { ComposerHandoff } from "./initial-composer-agent.tsx";
 export { ChatConversationList, ChatConversationMenu } from "./thread-list.tsx";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
@@ -136,8 +137,8 @@ export interface ChatPageProps {
    * never imports a router; the host supplies the signal.
    */
   newChatKey?: string;
-  /** What a brand-new conversation's composer starts with. Pass a stable object. */
-  handoff?: ComposerHandoff;
+  /** Text a brand-new conversation's composer starts with; the reader edits or discards it, nothing is sent. */
+  initialDraft?: string;
   /**
    * Called when the active conversation changes (selection, new thread, or when
    * a brand-new conversation is created lazily on its first message). The host
@@ -154,6 +155,8 @@ export interface ChatPageProps {
   onOpenFile: OpenFile;
   /** Shows a call or a run in the host's panel (see `OpenThreadItem`). Pass a stable function. */
   onOpenThreadItem: OpenThreadItem;
+  /** The Trace each reply opens in the host's panel. Pass a memoised value. */
+  replyTrace: ReplyTrace;
   /**
    * REQUIRED host services — the chat implements none of them itself (see
    * `runtime-context.ts`): the authenticated image
@@ -211,11 +214,12 @@ export function ChatPage({
   transport,
   conversationId,
   newChatKey,
-  handoff,
+  initialDraft,
   onConversationChange,
   composerBand,
   onOpenFile,
   onOpenThreadItem,
+  replyTrace,
   useFileImageSrc,
   useConversationFiles,
   uploadFile,
@@ -409,32 +413,34 @@ export function ChatPage({
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange ?? null}>
         <ChatHostProvider value={host}>
-          <ModelPickerProvider value={modelPicker}>
-            {/* The conversation list and the conversation's « … » are NOT here:
+          <ReplyTraceProvider value={replyTrace}>
+            <ModelPickerProvider value={modelPicker}>
+              {/* The conversation list and the conversation's « … » are NOT here:
               they are the shell's navigation and header actions, mounted by
               the host from `ChatConversationList` / `ChatConversationMenu`.
               What is left is the thread itself. */}
-            {/* A plain div, not a `main`: the host shell's inset already IS the
+              {/* A plain div, not a `main`: the host shell's inset already IS the
               page's `main` landmark, and two nested ones name two pages. */}
-            <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">
-              <Conversation
-                key={activeId}
-                id={activeId}
-                transport={transport}
-                isPersisted={isPersisted}
-                handoff={isPersisted ? undefined : handoff}
-                onConversationChange={onConversationChange}
-                uploadFile={uploadFile}
-                canWrite={canWrite}
-                serverGenerating={serverGenerating}
-                storedSpaceId={storedSpaceId}
-                storedRestricted={storedRestricted}
-                activeRuns={activeRow?.active_runs}
-                choiceForTurn={choiceForTurn}
-                composerBand={composerBand}
-              />
-            </div>
-          </ModelPickerProvider>
+              <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">
+                <Conversation
+                  key={activeId}
+                  id={activeId}
+                  transport={transport}
+                  isPersisted={isPersisted}
+                  initialDraft={isPersisted ? undefined : initialDraft}
+                  onConversationChange={onConversationChange}
+                  uploadFile={uploadFile}
+                  canWrite={canWrite}
+                  serverGenerating={serverGenerating}
+                  storedSpaceId={storedSpaceId}
+                  storedRestricted={storedRestricted}
+                  activeRuns={activeRow?.active_runs}
+                  choiceForTurn={choiceForTurn}
+                  composerBand={composerBand}
+                />
+              </div>
+            </ModelPickerProvider>
+          </ReplyTraceProvider>
         </ChatHostProvider>
       </SelectConversationProvider>
     </ChatTransportProvider>
@@ -451,7 +457,7 @@ interface ConversationProps extends Pick<
   | "serverGenerating"
   | "choiceForTurn"
 > {
-  handoff?: ComposerHandoff;
+  initialDraft?: string;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */
   canWrite: boolean;
   /** Server session row origin space; `undefined` = no row. */
@@ -632,10 +638,10 @@ function ConversationInner({
   composerTools,
   composerBand,
   activeRuns,
-  handoff,
+  initialDraft,
   ...props
 }: ConversationRuntimeProps &
-  Pick<ConversationProps, "handoff" | "composerBand" | "activeRuns"> & {
+  Pick<ConversationProps, "initialDraft" | "composerBand" | "activeRuns"> & {
     composerTools: React.ReactNode;
   }) {
   const { transcript } = props;
@@ -654,7 +660,7 @@ function ConversationInner({
                 composerTools={composerTools}
                 composerBand={composerBand}
                 activeRuns={activeRuns}
-                handoff={handoff}
+                initialDraft={initialDraft}
                 messageQueue={messageQueue}
               />
             </ReplyFilesProvider>

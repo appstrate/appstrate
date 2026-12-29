@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one line the thread draws for what the assistant does besides writing: the loading line, an
- * activity group's header, and each step under it (a reasoning, a tool call). No box: a 16px lead
- * slot on the text column's edge when the line has something to lead with (the spark, a step's
- * icon), a label, what follows it, a chevron when it opens something. A settled group's line has
- * none: its label starts on the column's edge, like the text around it. Every line has the same
- * height.
+ * The one line the thread draws for what the assistant does besides writing: an activity group's
+ * header, and each step under it (a reasoning, a tool call). No box: a 16px lead slot on the text
+ * column's edge when the line has something to lead with (a step's icon), a label, what follows it,
+ * a chevron when it opens something. A group of the thread's own has no lead: its label starts on
+ * the column's edge, like the text around it. Every line has the same height.
  */
 
 import * as React from "react";
@@ -14,7 +13,7 @@ import { ChevronRightIcon, XIcon } from "lucide-react";
 import { cn } from "../cn.ts";
 
 /**
- * The room around a line that stands in the message's flow (the loading line, a group).
+ * The room around a line that stands in the message's flow (a group, a run).
  * `isolate`: what the host draws on a step (a space's tile) layers inside the block, not over
  * the sticky composer the block scrolls behind.
  */
@@ -26,8 +25,8 @@ export const ACTIVITY_LINE_HEIGHT_CLASS = "desktop-pointer:h-8 h-10";
 const LINE_CLASS = `text-muted-foreground ${ACTIVITY_LINE_HEIGHT_CLASS} flex min-w-0 items-center gap-2 text-sm`;
 
 /**
- * A fixed slot: the spark, a glyph or an icon swap in it without moving the label. A bare icon is
- * sized to the slot; a tile sizes what it draws itself (an identity tile's glyph is a share of it).
+ * A fixed slot: a glyph or an icon swap in it without moving the label. A bare icon is sized to the
+ * slot; a tile sizes what it draws itself (an identity tile's glyph is a share of it).
  */
 export function ActivityLead({
   className,
@@ -58,8 +57,8 @@ const RailOnScreenContext = React.createContext<boolean | null>(null);
 /**
  * A line under a rail eases in when it mounts while the rail is already on screen (a step or a log
  * line arriving live); one that mounts with the rail (first render, an unfolded disclosure, a
- * reopened history) does not move. Outside a rail (header, loading line) it never animates. The
- * entry is decided once, at the line's first render.
+ * reopened history) does not move. Outside a rail (a header) it never animates. The entry is decided
+ * once, at the line's first render.
  */
 export function ActivityLine({
   lead,
@@ -110,6 +109,23 @@ export function ActivityChevron() {
   );
 }
 
+/** What a line says; where it opens elsewhere (`onOpen`), a button with the chevron at its end. */
+export function ActivityOpening({
+  onOpen,
+  children,
+}: {
+  onOpen: (() => void) | undefined;
+  children: React.ReactNode;
+}) {
+  if (!onOpen) return children;
+  return (
+    <ActivityTrigger className="mr-auto" onClick={onOpen}>
+      {children}
+      <ActivityChevron />
+    </ActivityTrigger>
+  );
+}
+
 /**
  * The small red cross of a failed call, the only red its row keeps. Given a `label` it is an image
  * named by it; without one it is decorative, beside a text that already says the failure.
@@ -143,10 +159,16 @@ export function ActivityLabel({
 /**
  * What a line names precisely (an operation, a path, an id), in monospace after its label. In a
  * narrow line it gives way first: its shrink factor leaves its label less than a layout unit to
- * lose, so the label keeps its last letters until the id has no room left.
+ * lose, so the label keeps its last letters until the id has no room left. A path is cut at its
+ * start: its end tells it from the others.
  */
-export function ActivityId({ children }: { children: React.ReactNode }) {
-  return <code className="min-w-0 shrink-[999999] truncate text-xs">{children}</code>;
+export function ActivityId({ children }: { children: string }) {
+  const path = /^\S*\/\S*$/.test(children);
+  return (
+    <code className={cn("min-w-0 shrink-[999999] truncate text-xs", path && "[direction:rtl]")}>
+      {path ? <bdi dir="ltr">{children}</bdi> : children}
+    </code>
+  );
 }
 
 /**

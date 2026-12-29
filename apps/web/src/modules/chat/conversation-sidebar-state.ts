@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ThreadItem } from "@appstrate/module-chat/ui";
+import { toolItemId } from "@appstrate/ui/transcript/rows";
+import type { PanelFile } from "../../components/side-panel/file-page";
+import { shownPage, turnedTo, type StackedPage } from "../../components/side-panel/stacked-page";
 
-const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation"] as const;
+const CONVERSATION_SIDEBAR_TABS = ["agents", "files", "conversation", "trace"] as const;
 
 export type ConversationSidebarTab = (typeof CONVERSATION_SIDEBAR_TABS)[number];
 
@@ -27,63 +30,58 @@ export function readContextTab(state: unknown): ConversationSidebarTab | undefin
   return isConversationSidebarTab(tab) ? tab : undefined;
 }
 
-export interface StoredSidebarFile {
-  id: string;
-  name: string;
-  /** The file's space when it is not the working one (a conversation's file elsewhere). */
-  spaceId?: string;
-}
-
-/** A file picked in the composer, not yet sent: the browser's copy behind an object URL. */
-export interface LocalSidebarFile {
-  local: File;
-  url: string;
-}
-
-export type SidebarFile = StoredSidebarFile | LocalSidebarFile;
-
 /** A page over a tab. */
 export type PanelPage =
   /** A run, of any level. */
   | { kind: "agent"; id: string }
-  | { kind: "file"; file: SidebarFile }
-  /** The assistant's calls. */
-  | { kind: "calls" }
-  | { kind: "call"; id: string }
+  | { kind: "file"; file: PanelFile }
+  /**
+   * A line of the Trace of run `runId`, or of the conversation's own (null). It leads to the
+   * others, or to those of `among` alone.
+   */
+  | { kind: "line"; runId: string | null; id: string; among?: readonly string[] | undefined }
   | { kind: "access" };
 
-/** A page of the stack; `back` names what is under it (absent: the tab's name). */
-export interface StackedPage {
-  page: PanelPage;
-  back?: string | undefined;
-}
-
 export interface ConversationSidebarState {
-  expanded: boolean;
+  open: boolean;
+  /** Over the whole page, thread included; the desktop's alone. */
+  enlarged: boolean;
   /** Null: nobody chose, the panel opens on the first tab that holds something. */
   activeTab: ConversationSidebarTab | null;
   /** The pages open over the tab, the shown one last. */
-  pages: readonly StackedPage[];
+  pages: readonly StackedPage<PanelPage>[];
   /** "See in the thread" looked for the shown page's item in the thread and did not find it. */
   revealMissed: boolean;
+  /** The reply whose Trace was asked for, and how many were since the panel holds one. */
+  reply: { id: string; opening: number } | null;
 }
 
 export type ConversationSidebarAction =
-  | { type: "toggle" }
+  | { type: "open" }
+  | { type: "close" }
+  | { type: "enlarge"; enlarged: boolean }
   | { type: "select-tab"; tab: ConversationSidebarTab }
-  /** From inside the panel: over what it shows, whose title is `back`. */
-  | ({ type: "open-page" } & StackedPage)
+  /**
+   * From inside the panel: over what it shows, whose title is `back`; a line in the place of another
+   * of its Trace.
+   */
+  | ({ type: "open-page" } & StackedPage<PanelPage>)
   /** From the thread: over its own tab. */
   | { type: "show-page"; page: PanelPage }
-  | { type: "back" }
+  /** The conversation's Trace, on the reply of message `reply`. */
+  | { type: "open-trace"; reply: string }
+  /** To the first `left` pages; by default, the page shown alone goes. */
+  | { type: "back"; left?: number }
   | { type: "revealed"; item: ThreadItem; found: boolean }
   | { type: "conversation-change" };
 
 export const INITIAL_CONVERSATION_SIDEBAR_STATE: ConversationSidebarState = {
-  expanded: false,
+  open: false,
+  enlarged: false,
   activeTab: null,
   pages: [],
   revealMissed: false,
+  reply: null,
 };
 
 /** No page open: the tab shows. */
@@ -92,14 +90,13 @@ const ON_TAB = { pages: [], revealMissed: false } as const;
 const TAB_OF: Record<PanelPage["kind"], ConversationSidebarTab> = {
   agent: "agents",
   file: "files",
-  calls: "conversation",
-  call: "conversation",
+  line: "trace",
   access: "conversation",
 };
 
 /**
- * The tab the panel opens on when nobody chose: the first that holds something, else Conversation,
- * which an unsaved conversation has alone. Null while a `count` that decides is not known
+ * The tab the panel opens on when nobody chose: the first that holds something, else Info, which
+ * an unsaved conversation has alone. Null while a `count` that decides is not known
  * (undefined; null: it could not be read, and decides nothing).
  */
 export function firstTab(
@@ -117,22 +114,33 @@ export function firstTab(
 
 /** The page of something the thread draws. */
 export function threadItemPage({ kind, id }: ThreadItem): PanelPage {
-  return { kind: kind === "run" ? "agent" : "call", id };
+  return kind === "run" ? { kind: "agent", id } : { kind: "line", runId: null, id: toolItemId(id) };
 }
 
-/** The panel open on `page` alone, a call over the list of calls. */
+/** The line whose page shows, of the Trace of run `runId`, or of the conversation's own (null). */
+export function lineOver({ pages }: ConversationSidebarState, runId: string | null): string | null {
+  const page = shownPage(pages);
+  return page?.kind === "line" && page.runId === runId ? page.id : null;
+}
+
+/** The reply the panel shows the Trace of, opened from under it. */
+export const shownReply = (state: ConversationSidebarState): string | null =>
+  state.open && state.activeTab === "trace" ? (state.reply?.id ?? null) : null;
+
+/** The panel open on `page` alone. */
 function showPage(state: ConversationSidebarState, page: PanelPage): ConversationSidebarState {
   return {
     ...state,
-    expanded: true,
+    open: true,
     activeTab: TAB_OF[page.kind],
-    pages: page.kind === "call" ? [{ page: { kind: "calls" } }, { page }] : [{ page }],
+    pages: [{ page }],
     revealMissed: false,
+    reply: null,
   };
 }
 
 /**
- * State behind the chat's context panel. Collapsing keeps the pages, so they stay drawn while the
+ * State behind the chat's context panel. Closing keeps the pages, so they stay drawn while the
  * panel slides out; the next opening drops them. A reveal that missed (the phone's sheet closed for
  * it) opens the panel again where it was, saying so.
  */
@@ -141,44 +149,54 @@ export function conversationSidebarReducer(
   action: ConversationSidebarAction,
 ): ConversationSidebarState {
   switch (action.type) {
-    case "toggle":
-      return state.expanded
-        ? { ...state, expanded: false }
-        : { ...state, ...ON_TAB, expanded: true };
+    case "open":
+      return state.open ? state : { ...state, ...ON_TAB, open: true };
+    case "close":
+      return { ...state, open: false, enlarged: false };
+    case "enlarge":
+      return { ...state, enlarged: action.enlarged };
     case "select-tab":
-      return { ...state, ...ON_TAB, expanded: true, activeTab: action.tab };
-    case "open-page":
+      return { ...state, ...ON_TAB, reply: null, open: true, activeTab: action.tab };
+    case "open-page": {
+      const { page, back } = action;
+      const turns = page.kind === "line" && lineOver(state, page.runId) !== null;
       return {
         ...state,
-        pages: [...state.pages, { page: action.page, back: action.back }],
+        pages: turns ? turnedTo(state.pages, page) : [...state.pages, { page, back }],
         revealMissed: false,
+      };
+    }
+    case "open-trace":
+      return {
+        ...state,
+        ...ON_TAB,
+        open: true,
+        activeTab: "trace",
+        reply: { id: action.reply, opening: (state.reply?.opening ?? 0) + 1 },
       };
     case "show-page":
       return showPage(state, action.page);
     case "back":
-      return { ...state, pages: state.pages.slice(0, -1), revealMissed: false };
+      return { ...state, pages: state.pages.slice(0, action.left ?? -1), revealMissed: false };
     case "revealed": {
       if (action.found) return { ...state, revealMissed: false };
       const page = threadItemPage(action.item);
-      const shown = shownPage(state);
-      const same = shown?.kind === page.kind && "id" in shown && shown.id === action.item.id;
+      const shown = shownPage(state.pages);
+      const same =
+        shown?.kind === page.kind && "id" in shown && "id" in page && shown.id === page.id;
       return {
-        ...(same ? { ...state, expanded: true } : showPage(state, page)),
+        ...(same ? { ...state, open: true } : showPage(state, page)),
         revealMissed: true,
       };
     }
     case "conversation-change":
-      return { ...state, ...ON_TAB };
+      // The thread is what was asked for: the panel no longer covers it.
+      return { ...state, ...ON_TAB, reply: null, enlarged: false };
   }
 }
 
-/** The page the panel shows, null while it shows a tab. */
-export function shownPage({ pages }: ConversationSidebarState): PanelPage | null {
-  return pages[pages.length - 1]?.page ?? null;
-}
-
 /**
- * The object URL of the picked file a page of the stack draws, revoked once none does. A collapsed
+ * The object URL of the picked file a page of the stack draws, revoked once none does. A closed
  * panel still holds it: it stays drawn while the panel slides out.
  */
 export function heldLocalUrl({ pages }: ConversationSidebarState): string | null {

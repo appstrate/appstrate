@@ -60,9 +60,9 @@ export function inlineAgentManifest(
   };
 }
 
-/** AFPS integration manifest with a single api_key auth exposing a `search` tool. */
-function connectionTestIntegrationManifest(id: string) {
-  return localIntegrationManifest({
+/** AFPS integration manifest with a single auth, an api_key unless given, exposing a `search` tool. */
+function connectionTestIntegrationManifest(id: string, primary?: Record<string, unknown>) {
+  const manifest = localIntegrationManifest({
     name: id,
     version: "1.0.0",
     auths: {
@@ -79,6 +79,7 @@ function connectionTestIntegrationManifest(id: string) {
     },
     tools_policy: { search: {} },
   });
+  return primary ? { ...manifest, auths: { primary } } : manifest;
 }
 
 /**
@@ -87,9 +88,17 @@ function connectionTestIntegrationManifest(id: string) {
  * dependency freeze resolves the agent's `^1.0.0` pin against, and its
  * stored archive is what the run bundle fetches at that frozen version —
  * without either, kickoff aborts with 422 `dependency_unresolved` long before
- * the connection snapshot.
+ * the connection snapshot. `auth`: its one auth, in place of an api_key.
  */
-export async function seedConnectionTestIntegration(ctx: TestContext, id: string): Promise<void> {
+export async function seedConnectionTestIntegration(
+  ctx: TestContext,
+  id: string,
+  auth?: Record<string, unknown>,
+): Promise<void> {
+  const manifest = connectionTestIntegrationManifest(id, auth) as unknown as Record<
+    string,
+    unknown
+  >;
   await seedPackage({
     id,
     orgId: ctx.orgId,
@@ -99,11 +108,9 @@ export async function seedConnectionTestIntegration(ctx: TestContext, id: string
     homeSpaceId: ctx.defaultSpaceId,
     type: "integration",
     source: "local",
-    draftManifest: connectionTestIntegrationManifest(id),
+    draftManifest: manifest,
   });
-  await seedPublishedVersion(id, "1.0.0", {
-    manifest: connectionTestIntegrationManifest(id) as unknown as Record<string, unknown>,
-  });
+  await seedPublishedVersion(id, "1.0.0", { manifest });
   await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, id);
 }
 

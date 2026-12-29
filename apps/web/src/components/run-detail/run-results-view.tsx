@@ -2,45 +2,44 @@
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { BrainCircuit, Braces, FileOutput, LoaderCircle, MessageSquareText } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
+import { cn } from "@appstrate/ui/cn";
 import { Button } from "@appstrate/ui/components/button";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { StructuredOutput } from "@appstrate/ui/components/structured-output";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { useFile, useFilesPaged, type FileDto } from "../../hooks/use-files";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useCurrentSpaceId } from "../../hooks/use-scope";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
+import { useTraceLink } from "../../hooks/use-run-page-href";
 import { FILES_READ, roleRefusalText } from "../../lib/role-refusal";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { classifyRunResults } from "../../lib/run-results";
-import { AgentDetailSplit } from "../agent-detail/agent-detail-split";
 import { SettingsHeading } from "../settings/settings-heading";
 import { DocumentListPanel } from "../document-list-panel";
-import { JsonView } from "../json-view";
 import { Markdown } from "../markdown";
 import { EmptyState } from "../page-states";
 import { RunResultsSkeleton } from "../loading-skeletons";
 import { MemoryPanel } from "../persistence/memory-panel";
-import { RailButton } from "../settings/rail-link";
 import { featuredRunFile, producedRunFiles } from "../../lib/files";
+import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { FileArtifact } from "../file-artifact";
+import type { OpenFile } from "../side-panel/file-page";
+import { PANEL_TEXT_CLASS } from "../side-panel/panel-page";
+import type { RunView } from "./use-run-view";
 
 type ResultsSectionId = "production" | "answer" | "structured" | "memory";
 
 interface RunResultsProps {
-  run: EnrichedRun;
-  packageId: string;
-  output: Record<string, unknown> | null;
-  hasRunMemory: boolean;
-  isRunning: boolean;
-  /** The run ended on the call of an external tool. */
-  handedOver: boolean;
-  /** The journal (the structured output rides in it) is still being read. */
-  outputLoading: boolean;
-  /** The run's memory rows are still being read. */
-  memoryLoading: boolean;
+  view: RunView;
+  /** Opens one of the files beside the run. */
+  onOpenFile: OpenFile;
+  /** Opens the page of the call that recorded the output. Default: a link to it, in the run's Trace. */
+  onOpenLine?: ((id: string) => void) | undefined;
 }
 
 function RunDeliverable({ fileId }: { fileId: string }) {
@@ -63,7 +62,7 @@ function RunDeliverable({ fileId }: { fileId: string }) {
 /** Fetches the run's file container and hands it to the view. */
 export function RunResultsView(props: RunResultsProps) {
   const { data, isLoading, error, hasNextPage, isFetchingNextPage, fetchNextPage } = useFilesPaged({
-    runId: props.run.id,
+    runId: props.view.run.id,
     limit: 100,
   });
   const { can } = usePermissions();
@@ -83,14 +82,9 @@ export function RunResultsView(props: RunResultsProps) {
 
 /** The results, fed an already-resolved file list: testable without a query harness. */
 export function RunResultsContent({
-  run,
-  packageId,
-  output,
-  hasRunMemory,
-  isRunning,
-  handedOver,
-  outputLoading,
-  memoryLoading,
+  view,
+  onOpenFile,
+  onOpenLine,
   files,
   hasMore,
   loadingMore = false,
@@ -110,13 +104,19 @@ export function RunResultsContent({
   filesDenied: boolean;
 }) {
   const { t } = useTranslation("agents");
+  const { run, output } = view;
+  const { packageId } = run;
+  const hasRunMemory = view.memoryCount > 0;
   const filesRefusal = useRoleRefusal(useCurrentSpaceId(), FILES_READ, filesDenied);
   const [requestedSection, setRequestedSection] = useState<ResultsSectionId>("production");
   // The labels of the structured output: an inline run carries its manifest,
   // an agent run reads its package (the same query the page already made, so
   // this is a cache hit, and skipped for inline shadows, which would 404).
-  const isInline = packageId.startsWith("@inline/");
-  const { data: agent } = usePackageDetail("agent", isInline ? undefined : packageId);
+  const isInline = !!packageId?.startsWith("@inline/");
+  const { data: agent } = usePackageDetail(
+    "agent",
+    isInline ? undefined : (packageId ?? undefined),
+  );
   const outputSchema = isInline
     ? (run.inline_manifest?.output as { schema?: unknown } | undefined)?.schema
     : agent?.output?.schema;
@@ -185,21 +185,23 @@ export function RunResultsContent({
   const activeSection =
     sections.find((section) => section.id === requestedSection) ?? sections[0] ?? null;
 
-  // The sections are told by the journal, the memory and the file container:
+  // The sections are told by the transcript, the memory and the file container:
   // until those that decide them answer, the frame is drawn and waits.
-  if (outputLoading || memoryLoading || (isLoading && !activeSection)) {
+  if (view.transcriptLoading || view.memoryLoading || (isLoading && !activeSection)) {
     return <RunResultsSkeleton />;
   }
 
   if (!hasProduction && !isLoading) {
-    const [message, hint] = isRunning
+    const [message, hint] = view.running
       ? [t("run.resultsPending"), t("run.resultsPendingHint")]
-      : handedOver
-        ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
-        : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
+      : run.status === "input_required"
+        ? [t("run.resultsAsks"), t("run.resultsAsksHint")]
+        : view.handedOver
+          ? [t("run.resultsHandedOver"), t("run.resultsHandedOverHint")]
+          : [t("run.resultsEmpty"), t("run.resultsEmptyHint")];
     return (
-      <div className="p-6">
-        <EmptyState icon={isRunning ? LoaderCircle : FileOutput} message={message} hint={hint} />
+      <div className="p-4">
+        <EmptyState icon={view.running ? LoaderCircle : FileOutput} message={message} hint={hint} />
       </div>
     );
   }
@@ -216,6 +218,7 @@ export function RunResultsContent({
           {featured && <RunDeliverable fileId={featured.id} />}
           <DocumentListPanel
             documents={outputDocuments}
+            onOpen={onOpenFile}
             isLoading={isLoading}
             error={error}
             empty={{
@@ -242,36 +245,52 @@ export function RunResultsContent({
       );
     }
     if (activeSection.id === "answer") {
-      return finalMessage ? <Markdown noRemoteImages>{finalMessage}</Markdown> : null;
+      return finalMessage ? (
+        <div className={PANEL_TEXT_CLASS}>
+          <Markdown noRemoteImages>{finalMessage}</Markdown>
+        </div>
+      ) : null;
     }
     if (activeSection.id === "structured") {
-      return output ? <StructuredOutputBody output={output} schema={outputSchema} /> : null;
+      return output ? (
+        <div className={PANEL_TEXT_CLASS}>
+          <StructuredOutputBody
+            run={run}
+            output={output}
+            schema={outputSchema}
+            call={view.outputCall}
+            onOpenLine={onOpenLine}
+          />
+        </div>
+      ) : null;
     }
-    return <MemoryPanel packageId={packageId} runId={run.id} />;
+    return packageId ? <MemoryPanel packageId={packageId} runId={run.id} /> : null;
   })();
 
   return (
-    <AgentDetailSplit
-      data-run-results-split
-      railClassName="p-3"
-      rail={
-        <nav
-          className="max-md:no-scrollbar max-md:scroll-fade-x flex flex-col gap-0.5 max-md:flex-row max-md:overflow-x-auto"
-          aria-label={t("run.tabResults")}
-        >
-          {sections.map((section) => (
-            <RailButton
-              key={section.id}
-              icon={section.icon}
-              label={section.label}
-              active={activeSection.id === section.id}
-              onClick={() => setRequestedSection(section.id)}
-            />
-          ))}
-        </nav>
-      }
-    >
-      <section className="min-w-0 p-6">
+    <div className="flex min-w-0 flex-col gap-4 p-4">
+      <nav className="flex flex-wrap gap-1.5" aria-label={t("run.tabResults")}>
+        {sections.map(({ id, icon: Icon, label }) => {
+          const active = activeSection.id === id;
+          return (
+            <Button
+              key={id}
+              variant="outline"
+              size="sm"
+              className={cn(
+                "desktop-pointer:h-7 h-11 gap-1.5 rounded-full px-3 text-xs",
+                active ? CONTROL_ACTIVE : "text-muted-foreground bg-transparent",
+              )}
+              aria-current={active || undefined}
+              onClick={() => setRequestedSection(id)}
+            >
+              <Icon />
+              {label}
+            </Button>
+          );
+        })}
+      </nav>
+      <section className="min-w-0">
         <SettingsHeading title={activeSection.label} description={activeSection.description} />
         <div className="flex flex-col gap-4">
           {isPartial && (
@@ -283,32 +302,40 @@ export function RunResultsContent({
           {sectionBody}
         </div>
       </section>
-    </AgentDetailSplit>
+    </div>
   );
 }
 
-/** The output as labelled facts, its raw JSON one toggle away. */
-export function StructuredOutputBody({
+/** The output as labelled facts, then the way to the call that recorded it, which has its JSON. */
+function StructuredOutputBody({
+  run,
   output,
   schema,
+  call,
+  onOpenLine,
 }: {
+  run: EnrichedRun;
   output: Record<string, unknown>;
   schema: unknown;
+  call: ToolCallItem | undefined;
+  onOpenLine: ((id: string) => void) | undefined;
 }) {
   const { t } = useTranslation("agents");
-  const [showJson, setShowJson] = useState(false);
+  const trace = useTraceLink();
+  const href = call && trace(run, call);
+  const target =
+    call && onOpenLine
+      ? { onClick: () => onOpenLine(call.id) }
+      : href && { render: <Link to={href} /> };
   return (
     <div className="flex flex-col gap-4">
-      {showJson ? <JsonView data={output} /> : <StructuredOutput value={output} schema={schema} />}
-      <Button
-        variant="outline"
-        size="sm"
-        className="self-start"
-        onClick={() => setShowJson((v) => !v)}
-      >
-        <Braces />
-        {showJson ? t("run.outputShowFields") : t("run.outputShowJson")}
-      </Button>
+      <StructuredOutput value={output} schema={schema} />
+      {target && (
+        <Button variant="outline" size="sm" className="self-start" {...target}>
+          <Braces />
+          {t("run.outputShowJson")}
+        </Button>
+      )}
     </div>
   );
 }

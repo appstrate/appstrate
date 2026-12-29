@@ -14,6 +14,7 @@ import type {
   RelatedRun,
   SubRunsSummary,
 } from "@appstrate/shared-types";
+import type { RunView } from "../components/run-detail/use-run-view.ts";
 
 export const STARTED_AT = "2026-07-01T10:00:00.000Z";
 
@@ -37,17 +38,50 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
       cache_read_input_tokens: 30,
       cache_creation_input_tokens: 4,
     },
+    previous_response_id: null,
+    previous_run: null,
+    origin_run_id: null,
+    origin_run: null,
+    origin_chat_session_id: null,
     sub_runs: null,
     conversation: null,
+    message_field: null,
+    of_assistant: false,
+    question: null,
+    answered: false,
+    answered_by_run_id: null,
     ...overrides,
   } as unknown as EnrichedRun;
 }
+
+/** All that the tabs of `run` draw, its transcript read and empty unless told. */
+export const makeRunView = (run: EnrichedRun, overrides: Partial<RunView> = {}) =>
+  ({
+    run,
+    ancestors: [],
+    below: null,
+    transcriptLoading: false,
+    running: false,
+    launched: { subRuns: 0, mcpRuns: [] },
+    output: null,
+    outputCall: undefined,
+    turnRows: [],
+    counts: { messages: 0, tools: 0, steps: 0, warnings: 0, errors: 0 },
+    handedOver: false,
+    externalResults: [],
+    modelFallback: null,
+    errorReason: null,
+    memoryLoading: false,
+    memoryCount: 0,
+    ...overrides,
+  }) as RunView;
 
 /** What a run says of the one it continues, `run_0` unless told. */
 export function continuing(previous: Partial<RelatedRun> = {}) {
   const previous_run: RelatedRun = {
     id: "run_0",
     runNumber: 41,
+    status: "success",
     spaceId: "spc_a",
     packageId: "@acme/reporter",
     agent_name: null,

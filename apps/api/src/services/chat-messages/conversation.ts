@@ -20,12 +20,16 @@ import {
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
 import { writingOriginSpace } from "@appstrate/shared-types/chat/conversation-spaces";
-import { userEntryTitleText } from "@appstrate/shared-types/chat/message-text";
 import type { ProposalNotice, RunNotice } from "@appstrate/shared-types/chat/run-notice";
 import type { ChatSkillSelection } from "@appstrate/shared-types/chat/skills";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import { notFound } from "../../lib/errors.ts";
-import { appendTranscriptEntries, listConversationEntries } from "../state/transcript.ts";
+import { openingPosition } from "../run-opening.ts";
+import {
+  appendTranscriptEntries,
+  listConversationEntries,
+  RunClosedError,
+} from "../state/transcript.ts";
 import { NOTICE_AFTER_KEY } from "./path.ts";
 
 /** A conversation: every write below names its organization. */
@@ -337,19 +341,20 @@ export const openedByPerson = (entry: TranscriptEntryBody): boolean =>
 
 /**
  * Store what opens a message: the person's own entry, with what it sets of the conversation
- * ({@link touchSession}), or the platform's. Returns its position.
+ * ({@link touchSession}), its title from `words` among them, or the platform's. Returns its position.
+ * `stored`: the run the message launched was created with it (`LaunchOrigin.opening`).
  */
 export async function storeOpening(
   message: ConversationRef & { runId: string; userId: string },
   entry: TranscriptEntryBody,
-  model: ConversationModel,
+  { words, model, stored }: { words: string; model: ConversationModel; stored?: boolean },
 ): Promise<number> {
-  const position = await storeMessageEntry(message, entry, []);
+  const position = stored
+    ? await openingPosition(message)
+    : await storeMessageEntry(message, entry, []);
+  if (position === undefined) throw new RunClosedError(message.runId);
   if (openedByPerson(entry)) {
-    const title =
-      entry.kind === "message" && entry.role === "user"
-        ? titleFromText(userEntryTitleText(entry.parts))
-        : null;
+    const title = titleFromText(words);
     await touchSession(db, message.sessionId, "user", position, { title, model });
   }
   notifySessionUpdate(message.sessionId, message.orgId, message.userId);
@@ -396,7 +401,7 @@ async function lockForEnds(
 
 /**
  * Append notices to a conversation whose row `tx` holds, each a turn of its own whose `turn_end`
- * step carries it, on the path of its head `headRunId`: one per run, and one for the accepted
+ * step carries it, on the path of its head `headRunId`: one per run, and one for the answered
  * changes of settings.
  */
 export async function appendNotices(
@@ -404,7 +409,7 @@ export async function appendNotices(
   conversation: ConversationRef,
   headRunId: string | null,
   ended: readonly RunNotice[],
-  accepted?: ProposalNotice,
+  answered?: ProposalNotice,
 ): Promise<void> {
   const { orgId, sessionId } = conversation;
   const notices = [
@@ -412,11 +417,11 @@ export async function appendNotices(
       turnId: `run_notice_${notice.runId}`,
       data: { run_notice: notice },
     })),
-    ...(accepted
+    ...(answered
       ? [
           {
-            turnId: `proposal_notice_${accepted.proposal_ids[0]}`,
-            data: { proposal_notice: accepted },
+            turnId: `proposal_notice_${answered.proposal_ids[0]}`,
+            data: { proposal_notice: answered },
           },
         ]
       : []),

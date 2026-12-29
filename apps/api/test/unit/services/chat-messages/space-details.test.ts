@@ -28,6 +28,7 @@ const agent = (id: string, over: Partial<NonNullable<SpaceDetail["agents"]>[numb
   published: true,
   homeWritable: false,
   takesInput: false,
+  messageField: null,
   inactiveRequired: [],
   ...over,
 });
@@ -72,10 +73,12 @@ describe("formatSpaceDetails", () => {
           agents: [
             agent("@acme/digest", { takesInput: true }),
             agent("@acme/brief", { published: false, homeWritable: true }),
+            agent("@acme/form", { takesInput: true }),
+            agent("@acme/guide", { takesInput: true, messageField: "request" }),
             agent("@acme/post", { inactiveRequired: ["@appstrate/slack"] }),
             agent("@acme/sync", { inactiveRequired: ["@appstrate/gmail", "@appstrate/slack"] }),
           ],
-          agentsTotal: 4,
+          agentsTotal: 6,
         }),
       ],
       0,
@@ -91,6 +94,8 @@ describe("formatSpaceDetails", () => {
       "Agents:",
       "- `@acme/brief` (brief) — in Ventes (draft only: launch it with version=draft)",
       '- `@acme/digest` (digest) — in Perso, Ventes. "Daily digest."',
+      "- `@acme/form` (form) — in Ventes; takes input",
+      "- `@acme/guide` (guide) — in Ventes; takes input, what the user says to it in `request`",
       "- `@acme/post` (post) — in Ventes (refused until `@appstrate/slack` is switched on)",
       "- `@acme/sync` (sync) — in Ventes (refused until `@appstrate/gmail`, `@appstrate/slack` are switched on)",
     ]);

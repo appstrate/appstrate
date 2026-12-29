@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { BrainCircuit, Pencil, Trash2 } from "lucide-react";
 import { MAX_INSTRUCTIONS, MAX_MEMORY_CONTENT } from "@appstrate/core/assistant-limits";
-import { memoryTitle } from "@appstrate/module-chat/memory-title";
+import { memoryTitle } from "@appstrate/ui/transcript/memory-title";
 import { Button } from "@appstrate/ui/components/button";
 import { Textarea } from "@appstrate/ui/components/textarea";
 import { ConfirmModal } from "../../components/confirm-modal";

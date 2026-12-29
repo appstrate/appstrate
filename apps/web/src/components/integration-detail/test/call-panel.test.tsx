@@ -164,7 +164,7 @@ describe("a call of a run", () => {
   it("opens the one action of the message it was made for, and links to it", () => {
     const { html } = open(CALL, { entries: ENTRIES });
     expect(html).not.toContain("autre");
-    expect(html).toContain(`href="${RUN}?entry=12&amp;action=call_1#journal"`);
+    expect(html).toContain(`href="${RUN}?entry=12&amp;action=call_1#trace"`);
     expect(html).toContain("Voir dans le run");
   });
 
@@ -228,7 +228,8 @@ describe("an action the reader cannot read", () => {
 describe("a call with no known action", () => {
   it("shows its facts and says so, asking and leading nowhere without a run", () => {
     const { html, asked } = open(API_CALL);
-    expect(html).toContain("API ou client MCP · Marie");
+    expect(html).toContain(">API ou client MCP<");
+    expect(html).toContain(">Marie<");
     expect(html).toContain("GET crm.acme.test");
     expect(html).not.toContain("Outil");
     expect(asked).toEqual([]);

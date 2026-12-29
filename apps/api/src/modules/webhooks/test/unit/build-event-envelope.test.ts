@@ -57,6 +57,19 @@ describe("buildEventEnvelope", () => {
     expect(data.object.status).toBe("success");
   });
 
+  it("carries the questions of a run that ended on them, in full mode alone", () => {
+    const questions = [{ question: "Which country?", choices: [{ label: "France" }] }];
+    const object = (payloadMode: "full" | "summary") =>
+      buildEventEnvelope({
+        eventType: "run.input_required",
+        subject: { id: "run_123", status: "input_required", questions },
+        payloadMode,
+      }).payload.data;
+    const run = { object: "run", id: "run_123", status: "input_required" };
+    expect(object("full")).toEqual({ object: { ...run, questions } });
+    expect(object("summary")).toEqual({ object: run });
+  });
+
   it("surfaces inline-run marker as package: { ephemeral: true } in the envelope", () => {
     // Mirrors the payload the webhooks module constructs from
     // RunStatusChangeParams.packageEphemeral — downstream consumers

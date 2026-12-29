@@ -3,7 +3,8 @@
 `/api/responses` serves a saved agent in the wire format of OpenAI's Responses API, so that an
 official OpenAI client reaches it unmodified: `baseURL` is `<platform>/api` and the key an Appstrate
 API key. It is a second wire format over the run: it starts with the same launch, reads the same
-transcript under the same rules and cancels with the same cancel. It stores nothing of its own.
+transcript under the same rules and cancels with the same cancel, except that it leaves open the question a run
+ended on, which `POST /api/runs/{id}/cancel` abandons. It stores nothing of its own.
 
 | Route                             | Is                                                            |
 | --------------------------------- | ------------------------------------------------------------- |
@@ -30,7 +31,7 @@ credential bound to a space, an API key or an end user's token, needs no header;
 - `model` is `@scope/name`, or `@scope/name@<version>` with the selectors of the launch: a version, a
   dist-tag, a range or `draft`.
 - `input`, a text or a list of messages, becomes the agent's input: the user messages that end the
-  list, joined by a blank line, go to its `message` field, and what precedes them to its `history`
+  list, joined by a blank line, go to its message field, and what precedes them to its `history`
   field, a list of `{ role, text }`. Tool calls and reasoning are dropped (but for the results of client
   tools, below), images and files refused.
   An `item_reference`, the way a client sends back an item of a stored response, is first replaced by
@@ -39,8 +40,9 @@ credential bound to a space, an API key or an end user's token, needs no header;
   The agent's own schema then judges the whole, as at any launch. Earlier messages are refused when it
   declares no `history`.
 
-  An agent that declares no `message` is called all the same (`toAgentInput`). `history` aside, the text
-  goes to its only required field, or to its only field when none is required; without any field, not even
+  The message field is the one the manifest names (`_meta["dev.appstrate/interaction"].message_field`).
+  An agent that names none is called all the same (`toAgentInput`). `history` aside, the text goes to
+  its only required field, or to its only field when none is required; without any field, not even
   `history`, it is passed as `message`, which the prompt shows, and which a schema closed to undeclared
   fields refuses. Otherwise, `history` declared alone included, the text must be a JSON object that fills
   the fields, or the request is refused with their names. The schema alone decides, never a default, a
@@ -63,18 +65,19 @@ format is refused until somebody decides what it means here.
 
 ## The response
 
-| Field                  | From the run                                                                                                                           |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                   | its id                                                                                                                                 |
-| `status`               | `pending` → `queued`, `running` → `in_progress`, `success` → `completed`, `failed` and `timeout` → `failed`, `cancelled` → `cancelled` |
-| `error`                | `server_error` with the platform's reason and the run's error, when `failed`                                                           |
-| `model`                | the agent and the version that ran                                                                                                     |
-| `usage`                | the run's recorded token usage; `reasoning_tokens` is always 0, the platform not counting them apart                                   |
-| `previous_response_id` | the run it continues                                                                                                                   |
-| `output`               | what the caller may read of its transcript                                                                                             |
+| Field                  | From the run                                                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | its id                                                                                                                                                      |
+| `status`               | `pending` → `queued`, `running` → `in_progress`, `success` and `input_required` → `completed`, `failed` and `timeout` → `failed`, `cancelled` → `cancelled` |
+| `error`                | `server_error` with the platform's reason and the run's error, when `failed`                                                                                |
+| `model`                | the agent and the version that ran                                                                                                                          |
+| `usage`                | the run's recorded token usage; `reasoning_tokens` is always 0, the platform not counting them apart                                                        |
+| `previous_response_id` | the run it continues                                                                                                                                        |
+| `output`               | what the caller may read of its transcript                                                                                                                  |
 
 An output item is a text the agent wrote (`message`), a call to one of its tools (`mcp_call`, whose
-`server_label` is the integration's namespace) or a call to a client tool (`function_call`). The system prompt, the task, reasoning and the platform's
+`server_label` is the integration's namespace) or a call the application answers (`function_call`: a client tool's, or
+the agent's question, "A question of the agent" below). The system prompt, the task, reasoning and the platform's
 steps are no items. What the run delivered with `output` is the last
 message, as JSON text. `tools` gives back those the request declared. An item has the same id, content and place in the stream, in the final response and in
 a later read: `projectOutput` makes all three, and the live transcript sends a message only once the
@@ -106,7 +109,7 @@ again. It is also what the format describes: a response that ends on its calls.
 - The tools are offered after every tool of the agent's, which stay the prefix the provider cached.
   They are the root run's alone: a child run is given none.
 - The task message says that calling them ends the run and that the answer comes in the next one.
-- A name cannot be one the platform gives a run (`RUN_OWN_TOOLS`), nor hold the `__` of an
+- A name cannot be one the platform gives a run (`RUN_OWN_TOOLS`, `ask_user`), nor hold the `__` of an
   integration's tool, so a client tool never replaces one of the agent's.
 
 **Where things are stored.** The declared tools are on the run (`runs.client_tools`): NULL when the
@@ -118,10 +121,11 @@ finished and never changes, so it can be answered several times, each answer on 
 later run of the conversation finds the results where the loop reads its history.
 
 **Which calls wait for an answer** is read from the transcript by one function, `pendingCalls`: the
-client calls of the last assistant message that nothing answers, for a run that succeeded. A run that
-failed, timed out or was cancelled handed nothing over: its response shows no `function_call`, and the
-next request brings no result. The projection and the launch both use it, so a response never shows a
-call that could not be answered.
+client calls and the question of the last assistant message that nothing answers, for a run that
+succeeded or ended `input_required`. A run that failed, timed out or
+was cancelled handed nothing over: its response shows no `function_call`, and the next request
+brings no result. The projection and the launch both use it, so a response never shows a call that
+could not be answered.
 
 **Which door owes the results.** This route speaks for the application, and says so by passing
 `application` to `launchAgentRun`: each pending call must then have exactly one result, or the request
@@ -143,6 +147,22 @@ the run says that the call stands: before it, the model may still be corrected, 
 or fail. The items are therefore made from the stored calls once the run has succeeded, after every
 other item, with the arguments whole. In a stream they come in one piece just before
 `response.completed`.
+
+**A question of the agent.** A run that ended on `ask_user` (`RUN_TREES.md`, "A run that ends on a
+question") hands that call over too, last, as a `function_call` named `ask_user`, on a response that
+declared no tool as well. `openingResults` takes its output apart from the others:
+
+- The output is the reply (`readQuestionReply`): a `QuestionReply` as JSON, or a text, which answers a
+  single question. It is recorded as the answer of any other door is, so a run it opens alone keeps
+  `client_tools` NULL and can be replayed.
+- The question is owed an answer like a call, by its output or by a message. Every call beside it is
+  owed its result all the same.
+- With both, the output is the answer, and the message is the task of the run.
+- Who may answer, and once, is the rule of every door (`RUN_TREES.md`), but for one point: a
+  run that continues the asking one and ended `failed`, `timeout` or `cancelled` does not count as its
+  answer here (`AnswerDoor.resends`), while no run continues it in turn. Results cannot be replayed (below), so the
+  application sends its request again: the same results, the same answer and the same message as the
+  first time (`assertSameRequest`), or it is refused (`409 run_already_answered`).
 
 `rerun_from` refuses a run whose `client_tools` is not NULL (`409 run_has_client_tools`): it replays an
 input, and neither the tools nor the results are part of it.

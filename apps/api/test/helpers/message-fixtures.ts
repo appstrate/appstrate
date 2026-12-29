@@ -5,6 +5,7 @@
 import { and, eq } from "drizzle-orm";
 import { prefixedId } from "@appstrate/db/ids";
 import { chatSessions, chatSessionSpaces } from "@appstrate/db/schema";
+import { ASK_USER_TOOL_NAME, type AskedQuestion } from "@appstrate/core/question";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { MessageClaim } from "../../src/services/chat-messages/claim.ts";
 import type { Assistant } from "../../src/services/assistant/assistant.ts";
@@ -35,6 +36,14 @@ export const said = (role: "user" | "assistant", content: string): TranscriptEnt
   kind: "message",
   role,
   parts: [{ type: "text", content }],
+});
+/** The call of `ask_user` a run ends on, as its message stores it. */
+export const askedCall = (id: string, ...questions: AskedQuestion[]): TranscriptEntryBody => ({
+  kind: "message",
+  role: "assistant",
+  parts: [
+    { type: "tool_call", id, name: ASK_USER_TOOL_NAME, arguments: { questions }, question: true },
+  ],
 });
 /** What closes an answer. */
 export const END: TranscriptEntryBody = {

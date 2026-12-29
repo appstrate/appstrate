@@ -2,7 +2,7 @@
 
 /**
  * What the person can do with what they said, beside it: change it, say it again as it was, and see
- * its other versions. A message is changed in `message-edit.tsx`, an answer on its question's card.
+ * its other versions. A message is changed in `message-edit.tsx`, an answer in `answer-edit.tsx`.
  */
 
 import * as React from "react";
@@ -14,6 +14,7 @@ import { IconButton } from "./icon-button.tsx";
 import { MessageVersions } from "./message-versions.tsx";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { useChatHost } from "./runtime-context.ts";
+import { USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 
 /** Said before a gesture that goes back, when something was done since: nothing undoes it. */
@@ -30,32 +31,32 @@ export function DoneStaysNote({ turnId }: { turnId: string }) {
 
 export function OwnMessageActions({
   turnId,
+  final = false,
   editLabel,
   editRef,
   onEdit,
   copy,
-  className,
-  rowClassName,
 }: {
   turnId: string;
+  /** What was said can not change: its versions alone are offered. */
+  final?: boolean;
   editLabel: string;
   editRef: React.Ref<HTMLButtonElement>;
   onEdit: () => void;
-  copy?: React.ReactNode;
-  className: string;
-  rowClassName?: string;
+  copy: React.ReactNode;
 }) {
   const { t } = useChatHost();
   const { locked, didSince, tryAgain } = useConversationPath();
+  const offered = !locked && !final;
   const [confirming, setConfirming] = React.useState(false);
   const confirm = useFocusWhenDrawn<HTMLButtonElement>();
   const again = useFocusWhenDrawn<HTMLButtonElement>();
   return (
     <>
-      <div className={cn("flex max-w-full items-center justify-end", rowClassName)}>
-        <div className={className}>
+      <div className="flex max-w-full items-center justify-end">
+        <div className={USER_ACTION_BAR_CLASS}>
           {copy}
-          {!locked && (
+          {offered && (
             <>
               <IconButton ref={editRef} label={editLabel} onClick={onEdit}>
                 <PencilIcon />
@@ -77,7 +78,7 @@ export function OwnMessageActions({
         </div>
         <MessageVersions turnId={turnId} />
       </div>
-      {confirming && !locked && (
+      {confirming && offered && (
         <div
           role="group"
           aria-label={t("version.tryAgain")}

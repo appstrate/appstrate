@@ -23,7 +23,6 @@ const NONE_KEPT: Record<FilesFilter, string> = {
 
 interface ConversationFilesProps {
   conversationId: string | null;
-  active: boolean;
   dispatch: Dispatch<ConversationSidebarAction>;
 }
 
@@ -40,7 +39,6 @@ export function ConversationFiles({ conversationId, ...props }: ConversationFile
 /** The whole list decides of the toolbar and the groups; a search or a filter is a read of its own. */
 function FilesOf({
   conversationId,
-  active,
   dispatch,
 }: ConversationFilesProps & { conversationId: string }) {
   const { t } = useTranslation("chat");
@@ -51,13 +49,12 @@ function FilesOf({
   const paused = useDebouncedValue(typed);
   const asked = typed && paused;
 
-  const large = (useConversationFiles(conversationId, active).total ?? 0) > LARGE_LIST;
+  const large = (useConversationFiles(conversationId).total ?? 0) > LARGE_LIST;
   const { query, files, total, named } = useConversationFiles(
     conversationId,
-    active,
     large ? { search: asked, purpose: filter === "all" ? undefined : filter } : {},
   );
-  const agentName = useRunAgentName({ spanning: true, enabled: active });
+  const agentName = useRunAgentName({ spanning: true });
 
   const row = (file: FileDto) => (
     <ConversationFileRow
@@ -70,8 +67,7 @@ function FilesOf({
     />
   );
   const read = readShown(query);
-  // Not yet answered, or held while the panel is closed; the empty answer kept from the search
-  // before says nothing of this one.
+  // The empty answer kept from the search before says nothing of this one.
   const waiting = read === "pending" || (files.length === 0 && query.isPlaceholderData);
   return (
     <div className="pb-2">

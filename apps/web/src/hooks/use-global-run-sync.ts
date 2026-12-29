@@ -8,6 +8,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useCanReach } from "./use-can-reach";
+import type { MessageRun } from "./use-run-conversation";
 import { useSpaces } from "./use-spaces";
 import { spacesWhere } from "../lib/space-lists";
 import { canReadRuns } from "@appstrate/core/permissions";
@@ -359,14 +360,33 @@ export function handleSSEMessage(
   const evt = parsed.data;
   const { status, scheduleId, spaceId } = evt;
   publishRunUpdate(evt);
+  const ended = TERMINAL_RUN_STATUSES.has(status);
+  if (ended) {
+    // A frame says little of what the run came to, and the patch settles the detail held, which `useRun`
+    // may read no more: one on screen is read again first, any other forgotten.
+    refreshEndedRun(qc, orgId, spaceId);
+    const queryKey = runKeys.detail(orgId, spaceId, evt.id);
+    qc.removeQueries({ queryKey, exact: true, type: "inactive" });
+  }
   // Frame dropped as stale — nothing below may move on it either.
   if (!patchRunDetail(qc, orgId, spaceId, evt)) return;
 
   for (const key of broadRunKeys(orgId, spaceId)) broad.schedule(key);
   // Its own tree alone: a root (a run launched through MCP is one) names no root but itself.
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
-  // Every one held: a message also draws the runs below it, whose frames name the tree's root alone.
-  broad.schedule(runConversationKeys.inOrg(orgId));
+  // Its own exchange, and those with a message in its tree: a message counts the runs below it, whose
+  // frames name the tree's root alone. One not read yet cannot say what it holds.
+  const exchange = runConversationKeys.of(orgId, evt.conversationId ?? evt.id);
+  const held = qc.getQueriesData<MessageRun[]>({ queryKey: runConversationKeys.inOrg(orgId) });
+  for (const [key, runs] of held) {
+    const inTree = runs?.some((run) => (run.root_run_id ?? run.id) === evt.rootRunId);
+    if (!runs || inTree || partialMatchKey(key, exchange)) broad.schedule(key);
+  }
+
+  // It may answer the question of the run it continues: no frame of that run says so.
+  if (evt.previousResponseId) {
+    broad.schedule(runKeys.detail(orgId, spaceId, evt.previousResponseId));
+  }
 
   if (scheduleId) {
     qc.invalidateQueries({ queryKey: scheduleKeys.runs(orgId, spaceId, scheduleId) });
@@ -376,9 +396,7 @@ export function handleSSEMessage(
     qc.invalidateQueries({ queryKey: scheduleKeys.list(orgId, ACROSS_SPACES) });
   }
 
-  if (!TERMINAL_RUN_STATUSES.has(status)) return;
-  refreshEndedRun(qc, orgId, spaceId);
-  if (evt.conversationId) {
+  if (ended && evt.conversationId) {
     // It has read the messages before it, which any schedule of the space may have launched.
     for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
     broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));
@@ -434,8 +452,11 @@ function useOrgStream(channels: string | null) {
           handleSSEMessage(qcRef.current, broad, orgId, data);
         } else if (event === "chat_session_update" && data) {
           chatSessions.schedule(parseChatSessionId(data));
-          // The run lists that show the conversation's messages: no `run_update` carries one.
-          broad.schedule(paginatedRunsKeys.inOrg(orgId));
+          // No `run_update` carries a conversation's message: the lists that show it, and the run
+          // whose question it may answer, are read again.
+          for (const { inOrg } of [paginatedRunsKeys, runConversationKeys, runKeys]) {
+            broad.schedule(inOrg(orgId));
+          }
         }
       },
       // A refused persona also ends the preview the banner still claims.

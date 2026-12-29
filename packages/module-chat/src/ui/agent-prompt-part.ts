@@ -2,21 +2,19 @@
 
 import { AGENT_PROMPT_PART_TYPE, agentPromptDataSchema } from "@appstrate/core/chat-message";
 import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
-import { startedUnwritten } from "./chat-thread.ts";
+import { resumedBy } from "./chat-thread.ts";
 
 interface AgentChip {
   name: string;
   title: string;
 }
 
-/** `text` led by the directive that launches `agent`, as the `/` menu writes it. */
-export function ledByAgent(text: string, agent: AgentChip): string {
-  return `${serializeDirective({ type: AGENT_DIRECTIVE, label: agent.title, id: agent.name })} ${text}`;
-}
-
 /** A retry's content: its request led by the directive of the agent the failed turn launched. */
 export function retryContent(text: string, agent: AgentChip | null) {
-  return [{ type: "text" as const, text: agent ? ledByAgent(text, agent) : text }];
+  const named = agent
+    ? serializeDirective({ type: AGENT_DIRECTIVE, label: agent.title, id: agent.name })
+    : null;
+  return [{ type: "text" as const, text: named ? `${named} ${text}` : text }];
 }
 
 /** The runtime's name for the agent prompt part (`data-` is what the wire part type adds). */
@@ -58,7 +56,7 @@ export function agentOfTurn(
   messages: readonly (MessageLike & { id: string; role: string })[],
   failed: { id: string },
 ): AgentChip | null {
-  const asked = startedUnwritten(failed) ? undefined : precedingUserMessage(messages, failed.id);
+  const asked = resumedBy(failed) ? undefined : precedingUserMessage(messages, failed.id);
   return asked ? agentPromptOf(asked) : null;
 }
 

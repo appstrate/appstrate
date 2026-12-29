@@ -654,9 +654,8 @@ const RUN_TOOLS: RunTool[] = [
       "schedules of the runs you make while the person is away. Call it when the person asks for " +
       "such a change, for work to be done regularly, or when the work needs an integration you lack. " +
       "The person gets a card with the old and new values and decides: nothing changes before they " +
-      "accept. When they accept a card that gives you more on an integration and holds no schedule, " +
-      "the conversation goes on by itself: a new message tells you so, and you hold the new tools. Any " +
-      "other answer comes with their next message. After the call, say in one sentence what you " +
+      "accept. Once they answer, the conversation goes on by itself: a new message tells you what " +
+      "they decided, and you have what they accepted. After the call, say in one sentence what you " +
       "will do once they accept, never that it is done.\n\n" +
       "Put what goes together in one call: a schedule that reads a mailbox is the integration and " +
       "the schedule. A tool you add that can change something needs " +
@@ -732,11 +731,12 @@ const RUN_TOOL_DESCRIPTIONS = new Map([
     "Propose a change of the assistant's own settings, which the person applies or refuses on a " +
       "card in the chat. Given only to a personal assistant: any other agent goes without it.",
   ],
-  // Served by the chat to its messages, never by this module.
+  // Served by the run's own loop, never by this module.
   [
     ASK_USER_TOOL_NAME,
-    "Ask the person a question on a card and wait for their answer. Given only to their personal " +
-      "assistant, in a chat conversation: any other agent, and any run, goes without it.",
+    "Ask the person the agent works for a question, with choices to pick from. The run ends on it, " +
+      "and another goes on from there once it is answered: until then the work waits, even when the " +
+      "run was launched by a schedule or an application.",
   ],
 ]);
 
@@ -763,8 +763,8 @@ const ASSISTANT_ONLY: ReadonlySet<string> = new Set(
 
 /**
  * Whether `run` goes without the tool `name` of this module though its agent selects it, and is
- * told nothing. Only an assistant is served an `assistantOnly` one; the chat serves its messages
- * `ask_user` and a `start_run` of its own (`chat-messages/run-tools.ts`).
+ * told nothing. Only an assistant is served an `assistantOnly` one; the loop serves the one that
+ * asks itself, and the chat its messages a `start_run` of its own (`chat-messages/run-tools.ts`).
  */
 export const runGoesWithout = (
   run: Pick<RunToolsRun, "ofAssistant" | "messageSessionId">,

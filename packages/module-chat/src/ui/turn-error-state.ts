@@ -19,7 +19,6 @@ import type { AssistantState } from "@assistant-ui/react";
 import { z } from "zod";
 
 import {
-  clientTurnErrorFromRateLimit,
   problemRequestId,
   refusalCode,
   turnRefusalOf,
@@ -67,6 +66,8 @@ const FIX = {
  * organization: a personal connection would serve nothing there, so the `personalModels` fix is
  * withdrawn altogether.
  * `otherwise`: what a reader lacking this fix's permissions is offered instead.
+ * `resendable`: the same message goes through once the fix is applied, so the link opens beside the
+ * conversation, which alone holds the refused message, and the retry stays.
  */
 interface Fixable {
   text: string;
@@ -74,6 +75,7 @@ interface Fixable {
   orgProvidedText?: string;
   fix: keyof typeof FIX;
   otherwise?: Fixable;
+  resendable?: true;
 }
 
 const DEAD_CREDENTIAL: Fixable = {
@@ -85,9 +87,9 @@ const DEAD_CREDENTIAL: Fixable = {
 /**
  * Sentences for the refusals a turn can be denied with BEFORE it starts.
  * A refused turn is not a model failure — "check the model configuration" would
- * send the user to the wrong screen — so each code gets its own copy. Keyed by
- * the wire code, loosely: a code we have no sentence for degrades to the
- * generic failure rather than rendering a missing i18n key.
+ * send the user to the wrong screen — so a code gets its own copy where the chat
+ * offers a fix or no retry. Any other says what it does in the whole app
+ * (`common:apiError.<code>`), or the generic failure when it has no sentence.
  */
 const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assistantPage?: true }> = {
   quota_exceeded: { text: "turn.error.quotaExceeded", fix: "billing" },
@@ -105,9 +107,17 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assista
       fix: "personalModels",
     },
   },
+  no_enabled_model: {
+    text: "turn.error.noEnabledModel",
+    memberText: "turn.error.noEnabledModelMember",
+    fix: "models",
+    resendable: true,
+  },
   org_deleting: { text: "turn.error.orgDeleting" },
   chat_turn_scope_changed: { text: "turn.error.scopeChanged" },
   chat_turn_in_flight: { text: "turn.error.turnInFlight" },
+  run_already_answered: { text: "common:apiError.run_already_answered" },
+  run_not_awaiting_answer: { text: "common:apiError.run_not_awaiting_answer" },
   model_credential_required: {
     text: "turn.error.modelCredentialRequired",
     orgProvidedText: "turn.error.modelCredentialRequiredOrg",
@@ -123,6 +133,7 @@ const integrationRefusalSchema = z.object({
     [
       z.object({
         field: z.string().startsWith(INTEGRATION_FIELD),
+        code: z.string().optional(),
         connect_url: z.url().optional(),
       }),
     ],
@@ -130,25 +141,31 @@ const integrationRefusalSchema = z.object({
   ),
 });
 
-/** What a required integration that could not start says: the link that connects it, else the assistant's page. */
+/** The account the agent used is gone, or no longer allowed. */
+const ACCOUNT_REPLACED: ReadonlySet<string | undefined> = new Set([
+  "override_connection_unavailable",
+  "override_outranked",
+]);
+
+/**
+ * What a required integration that could not start says: the link that connects it, else the page of
+ * the assistant that requires it. An agent's is not the reader's to set up: `agentSentence` says it.
+ */
 function missingIntegration(
   integration: string,
   connectUrl: string | undefined,
   t: ChatTranslate,
+  agentSentence?: string,
 ): Pick<TurnErrorState, "text" | "action" | "assistantPage"> {
+  const sentence = agentSentence ?? "turn.error.integrationRequired";
   return {
-    text: { sentence: "turn.error.integrationRequired", integration },
-    ...(connectUrl
-      ? { action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true } }
-      : { assistantPage: true }),
+    text: { sentence, integration },
+    ...(connectUrl && {
+      action: { label: t("turn.error.connectIntegration"), href: connectUrl, newTab: true },
+    }),
+    ...(!connectUrl && !agentSentence && { assistantPage: true }),
   };
 }
-
-/** Refusals that sending again can clear, whatever their status: their own sentence, and the retry. */
-const RETRYABLE_REFUSAL: Record<string, string> = {
-  chat_capacity: "common:apiError.chat_capacity",
-  chat_head_moved: "common:apiError.chat_head_moved",
-};
 
 const ownOf = <T>(sentences: Record<string, T>, code: string | undefined): T | undefined =>
   code && Object.prototype.hasOwnProperty.call(sentences, code) ? sentences[code] : undefined;
@@ -163,14 +180,14 @@ export interface TurnErrorState {
   text: string | IntegrationText;
   retryable: boolean;
   requestId: string | undefined;
-  /** `newTab`: a page outside the dashboard, which the conversation stays open beside. */
+  /** `newTab`: a page the conversation stays open beside. */
   action?: { label: string; href: string; newTab?: true };
   /** The assistant's page fixes it: the host's own link to it (`ChatHost.assistantSettings`). */
   assistantPage?: true;
 }
 
 function withFix(
-  { text, memberText, orgProvidedText, fix, otherwise }: Fixable,
+  { text, memberText, orgProvidedText, fix, otherwise, resendable }: Fixable,
   t: ChatTranslate,
   can: ChatCan,
   orgHref: ChatOrgHref,
@@ -187,7 +204,14 @@ function withFix(
     return {
       text: orgProvidedText ? t(orgProvidedText) : `${t(text)} ${t("turn.error.contactAdmin")}`,
     };
-  if (permitted) return { text: t(text), action: { label: t(label), href: orgHref(rest) } };
+  if (permitted) {
+    const action = {
+      label: t(label),
+      href: orgHref(rest),
+      ...(resendable && { newTab: resendable }),
+    };
+    return { text: t(text), action };
+  }
   return { text: memberText ? t(memberText) : `${t(text)} ${t("turn.error.contactAdmin")}` };
 }
 
@@ -241,41 +265,51 @@ export function providedByMembers(
   return config?.provided_by === "members";
 }
 
-/** What a send the server refused, or never answered, says. */
+/** What the app says of the refusal `err`; the generic failure for an internal fault, or a code it does not know. */
+function sentenceOf(err: unknown, t: ChatTranslate): string {
+  const { status, code, message = "", param } = turnRefusalOf(err) ?? {};
+  const generic = t("turn.error.unknown");
+  if (!code || status === 500) return generic;
+  // As the app words it: a launch's `input.` is wire, and some sentences have a form with no field.
+  const field = param?.replace(/^input\./, "");
+  const blamed: Record<string, string> = field ? { field } : { context: "nofield" };
+  return t(`common:apiError.${code}`, { message, ...blamed, defaultValue: generic });
+}
+
+/** What a send the server refused, or never answered, says. `ofAgent`: it answered an agent. */
 export function refusalState(
   err: unknown,
   t: ChatTranslate,
   can: ChatCan,
   orgHref: ChatOrgHref,
   membersProvide: boolean | undefined,
+  ofAgent?: boolean,
 ): TurnErrorState {
   const requestId = problemRequestId(err);
-  const retryable = ownOf(RETRYABLE_REFUSAL, turnRefusalOf(err)?.code);
-  if (retryable) return { text: t(retryable), retryable: true, requestId };
-  const classified = clientTurnErrorFromRateLimit(err);
-  if (classified) {
-    return {
-      ...classifiedState(classified.category, classified.reason, t, can, orgHref, membersProvide),
-      retryable: classified.retryable,
-      requestId: classified.requestId ?? requestId,
-    };
-  }
   // A refusal names an action the user must take: retrying clears it only after the one that is
   // taken beside the conversation.
   const { data } = integrationRefusalSchema.safeParse(err);
   if (data) {
-    const [{ field, connect_url }] = data.errors;
+    const [{ field, code, connect_url }] = data.errors;
+    const ofItsAgent = ACCOUNT_REPLACED.has(code)
+      ? "question.accountReplaced"
+      : "question.integrationRequired";
     return {
-      ...missingIntegration(field.slice(INTEGRATION_FIELD.length), connect_url, t),
+      ...missingIntegration(
+        field.slice(INTEGRATION_FIELD.length),
+        connect_url,
+        t,
+        ofAgent ? ofItsAgent : undefined,
+      ),
       retryable: true,
       requestId,
     };
   }
   const refusal = ownOf(REFUSAL, refusalCode(err));
-  if (!refusal) return { text: t("turn.error.unknown"), retryable: true, requestId };
+  if (!refusal) return { text: sentenceOf(err, t), retryable: true, requestId };
   if (refusal.fix) {
     const fixed = withFix(refusal, t, can, orgHref, membersProvide);
-    return { ...fixed, retryable: false, requestId };
+    return { ...fixed, retryable: refusal.resendable === true, requestId };
   }
   const { text, assistantPage } = refusal;
   return {

@@ -27,6 +27,8 @@ A browser `EventSource` cannot send headers, so these routes take credentials in
 - **API key**: `?token=apst_...`. The space is the key's own.
 - **Browser session** (cookie): `?orgId=<org id>&spaceId=<space id>`.
 
+The streams take no `Appstrate-User` header: it is refused with `400 header_not_allowed`.
+
 ```bash
 # API key
 curl -N "https://your-instance/api/realtime/runs/run_0194...?token=$APPSTRATE_KEY"
@@ -130,7 +132,7 @@ event: ping
 data:
 ```
 
-- `run_update`: `status` is one of `pending`, `running`, `success`, `failed`, `timeout`, `cancelled`. `operation` is `INSERT` or `UPDATE`. `rootRunId` is the root of the [run tree](/features/child-runs) the run belongs to, `null` for a run that is in none or is its root (Preview). The frame carries no `result`.
+- `run_update`: `status` is one of `pending`, `running`, `success`, `input_required` (Preview), `failed`, `timeout`, `cancelled`. `operation` is `INSERT` or `UPDATE`. `rootRunId` is the root of the [run tree](/features/child-runs) the run belongs to, `null` for a run that is in none or is its root (Preview). The frame carries no `result`.
 - `run_metric`: `costPricingStatus` can be `null`, which must not be read as `priced`. See [Run cost](/features/run-cost).
 - `connection_update`: `operation` (`INSERT`, `UPDATE`, `DELETE`), `id`, `integrationPackageId`, `authKey`, `userId`, `endUserId`, `spaceId`, `needsReconnection`, `deleted`.
 - `chat_session_update`: `sessionId`, `orgId`, `userId`. It is a change signal: refetch the session list.
@@ -162,7 +164,7 @@ Under the hood the events come from Postgres `LISTEN/NOTIFY`, so no Redis or mes
 const src = new EventSource(`/api/realtime/runs/${runId}?token=${apiKey}`);
 src.addEventListener("run_update", (e) => {
   const run = JSON.parse(e.data);
-  if (["success", "failed", "timeout", "cancelled"].includes(run.status)) src.close();
+  if (!["pending", "running"].includes(run.status)) src.close();
 });
 src.addEventListener("run_metric", (e) => console.log("cost so far", JSON.parse(e.data).costSoFar));
 

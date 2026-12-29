@@ -47,6 +47,7 @@ import { resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import {
   seedApiKey,
+  seedEndUser,
   seedModelConfigFor,
   seedOrgModelProviderKey,
   seedOrgModelProviderOAuth,
@@ -1219,10 +1220,14 @@ describe("POST /api/llm-proxy/* — X-Run-Id run-attribution guard (CRIT-07)", (
     return run.id;
   }
 
-  async function callWithRunId(h: Harness, runId: string): Promise<Response> {
+  async function callWithRunId(
+    h: Harness,
+    runId: string,
+    extra: Record<string, string> = {},
+  ): Promise<Response> {
     return app.request("/api/llm-proxy/openai-completions/v1/chat/completions", {
       method: "POST",
-      headers: authHeaders(h, { "X-Run-Id": runId }),
+      headers: authHeaders(h, { "X-Run-Id": runId, ...extra }),
       body: JSON.stringify({
         model: h.presetId,
         messages: [{ role: "user", content: "hi" }],
@@ -1309,6 +1314,36 @@ describe("POST /api/llm-proxy/* — X-Run-Id run-attribution guard (CRIT-07)", (
     // "org"), and NEVER carries a chat session id (a proxy row is single-context).
     expect(row!.credentialSource).toBe("org");
     expect(row!.chatSessionId).toBeNull();
+  });
+
+  it("takes, for an end-user the key names, an X-Run-Id of that end-user's run alone", async () => {
+    const h = await buildHarness();
+    const inSpace = { orgId: h.ctx.orgId, spaceId: h.ctx.defaultSpaceId };
+    const [endUser, other] = [await seedEndUser(inSpace), await seedEndUser(inSpace)];
+    const pkg = await seedPackage({ orgId: h.ctx.orgId });
+    const runOf = async (by: { userId?: string; endUserId?: string }) =>
+      (await seedRun({ packageId: pkg.id, ...inSpace, ...by })).id;
+    const own = await runOf({ endUserId: endUser.id });
+    const theirs = [await runOf({ endUserId: other.id }), await runOf({ userId: h.ctx.user.id })];
+    let upstreamCalls = 0;
+    mockUpstream(async () => {
+      upstreamCalls += 1;
+      return Response.json({
+        id: "chatcmpl_run",
+        choices: [{ message: { role: "assistant", content: "ok" } }],
+        usage: { prompt_tokens: 11, completion_tokens: 3 },
+      });
+    });
+    const asEndUser = (runId: string) => callWithRunId(h, runId, { "Appstrate-User": endUser.id });
+
+    for (const runId of theirs) expect((await asEndUser(runId)).status).toBe(403);
+    expect(upstreamCalls).toBe(0);
+    expect((await asEndUser(own)).status).toBe(200);
+    // The control: naming no end-user, the key bills any run of its space.
+    for (const runId of theirs) expect((await callWithRunId(h, runId)).status).toBe(200);
+    await drainProxyMetering(5_000);
+    const billed = await db.select({ runId: llmUsage.runId }).from(llmUsage);
+    expect(billed.map((row) => row.runId!).sort()).toEqual([own, ...theirs].sort());
   });
 });
 

@@ -46,7 +46,14 @@ import {
   type ModelRequest,
 } from "../../helpers/chat.ts";
 import { db } from "../../helpers/db.ts";
-import { END, said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
+import { PERIOD } from "../../helpers/conversation-fixtures.ts";
+import {
+  askedCall,
+  END,
+  said,
+  seedConversation,
+  seedMessage,
+} from "../../helpers/message-fixtures.ts";
 import { runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { completionResponse } from "../../../../../e2e/helpers/completion-stream.ts";
 import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
@@ -130,6 +137,34 @@ describe("a conversation and its author's assistant", () => {
       return ((await response.json()) as { can_reply?: boolean }).can_reply;
     };
 
+    it("is a run whose message is what was asked, and which is not one of a conversation", async () => {
+      const { id } = await assistantRun(ctx);
+      const read = async (path: string) => {
+        const response = await app.request(path, {
+          headers: { ...authHeaders(ctx), "X-Space-Id": "" },
+        });
+        expect(response.status).toBe(200);
+        return (await response.json()) as Record<string, unknown>;
+      };
+      const runsOf = `/api/orgs/${ctx.orgId}/runs`;
+      expect(await read(`${runsOf}?fields=id,input,message_field,of_assistant`)).toMatchObject({
+        data: [
+          {
+            id,
+            input: { message: "Résume ma semaine." },
+            message_field: "message",
+            of_assistant: true,
+          },
+        ],
+      });
+      // Nor is it when the assistant's owner made it name its field.
+      for (const messageField of [null, "message"]) {
+        await db.update(runs).set({ messageField }).where(eq(runs.id, id));
+        expect(await read(`${runsOf}?in_conversation=false`)).toMatchObject({ data: [{ id }] });
+        expect(await read(`${runsOf}?in_conversation=true`)).toMatchObject({ data: [] });
+      }
+    });
+
     it("goes on from it, its spaces the run's, and leaves the run where it was", async () => {
       const beta = (await seedSpace({ orgId: ctx.orgId, name: "Beta" })).id;
       const call: TranscriptEntryBody = {
@@ -170,7 +205,7 @@ describe("a conversation and its author's assistant", () => {
       const turns = (await chat.transcript(id)).map((entry) => entry.turn_id);
       expect(new Set(turns)).toEqual(new Set([run.id, message.id]));
 
-      // Twice: two conversations, neither of which the run belongs to.
+      // Again: another conversation, and the run belongs to neither.
       const second = await reply(run.id);
       expect(second.status).toBe(201);
       expect(second.body.id).not.toBe(id);
@@ -247,6 +282,20 @@ describe("a conversation and its author's assistant", () => {
       const { requests } = script(() => "Oui.");
       await chat.say(id, "et demain ?");
       expect(requests[0]!.messages.map(textOf)).toContain(TASK);
+    });
+
+    it("is offered on a run that asked until a conversation answers it", async () => {
+      const asking = [...task.slice(0, 2), askedCall("call_ask", PERIOD), END];
+      const run = await assistantRun(ctx, asking, { status: "input_required" });
+      expect(await canReply(run)).toBe(true);
+      const { body } = await reply(run.id);
+      script(() => "Entendu.");
+      await chat.say(String(body.id), "plutôt par trimestre");
+      expect(await reply(run.id)).toMatchObject({
+        status: 409,
+        body: { code: "run_already_answered" },
+      });
+      expect(await canReply(run)).toBe(false);
     });
 
     it("is offered on that run to that person alone, from the dashboard, as themselves", async () => {

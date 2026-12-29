@@ -118,7 +118,7 @@ export function RailLayout({
     <ShellFrameProvider>
       <div className="bg-canvas flex h-svh w-full" style={sidebarWidthStyle(railWidth)}>
         <aside id={RAIL_ID} className={RAIL_CLASS}>
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
             <RailHeader returnTo={returnTo} identity={identity} />
             {rail}
             <div className="px-4 py-3">
@@ -128,7 +128,7 @@ export function RailLayout({
           {/* After the scroll column so the separator is not the rail's first tab stop. */}
           <ShellBarResizeHandle controls={RAIL_ID} />
         </aside>
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-y-auto">
           <ShellHeader leading={back && <PhoneBack {...back} />} />
           {/* Draws nothing in the Account shell: its address names no organization. */}
           <ViewAsBanner />

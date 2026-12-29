@@ -11,6 +11,7 @@ export function inertTurnSpaces(
     touch: async () => {},
     fileSpace: async () => undefined,
     lastRuns: async () => [],
+    asked: async () => undefined,
     requireInFlight: async () => {},
   };
 }

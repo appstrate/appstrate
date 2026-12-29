@@ -68,7 +68,7 @@ On its page in the Studio, **Deactivate** stops its launches and schedules. The 
 
 The assistant never changes its own settings: it proposes a change on a card. The card shows its reason and every setting it touches, before and after. For an integration, it shows the account, the tools and the allowed calls. Nothing changes until you select **Apply**. If one of these settings changed in the meantime, the card says it is out of date and applies nothing.
 
-When a card gives it more on an integration (the integration itself, a tool, the right to write with one, an account), the assistant then goes on by itself with what you asked. It waits for your next message instead when the card also holds a schedule, or when you stop the message it was writing as you selected **Apply**. If it cannot go on, a notice in the conversation says that the change is applied and, when known, what prevented it: send a message to continue.
+Once you select **Apply** or **Decline**, the card stays as it was, its buttons out of use, and the assistant goes on by itself with what you asked. It waits for your next message instead when you stop the message it was writing as you answered. If it cannot go on, a notice in the conversation says that your answer is taken into account and, when known, what prevented it: send a message to continue.
 
 **After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked and what it did, and the assistant goes on from there.
 
@@ -109,7 +109,7 @@ When it needs a detail from you, the assistant can ask 1 to 4 questions on a car
 
 If you answer in another tab, what you were typing on the card moves to the message box.
 
-**Change the answer**, on the answered card, sends another one and starts again from there. A card takes no answer any more once the message that asked it was stopped or failed.
+The card stays as it was, filled with your answer and out of use. Your answer also appears as a message of yours, with each question above what you answered. **Change the answer**, under it, sends another one and starts again from there, and **Try again** sends the same one once more. A card takes no answer any more once the message that asked it was stopped or failed.
 
 ### Go back to an earlier message
 
@@ -149,13 +149,16 @@ When a file is not sent, its chip says so. The assistant still gets a reference 
 
 ## The side panel
 
-The panel next to the conversation has three tabs for what the conversation touched (Preview).
+The panel next to the conversation has four tabs for what the conversation touched (Preview). Drag its left edge to resize it, or enlarge it over the whole page.
 
-| Tab              | What it shows                                                                                                                                                                                                   |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Agents**       | The agents the conversation launched, their sub-agents and their cost. Open one for its result, files and tool calls                                                                                            |
-| **Files**        | The files you attached and those the agents produced                                                                                                                                                            |
-| **Conversation** | How full the model's context is, the models and integrations used, the [estimated cost](/features/run-cost) (assistant, agents, sub-agents), the assistant's own calls and **Your access** in this conversation |
+| Tab        | What it shows                                                                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Agents** | The agents the conversation launched, their sub-agents and their cost. Open one for the tabs of its run page: **Overview**, **Results** and **Trace**                                                                    |
+| **Files**  | The files you attached and those the agents produced                                                                                                                                                                     |
+| **Info**   | How full the model's context is, the models and integrations used, the [estimated cost](/features/run-cost) (assistant, agents, sub-agents) and **Your access** in this conversation                                     |
+| **Trace**  | Everything each reply of the assistant recorded: the message it received, its reasoning, its calls and the agents it launched. Click a line to read it whole, beside the list in a wide panel, an agent to open its page |
+
+**Trace**, under a reply, opens the tab on that reply (Preview).
 
 The **Agents** and **Files** tabs add a search and filters past ten rows.
 
@@ -169,7 +172,7 @@ When an answer links to a file, or writes its exact name as code (`report.md`), 
 
 Ask for an agent, then answer it as you would a person. You select no mode and no agent: the assistant decides who each message is for. The agent's answer appears as it wrote it, and the agent keeps the thread of what you told each other.
 
-The **Discuss** button of a conversation agent (Preview) opens the chat with that agent [already in the message box](/using-appstrate/chat-agents#start-from-the-agent).
+To choose the agent yourself, type [`/`](#commands) and pick it.
 
 See [Agents in the chat](/using-appstrate/chat-agents) for when the assistant takes over, files, several agents, and work that goes on after the answer.
 
@@ -184,7 +187,7 @@ The chat has its own limits, separate from those of [MCP clients](/using-appstra
 
 | Limit                                        | Value                                                                                                            |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| One answer of a remote MCP server (Preview)  | At most 2 MiB. Past that, the call fails                                                                         |
+| One answer of a remote MCP server (Preview)  | At most 2 MiB, or a file of up to 10 MiB from a tool that downloads one. Past that, the call fails               |
 | One API response (Preview)                   | The instance's limit, 50 MiB by default. Past that, a text is cut and says so, and any other file fails the call |
 | API calls of one message at a time (Preview) | Three. The others wait before sending anything                                                                   |
 | Results kept by one turn                     | 16 MiB. Past that, the oldest are dropped                                                                        |
@@ -194,7 +197,7 @@ The chat has its own limits, separate from those of [MCP clients](/using-appstra
 
 ### Assistant access
 
-Open the panel's **Conversation** tab, then **Your access**. It lists what the assistant can do for you in the spaces the conversation can act in: use the Appstrate API, run agents, create packages, see runs, browse files, connect accounts, activate integrations, schedule runs. Each line is allowed or denied by your role.
+Open the panel's **Info** tab, then **Your access**. It lists what the assistant can do for you in the spaces the conversation can act in: use the Appstrate API, run agents, create packages, see runs, browse files, connect accounts, activate integrations, schedule runs. Each line is allowed or denied by your role.
 
 When your role lets you create packages, the assistant can create and edit agents, skills and integrations. It can also compose a one-off agent for a single task, and each use of it costs a run. That agent holds [at most your assistant's integrations](/features/child-runs#in-another-space-or-from-a-conversation) (Preview). When your role lets you write skills, it works on your draft of a skill if you have one, else on the published version.
 
@@ -218,7 +221,7 @@ A saved agent keeps its own model. If the conversation's model cannot be used, t
 
 **Automatic discovery** (on by default). The assistant sees one line for each other skill of your spaces, and loads the one that fits. Off, it cannot list, load, declare or write any other skill. Pinned and named skills still apply.
 
-A skill the assistant loads by itself serves that message and shows as a **read for this message** chip with a **Pin** action. Only you pin a skill.
+A skill the assistant loads by itself serves that message and shows as a chip with a **Pin** action. Only you pin a skill.
 
 ## Commands
 

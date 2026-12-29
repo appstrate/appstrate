@@ -7,6 +7,7 @@ import { notifications, runs, runReads, organizationMembers, packages } from "@a
 import { scopedWhere, type DbOrTx, type Tx } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
+import type { AskedQuestion } from "@appstrate/core/question";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { runModelErrorWire, type RunModelError } from "@appstrate/shared-types";
 import { actorMatch, type Actor } from "../../lib/actor.ts";
@@ -15,7 +16,8 @@ import type { SpaceGrant } from "../../lib/permissions.ts";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
 import { runsOfConversation } from "../../lib/run-conversation.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
-import { notifyRunFinished } from "./notifications.ts";
+import { askingColumns, type ExpectedAnswerer } from "../run-answer.ts";
+import { notifyRunAsked, notifyRunFinished } from "./notifications.ts";
 
 // --- Run read state ---
 //
@@ -86,6 +88,8 @@ export async function resolveRunRecipients(
     ephemeral: boolean;
     launchedByChat: boolean;
     childOfRun: boolean;
+    /** Whom its question waits for, when it ended on one. */
+    awaits: ExpectedAnswerer | null;
   };
   recipients: Actor[];
 } | null> {
@@ -101,7 +105,9 @@ export async function resolveRunRecipients(
       modelErrorStatus: runs.modelErrorStatus,
       modelErrorMessage: runs.modelErrorMessage,
       packageEphemeral: packages.ephemeral,
+      awaits: askingColumns.awaits,
       originChatSessionId: runs.originChatSessionId,
+      originRunId: runs.originRunId,
       rootRunId: runs.rootRunId,
     })
     .from(runs)
@@ -129,7 +135,8 @@ export async function resolveRunRecipients(
     }),
     ephemeral: row.packageEphemeral === true,
     launchedByChat: row.originChatSessionId !== null,
-    childOfRun: row.rootRunId !== null,
+    childOfRun: row.originRunId !== null && row.rootRunId !== null,
+    awaits: row.status === "input_required" ? row.awaits : null,
   };
   if (row.userId) return { run, recipients: [{ type: "user", id: row.userId }] };
   if (row.endUserId) return { run, recipients: [{ type: "end_user", id: row.endUserId }] };
@@ -159,9 +166,12 @@ export async function resolveRunRecipients(
  * result, live in the turn that waits for it or as the notice the chat posts
  * when it finishes with no turn generating, and is itself unread then. Nor
  * does a child of a run tree: its end is told to its parent, and the end of the
- * tree's root is what the person is told. A run launched through the MCP server
+ * tree's root is what the person is told; its parent deleted, it is told as any other. A run launched through the MCP server
  * from a run has no root: it is recorded. A message of a conversation is read
  * there: its close never calls this.
+ *
+ * A run that ended on a question (`questions`) tells the one person it waits for
+ * (`awaits`), an ephemeral run's too: nothing goes on without them.
  *
  * The messages before it are read all the same: whoever continued them has seen them, in the chat
  * too. Not for a child, which its parent continued.
@@ -174,20 +184,31 @@ export async function recordRunFinished(
   scope: SpaceScope,
   runId: string,
   executor: DbOrTx = db,
+  questions: readonly AskedQuestion[] = [],
 ): Promise<void> {
   await executor
-    .transaction((tx) => writeRunFinished(scope, runId, tx))
+    .transaction((tx) => writeRunFinished(scope, runId, questions, tx))
     .catch((err) => {
       logger.error("run read-state fan-out failed", { runId, err: getErrorMessage(err) });
     });
 }
 
-async function writeRunFinished(scope: SpaceScope, runId: string, executor: Tx): Promise<void> {
+async function writeRunFinished(
+  scope: SpaceScope,
+  runId: string,
+  questions: readonly AskedQuestion[],
+  executor: Tx,
+): Promise<void> {
   const target = await resolveRunRecipients(scope, runId, executor);
   if (!target || target.recipients.length === 0) return;
   if (target.run.childOfRun) return;
   const [held, reads] = unreadToRead(executor, scope, target.recipients, earlierMessages(runId));
   await executor.with(held, reads).select({ count: count() }).from(reads);
+  const { awaits } = target.run;
+  // The person the run acts for, then: its one recipient.
+  if (awaits === "user" || awaits === "end_user") {
+    await notifyRunAsked(scope, target.run, target.recipients[0]!, questions, executor);
+  }
   if (target.run.ephemeral || target.run.launchedByChat) return;
   const recorded = await executor
     .insert(runReads)

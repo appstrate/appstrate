@@ -23,11 +23,15 @@ import {
   storageDeletionJobs,
   transcriptEntries,
 } from "@appstrate/db/schema";
-import type { TerminalRunStatus } from "@appstrate/core/run-status";
+import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import type { IntegrationSpawnSpec } from "@appstrate/core/sidecar-types";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
-import { RUN_RESULT_INLINE_MAX_BYTES } from "@appstrate/core/start-run-client";
+import { emptyRunResult } from "@appstrate/afps-runtime/runner";
+import {
+  RUN_RESULT_INLINE_MAX_BYTES,
+  START_RUN_HOW_TO_ANSWER,
+} from "@appstrate/core/start-run-client";
 import { fileUri } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
@@ -57,7 +61,8 @@ import {
   waitUntil,
 } from "../../helpers/run-connection-fixtures.ts";
 import { hang, scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
-import { seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { askedCall, seedConversation } from "../../helpers/message-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
@@ -87,12 +92,16 @@ import {
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
 import { readRunApiAccess } from "../../../src/services/run-integration-access.ts";
 import { createRunGate, createRunSeat } from "../../../src/services/run-loop/run-gate.ts";
-import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts";
+import {
+  finalizeRun,
+  getRunSinkContext,
+  synthesiseFinalize,
+} from "../../../src/services/run-event-ingestion.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { buildRunTools } from "../../../src/services/run-tools-mcp.ts";
 import { platformToolSource } from "../../../src/services/run-loop/tool-sources/platform-source.ts";
 import { RUN_TREE_MAX_LIVING_DESCENDANTS } from "../../../src/services/state/runs.ts";
-import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.5.0/manifest.json";
+import platformManifest from "../../../../../scripts/system-packages/integration-platform-1.6.0/manifest.json";
 
 getTestApp();
 
@@ -282,21 +291,20 @@ describe("run trees", () => {
       });
     });
 
-    it("records the Conversation mark of the agent a child runs, not its parent's", async () => {
+    it("records the message field of the version a child runs, not its parent's", async () => {
       const parent = await hostedParent();
       const [agent] = await db.select().from(packages).where(eq(packages.id, agentId));
-      await db
-        .update(packages)
-        .set({
-          draftManifest: {
-            ...asRecord(agent!.draftManifest),
-            _meta: { "dev.appstrate/interaction": { mode: "conversation" } },
-          },
-        })
-        .where(eq(packages.id, agentId));
+      await seedPublishedVersion(agentId, "2.0.0", {
+        manifest: {
+          ...asRecord(agent!.draftManifest),
+          version: "2.0.0",
+          input: { schema: { type: "object", properties: { request: { type: "string" } } } },
+          _meta: { "dev.appstrate/interaction": { message_field: "request" } },
+        },
+      });
       const { runId } = await launch(parent.id, { kind: "agent", packageId: agentId });
-      expect((await rowOf(runId)).interactionMode).toBe("conversation");
-      expect((await rowOf(parent.id)).interactionMode).toBeNull();
+      expect((await rowOf(runId)).messageField).toBe("request");
+      expect((await rowOf(parent.id)).messageField).toBeNull();
     });
 
     it("launches an inline child holding nothing its parent lacks", async () => {
@@ -602,6 +610,30 @@ describe("run trees", () => {
       }
     });
 
+    it("gives a child the end-user's own files alone, whatever run read its parent's key holds", async () => {
+      const inSpace = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const [endUser, other] = [await seedEndUser(inSpace), await seedEndUser(inSpace)];
+      const by = { userId: null, endUserId: endUser.id };
+      const key = await seedApiKey({
+        ...inSpace,
+        createdBy: ctx.user.id,
+        scopes: ["agents:run", "files:read", "runs:read-all"],
+      });
+      const withFile = (id: string) => ({ ...inline(), contextFiles: [fileUri(id)] });
+      const parent = await hostedParent({ apiKeyId: key.id, ...by });
+      await launch(parent.id, withFile(await publishedIn(ctx.defaultSpaceId, by)));
+      const theirs = [
+        await publishedIn(ctx.defaultSpaceId, { userId: null, endUserId: other.id }),
+        await publishedIn(ctx.defaultSpaceId),
+      ];
+      for (const id of theirs) {
+        expect(await refusalCode(launch(parent.id, withFile(id)))).toBe("not_found");
+      }
+      // The control: the same key naming no end-user reads the files of every run of the space.
+      const unnamed = await hostedParent({ apiKeyId: key.id });
+      for (const id of theirs) await launch(unnamed.id, withFile(id));
+    });
+
     it("deletes the input files it stored for a child whose launch fails", async () => {
       const contextFiles = [fileUri(await publishedIn(ctx.defaultSpaceId))];
       const parent = await hostedParent();
@@ -702,6 +734,88 @@ describe("run trees", () => {
       expect(await refusal("run_\u0000")).toEqual(missing);
     });
 
+    const answering = (previousResponseId: string) => ({
+      kind: "answer" as const,
+      previousResponseId,
+      answer: { answers: [{ choices: ["Monthly"] }] },
+    });
+
+    it("answers what a run of its parent's exchange was asked, once, and no run of another", async () => {
+      const opening = await seedTurn(ctx, agentId);
+      const parent = await hostedParent({
+        previousRunId: opening.id,
+        conversationId: opening.id,
+      });
+      const other = await seedTurn(ctx, agentId);
+      const by = (origin: { id: string }) =>
+        seedAskingTurn(ctx, agentId, { originRunId: origin.id, rootRunId: origin.id });
+      for (const how of [continuing, answering]) {
+        for (const asked of [await by(parent), await by(opening)]) {
+          const { runId } = await launch(parent.id, how(asked.id));
+          expect(await rowOf(runId)).toMatchObject({
+            previousRunId: asked.id,
+            originRunId: parent.id,
+            packageId: agentId,
+            versionRef: "1.0.0",
+          });
+          for (const again of [continuing, answering]) {
+            expect(await refusalCode(launch(parent.id, again(asked.id)))).toBe(
+              "run_already_answered",
+            );
+          }
+        }
+      }
+      const elsewhere = await seedAskingTurn(ctx, agentId, {
+        originChatSessionId: await seedConversation(ctx),
+      });
+      // Its person's own too: the parent acts for them, and does not answer in their place.
+      for (const { id } of [await by(other), elsewhere, await seedAskingTurn(ctx, agentId)]) {
+        for (const how of [continuing, answering]) {
+          expect(await refusalCode(launch(parent.id, how(id)))).toBe("run_answer_not_yours");
+        }
+      }
+    });
+
+    it("answers for whoever may continue the run that asked, any other being a missing one", async () => {
+      const member = await memberHolding(ctx, ["agents:run", "runs:read"]);
+      const parent = await hostedParent({ userId: member.user.id });
+      const refusal = async (id: string) => {
+        const refused = await launch(parent.id, answering(id)).catch((err: unknown) => err);
+        const { status, code, message } = refused as Record<string, unknown>;
+        return { status, code, message };
+      };
+      const missing = await refusal("run_missing");
+      expect(missing).toMatchObject({ status: 404, code: "not_found" });
+      expect(await refusal((await seedAskingTurn(ctx, agentId)).id)).toEqual(missing);
+      const idle = await seedTurn(ctx, agentId, { userId: member.user.id });
+      expect(await refusalCode(launch(parent.id, answering(idle.id)))).toBe(
+        "run_not_awaiting_answer",
+      );
+    });
+
+    it("answers under the model and level of the run that asked, its parent's once that model is gone", async () => {
+      const modelId = await secondModel();
+      const generationConfigOverride = { reasoning_level: "low" as const };
+      const parent = await hostedParent();
+      const by = { originRunId: parent.id, rootRunId: parent.id, generationConfigOverride };
+      const packageId = await seedInlineAgent({
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        manifest: inlineAgentManifest() as unknown as AgentManifest,
+        prompt: "Résume la situation.",
+      });
+      const kept = await seedAskingTurn(ctx, packageId, { ...by, modelId });
+      const gone = await seedAskingTurn(ctx, packageId, { ...by, modelId: crypto.randomUUID() });
+      const answers = async (id: string) => rowOf((await launch(parent.id, answering(id))).runId);
+      expect(await answers(kept.id)).toMatchObject({
+        modelId,
+        generationConfigOverride,
+      });
+      // As any inline child of this parent.
+      const plain = await rowOf((await launch(parent.id, inline())).runId);
+      expect((await answers(gone.id)).modelId).toBe(plain.modelId);
+    });
+
     it("asks of a member what the launch route asks, but not of the runs its parent launched", async () => {
       const others = await seedTurn(ctx, agentId);
       for (const [held, own, theirs] of [
@@ -737,6 +851,31 @@ describe("run trees", () => {
       for (const { id } of [theirs, await seedTurn(ctx, agentId)]) {
         expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("not_found");
       }
+    });
+
+    it("continues the end-user's own runs alone, whatever run read its parent's key holds", async () => {
+      const inSpace = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const [endUser, other] = [await seedEndUser(inSpace), await seedEndUser(inSpace)];
+      const by = { userId: null, endUserId: endUser.id };
+      const key = await seedApiKey({
+        ...inSpace,
+        createdBy: ctx.user.id,
+        scopes: ["agents:run", "agents:read", "runs:read-all"],
+      });
+      const parent = await hostedParent({ apiKeyId: key.id, ...by });
+      const own = await seedTurn(ctx, agentId, by);
+      const child = await seedTurn(ctx, agentId, { ...by, originRunId: parent.id });
+      for (const { id } of [own, child]) await launch(parent.id, continuing(id));
+      const theirs = [
+        await seedTurn(ctx, agentId, { userId: null, endUserId: other.id }),
+        await seedTurn(ctx, agentId),
+      ];
+      for (const { id } of theirs) {
+        expect(await refusalCode(launch(parent.id, continuing(id)))).toBe("not_found");
+      }
+      // The control: the same key naming no end-user continues any run of the space.
+      const unnamed = await hostedParent({ apiKeyId: key.id });
+      for (const { id } of theirs) await launch(unnamed.id, continuing(id));
     });
 
     it("is given back the files its parent may hand it, and no other", async () => {
@@ -842,6 +981,39 @@ describe("run trees", () => {
       );
     });
 
+    it("is judged by the run that answers it, which may hold less than the one that launched it", async () => {
+      const shipped = { [PLATFORM]: { version: null, source: "system" as const } };
+      const holding = (...tools: string[]) => ({ tools: new Map([[PLATFORM, new Set(tools)]]) });
+      const opening = await hostedParent(
+        { resolvedIntegrationVersions: shipped, conversationId: null },
+        holding("log", "note"),
+      );
+      await db.update(runs).set({ conversationId: opening.id }).where(eq(runs.id, opening.id));
+      const { runId } = await launch(opening.id, inline(platformChild(["log", "note"])));
+      await appendTranscriptEntry(ctx, { runId }, { kind: "message", role: "user", parts: [] });
+      await appendTranscriptEntry(ctx, { runId }, askedCall("call_q", { question: "Lequel ?" }));
+      await endRun(runId, { status: "input_required" });
+      const later = {
+        previousRunId: opening.id,
+        conversationId: opening.id,
+        resolvedIntegrationVersions: shipped,
+      };
+      const answering = {
+        kind: "answer" as const,
+        previousResponseId: runId,
+        answer: { answers: [{ text: "Le premier" }] },
+      };
+      const narrower = await hostedParent(later, holding("log"));
+      expect(await refusalCode(launch(narrower.id, answering))).toBe("run_tree_tool_not_held");
+      expect(await childrenOf(narrower.id)).toEqual([]);
+      // Refused, it left the question open.
+      const { runId: next } = await launch(
+        (await hostedParent(later, holding("log", "note"))).id,
+        answering,
+      );
+      expect((await rowOf(next)).previousRunId).toBe(runId);
+    });
+
     it("refuses a connection its parent is not bound to, and binds the parent's when none is named", async () => {
       const NOTES = "@acme/notes";
       await seedConnectionTestIntegration(ctx, NOTES);
@@ -911,11 +1083,8 @@ describe("run trees", () => {
   });
 
   describe("the end of a run", () => {
-    const ENDS: TerminalRunStatus[] = ["success", "failed", "timeout", "cancelled"];
-
     async function seedTree() {
-      // Usage recorded: a run that reached its model may end `success`.
-      const root = await seedLivingRun({ tokenUsage: { input_tokens: 100, output_tokens: 50 } });
+      const root = await seedLivingRun();
       const child = await seedLivingRun({ originRunId: root.id, rootRunId: root.id });
       const grandchild = await seedLivingRun({ originRunId: child.id, rootRunId: root.id });
       const ended = await seedLivingRun({
@@ -928,11 +1097,15 @@ describe("run trees", () => {
       return { root, child, grandchild, ended, mcpLaunched };
     }
 
-    for (const status of ENDS) {
+    for (const status of terminalRunStatusValues) {
       it(`cancels its living descendants when it ends ${status}, and nothing outside its tree`, async () => {
         const { root, child, grandchild, ended, mcpLaunched } = await seedTree();
 
-        expect(await synthesiseFinalize(root.id, { status })).toBe(true);
+        const run = (await getRunSinkContext(root.id))!;
+        const usage = { input_tokens: 100, output_tokens: 50 };
+        expect(await finalizeRun({ run, result: { ...emptyRunResult(), status, usage } })).toBe(
+          true,
+        );
         await waitUntil("the root's descendants to be cancelled", async () => {
           const rows = await db
             .select({ status: runs.status })
@@ -1983,6 +2156,32 @@ describe("run trees", () => {
       });
       const watch = watches.get(parent.id)!;
       expect(await watch.next(new AbortController().signal)).toBeNull();
+    });
+
+    it("returns a child that ended on a question with what it asks, which is no error", async () => {
+      const asking = { question: "Quel pays ?", choices: [{ label: "France" }] };
+      const parent = await hostedParent();
+      const pending = callStartRun(parent.id, {
+        kind: "inline",
+        manifest: { display_name: "Child" },
+        prompt: "Résume.",
+      });
+      await waitUntil("the call to wait", async () => seatWaits.get(parent.id) === 1);
+      const [child] = await childrenOf(parent.id);
+      await appendTranscriptEntry(ctx, { runId: child!.id }, askedCall("call_q", asking));
+      await endRun(child!.id, { status: "input_required" });
+      const result = await pending;
+      expect(result.isError).toBeUndefined();
+      const payload = {
+        id: child!.id,
+        status: "input_required",
+        done: true,
+        question: { questions: [asking], how_to_answer: START_RUN_HOW_TO_ANSWER },
+      };
+      expect(result.structuredContent).toMatchObject(payload);
+      // Its result address gives the same, where a child with neither says that it has none.
+      const text = await readChildResultText(ctx.orgId, parent.id, child!.id);
+      expect(JSON.parse(text!)).toMatchObject(payload);
     });
 
     describe("a child that starts without an integration it declares", () => {

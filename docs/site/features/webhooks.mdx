@@ -18,7 +18,7 @@ A webhook is attached to one of two levels:
 
 Each level also has `read` and `delete` permissions. An API key works with the webhooks of its own space only, and cannot create or read org-level webhooks.
 
-An optional `packageId` narrows a webhook to one agent. Each space, and the organization itself, holds at most 20 webhooks (`400` `webhook_limit_reached`).
+An optional `packageId` narrows a webhook to one agent. Deleting that agent switches the webhook off; the webhook stays limited to that agent. Each space, and the organization itself, holds at most 20 webhooks (`400` `webhook_limit_reached`).
 
 ## Creating a webhook
 
@@ -42,7 +42,7 @@ curl -X POST https://your-instance/api/webhooks \
 | `spaceId`     | Required for `level: "space"`.                                                                                                                          |
 | `url`         | HTTPS only. A URL that points at a private, loopback or reserved address is refused (`blocked_url`), `localhost` and every `*.localhost` name included. |
 | `events`      | At least one value from the list below. No wildcards.                                                                                                   |
-| `packageId`   | Optional agent filter. `null` or absent means every agent in scope.                                                                                     |
+| `packageId`   | Optional agent filter: `404` if you cannot see it. `null` or absent means every agent in scope.                                                         |
 | `payloadMode` | `full` (default) or `summary`.                                                                                                                          |
 | `enabled`     | `true` by default.                                                                                                                                      |
 
@@ -64,9 +64,10 @@ In the web app, the **Webhooks** page of a space's settings creates and edits we
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `run.started`                   | The run moves from `pending` to `running`.                                                                                                                      |
 | `run.success`                   | The run finished successfully.                                                                                                                                  |
+| `run.input_required`            | The run ended on a question to the person (Preview).                                                                                                            |
 | `run.failed`                    | The run failed. This includes a scheduled tick that could not start, and a run stopped by the [watchdog](/features/run-liveness).                               |
 | `run.timeout`                   | The run exceeded its timeout.                                                                                                                                   |
-| `run.cancelled`                 | The run was cancelled.                                                                                                                                          |
+| `run.cancelled`                 | The run was cancelled, or its question abandoned.                                                                                                               |
 | `run.connection_missing`        | A launch was refused because the actor lacks a usable connection to a required integration. No run exists.                                                      |
 | `credential.needs_reconnection` | A stored credential died (its `needs_reconnection` flag flipped to true). One announcement per flip, best effort. Payload and routing: see `data.object` below. |
 | `test.ping`                     | You called `POST /api/webhooks/{id}/test`. Never subscribed to, always delivered.                                                                               |
@@ -101,7 +102,7 @@ In the web app, the **Webhooks** page of a space's settings creates and edits we
 | `timestamp`   | When the event occurred (RFC 3339). The signing time is `webhook-timestamp`. |
 | `data.object` | The run, kept minimal on purpose.                                            |
 
-`data.object` carries `id`, `packageId` and `status` on every run event. Terminal events add `duration` (milliseconds). `run.success` adds `result` (an object holding the `output`) when the run gave one. Failed, timed out and cancelled runs add `error` (a string). Runs of an inline agent add `package: { "ephemeral": true }`. Fetch `GET /api/runs/{id}` for everything else (input, cost, files).
+`data.object` carries `id`, `packageId` and `status` on every run event. Terminal events add `duration` (milliseconds). `run.success` adds `result` (an object holding the `output`) when the run gave one. `run.input_required` adds `questions`, the list the run asks: each has its `question` and, when the run offers them, `choices` (a `label` and an optional `help`) and `multiple` (several choices may be taken) (Preview). Failed, timed out and cancelled runs add `error` (a string). Runs of an inline agent add `package: { "ephemeral": true }`. Fetch `GET /api/runs/{id}` for everything else (input, cost, files).
 
 `run.success` is also sent for a run that ended by handing a call to [the application that launched it](/api/responses-api#your-own-tools), usually with no `result`: `GET /api/responses/{id}` gives the calls to answer (Preview).
 

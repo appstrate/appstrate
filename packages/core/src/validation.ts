@@ -159,12 +159,8 @@ export type Manifest = {
 /** Appstrate vendor-extension key for an agent's presentation: `color`, read by Appstrate surfaces only. */
 export const AGENT_UI_META_KEY = "dev.appstrate/ui";
 
-/** Appstrate vendor-extension key for how an agent is meant to be used: `mode`, a hint for the screens. */
+/** Appstrate vendor-extension key for how a person talks to an agent: `message_field`. */
 export const AGENT_INTERACTION_META_KEY = "dev.appstrate/interaction";
-
-/** The values of `mode` under `_meta[AGENT_INTERACTION_META_KEY]`. `conversation`: made to be talked to. */
-export const AGENT_INTERACTION_MODES = ["conversation"] as const;
-export type AgentInteractionMode = (typeof AGENT_INTERACTION_MODES)[number];
 
 /**
  * Every `dev.appstrate/` key of an agent manifest's `_meta` that this version reads. A key of that
@@ -193,12 +189,37 @@ export function readAgentAppearance(manifest: Record<string, unknown>): {
   return { icon, color: isAppearanceColor(ui.color) ? ui.color : null };
 }
 
-/** An agent's `mode` under `_meta[AGENT_INTERACTION_META_KEY]`; anything unknown reads as `null`, no mark. */
-export function readAgentInteractionMode(
-  manifest: Record<string, unknown>,
-): AgentInteractionMode | null {
-  const { mode } = asRecord(asRecord(manifest._meta)[AGENT_INTERACTION_META_KEY]);
-  return AGENT_INTERACTION_MODES.find((known) => known === mode) ?? null;
+const agentInteraction = (manifest: unknown): Record<string, unknown> =>
+  asRecord(asRecord(asRecord(manifest)._meta)[AGENT_INTERACTION_META_KEY]);
+
+const agentInputProperties = (manifest: unknown): Record<string, unknown> =>
+  asRecord(asRecord(asRecord(asRecord(manifest).input).schema).properties);
+
+/**
+ * The input field that holds what a person says to the agent, of any type:
+ * `_meta[AGENT_INTERACTION_META_KEY].message_field`. An agent that names one is made to be talked
+ * to; `null`, it is not. A name the input does not declare reads as `null`.
+ */
+export function readAgentMessageField(manifest: unknown): string | null {
+  const { message_field: name } = agentInteraction(manifest);
+  return Object.keys(agentInputProperties(manifest)).find((field) => field === name) ?? null;
+}
+
+/** A `message_field` that names no input field of the agent, for the paths that write a manifest. */
+export function findUndeclaredMessageField(
+  manifest: unknown,
+): { path: (string | number)[]; message: string }[] {
+  const { message_field: name } = agentInteraction(manifest);
+  if (name === undefined || readAgentMessageField(manifest) !== null) return [];
+  const fields = Object.keys(agentInputProperties(manifest)).map((field) => `\`${field}\``);
+  return [
+    {
+      path: ["_meta", AGENT_INTERACTION_META_KEY, "message_field"],
+      message:
+        `\`message_field\` must name an input field of the agent, and ${JSON.stringify(name)} is none. ` +
+        (fields.length > 0 ? `Its input fields: ${fields.join(", ")}.` : "It has no input field."),
+    },
+  ];
 }
 
 /**

@@ -35,6 +35,7 @@ import { NestedRunHostContext } from "./nested-run-host.ts";
 import { RUN_HEAD_ROW_CLASS, RUN_HEAD_STACK_CLASS, RunHead } from "./run-head.tsx";
 import { RunWork } from "./run-work.tsx";
 import type { AgentGlyph } from "./subject-glyph.tsx";
+import type { TranscriptSlots } from "./transcript-blocks.tsx";
 import type { ToolCallItem } from "./transcript-rows.ts";
 import { useRunWork } from "./use-run-work.ts";
 import { useTranscriptText } from "./transcript-text.ts";
@@ -42,12 +43,12 @@ import { useTranscriptText } from "./transcript-text.ts";
 /** What a host says of a run besides what its call says. */
 export interface NestedRunSlot {
   /** Its name (the agent's title). Default: its row's, else what the call's arguments name. */
-  title?: React.ReactNode;
+  title?: string;
   /** The reader may not read the run: nothing will report on it, and nothing opens. */
   unreadable?: boolean;
-  /** Replaces the header's lead (the chat's status region while the turn waits on the run). */
+  /** Replaces the header's lead (the agent's glyph). */
   lead?: React.ReactNode;
-  /** After the summary (the agent's glyph, the run page's link). Default: the host's link. */
+  /** After the summary. Default: the host's link to the run's page. */
   trailing?: React.ReactNode;
   /** Under the header, outside the fold (the run's files, a notice). */
   under?: React.ReactNode;
@@ -65,6 +66,8 @@ export interface NestedRunBlockProps {
   /** What the reader chose; `undefined` until they toggle it. */
   open: boolean | undefined;
   onOpenChange: (open: boolean) => void;
+  /** Its line opens elsewhere: its name is a button calling it, its chevron alone unfolds the run. */
+  onOpen?: (() => void) | undefined;
   /** The transcript around the call still runs. */
   aroundRunning: boolean;
   slot?: NestedRunSlot | undefined;
@@ -74,15 +77,18 @@ export interface NestedRunBlockProps {
   agentGlyph?: AgentGlyph | undefined;
 }
 
-/** The link to a run's own page, as a run's header draws it. */
-export function RunPageLink({ href }: { href: string }) {
+const RUN_NAME_CLASS = "h-auto items-start @max-xl/run:grow";
+const RUN_LINES: TranscriptSlots = { activityIcon: true };
+
+/** The link to the page of a run of `agent`, as a run's header draws it. */
+export function RunPageLink({ href, agent }: { href: string; agent: string }) {
   const { t } = useTranscriptText();
   return (
     <a
       href={href}
       className="hover:text-foreground flex h-full shrink-0 items-center"
       title={t("run.openPage")}
-      aria-label={t("run.openPage")}
+      aria-label={`${t("run.openPage")} · ${agent}`}
     >
       <ExternalLinkIcon className="size-3.5" />
     </a>
@@ -118,6 +124,7 @@ export function NestedRunBlock({
   call,
   open,
   onOpenChange,
+  onOpen,
   aroundRunning,
   slot,
   breakout,
@@ -193,7 +200,7 @@ export function NestedRunBlock({
     runId && spaceId && host?.runHref
       ? host.runHref({ runId, spaceId, ...(call.packageId ? { packageId: call.packageId } : {}) })
       : undefined;
-  const link = href ? <RunPageLink href={href} /> : null;
+  const link = href ? <RunPageLink href={href} agent={title} /> : null;
   const name = (
     <span
       className={cn(
@@ -207,6 +214,16 @@ export function NestedRunBlock({
       ) : null}
     </span>
   );
+  const unfold = (
+    <span className={RUN_HEAD_ROW_CLASS}>
+      <ActivityChevron />
+    </span>
+  );
+  const opening = onOpen ? (
+    <ActivityTrigger className={RUN_NAME_CLASS} onClick={onOpen}>
+      {name}
+    </ActivityTrigger>
+  ) : null;
   const lead = slot?.lead === undefined ? <BotIcon aria-hidden /> : slot.lead;
   const trailing = slot?.trailing === undefined ? link : slot.trailing;
   const controls =
@@ -227,24 +244,37 @@ export function NestedRunBlock({
       {canOpen ? (
         <Collapsible open={shown} onOpenChange={onOpenChange}>
           <RunHead lead={lead} controls={controls}>
-            <CollapsibleTrigger
-              render={<ActivityTrigger className="h-auto items-start @max-xl/run:grow" />}
-            >
-              {name}
-              <span className={RUN_HEAD_ROW_CLASS}>
-                <ActivityChevron />
-              </span>
-            </CollapsibleTrigger>
+            {opening}
+            {opening ? (
+              <CollapsibleTrigger
+                aria-label={t("transcript.run.unfold", { agent: title })}
+                render={
+                  <ActivityTrigger className="desktop-pointer:min-w-0 h-auto min-w-11 items-start justify-center px-1" />
+                }
+              >
+                {unfold}
+              </CollapsibleTrigger>
+            ) : (
+              <CollapsibleTrigger render={<ActivityTrigger className={RUN_NAME_CLASS} />}>
+                {name}
+                {unfold}
+              </CollapsibleTrigger>
+            )}
           </RunHead>
           <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
             <ActivityRail>
-              <RunWork work={work} agentGlyph={agentGlyph} around={slot?.around} />
+              <RunWork
+                work={work}
+                agentGlyph={agentGlyph}
+                slots={RUN_LINES}
+                around={slot?.around}
+              />
             </ActivityRail>
           </CollapsibleContent>
         </Collapsible>
       ) : (
         <RunHead lead={lead} controls={controls}>
-          {name}
+          {opening ?? name}
         </RunHead>
       )}
       {slot?.under}

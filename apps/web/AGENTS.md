@@ -144,8 +144,8 @@ and their re-reads answered (`awaitOwnEcho`), bounded at 4 s.
   whatever the address;
 - patches the React Query cache directly on `run_update`, each in its own `data.spaceId`
   (`broadRunKeys(orgId, spaceId)`: that space's lists and the ones spanning spaces, never another
-  space's), and invalidates the chat sessions key and the organization's run lists, which may show
-  a conversation's messages, on `chat_session_update`;
+  space's), and invalidates the chat sessions key and the organization's runs (a list may show a
+  conversation's messages, a run may be answered by one) on `chat_session_update`;
 - runs in `WorkShell` (`shells/work-shell.tsx`), the one layout of both products (Studio and the chat),
   not in the Instance, Account or Organization shells: every launch leaves for the run's page in the
   Work shell (`useRunLauncher`).
@@ -157,6 +157,11 @@ needs that hook. Nothing polls for runs or chat.
 The server ends a stream when the caller's grants or session may have moved, or when it lost
 notifications. The client reconnects after the stream's `retry:` (or a `429`'s `Retry-After`,
 `streamBackoff().atLeast`) and reconciles the gap (`trackStreamGaps`).
+
+A background tab keeps its streams. `followSseStream` reopens one that heard nothing for 75 s (the
+server pings every 30 s). When the tab is shown again or the network comes back, it checks that at
+once, and cuts a wait in progress down to the delay the server asked for. That is what catches a tab
+up, not `refetchOnWindowFocus`, which stays off by default.
 
 **Every stream is followed by `followSseStream`** (`@appstrate/ui/sse-reconnect`), the per-run one and
 the chat module's included: `fetch()` + `ReadableStream`, not `EventSource`. **Do not convert it**:

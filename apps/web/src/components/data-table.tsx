@@ -14,10 +14,12 @@
  *   (`relative z-10`) or the row swallows the hover with the click.
  * - **Every column the reader keeps is drawn, at every width.** A table too wide
  *   for its container scrolls sideways; the width never hides a column on its
- *   own. Which columns show is the reader's call, made in the column menu.
+ *   own, unless the column says so (`wideOnly`). Which columns show is the
+ *   reader's call, made in the column menu.
  * - **Columns resize.** Drag the edge of a head, double-click to give the column back its
  *   declared width. The width is the reader's, kept per table (its `label`) and never goes
- *   below the column's declared width. Fixed-size controls and the row's end have no handle.
+ *   below the column's declared width. Fixed-size controls, the row's end and the table's last
+ *   column have no handle.
  * - **The row's name and its « … » stay in place when the table scrolls**
  *   (`sticky`), so a row is always named and its actions in reach.
  */
@@ -39,7 +41,7 @@ import { ErrorState } from "./page-states";
 import { CellPlaceholder } from "./table-cells";
 import { identityColumnIndex } from "../lib/column-visibility";
 import { useColumnWidths } from "../stores/column-widths-store";
-import { handOver } from "../lib/row-click";
+import { handOver, plainPress } from "@appstrate/ui/row-click";
 
 export interface DataColumn<T> {
   /** Stable handle, independent of the label — a column set is a list of these. */
@@ -60,8 +62,12 @@ export interface DataColumn<T> {
    * does with less there. A width the reader chose applies at every width.
    */
   narrowWidth?: number;
+  /** Absent from that narrower table: the other columns already say it in figures. */
+  wideOnly?: true;
   /** Takes its share of the room the fixed columns leave. */
   elastic?: boolean;
+  /** Always its declared width: its content has one size (an icon), so dragging would only add a gap. */
+  resizable?: false;
   /** Numbers, durations and dates read against the right edge. */
   align?: "end";
   cell: (row: T) => ReactNode;
@@ -105,7 +111,10 @@ interface DataTableProps<T> extends CollectionState {
   rowKey: (row: T) => string;
   /** Where the row leads. A row without one is rendered static. */
   rowHref?: (row: T) => string | undefined;
-  /** Open an in-place detail. Navigation must keep using rowHref. */
+  /**
+   * Open an in-place detail. Navigation must keep using rowHref; with both, a plain press opens
+   * the detail and the address stays the links' own (a new tab, a copied link).
+   */
   rowAction?: (row: T) => void;
   /** A row for which `rowAction` does not apply stays static (a built-in, a locked space). */
   rowActionable?: (row: T) => boolean;
@@ -130,7 +139,8 @@ function isRowEnd<T>(column: DataColumn<T>): boolean {
 const SKELETON_ROWS = 3;
 
 /** A column's width while the table is narrower than 32rem. */
-const narrowOf = <T,>(column: DataColumn<T>) => column.narrowWidth ?? column.width;
+const narrowOf = <T,>(column: DataColumn<T>) =>
+  column.wideOnly ? 0 : (column.narrowWidth ?? column.width);
 
 const px = (value: number) => `${value}px`;
 const floorOf = <T,>(columns: DataColumn<T>[], width: (c: DataColumn<T>) => number) =>
@@ -181,6 +191,10 @@ function holdClass(hold: Hold): string | undefined {
     : undefined;
 }
 
+/** A column the narrow table goes without: no room and nothing seen, its cells still counted. */
+const absentClass = <T,>(column: DataColumn<T>) =>
+  column.wideOnly && "@max-lg/table:invisible @max-lg/table:p-0";
+
 /** A fixed column's width, switching at a 32rem table when it declares a narrower one. */
 function widthStyle<T>(column: DataColumn<T>): CSSProperties | undefined {
   if (column.elastic) return undefined;
@@ -215,9 +229,23 @@ function WithLead({ lead, children }: { lead: ReactNode; children: ReactNode }) 
 
 const MAX_COLUMN_WIDTH = 720;
 
-/** What a reader can drag: a column with a head, bar the fixed-size ticks and buttons. */
+/** What can change width: a column with a head, bar the fixed-size ticks and buttons. */
 function isResizable<T>(column: DataColumn<T>): boolean {
-  return Boolean(column.header || column.headerNode) && !(column.control && !column.elastic);
+  return (
+    column.resizable !== false &&
+    Boolean(column.header || column.headerNode) &&
+    !(column.control && !column.elastic)
+  );
+}
+
+/**
+ * With every column fixed, the browser shares the room left among them all and none keeps its
+ * width: when the widths the reader chose leave no elastic column, the last one with a head is it.
+ */
+function keepOneElastic<T>(columns: DataColumn<T>[], declared: DataColumn<T>[]): DataColumn<T>[] {
+  if (columns.some((column) => column.elastic)) return columns;
+  const last = declared.filter((column) => isResizable(column) && !column.wideOnly).pop();
+  return columns.map((column) => (column.id === last?.id ? { ...column, elastic: true } : column));
 }
 
 /** The drag handle on a head's right edge; its parent is the head, whose width is the column's. */
@@ -292,16 +320,29 @@ export function DataTable<T>({
   // width stops sharing the room: it is exactly that wide.
   const stored = useColumnWidths(tableId);
   const [dragged, setDragged] = useState<{ id: string; width: number } | null>(null);
-  const columns = declared.map((column) => {
-    const width = dragged?.id === column.id ? dragged.width : stored.widths[column.id];
-    return width
-      ? { ...column, width: Math.max(width, column.width), narrowWidth: undefined, elastic: false }
-      : column;
-  });
-  const open = (row: T, href: string | undefined) => {
-    if (href) navigate(href, { state: rowState?.(row) });
-    else if (rowAction && (rowActionable?.(row) ?? true)) rowAction(row);
-  };
+  // Read off the declared columns: an elastic control stops being elastic once it is dragged, and
+  // would lose its handle under the pointer. Not the last one: its right edge is the table's.
+  const resizable = new Set(
+    declared
+      .slice(0, -1)
+      .filter(isResizable)
+      .map((column) => column.id),
+  );
+  const columns = keepOneElastic(
+    declared.map((column) => {
+      if (!resizable.has(column.id)) return column;
+      const width = dragged?.id === column.id ? dragged.width : stored.widths[column.id];
+      return width
+        ? {
+            ...column,
+            width: Math.max(width, column.width),
+            narrowWidth: undefined,
+            elastic: false,
+          }
+        : column;
+    }),
+    declared,
+  );
 
   // One frame per table: its own card on a page, none inside a surface that is already framed
   // (`INTEGRATED_TABLE_SURFACE`: every modal, a framed detail tab), whose card it shares.
@@ -342,7 +383,7 @@ export function DataTable<T>({
   // click does the rest.
   const coverColumn = Math.max(
     0,
-    columns.findIndex((c) => !held.has(c.id)),
+    columns.findIndex((c) => !held.has(c.id) && !c.wideOnly),
   );
   // The least room the table needs: under it, it scrolls sideways.
   const floor = {
@@ -350,7 +391,8 @@ export function DataTable<T>({
     "--dt-floor-narrow": floorOf(columns, narrowOf),
   } as CSSProperties;
   // An end-aligned column keeps clear of the resize handle: its text sits a little in from the edge.
-  const cellClass = (column: DataColumn<T>) => cn("px-3", column.align === "end" && "pr-5");
+  const cellClass = (column: DataColumn<T>) =>
+    cn("px-3", column.align === "end" && "pr-5", absentClass(column));
   const heldClass = (hold: Hold | undefined, hover = false) =>
     hold && cn(HELD, holdClass(hold), hover && HELD_HOVER);
 
@@ -424,7 +466,7 @@ export function DataTable<T>({
                     ) : (
                       column.header
                     ))}
-                  {isResizable(column) && (
+                  {resizable.has(column.id) && (
                     <ResizeHandle
                       name={column.header}
                       floor={declared.find((c) => c.id === column.id)!.width}
@@ -453,6 +495,9 @@ export function DataTable<T>({
                 const href = rowHref?.(row);
                 const action = rowAction && (rowActionable?.(row) ?? true) ? rowAction : undefined;
                 const interactive = Boolean(href || action);
+                const open = () =>
+                  action ? action(row) : href && navigate(href, { state: rowState?.(row) });
+                const onLinkClick = action && plainPress(open);
                 return (
                   <Fragment key={rowKey(row)}>
                     <TableRow
@@ -464,7 +509,7 @@ export function DataTable<T>({
                         interactive &&
                           "cursor-pointer hover:bg-(--dt-surface-hover) hover:[--tile-ring:var(--dt-surface-hover)]",
                       )}
-                      onClick={interactive ? (e) => handOver(e, () => open(row, href)) : undefined}
+                      onClick={interactive ? (e) => handOver(e, open) : undefined}
                     >
                       {columns.map((column, i) => {
                         const hold = held.get(column.id);
@@ -489,6 +534,7 @@ export function DataTable<T>({
                               <Link
                                 to={href}
                                 state={rowState?.(row)}
+                                onClick={onLinkClick}
                                 tabIndex={-1}
                                 aria-hidden
                                 className="absolute inset-0"
@@ -507,6 +553,7 @@ export function DataTable<T>({
                                 <Link
                                   to={href}
                                   state={rowState?.(row)}
+                                  onClick={onLinkClick}
                                   aria-label={rowLabel?.(row)}
                                   className="relative block min-w-0"
                                 >

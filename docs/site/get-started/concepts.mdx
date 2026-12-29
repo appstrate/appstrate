@@ -75,7 +75,7 @@ Deep-dive: [How integrations work](/integrations/how-integrations-work) and [Whi
 
 A run is a single agent execution. Its lifecycle:
 
-`pending` → `running` → `success` | `failed` | `timeout` | `cancelled`
+`pending` → `running` → `success` | `input_required` | `failed` | `timeout` | `cancelled`
 
 A run starts from the dashboard, the chat, a [schedule](/features/scheduling), the CLI, the API or an [MCP client](/using-appstrate/mcp-clients). A run has up to two parts:
 

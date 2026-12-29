@@ -34,7 +34,6 @@ import {
   SpaceToolsSection,
 } from "../components/integration-tools/space-tools-section";
 import { authMethodLabel } from "../lib/integration-presentation";
-import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { needsWizardFinish, wizardResumePath } from "../lib/integration-wizard";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { isQueryInFlight } from "../lib/query-state";
@@ -45,7 +44,11 @@ import {
   SettingsRailView,
   type SettingsRailGroup,
 } from "../components/settings/settings-rail-view";
-import { PackageDetailBar } from "../components/package-detail/package-detail-bar";
+import {
+  PackageDetailBar,
+  type PackageFacts,
+} from "../components/package-detail/package-detail-bar";
+import { SkeletonLine } from "../components/skeleton-line";
 import { ErrorState } from "../components/page-states";
 import { ListTabSkeleton, PackageDetailSkeleton } from "../components/loading-skeletons";
 import { SetupGuideSteps } from "../components/package-detail/setup-guide-steps";
@@ -79,7 +82,6 @@ import { useCanReach } from "../hooks/use-can-reach";
 import { useSpacesFor } from "../hooks/use-space-action";
 import { useConfiguresPackage } from "../hooks/use-org-package-settings";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
-import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useStudioPath, useCurrentSpaceId, useOrgSlug } from "../hooks/use-scope";
 import {
   CONFIGURATION_TAB,
@@ -345,7 +347,6 @@ export function IntegrationDetailPage() {
   // id (withheld unless this caller reaches that space) and the write verdict.
   const homeSpaceId = pkg?.home_space_id;
   const homeWritable = pkg?.home_writable;
-  const homeOwner = usePackageOwnerOf()(homeSpaceId) ?? null;
   const spaceIds = pkg?.space_ids ?? [];
   // The working space's verdict, for what acts in it.
   const canConfigure = can("integrations:configure");
@@ -403,13 +404,12 @@ export function IntegrationDetailPage() {
     if (pkg?.availability === null)
       return (
         <UnplacedPackagePage
-          bar={{
+          detail={{
             id: packageId,
             displayName: pkg.name,
             source: pkg.source,
             type: "integration",
             icon: pkg.icon,
-            homeOwner,
             homeSpaceId: pkg.home_space_id,
             spaceIds: pkg.space_ids,
           }}
@@ -457,25 +457,22 @@ export function IntegrationDetailPage() {
     },
   ];
 
+  // Only the package detail knows its source, its home and its spaces.
+  const facts: PackageFacts = {
+    id: packageId,
+    displayName: detail.display_name,
+    source: pkgLoading ? undefined : (pkg?.source ?? ""),
+    type: "integration",
+    icon: detail.icon,
+    homeSpaceId: homeSpaceId ?? null,
+    spaceIds: pkgLoading ? undefined : spaceIds,
+  };
+
   return (
     <DetailTabs value={tab} onChange={setTab}>
       <PackageDetailBar
-        detail={{
-          id: packageId,
-          displayName: detail.display_name,
-          // Only the package detail knows the source.
-          source: pkg?.source ?? "",
-          type: "integration",
-          icon: detail.icon,
-          homeOwner,
-          homeSpaceId: homeSpaceId ?? null,
-          spaceIds: pkgLoading ? undefined : (pkg?.space_ids ?? []),
-        }}
+        detail={facts}
         tabs={tabs}
-        status={
-          // The working space's switch: in « Tous les espaces » the spaces it is active in say it.
-          !spanning && <AvailabilityBadge type="integration" availability={detail.availability} />
-        }
         actions={
           <>
             {/* One deed: add a connection where the integration is active, else switch it on. What
@@ -594,9 +591,9 @@ export function IntegrationDetailPage() {
       {/* Capabilities, connected accounts and package usage are distinct concepts. */}
       <DetailTabPanel value="overview">
         <IntegrationOverview
-          packageId={packageId}
+          facts={facts}
+          description={pkgLoading ? <SkeletonLine className="w-32" /> : pkg?.description}
           detail={detail}
-          spaceIds={pkgLoading ? undefined : spaceIds}
           dependentIds={pkg?.dependents
             .filter((dependent) => dependent.type === "agent")
             .map((dependent) => dependent.id)}

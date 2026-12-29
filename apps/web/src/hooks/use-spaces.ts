@@ -10,7 +10,7 @@ import { useInvalidatePaths } from "./use-invalidate-paths";
 import { queryClient } from "../lib/query-client";
 import { isOwnPersonalSpace } from "../lib/own-personal-space";
 import { spaceLabel } from "../lib/space-label";
-import { packageOwner } from "../lib/package-owner";
+import { packageOwner, packageOwnerName } from "../lib/package-owner";
 import { learnOrgSlugs, scopeOfAddress } from "../lib/request-scope";
 import { orgOnlyHeader, useOrgOnlyScope } from "./use-org-scope";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -88,6 +88,9 @@ export const useSpaceLabelOf = () => useSpaceSayer(spaceLabel);
 
 /** « Appartient à l'équipe Studio », by home space id; `undefined` for a home the listing lacks (§6.9). */
 export const usePackageOwnerOf = () => useSpaceSayer(packageOwner);
+
+/** « L'équipe Studio », under a label that says « Propriétaire ». */
+export const usePackageOwnerNameOf = () => useSpaceSayer(packageOwnerName);
 
 /**
  * Start the listing at boot: every space-scoped request waits on it. Only once the org list

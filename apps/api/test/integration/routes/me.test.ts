@@ -881,6 +881,32 @@ describe("Me API (/api/me)", () => {
       expect(body.agents.total).toBe(body.agents.data.length);
     });
 
+    it("says what each listed agent takes at the version a launch runs, not in its draft", async () => {
+      const definition = (field: string) => ({
+        name: "@ctx/talker",
+        version: "1.0.0",
+        type: "agent",
+        input: { schema: { type: "object", properties: { [field]: { type: "string" } } } },
+        _meta: { "dev.appstrate/interaction": { message_field: field } },
+      });
+      await seedPackage({
+        id: "@ctx/talker",
+        orgId: ctx.orgId,
+        homeSpaceId: ctx.defaultSpaceId,
+        draftManifest: definition("renamed"),
+      });
+      await seedSpacePackage(ctx.defaultSpaceId, "@ctx/talker");
+      const listed = async () => {
+        const res = await app.request("/api/me/context", { headers: authHeaders(ctx) });
+        const body = (await res.json()) as { agents: { data: { packageId: string }[] } };
+        return body.agents.data.find(({ packageId }) => packageId === "@ctx/talker");
+      };
+      expect(await listed()).toMatchObject({ takes_input: true, message_field: "renamed" });
+
+      await seedPublishedVersion("@ctx/talker", "1.0.0", { manifest: definition("request") });
+      expect(await listed()).toMatchObject({ takes_input: true, message_field: "request" });
+    });
+
     it("names each listed agent's required integrations not active in the space", async () => {
       const integration = (name: string) =>
         localIntegrationManifest({

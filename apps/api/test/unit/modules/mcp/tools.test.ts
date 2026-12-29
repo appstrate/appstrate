@@ -291,7 +291,7 @@ describe("buildMcpTools declarations", () => {
         "start_run",
         "validate_package_file",
       ],
-      kinds: ["agent", "inline"],
+      kinds: ["agent", "inline", "answer"],
     },
     {
       who: "a runner that cannot read runs back",
@@ -309,7 +309,7 @@ describe("buildMcpTools declarations", () => {
       who: "a launcher that may not author",
       permissions: ["mcp:read", "mcp:invoke", "agents:run", "runs:read"],
       extra: ["invoke_operation", "start_run"],
-      kinds: ["agent"],
+      kinds: ["agent", "answer"],
     },
     {
       // Any package type's `write` opens `POST /api/packages/import-bundle`.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TFunction } from "i18next";
-import type { ConversationSummary, EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { describeRunCounts } from "./sub-runs";
 
 /** What a listed line says of the conversation it stands for; a run read without it has none. */
@@ -12,8 +12,8 @@ export const conversationKey = (run: Pick<EnrichedRun, "id" | "conversation_id">
   run.conversation_id ?? run.id;
 
 /**
- * A listed run in a conversation: its line stands for the conversation, opens its page
- * (`useRunLineLink`) and unfolds nothing, from the first message on.
+ * A listed run in a conversation: its line stands for the conversation and unfolds nothing, from the
+ * first message on.
  */
 export const isConversationLine = (run: ConversationLine & Pick<EnrichedRun, "id">): boolean =>
   run.conversation != null;
@@ -28,18 +28,15 @@ export const runRowKey = (
     | { kind: "sub"; run: Pick<EnrichedRun, "id"> },
 ): string => (row.kind === "line" ? conversationKey(row.run) : `sub:${row.run.id}`);
 
-/** The conversation whose messages a line counts; none while its run is the only one. */
-export const heldConversation = ({
-  conversation,
-}: ConversationLine & Pick<EnrichedRun, "id">): ConversationSummary | null =>
-  conversation && conversation.total > 1 ? conversation : null;
-
 export const isLineUnread = (run: ConversationLine & Pick<EnrichedRun, "unread">): boolean =>
   run.conversation?.unread ?? run.unread;
 
-export const describeMessages = (conversation: ConversationSummary, t: TFunction) =>
-  describeRunCounts(
-    conversation,
-    t("runs.messages", { ns: "agents", count: conversation.total }),
-    t,
-  );
+/** What a line says of the exchange it stands for; nothing while its run is the only one. */
+export const describeExchange = (
+  { conversation }: ConversationLine & Pick<EnrichedRun, "id">,
+  t: TFunction,
+) => {
+  if (!conversation || conversation.total < 2) return null;
+  const whole = t("run.tree.runs", { ns: "agents", count: conversation.total });
+  return { counts: conversation, words: describeRunCounts(conversation, whole, t) };
+};

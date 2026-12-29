@@ -61,15 +61,19 @@ describe("RunRow — where it leads", () => {
     expect(words).toEqual(['<span class="sr-only">échoué</span>']);
   });
 
-  it("opens the conversation its run is a message of, counting its messages alone", () => {
-    const over = { ...continuing({ packageId: null }), packageId: null, sub_runs: makeSubRuns() };
+  it("of an agent made to be talked to, counts its runs and no sub-run", () => {
+    const over = {
+      ...continuing(),
+      message_field: "message",
+      sub_runs: makeSubRuns(),
+    };
     const html = drawn({ ...over, conversation: makeConversation({ total: 3 }) });
-    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/runs/conversations/run_0?message=run_1"]);
-    expect(html).toContain("3 messages<");
+    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
+    expect(html).toContain("3 runs<");
     expect(html).not.toContain("sous-run");
     const alone = drawn({ ...over, conversation: makeConversation({ total: 1 }) });
     expect(hrefs(alone)).toEqual(hrefs(html));
-    expect(alone).not.toContain("1 message");
+    expect(alone).not.toContain("1 run<");
   });
 
   it("is unread as long as one of the messages is", () => {

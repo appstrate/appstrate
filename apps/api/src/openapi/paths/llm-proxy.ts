@@ -125,7 +125,8 @@ const baseResponses = {
     description:
       "Forbidden — principal lacks `llm-proxy:call`, a non-bearer auth " +
       "method was used (cookie sessions and any unknown/unrecognized auth " +
-      "strategy are rejected; bearer only), or a metering module's `beforeUsage` hook " +
+      "strategy are rejected; bearer only), `X-Run-Id` names a run of another actor than the " +
+      "member or the end-user the call acts for, or a metering module's `beforeUsage` hook " +
       "refused the call on another ground (`code` is the module's). `blocked_target` — the " +
       "model's upstream resolves into a blocked network range (`Proxy-Status` error " +
       "`destination_ip_prohibited`).",

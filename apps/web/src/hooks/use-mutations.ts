@@ -9,12 +9,16 @@ import {
 } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
+import type { QuestionReply } from "@appstrate/core/question";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
 import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
+import { conversationKey } from "../lib/run-conversation";
+import { namedTab } from "../lib/run-panel";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
 import {
@@ -30,17 +34,20 @@ import {
   invalidateVersionInfo,
   invalidatePaths,
   invalidateOrgPackageSettings,
+  invalidateRunDetails,
 } from "../lib/query-keys";
 import {
   launchFlight,
   launchRefusal,
   retryLaunch,
   runAgentRequest,
+  type ConnectionPicks,
   type LaunchRefusal,
   type RunLaunch,
 } from "../lib/run-launch";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
-import { useAllSpaces, useCurrentSpaceId, useStudioPath } from "./use-scope";
+import { useRunPageLink, type RunPageState } from "./use-run-page-href";
+import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
 // ["run"] alone, and invalidates the others by prefix, as these mutations do.
@@ -60,14 +67,16 @@ export function useSaveInputSettings(packageId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
       void invalidateOrgPackageSettings(qc);
+      void invalidateRunDetails(qc);
     },
   });
 }
 
-function useRunAgent(packageId: string) {
+function useRunAgent(packageId: string, meta?: MutationMeta) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
+    meta,
     mutationFn: async ({ launch, spaceId }: { launch: RunLaunch; spaceId: string | null }) => {
       const { data } = await client.POST(
         "/api/agents/{scope}/{name}/run",
@@ -92,18 +101,17 @@ export function launchedRunSpace(
 }
 
 /**
- * The one way the SPA launches a run, in the space each launch names. A `409
- * missing_integration_connection` is a question: the refused launch is kept for
- * `RunLaunchRecovery`, and `retry` replays it there.
+ * The one way the SPA launches a run, in the space each launch names, one at a time: `start` sends
+ * the launch, and the slot is held until it settles. A `409 missing_integration_connection` is a
+ * question: the refused launch is kept for `RunLaunchRecovery`, and `retry` replays it there under
+ * the connections chosen (`retryLaunch`).
  *
  * `ask` raises it before any request from a held readiness verdict; `next` is what answering does.
  * The server still judges the launch: a stale verdict ends in the 409 above.
  */
-export function useRunLauncher(packageId: string) {
-  const runAgent = useRunAgent(packageId);
-  const studio = useStudioPath();
-  const allSpaces = useAllSpaces();
-  const navigate = useNavigate();
+function useLauncher<L extends Pick<RunLaunch, "connectionOverrides">>(
+  start: (launch: L, spaceId: string | null) => Promise<unknown>,
+) {
   const [refusal, setRefusal] = useState<
     | (LaunchRefusal & {
         attempt: number;
@@ -113,45 +121,38 @@ export function useRunLauncher(packageId: string) {
       })
     | null
   >(null);
-  const replay = useRef<{ launch: RunLaunch; spaceId: string | null }>({
-    launch: {},
-    spaceId: null,
-  });
+  const refused = useRef<{ launch: L; errors: LaunchRefusal["errors"]; spaceId: string | null }>(
+    null,
+  );
   const resume = useRef<(() => void) | null>(null);
   const [isPending, setIsPending] = useState(false);
   const [flight] = useState(() => launchFlight(setIsPending));
 
   const raise = (
-    refused: LaunchRefusal,
+    known: LaunchRefusal,
     spaceId: string | null,
     beforeLaunch: boolean,
     resumes = false,
   ) =>
     setRefusal((previous) => ({
-      ...refused,
+      ...known,
       spaceId,
       beforeLaunch,
       resumes,
       attempt: (previous?.attempt ?? 0) + 1,
     }));
 
-  const send = (launch: RunLaunch, spaceId: string | null) => {
-    flight.run(
-      () =>
-        runAgent.mutateAsync({ launch, spaceId }).then((run) => {
-          navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
-        }),
-      {
-        onSuccess: () => setRefusal(null),
-        // The mutation cache reports every failure; this picks up the 409.
-        onError: (err) => {
-          const refused = launchRefusal(err);
-          if (!refused) return;
-          raise(refused, spaceId, false);
-          replay.current = { launch: retryLaunch(launch, refused.errors), spaceId };
-        },
+  const send = (launch: L, spaceId: string | null) => {
+    flight.run(() => start(launch, spaceId), {
+      onSuccess: () => setRefusal(null),
+      // The mutation cache reports every failure; this picks up the 409.
+      onError: (err) => {
+        const known = launchRefusal(err);
+        if (!known) return;
+        raise(known, spaceId, false);
+        refused.current = { launch, errors: known.errors, spaceId };
       },
-    );
+    });
   };
 
   return {
@@ -160,19 +161,21 @@ export function useRunLauncher(packageId: string) {
     /** The answer to the pending question is a step before the launch (the input form), not the launch. */
     resumes: refusal?.resumes ?? false,
     launch: send,
-    ask: (known: LaunchRefusal, next: RunLaunch | (() => void), spaceId: string | null) => {
+    ask: (known: LaunchRefusal, next: L | (() => void), spaceId: string | null) => {
       if (typeof next === "function") {
         resume.current = next;
       } else {
         resume.current = null;
-        replay.current = { launch: retryLaunch(next, known.errors), spaceId };
+        refused.current = { launch: next, errors: known.errors, spaceId };
       }
       raise(known, spaceId, true, typeof next === "function");
     },
-    retry: () => {
+    retry: (chosen: ConnectionPicks) => {
       const next = resume.current;
       if (!next) {
-        send(replay.current.launch, replay.current.spaceId);
+        if (!refused.current) return;
+        const { launch, errors, spaceId } = refused.current;
+        send(retryLaunch(launch, errors, chosen), spaceId);
         return;
       }
       resume.current = null;
@@ -186,6 +189,19 @@ export function useRunLauncher(packageId: string) {
       setRefusal(null);
     },
   };
+}
+
+/** Launches a saved agent, and leaves for the run's page. */
+export function useRunLauncher(packageId: string) {
+  const runAgent = useRunAgent(packageId);
+  const studio = useStudioPath();
+  const allSpaces = useAllSpaces();
+  const navigate = useNavigate();
+  return useLauncher<RunLaunch>((launch, spaceId) =>
+    runAgent.mutateAsync({ launch, spaceId }).then((run) => {
+      navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
+    }),
+  );
 }
 
 export type RunLauncher = ReturnType<typeof useRunLauncher>;
@@ -291,7 +307,10 @@ export function useImportFromGithub() {
   });
 }
 
-/** Cancels a run, in `spaceId` when it is not the working space's (a conversation's run). */
+/**
+ * Cancels a run, or abandons the question it ended on, in `spaceId` when it is not the working space's
+ * (a conversation's run). A refusal reads the run again too: something else may have ended it.
+ */
 export function useCancelRun() {
   const qc = useQueryClient();
   return useMutation({
@@ -301,14 +320,124 @@ export function useCancelRun() {
       });
       return data!;
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: runKeys.all });
-      qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
-      void invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]);
-      qc.invalidateQueries({ queryKey: runTreeKeys.all });
-      qc.invalidateQueries({ queryKey: runConversationKeys.all });
-    },
+    onSettled: () => refreshRuns(qc),
   });
+}
+
+/** What a run a member settles moves; settled once what is on screen has read it. */
+function refreshRuns(qc: QueryClient): Promise<unknown> {
+  return Promise.all([
+    ...[runKeys.all, paginatedRunsKeys.all, runTreeKeys.all, runConversationKeys.all].map(
+      (queryKey) => qc.invalidateQueries({ queryKey }),
+    ),
+    invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]),
+  ]);
+}
+
+type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
+
+/**
+ * Opens the page of the run just launched, on the tab its panel shows, in place of the one it
+ * continues, unless the reader left the page they sent it from (`sentFrom`, its path). Its page
+ * starts from what the launch answered, nothing on screen waits for it: whether a message may
+ * follow is said as of the run it continues.
+ */
+function useOpenNextRun() {
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
+  const navigate = useNavigate();
+  const pageHref = useRunPageLink();
+  return (launched: EnrichedRun, sentFrom: string) => {
+    const exchange = conversationKey(launched);
+    const detail = (id: string | null) => runKeys.detail(orgId, launched.spaceId, id);
+    const continued = qc.getQueryData<EnrichedRun>(detail(launched.previous_response_id));
+    qc.setQueryData<EnrichedRun>(detail(launched.id), {
+      ...launched,
+      can_message: continued?.can_message,
+    });
+    // Read live: the reader may have changed tab, or page, while the launch was on its way.
+    const href = pageHref(launched, namedTab(window.location) ?? "overview");
+    if (href && window.location.pathname === sentFrom) {
+      // The frame of its end may come before its page and forget that detail: the page on screen
+      // waits for it, told that it is of its exchange.
+      navigate(href, {
+        replace: true,
+        state: { exchange } satisfies RunPageState,
+      });
+    }
+    // The lists follow the run as it goes (`useGlobalRunSync`). The one it continues may have asked:
+    // its detail says that it was answered.
+    return Promise.all([
+      qc.invalidateQueries({ queryKey: runConversationKeys.of(orgId, exchange) }),
+      qc.invalidateQueries({ queryKey: detail(launched.previous_response_id) }),
+    ]);
+  };
+}
+
+interface RunAnswer {
+  reply: QuestionReply;
+  connectionOverrides?: ConnectionPicks;
+}
+
+/** Answers the question `run` asks, then opens the run the answer launched. */
+export function useAnswerRun(run: ExchangeRun) {
+  const qc = useQueryClient();
+  const open = useOpenNextRun();
+  const toastWarnings = useLaunchWarningsToast();
+  const { mutateAsync, error } = useMutation({
+    mutationFn: async ({ reply, connectionOverrides }: RunAnswer) => {
+      const { data } = await client.POST("/api/runs/{id}/answer", {
+        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
+        body: { ...reply, connection_overrides: connectionOverrides },
+      });
+      return data!;
+    },
+    onMutate: () => window.location.pathname,
+    onSuccess: (launched, _answer, sentFrom) => {
+      if (run.packageId) {
+        toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
+      }
+      // Stale, not refetched: the change feed moves the list on screen.
+      void qc.invalidateQueries({ queryKey: paginatedRunsKeys.all, refetchType: "none" });
+      return open(launched, sentFrom);
+    },
+    // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
+    onError: () => void refreshRuns(qc),
+  });
+  const launcher = useLauncher<RunAnswer>((answer) => mutateAsync(answer));
+  return {
+    ...launcher,
+    error,
+    reply: (reply: QuestionReply) => launcher.launch({ reply }, run.spaceId),
+  };
+}
+
+/** Goes on with the exchange `run` ends by a message in `field`, at the version `run` executed. */
+export function useSendMessage(
+  run: Pick<EnrichedRun, "id" | "packageId" | "spaceId" | "version_ref">,
+  field: string,
+  { onSent }: { onSent: () => void },
+) {
+  const open = useOpenNextRun();
+  const runAgent = useRunAgent(run.packageId ?? "", { errorHandledByCaller: true });
+  const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
+    const sentFrom = window.location.pathname;
+    const launched = await runAgent.mutateAsync({ launch, spaceId });
+    onSent();
+    await open(launched, sentFrom);
+  });
+  // The page holds it from one run to the next: what it was refused is said under the run it was for.
+  const here = runAgent.variables?.launch.previous_response_id === run.id;
+  return {
+    ...launcher,
+    refusal: here ? launcher.refusal : null,
+    error: here ? runAgent.error : null,
+    send: (message: string) =>
+      launcher.launch(
+        { input: { [field]: message }, previous_response_id: run.id, version: run.version_ref },
+        run.spaceId,
+      ),
+  };
 }
 
 /** Deletes an agent's completed runs in `spaceId` (the route is per space). */

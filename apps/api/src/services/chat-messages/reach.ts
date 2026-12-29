@@ -13,6 +13,7 @@ import { openConversationBearer, type RunBearer } from "../../lib/run-bearer.ts"
 import { requireAttributableRun } from "../state/runs.ts";
 import type { MessageAuthor } from "./author.ts";
 import { fileSpaceId, type Conversation } from "./conversation.ts";
+import { askedOfConversation } from "./agent-answer.ts";
 import { lastAgentRuns } from "./owed-runs.ts";
 import type { TurnSpaces } from "./turn-spaces.ts";
 
@@ -112,6 +113,7 @@ export function turnSpacesOf(
         : undefined;
     },
     lastRuns: (agent) => lastAgentRuns({ orgId, sessionId }, agent),
+    asked: (runId) => askedOfConversation({ orgId, sessionId }, runId),
     requireInFlight: (runId) => requireAttributableRun({ orgId, runId }),
   };
 }

@@ -6,8 +6,8 @@ import settingsFr from "../../locales/fr/settings.json";
 import {
   agentCreationWithIntegrationPath,
   buildChatCreationDraft,
-  chatHandoffState,
-  readChatHandoff,
+  chatDraftState,
+  readChatDraft,
   type CreationResource,
 } from "../creation-handoff.ts";
 
@@ -40,29 +40,9 @@ describe("creation handoff", () => {
   });
 
   it("accepts only a non-empty composer draft from router state", () => {
-    const state = chatHandoffState({ draft: "Create an agent" });
-    expect(readChatHandoff(state)).toEqual({ draft: "Create an agent" });
-    expect(readChatHandoff({ composerDraft: "" }).draft).toBeUndefined();
-    expect(readChatHandoff({ composerDraft: 42 }).draft).toBeUndefined();
-  });
-
-  it("carries an agent by package and space, with or without a draft", () => {
-    const agent = { packageId: "@acme/reporter", spaceId: "spc_a" };
-    expect(readChatHandoff(chatHandoffState({ agent }))).toEqual({ agent });
-    expect(readChatHandoff(chatHandoffState({ agent, draft: "Bonjour" }))).toEqual({
-      agent,
-      draft: "Bonjour",
-    });
-  });
-
-  it("reads nothing from another state, nor from an agent without its space", () => {
-    for (const state of [
-      null,
-      "x",
-      { contextTab: "files" },
-      { composerAgent: { packageId: "@a/b" } },
-    ])
-      expect(readChatHandoff(state)).toEqual({});
+    expect(readChatDraft(chatDraftState("Create an agent"))).toBe("Create an agent");
+    for (const state of [{ composerDraft: "" }, { composerDraft: 42 }, null, "x", {}])
+      expect(readChatDraft(state)).toBeUndefined();
   });
 
   it("mentions the preselected integration in the agent draft only", () => {

@@ -42,17 +42,18 @@ test("the answers and versions on screen are what the model reads", async ({
     await card.getByText("Clients", { exact: true }).click();
     await expect(page.getByText("Rangé dans Clients.", { exact: true })).toBeVisible();
 
-    await card.getByRole("button", { name: "Changer la réponse" }).click();
-    await card.getByText("Paie", { exact: true }).click();
+    await page.getByRole("button", { name: "Changer la réponse" }).click();
+    const form = page.getByRole("group", { name: "Changer la réponse" });
+    await form.getByText("Paie", { exact: true }).click();
     // The first answer is out of what the model reads.
     await expect(page.getByText("Rangé dans Paie.", { exact: true })).toBeVisible();
-    await expect(card.getByRole("group", { name: "Version 2 sur 2" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Version 2 sur 2" })).toBeVisible();
 
-    await card.getByRole("button", { name: "Version précédente" }).click();
+    await page.getByRole("button", { name: "Version précédente" }).click();
     await expect(page.getByText("Rangé dans Clients.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByText("Rangé dans Clients.", { exact: true })).toBeVisible();
-    await expect(card.getByRole("group", { name: "Version 1 sur 2" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Version 1 sur 2" })).toBeVisible();
 
     await page.getByRole("button", { name: "Modifier le message" }).click();
     const editor = page.getByRole("textbox", { name: "Votre message", exact: true });

@@ -7,11 +7,10 @@ import { Link, useSearchParams } from "react-router";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { useIntegrationCall, type IntegrationCall } from "../../hooks/use-integration-usage";
-import { useRunPageLink } from "../../hooks/use-run-page-href";
-import { useCallAction, type ActionReading } from "../../hooks/use-run-transcript";
+import { IN_PLACE, useRunPageLink, useTraceLink } from "../../hooks/use-run-page-href";
+import { useCallAction } from "../../hooks/use-run-transcript";
 import { useUrlModalTarget } from "../../hooks/use-url-modal";
 import { toolText } from "../../lib/integration-calls";
-import { entryLink } from "../../lib/run-journal";
 import { CALL_PARAM } from "../../lib/usage-view";
 import { CallDetail } from "../call-detail";
 import { DetailSheet } from "../detail-sheet";
@@ -57,24 +56,23 @@ export function CallPanelBody({ call }: { call: IntegrationCall }) {
   return <CallDetail calls={[call]} action={useCallAction(call)} />;
 }
 
-/** The run the call was made in, its Journal open on the action once it is read. */
+/** The run the call was made in: its page, or the action's line of its Trace once it is read. */
 export function RunLink({ call }: { call: IntegrationCall }) {
   const { t } = useTranslation("settings");
   const pageOf = useRunPageLink();
+  const lineOf = useTraceLink();
   const action = useCallAction(call);
-  const page =
-    call.runId &&
-    pageOf({ id: call.runId, packageId: call.agent_package_id, spaceId: call.spaceId });
-  if (!page) return null;
+  const run = call.runId && {
+    id: call.runId,
+    packageId: call.agent_package_id,
+    spaceId: call.spaceId,
+  };
+  const href = run && ((action?.state === "read" && lineOf(run, action.item)) || pageOf(run));
+  if (!href) return null;
   return (
-    <Button variant="outline" size="sm" render={<Link to={journalOf(page, action)} />}>
+    <Button variant="outline" size="sm" render={<Link to={href} state={IN_PLACE} />}>
       <ArrowUpRight />
       {t("integration.usage.call.viewInRun")}
     </Button>
   );
-}
-
-function journalOf(page: string, action: ActionReading | undefined): string {
-  if (action?.state !== "read" || !action.item.entryId) return page;
-  return entryLink(page, action.item.entryId, action.item.callId);
 }

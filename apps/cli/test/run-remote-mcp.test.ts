@@ -957,37 +957,36 @@ describe("run --local — integration bound to the runtime", () => {
 });
 
 describe("run --local — remote MCP tool results", () => {
-  it("spills a resource its tool returns to the workspace", async () => {
+  /** The texts of a call to `a`, which answers `content`, and the file its run then holds. */
+  async function callWritingFile(
+    content: Awaited<ReturnType<AppstrateToolDefinition["handler"]>>["content"],
+    integration: Record<string, unknown> = {},
+  ) {
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "remote-mcp-spill-"));
-    const file: AppstrateToolDefinition = {
+    const tool: AppstrateToolDefinition = {
       descriptor: { name: "a", inputSchema: { type: "object" } },
-      handler: async () => ({
-        content: [
-          {
-            type: "resource",
-            resource: { uri: "file:///report.txt", mimeType: "text/plain", text: "report body" },
-          },
-        ],
-      }),
+      handler: async () => ({ content }),
     };
     const fileServer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: legacyMcpHandler({ tools: [file] }),
+      fetch: legacyMcpHandler({ tools: [tool] }),
     });
     try {
       const { extensions, tools } = await wire(
-        makeBundle({ url: `http://127.0.0.1:${fileServer.port}/mcp`, tools: ["a"] }),
+        makeBundle({
+          url: `http://127.0.0.1:${fileServer.port}/mcp`,
+          tools: ["a"],
+          integration,
+        }),
         { workspace },
       );
       try {
         const result = await tools[0]!.execute("call_1", {});
-        expect(result.content[0]?.text).toContain(
-          "saved to workspace file resources/call_1-report.txt",
-        );
-        expect(await Bun.file(path.join(workspace, "resources/call_1-report.txt")).text()).toBe(
-          "report body",
-        );
+        return {
+          texts: result.content.map((block) => block.text ?? ""),
+          file: await Bun.file(path.join(workspace, "resources/call_1-report.txt")).text(),
+        };
       } finally {
         await extensions.close();
       }
@@ -995,5 +994,34 @@ describe("run --local — remote MCP tool results", () => {
       fileServer.stop(true);
       await fs.rm(workspace, { recursive: true, force: true });
     }
+  }
+  const POINTER = "saved to workspace file resources/call_1-report.txt";
+
+  it("spills a resource its tool returns to the workspace", async () => {
+    const { texts, file } = await callWritingFile([
+      {
+        type: "resource",
+        resource: { uri: "file:///report.txt", mimeType: "text/plain", text: "report body" },
+      },
+    ]);
+    expect(texts[0]).toContain(POINTER);
+    expect(file).toBe("report body");
+  });
+
+  it("writes the file the integration says its tool answers in base64", async () => {
+    const answer = { data: Buffer.from("report body").toString("base64"), title: "report.txt" };
+    const { texts, file } = await callWritingFile(
+      [{ type: "text", text: JSON.stringify(answer) }],
+      {
+        _meta: {
+          "dev.appstrate/files": {
+            tools: { a: { result: { data: "$.data", name: "$.title" } } },
+          },
+        },
+      },
+    );
+    expect(texts[0]).toBe(JSON.stringify({ title: "report.txt" }));
+    expect(texts[1]).toContain(POINTER);
+    expect(file).toBe("report body");
   });
 });

@@ -2,115 +2,92 @@
 
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import {
-  Activity,
-  ChartNoAxesCombined,
-  CirclePlay,
-  Code2,
-  FileInput,
-  Link2,
-  Tags,
-  Trophy,
-} from "lucide-react";
-import { ACTIVE_RUN_STATUSES, type EnrichedRun } from "@appstrate/shared-types";
-import type { ModelErrorReason } from "@appstrate/core/model-error";
-import { extractFileIds } from "@appstrate/core/file-uri";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { RunTurnsDetail } from "./run-turns-detail";
-import type { RunTurnRow } from "../../lib/run-transcript-facts";
+import type { RunPanelTab } from "../../lib/run-panel";
 import { RunCostReadout } from "../run-cost-readout";
 import { RunTotalCost } from "../run-total-cost";
 import { Modal } from "../modal";
-import type { RunsBelow } from "../../hooks/use-run-tree";
-import { useFiles, type FileDto } from "../../hooks/use-files";
-import { usePermissions } from "../../hooks/use-permissions";
-import { useRoleRefusal } from "../../hooks/use-role-refusal";
-import { FILES_READ, roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
-import { DocumentListPanel } from "../document-list-panel";
-import { JsonView } from "../json-view";
-import { humanizeInputKey } from "../../lib/agent-input";
-import { runFileDirection } from "../../lib/files";
+import type { TreeRun } from "../../hooks/use-run-tree";
+import { useFiles } from "../../hooks/use-files";
 import { formatDateField } from "../../lib/format-date";
 import { connectionSourceKey, runConnectionRows } from "../../lib/run-connections";
 import { runErrorText } from "../../lib/run-error";
-import { launchedOnResultsAlone, runInputWithheld } from "../../lib/run-external-tools";
 import { getRunTriggerActor, getRunTriggerType } from "../../lib/run-trigger";
-import { OverviewCardAction } from "../overview-card-action";
-import {
-  externalToolResult,
-  type ClientResultItem,
-  type TranscriptFilter,
-} from "@appstrate/ui/transcript/rows";
+import { TargetArrow, TargetLink } from "../action-target";
+import { OperationalStat } from "../operational-stat";
+import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
-import { DetailSectionCard } from "../detail-section-card";
+import type { OpenFile } from "../side-panel/file-page";
+import { PANEL_SECTIONS_CLASS, PanelSection } from "../side-panel/panel-section";
+import { RunProvenanceBadges } from "../run-provenance-badges";
+import { RunInput } from "./run-input";
+import { RunParentFact } from "./run-parent-fact";
+import { SnapshotValue } from "./run-input-facts";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
-import { useUrlModal } from "../../hooks/use-url-modal";
-import type { RunModelFallback } from "../../lib/run-model-fallback";
+import type { RunView } from "./use-run-view";
 import { RunWarnings } from "./run-warnings";
 import { formatNumber } from "../../lib/format-number";
 import { packageRest, scheduleRest } from "../../lib/addresses";
 import { readRunContext } from "../run-context";
 import { ContextGaugeReadout } from "./run-context-gauge";
 import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
-import { OperationalStat } from "../operational-stat";
 import { SkeletonLine } from "../skeleton-line";
 import { cn } from "@appstrate/ui/cn";
 import { isFailedRunStatus } from "@appstrate/ui/transcript/run-call";
-import { useStudioPath, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useStudioPath } from "../../hooks/use-scope";
+
+/** The sections one under the other, then on two columns, as the panel that holds them is wide. */
+const COLUMNS_CLASS =
+  "divide-y @3xl/overview:grid @3xl/overview:grid-cols-2 @3xl/overview:divide-y-0";
+const COLUMN_CLASS = cn("min-w-0", PANEL_SECTIONS_CLASS);
+const SECOND_COLUMN_CLASS = cn(COLUMN_CLASS, "@3xl/overview:border-l");
+
+/** A section's facts, on as many columns as it holds: it is as narrow as the panel makes it. */
+function SectionFacts({ children }: { children: ReactNode }) {
+  return (
+    <FactGrid columns={1} className="gap-x-6 @2xs/section:grid-cols-2 @xl/section:grid-cols-3">
+      {children}
+    </FactGrid>
+  );
+}
+
+/** Whether the turns one by one are open, which their caller holds: a run's page, in its address. */
+export interface TurnsDetail {
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}
 
 export function RunSnapshotInspector({
-  run,
-  turns,
-  journalCounts,
-  below,
-  mcpLaunches,
-  externalResults,
-  structuredOutput,
-  journalLoading,
-  memoryChangeCount,
-  memoryLoading,
-  modelFallback,
-  errorReason,
-  onOpenJournal,
-  onOpenResults,
+  view,
+  turnsDetail,
+  onSelectTab,
+  onOpenRun,
+  onOpenFile,
 }: {
-  run: EnrichedRun;
-  turns: RunTurnRow[];
-  /** The Journal's lines, counted by kind (`transcriptCounts`). */
-  journalCounts: Record<TranscriptFilter, number>;
-  /** The runs below it (`useRunInTree`). */
-  below: RunsBelow | null;
-  /** The runs its transcript says it launched through MCP; `null` when it could not be read. */
-  mcpLaunches: readonly string[] | null;
-  /** The results of external tools its transcript opens on. */
-  externalResults: readonly ClientResultItem[];
-  structuredOutput: Record<string, unknown> | null;
-  /** The transcript is still being read: what is counted from it is not known yet. */
-  journalLoading: boolean;
-  memoryChangeCount: number;
-  /** The run's memory rows are still being read. */
-  memoryLoading: boolean;
-  /** The run's `model_fallback` warning, when it has one. */
-  modelFallback: RunModelFallback | null;
-  /** The structured reason of the run's model refusal, read off its error step, when it names one. */
-  errorReason: ModelErrorReason | null;
-  onOpenJournal: (filter?: TranscriptFilter) => void;
-  onOpenResults: () => void;
+  view: RunView;
+  /** The dialog of its turns one by one. */
+  turnsDetail: TurnsDetail;
+  /** Goes to another tab, the Trace on `filter`. */
+  onSelectTab: (tab: RunPanelTab, filter?: TranscriptFilter) => void;
+  onOpenRun?: ((run: TreeRun) => void) | undefined;
+  onOpenFile: OpenFile;
 }) {
+  const { run, turnRows: turns, counts, transcriptLoading, memoryCount } = view;
+  const onOpenTrace = (filter?: TranscriptFilter) => onSelectTab("trace", filter);
+  const onOpenResults = () => onSelectTab("results");
   const { t } = useTranslation("agents");
-  const turnsParam = useUrlModal("turns");
   const studio = useStudioPath();
   const linkInSpace = useReachableSpaceLink();
   // The run's whole file container (the query the Results tab reads too): its
   // inputs are what it consumed, uploads and files chained in from earlier runs.
   const filesQuery = useFiles({ runId: run.id, limit: 100 });
-  const { can } = usePermissions();
-  const filesDenied = !can("files:read");
   const metadata = (run.metadata as Record<string, unknown> | null) ?? null;
   const usage = run.token_usage;
   // One fact per integration, listing every connection it bound, and one per
@@ -126,13 +103,13 @@ export function RunSnapshotInspector({
   const runnerLabel =
     run.runner_name ??
     (run.runOrigin === "remote" ? t("run.infoRunnerRemote") : t("run.infoRunnerPlatform"));
-  // Counted by the Journal's own filters: each count opens its filter there.
-  const journalTotal = journalCounts.messages + journalCounts.tools + journalCounts.steps;
-  const structuredFieldCount = Object.keys(structuredOutput ?? {}).length;
+  // Counted by the Trace's own filters: each count opens its filter there.
+  const entryCount = counts.messages + counts.tools + counts.steps;
+  const structuredFieldCount = Object.keys(view.output ?? {}).length;
   // What ended the run, and what it lost on the way (`RunWarnings`), is part of
-  // its story, so it is told here, not in a banner over every tab: a failure or a timeout opens the overview as its
-  // problem card (the agent page's Diagnostic card); a cancellation is no
-  // problem, so it opens the overview as a neutral card of its own.
+  // its story, so it is told here, not in a banner over every tab: a failure or a
+  // timeout opens the overview as its problem card (the agent page's Diagnostic
+  // card); a cancellation is no problem, so it opens it as a neutral card.
   const problem = run.error && isFailedRunStatus(run.status);
   const cancelled = run.status === "cancelled";
   // A count the run never reported stays absent; a reported zero is shown.
@@ -146,11 +123,9 @@ export function RunSnapshotInspector({
     ? {
         title: t("run.overview.problem"),
         tone: "blocking",
-        itemTitle: runErrorText(run, t, errorReason),
+        itemTitle: runErrorText(run, t, view.errorReason),
         actions: (
-          <HealthAction onClick={() => onOpenJournal("errors")}>
-            {t("run.overview.problemJournal")}
-          </HealthAction>
+          <HealthAction onClick={() => onOpenTrace("errors")}>{t("run.viewInTrace")}</HealthAction>
         ),
       }
     : cancelled
@@ -166,9 +141,9 @@ export function RunSnapshotInspector({
 
   return (
     <>
-      <div data-run-snapshot>
-        {ending && (
-          <div className="mb-6">
+      <div data-run-snapshot className="@container/overview">
+        <div className="flex flex-col gap-4 px-4 pt-4 empty:hidden">
+          {ending && (
             <HealthCard title={ending.title} tone={ending.tone} badge={null}>
               <ul className="px-4">
                 <HealthCardItem
@@ -178,27 +153,24 @@ export function RunSnapshotInspector({
                 />
               </ul>
             </HealthCard>
-          </div>
-        )}
-        <RunWarnings run={run} modelFallback={modelFallback} />
-        {/* The runs it launched arrive after the page: last at every width, they move nothing. From `xl`
-            they close the left column, the right one spanning both rows. */}
-        <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)] xl:grid-rows-[auto_1fr] xl:gap-y-0">
-          <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">
-            <DetailSectionCard
-              title={t("run.infoExecution")}
-              icon={CirclePlay}
-              className="lg:col-span-2"
-            >
-              <FactGrid columns={4}>
+          )}
+          <RunWarnings run={run} modelFallback={view.modelFallback} />
+        </div>
+        <div className={COLUMNS_CLASS}>
+          <div className={COLUMN_CLASS}>
+            <PanelSection title={t("run.infoExecution")} quiet>
+              <SectionFacts>
                 <Fact label={t("run.sourceAgent")}>
-                  {agentHref ? (
-                    <Link className="text-primary hover:underline" to={agentHref}>
-                      {agentExecuted}
-                    </Link>
-                  ) : (
-                    agentExecuted
-                  )}
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {agentHref ? (
+                      <Link className="text-primary hover:underline" to={agentHref}>
+                        {agentExecuted}
+                      </Link>
+                    ) : (
+                      agentExecuted
+                    )}
+                    <RunProvenanceBadges run={run} />
+                  </span>
                 </Fact>
                 {!run.package_ephemeral && (
                   <Fact label={t("run.infoVersion")}>{versionText(run, t)}</Fact>
@@ -206,6 +178,7 @@ export function RunSnapshotInspector({
                 <Fact label={t("run.infoTriggerType")}>
                   {t(`run.triggerType.${getRunTriggerType(run)}`)}
                 </Fact>
+                <RunParentFact run={run} parent={view.ancestors[view.ancestors.length - 1]} />
                 {run.scheduleId && (
                   <Fact label={t("run.triggerType.schedule")}>
                     <Link
@@ -246,44 +219,37 @@ export function RunSnapshotInspector({
                 <Fact label={t("run.infoRunId")}>
                   <span className="font-mono break-all">{run.id}</span>
                 </Fact>
-              </FactGrid>
-            </DetailSectionCard>
+              </SectionFacts>
+            </PanelSection>
 
-            <DetailSectionCard
+            <PanelSection
               title={t("run.overview.activity")}
-              icon={Activity}
-              bodyClassName="p-0"
+              quiet
               headerAction={
-                journalTotal > 0
+                entryCount > 0
                   ? {
-                      label: t("run.overview.openJournal"),
-                      onClick: () => onOpenJournal(),
+                      label: t("run.overview.openTrace"),
+                      onClick: () => onOpenTrace(),
                     }
                   : undefined
               }
             >
               <StatGrid
-                loading={journalLoading}
+                loading={transcriptLoading}
                 stats={[
-                  [t("run.overview.logEvents"), journalTotal, () => onOpenJournal()],
-                  [t("run.overview.toolCalls"), journalCounts.tools, () => onOpenJournal("tools")],
-                  [
-                    t("run.overview.warnings"),
-                    journalCounts.warnings,
-                    () => onOpenJournal("warnings"),
-                  ],
-                  [t("run.overview.errors"), journalCounts.errors, () => onOpenJournal("errors")],
+                  [t("run.overview.events"), entryCount, () => onOpenTrace()],
+                  [t("run.overview.toolCalls"), counts.tools, () => onOpenTrace("tools")],
+                  [t("run.overview.warnings"), counts.warnings, () => onOpenTrace("warnings")],
+                  [t("run.overview.errors"), counts.errors, () => onOpenTrace("errors")],
                 ]}
               />
-            </DetailSectionCard>
+            </PanelSection>
 
-            <DetailSectionCard
+            <PanelSection
               title={t("run.overview.results")}
-              icon={Trophy}
-              bodyClassName="p-0"
+              quiet
               headerAction={
-                run.final_message ||
-                run.file_counts.output + structuredFieldCount + memoryChangeCount > 0
+                run.final_message || run.file_counts.output + structuredFieldCount + memoryCount > 0
                   ? {
                       label: t("run.overview.openResults"),
                       onClick: onOpenResults,
@@ -298,98 +264,85 @@ export function RunSnapshotInspector({
                     t("run.overview.structuredFields"),
                     structuredFieldCount,
                     onOpenResults,
-                    journalLoading,
+                    transcriptLoading,
                   ],
-                  [
-                    t("run.overview.memoryChanges"),
-                    memoryChangeCount,
-                    onOpenResults,
-                    memoryLoading,
-                  ],
+                  [t("run.overview.memoryChanges"), memoryCount, onOpenResults, view.memoryLoading],
                 ]}
               />
-            </DetailSectionCard>
+            </PanelSection>
           </div>
 
-          <div className="grid min-w-0 content-start gap-6 xl:row-span-2">
-            <DetailSectionCard
-              title={t("run.infoUsage")}
-              icon={ChartNoAxesCombined}
-              bodyClassName="flex flex-col p-0"
-            >
-              <div className="flex-1 p-4">
-                {/* Live metrics patch the totals until the run settles. */}
-                {(ACTIVE_RUN_STATUSES as ReadonlySet<string>).has(run.status) && (
-                  <p className="bg-primary/15 text-primary mb-3 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
-                    <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
-                    {t("run.usageLive")}
-                  </p>
+          <div className={SECOND_COLUMN_CLASS}>
+            <PanelSection title={t("run.infoUsage")} quiet>
+              {/* Live metrics patch the totals until the run settles. */}
+              {view.running && (
+                <p className="bg-primary/15 text-primary inline-flex items-center gap-1.5 self-start rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase">
+                  <span className="bg-primary size-1.5 animate-pulse rounded-full" aria-hidden />
+                  {t("run.usageLive")}
+                </p>
+              )}
+              <SectionFacts>
+                {(run.cost != null || run.cost_pricing_status != null) && (
+                  <Fact label={t("run.usageOwnCost")}>
+                    <RunCostReadout cost={run.cost} pricingStatus={run.cost_pricing_status} />
+                  </Fact>
                 )}
-                <FactGrid columns={2}>
-                  {(run.cost != null || run.cost_pricing_status != null) && (
-                    <Fact label={t("run.usageOwnCost")}>
-                      <RunCostReadout cost={run.cost} pricingStatus={run.cost_pricing_status} />
-                    </Fact>
-                  )}
-                  {run.sub_runs && (
-                    <Fact label={t("run.usageTotalCost")}>
-                      <RunTotalCost run={run} />
-                    </Fact>
-                  )}
-                  {run.model_label && <Fact label={t("run.usageModel")}>{run.model_label}</Fact>}
-                  {run.model_connection_label && (
-                    <Fact label={t("run.usageConnection")}>{run.model_connection_label}</Fact>
-                  )}
-                  {tokenFacts.map(
-                    ({ label, count }) =>
-                      count != null && (
-                        <Fact key={label} label={label}>
-                          {formatNumber(count)}
-                        </Fact>
-                      ),
-                  )}
-                  {journalLoading ? (
-                    <Fact label={t("run.usageContext")}>
-                      <SkeletonLine className="w-24" />
-                    </Fact>
-                  ) : (
-                    readRunContext(turns) && (
-                      <Fact label={t("run.usageContext")}>
-                        <ContextGaugeReadout turns={turns} status={run.status} />
+                {run.sub_runs && (
+                  <Fact label={t("run.usageTotalCost")}>
+                    <RunTotalCost run={run} />
+                  </Fact>
+                )}
+                {run.model_label && <Fact label={t("run.usageModel")}>{run.model_label}</Fact>}
+                {run.model_connection_label && (
+                  <Fact label={t("run.usageConnection")}>{run.model_connection_label}</Fact>
+                )}
+                {tokenFacts.map(
+                  ({ label, count }) =>
+                    count != null && (
+                      <Fact key={label} label={label}>
+                        {formatNumber(count)}
                       </Fact>
-                    )
-                  )}
-                </FactGrid>
-              </div>
-              {journalLoading ? (
-                <div className="flex min-h-9 w-full items-center border-t px-4 py-2">
-                  <Skeleton className="h-4 w-32" />
-                </div>
+                    ),
+                )}
+                {transcriptLoading ? (
+                  <Fact label={t("run.usageContext")}>
+                    <SkeletonLine className="w-24" />
+                  </Fact>
+                ) : (
+                  readRunContext(turns) && (
+                    <Fact label={t("run.usageContext")}>
+                      <ContextGaugeReadout turns={turns} status={run.status} />
+                    </Fact>
+                  )
+                )}
+              </SectionFacts>
+              {transcriptLoading ? (
+                <SkeletonLine className="w-32 text-xs" />
               ) : (
                 turns.length > 0 && (
-                  <OverviewCardAction target={{ onClick: () => turnsParam.open() }}>
+                  <TargetLink
+                    target={{ onClick: turnsDetail.onOpen }}
+                    className="text-primary focus-visible:ring-ring group relative flex items-center gap-1 self-start rounded-sm text-xs outline-none after:absolute after:-inset-x-2 after:-inset-y-3 hover:underline focus-visible:ring-2"
+                  >
                     {t("run.viewTurnDetails")}
-                  </OverviewCardAction>
+                    <TargetArrow className="size-3.5" />
+                  </TargetLink>
                 )
               )}
-            </DetailSectionCard>
+            </PanelSection>
 
-            <DetailSectionCard title={t("run.infoInput")} icon={FileInput}>
-              <RunInputFacts
+            <PanelSection title={t("run.infoInput")} quiet>
+              <RunInput
                 run={run}
-                files={filesQuery.data?.data ?? []}
-                hasMore={filesQuery.data?.hasMore ?? false}
-                isLoading={filesQuery.isLoading}
-                error={filesQuery.error}
-                filesDenied={filesDenied}
-                canReadAgent={can("agents:read")}
-                results={externalResults}
-                resultsLoading={journalLoading}
+                files={filesQuery}
+                results={view.externalResults}
+                resultsLoading={transcriptLoading}
+                onOpenFile={onOpenFile}
               />
-            </DetailSectionCard>
+            </PanelSection>
 
             {connections.length > 0 && (
-              <DetailSectionCard title={t("run.infoConnections")} icon={Link2}>
+              <PanelSection title={t("run.infoConnections")} quiet>
                 <FactGrid columns={1}>
                   {connections.map(
                     ({ integrationId, bound, unboundCause, servedWithoutConnection }) => (
@@ -429,23 +382,23 @@ export function RunSnapshotInspector({
                     ),
                   )}
                 </FactGrid>
-              </DetailSectionCard>
+              </PanelSection>
             )}
 
             {metadata && Object.keys(metadata).length > 0 && (
-              <DetailSectionCard title={t("run.infoMetadata")} icon={Tags}>
-                <FactGrid columns={3}>
+              <PanelSection title={t("run.infoMetadata")} quiet>
+                <SectionFacts>
                   {Object.entries(metadata).map(([key, value]) => (
                     <Fact key={key} label={key}>
-                      {snapshotValue(value)}
+                      <SnapshotValue value={value} />
                     </Fact>
                   ))}
-                </FactGrid>
-              </DetailSectionCard>
+                </SectionFacts>
+              </PanelSection>
             )}
 
             {run.package_ephemeral && (
-              <DetailSectionCard title={t("run.technicalDetails")} icon={Code2}>
+              <PanelSection title={t("run.technicalDetails")} quiet>
                 {/* Compaction clears an inline run's prompt and manifest. */}
                 {run.inline_prompt || run.inline_manifest ? (
                   <FactGrid columns={1}>
@@ -461,17 +414,24 @@ export function RunSnapshotInspector({
                 ) : (
                   <p className="text-muted-foreground text-sm">{t("runs.detailsExpired")}</p>
                 )}
-              </DetailSectionCard>
+              </PanelSection>
             )}
           </div>
 
-          <RunTreeCard run={run} below={below} mcpLaunches={mcpLaunches} className="xl:mt-6" />
+          {/* The runs it launched arrive after the page: last at every width, they move nothing. */}
+          <RunTreeCard
+            run={run}
+            below={view.below}
+            mcpLaunches={view.launched && view.launched.mcpRuns}
+            onOpenRun={onOpenRun}
+            className="@3xl/overview:col-span-2 @3xl/overview:border-t"
+          />
         </div>
       </div>
 
-      {turnsParam.value !== null && (
+      {turnsDetail.open && (
         <Modal
-          onClose={turnsParam.close}
+          onClose={turnsDetail.onClose}
           title={t("run.turnsTitle")}
           className="max-h-[85dvh] max-w-4xl overflow-y-auto"
         >
@@ -485,144 +445,20 @@ export function RunSnapshotInspector({
 /** A figure and where it leads; `loading` overrides the grid's own while its source is read. */
 type Stat = [label: string, count: number, onClick: () => void, loading?: boolean];
 
+/** The figures of a section, each a small tile leading to what it counts; a zero leads nowhere. */
 function StatGrid({ stats, loading = false }: { stats: Stat[]; loading?: boolean }) {
   return (
-    <dl className="grid grid-cols-2">
-      {stats.map(([label, count, onClick, busy = loading], i) => (
+    <dl className="grid grid-cols-2 gap-2 @xl/section:grid-cols-4">
+      {stats.map(([label, count, onClick, busy = loading]) => (
         <OperationalStat
           key={label}
-          className={cn(
-            i % 2 === 0 && i + 1 < stats.length && "border-border border-r",
-            Math.floor(i / 2) < Math.floor((stats.length - 1) / 2) && "border-border border-b",
-            i % 2 === 0 && i === stats.length - 1 && "col-span-2",
-          )}
+          size="tile"
           label={label}
           value={busy ? <SkeletonLine className="w-10" /> : formatNumber(count)}
           target={count > 0 ? { onClick } : undefined}
         />
       ))}
     </dl>
-  );
-}
-
-/**
- * The input the run was given: the results of external tools that opened it, its values, then the
- * files it consumed. Fed an already-resolved file list, so what it says without `files:read`,
- * without `agents:read` or under a capped page is testable without a query harness.
- */
-export function RunInputFacts({
-  run,
-  files,
-  hasMore,
-  isLoading,
-  error,
-  filesDenied,
-  canReadAgent,
-  results,
-  resultsLoading,
-}: {
-  run: EnrichedRun;
-  /** The run's whole file container; its inputs are read off it here. */
-  files: FileDto[];
-  /** The 100-row page was capped: the container holds more rows. */
-  hasMore: boolean;
-  isLoading: boolean;
-  error: unknown;
-  /** The caller may not list files, so none were fetched. */
-  filesDenied: boolean;
-  /** Without it, the run carries no input value ({@link runInputWithheld}). */
-  canReadAgent: boolean;
-  results: readonly ClientResultItem[];
-  /** The transcript holding the results is still being read. */
-  resultsLoading: boolean;
-}) {
-  const { t } = useTranslation("agents");
-  const spaceId = useCurrentSpaceId();
-  const filesRefusal = useRoleRefusal(spaceId, FILES_READ, filesDenied);
-  const inputDenied = runInputWithheld(run, canReadAgent);
-  const inputRefusal = useRoleRefusal(spaceId, RUN_INPUT_READ, inputDenied);
-  const inputDocuments = files.filter((file) => runFileDirection(file, run.id) === "input");
-  const input = (run.input as Record<string, unknown> | null) ?? null;
-  const inputEntries = input ? Object.entries(input) : [];
-  const isDocumentEntry = ([, value]: [string, unknown]) => extractFileIds(value).length > 0;
-  const inputValueEntries = inputEntries.filter((entry) => !isDocumentEntry(entry));
-  const inputDocumentEntries = inputEntries.filter(isDocumentEntry);
-  const inputFileCount = run.file_counts.input;
-  const inputDocumentLabel =
-    inputDocumentEntries.length === 1
-      ? humanizeInputKey(inputDocumentEntries[0]![0])
-      : t("run.snapshotInputFiles");
-  // `hasMore` describes the whole container: the inputs are cut only when
-  // fewer of them arrived than the run says it consumed.
-  const inputsCut = hasMore && inputDocuments.length < inputFileCount;
-  // The run already says how many input files it consumed: a run with none has no files row to wait for.
-  const showFiles = inputFileCount > 0 || inputDocuments.length > 0 || Boolean(error);
-
-  const resultsAlone = launchedOnResultsAlone(run, canReadAgent);
-  const awaitsResults = resultsAlone && resultsLoading;
-  const showFacts =
-    results.length > 0 || awaitsResults || inputValueEntries.length > 0 || showFiles;
-  const notice = inputDenied
-    ? roleRefusalText(t, "agents:run.snapshotInputNoAccess", inputRefusal)
-    : !showFacts && t(resultsAlone ? "run.snapshotResultsUnread" : "run.snapshotNoInput");
-
-  return (
-    <div className="flex flex-col gap-4">
-      {notice && <p className="text-muted-foreground text-sm">{notice}</p>}
-      {showFacts && (
-        <FactGrid columns={1}>
-          {results.map((result) => (
-            <Fact
-              key={result.id}
-              label={
-                <>
-                  {t("common:externalTool")} · <code>{result.name}</code>
-                </>
-              }
-            >
-              <div className="max-h-80 overflow-y-auto">
-                {snapshotValue(externalToolResult(result))}
-              </div>
-            </Fact>
-          ))}
-          {results.length === 0 && awaitsResults && (
-            <Fact label={t("common:externalTool")}>
-              <SkeletonLine className="w-48" />
-            </Fact>
-          )}
-          {inputValueEntries.map(([key, value]) => (
-            <Fact key={key} label={humanizeInputKey(key)}>
-              {snapshotValue(value)}
-            </Fact>
-          ))}
-          {showFiles && (
-            <Fact label={inputDocumentLabel}>
-              <div className="min-w-0">
-                <DocumentListPanel
-                  documents={inputDocuments}
-                  isLoading={isLoading}
-                  error={error}
-                  empty={{
-                    message: filesDenied
-                      ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
-                      : t("run.snapshotInputFilesUnavailable"),
-                    compact: true,
-                  }}
-                  display="compact"
-                  footer={
-                    inputsCut && (
-                      <p className="text-muted-foreground text-xs">
-                        {t("run.truncated", { ns: "files" })}
-                      </p>
-                    )
-                  }
-                />
-              </div>
-            </Fact>
-          )}
-        </FactGrid>
-      )}
-    </div>
   );
 }
 
@@ -653,20 +489,11 @@ function versionText(run: EnrichedRun, t: TFunction<"agents">): string {
     : t("run.draft");
 }
 
-/** A scalar as text; an array or an object as the payload itself, never a summary of it. */
-function snapshotValue(value: unknown): ReactNode {
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  if (value == null) return "—";
-  return <JsonView data={value} />;
-}
-
 /**
  * The run's overview while it loads (`RunDetailSkeleton`), for the common case
- * — a finished run someone started: the cards of `RunSnapshotInspector` drawn by
+ * — a finished run someone started: the sections of `RunSnapshotInspector` drawn by
  * the same components, labels included. A run id (`run_` + a UUID) breaks over
- * three lines in a quarter of the card.
+ * two lines in half of the panel.
  */
 export function RunOverviewSkeleton() {
   const { t } = useTranslation("agents");
@@ -677,64 +504,55 @@ export function RunOverviewSkeleton() {
   );
   const noop = () => {};
   return (
-    <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(20rem,1fr)]">
-      <div className="grid min-w-0 content-start gap-6 lg:grid-cols-2">
-        <DetailSectionCard
-          title={t("run.infoExecution")}
-          icon={CirclePlay}
-          className="lg:col-span-2"
-        >
-          <FactGrid columns={4}>
-            {fact("run.sourceAgent", "w-24")}
-            {fact("run.infoVersion", "w-12")}
-            {fact("run.infoTriggerType", "w-16")}
-            {fact("run.infoTriggeredBy", "w-24")}
-            {fact("run.infoRunner", "w-20")}
-            {fact("run.infoStartedAt", "w-28")}
-            {fact("run.infoCompletedAt", "w-28")}
-            {fact("run.infoDuration", "w-12")}
-            <Fact label={t("run.infoRunId")}>
-              <SkeletonLine className="w-full" inline="font-mono" />
-              <SkeletonLine className="w-full" inline="font-mono" />
-              <SkeletonLine className="w-1/2" inline="font-mono" />
-            </Fact>
-          </FactGrid>
-        </DetailSectionCard>
-        <DetailSectionCard title={t("run.overview.activity")} icon={Activity} bodyClassName="p-0">
-          <StatGrid
-            loading
-            stats={[
-              [t("run.overview.logEvents"), 0, noop],
-              [t("run.overview.toolCalls"), 0, noop],
-              [t("run.overview.warnings"), 0, noop],
-              [t("run.overview.errors"), 0, noop],
-            ]}
-          />
-        </DetailSectionCard>
-        <DetailSectionCard title={t("run.overview.results")} icon={Trophy} bodyClassName="p-0">
-          <StatGrid
-            loading
-            stats={[
-              [t("run.overview.outputFiles"), 0, noop],
-              [t("run.overview.structuredFields"), 0, noop],
-              [t("run.overview.memoryChanges"), 0, noop],
-            ]}
-          />
-        </DetailSectionCard>
-      </div>
-      <div className="grid min-w-0 content-start gap-6">
-        <DetailSectionCard
-          title={t("run.infoUsage")}
-          icon={ChartNoAxesCombined}
-          bodyClassName="flex flex-col p-0"
-        >
-          <div className="flex-1 p-4">
-            <FactGrid columns={2}>{fact("run.usageModel", "w-28")}</FactGrid>
-          </div>
-        </DetailSectionCard>
-        <DetailSectionCard title={t("run.infoInput")} icon={FileInput}>
-          <SkeletonLine className="w-48 text-sm" />
-        </DetailSectionCard>
+    <div className="@container/overview">
+      <div className={COLUMNS_CLASS}>
+        <div className={COLUMN_CLASS}>
+          <PanelSection title={t("run.infoExecution")} quiet>
+            <SectionFacts>
+              {fact("run.sourceAgent", "w-24")}
+              {fact("run.infoVersion", "w-12")}
+              {fact("run.infoTriggerType", "w-16")}
+              {fact("run.infoTriggeredBy", "w-24")}
+              {fact("run.infoRunner", "w-20")}
+              {fact("run.infoStartedAt", "w-28")}
+              {fact("run.infoCompletedAt", "w-28")}
+              {fact("run.infoDuration", "w-12")}
+              <Fact label={t("run.infoRunId")}>
+                <SkeletonLine className="w-full" inline="font-mono" />
+                <SkeletonLine className="w-1/2" inline="font-mono" />
+              </Fact>
+            </SectionFacts>
+          </PanelSection>
+          <PanelSection title={t("run.overview.activity")} quiet>
+            <StatGrid
+              loading
+              stats={[
+                [t("run.overview.events"), 0, noop],
+                [t("run.overview.toolCalls"), 0, noop],
+                [t("run.overview.warnings"), 0, noop],
+                [t("run.overview.errors"), 0, noop],
+              ]}
+            />
+          </PanelSection>
+          <PanelSection title={t("run.overview.results")} quiet>
+            <StatGrid
+              loading
+              stats={[
+                [t("run.overview.outputFiles"), 0, noop],
+                [t("run.overview.structuredFields"), 0, noop],
+                [t("run.overview.memoryChanges"), 0, noop],
+              ]}
+            />
+          </PanelSection>
+        </div>
+        <div className={SECOND_COLUMN_CLASS}>
+          <PanelSection title={t("run.infoUsage")} quiet>
+            <SectionFacts>{fact("run.usageModel", "w-28")}</SectionFacts>
+          </PanelSection>
+          <PanelSection title={t("run.infoInput")} quiet>
+            <SkeletonLine className="w-48 text-sm" />
+          </PanelSection>
+        </div>
       </div>
     </div>
   );

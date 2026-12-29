@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Hono } from "hono";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import { and, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
@@ -29,9 +29,9 @@ import { API_KEY_PREFIX, validateApiKey } from "../services/api-keys.ts";
 import { getOrgMember, getUserOrganizations } from "../services/organizations.ts";
 import {
   CHAT_READ_PERMISSION,
+  apiKeyCeiling,
   ceilingAllows,
   effectivePermissions,
-  toScopeCeiling,
 } from "../lib/permissions.ts";
 import {
   resolveSpaceRole,
@@ -80,6 +80,7 @@ import { callHook } from "../lib/modules/module-loader.ts";
 import { reachedSpaces } from "../lib/reachable-spaces.ts";
 import { DRAIN_LOW_WATER, MAX_WAITING_FRAMES, RECONNECT_RETRY_MS } from "../lib/realtime-limits.ts";
 import { isInternalDispatch } from "../lib/internal-dispatch.ts";
+import { END_USER_HEADER, headerNotAllowed } from "../lib/auth-pipeline.ts";
 import { authorizationOf, beginAuthorization } from "../middleware/stream-authorization.ts";
 import { getSessionForwardingCookies, sessionRealmOf } from "../lib/auth-cookies.ts";
 import type { AppEnv, OrgRole } from "../types/index.ts";
@@ -220,7 +221,7 @@ async function validateSSEAuth(c: Context<AppEnv>): Promise<SSEAuthResult | null
       throw forbidden("The key's creator is not a member of the key's space");
     }
     // On the context too, so ceiling-capped reads below answer as on HTTP.
-    const scopeCeiling = toScopeCeiling(keyInfo.scopes);
+    const scopeCeiling = apiKeyCeiling(keyInfo.scopes, "user");
     c.set("scopeCeiling", scopeCeiling);
     const permissions = effectivePermissions({ orgPermissions: grants, scopeCeiling });
 
@@ -778,6 +779,7 @@ function openRealtimeStream(
           Math.floor(Math.random() * (RECONNECT_RETRY_MS.max - RECONNECT_RETRY_MS.min)),
       });
 
+      // The client takes 75 s of silence for a dead connection (`SILENT_MS`, `@appstrate/ui/sse-reconnect`).
       const PING_INTERVAL = 30_000;
       let lastWrite = Date.now();
 
@@ -964,9 +966,17 @@ function transcriptSubscription(
   };
 }
 
+/** A stream acts for no end-user: the header is refused, never ignored. */
+const refuseEndUserHeader: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.req.header(END_USER_HEADER) !== undefined) {
+    throw headerNotAllowed(END_USER_HEADER, `${END_USER_HEADER} is not supported on streams.`);
+  }
+  await next();
+};
+
 export function createRealtimeRouter() {
   const router = new Hono<AppEnv>();
-  router.use("*", beginAuthorization);
+  router.use("*", refuseEndUserHeader, beginAuthorization);
 
   // These streams are pipeline-exempt and mount no guard at all —
   // `validateSSEAuth` resolves the principal and its grants in the space from
@@ -1162,7 +1172,7 @@ export function createRealtimeRouter() {
  */
 export function createOrgRealtimeRouter() {
   const router = new Hono<AppEnv>();
-  router.use("/:orgId/realtime", beginAuthorization);
+  router.use("/:orgId/realtime", refuseEndUserHeader, beginAuthorization);
   router.get("/:orgId/realtime", async (c) => {
     const { user, orgId, credential } = await enterOrgBySessionCookie(
       c,

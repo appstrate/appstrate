@@ -74,7 +74,7 @@ reached. The authentication layer (`auths`) is applied on top, regardless of sou
 }
 
 // remote — hosted MCP endpoint
-"source": { "kind": "remote", "remote": { "url": "https://gmailmcp.googleapis.com/mcp/v1", "transport": "streamable-http" } }
+"source": { "kind": "remote", "remote": { "url": "https://gmailmcp.googleapis.com/mcp/v1self", "transport": "streamable-http" } }
 
 // remote — one endpoint per connection (self-hosted instance): see "Connection variables"
 "source": { "kind": "remote", "remote": { "url": "{$variable.base_url}/api/v4/mcp", "transport": "streamable-http" } }
@@ -1293,7 +1293,7 @@ register a client by hand for an auth whose server each connection names. Declar
 ### Examples
 
 GitLab — one OAuth auth, gitlab.com by default, any self-managed instance by URL
-(`scripts/system-packages/integration-gitlab-mcp-1.0.2/manifest.json`):
+(`scripts/system-packages/integration-gitlab-mcp-1.1.0/manifest.json`):
 
 ```jsonc
 "source": {
@@ -1325,7 +1325,7 @@ GitLab — one OAuth auth, gitlab.com by default, any self-managed instance by U
 ```
 
 Coolify — always self-hosted, so no `default`, and a team token the user pastes
-(`scripts/system-packages/integration-coolify-mcp-1.0.2/manifest.json`):
+(`scripts/system-packages/integration-coolify-mcp-1.1.0/manifest.json`):
 
 ```jsonc
 "source": {

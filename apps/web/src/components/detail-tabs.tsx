@@ -7,6 +7,7 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
 import { cn } from "@appstrate/ui/cn";
 import { ShellHeaderTabs } from "@/components/shell-header-slots";
+import { useSelectedTabInStrip } from "@/hooks/use-selected-tab-in-strip";
 import { INTEGRATED_TABLE_SURFACE } from "@/lib/table-surface";
 
 export interface DetailTab<T extends string> {
@@ -51,11 +52,12 @@ function UnderlineTabList<T extends string>({
   /** Names the tab list for screen readers. */
   label?: string;
 }) {
+  const strip = useSelectedTabInStrip();
   return (
     <div className="flex items-center">
       {/* The dashboard's recent agents row fades the same way: shadcn's
           scroll-driven `scroll-fade-x`, on the edge that hides tabs only. */}
-      <div className="no-scrollbar scroll-fade-x min-w-0 overflow-x-auto">
+      <div ref={strip} className="no-scrollbar scroll-fade-x min-w-0 overflow-x-auto">
         {/* A link tab is its link: arrow keys only move the focus and Enter or Space follows it
             (manual activation), so the router is the one thing that navigates. */}
         <TabsList

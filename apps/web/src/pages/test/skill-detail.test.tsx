@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A skill's Studio page (spec §6.3): one tab, Aperçu, in two cards — its definition read-only
- * with the way to its sheet, whether the space runs it and what that offers. The agents declaring
+ * A skill's Studio page (spec §6.3): one view with no tab, in two cards — its definition read-only,
+ * then its package: its id, the way to its sheet, whether the space runs it and what that offers. The agents declaring
  * it are the sheet's (« Utilisé par »), never this page's. Its Actions menu switches the read
  * space's placement as the agent's does, and leads to the sheet. The page skeleton draws the same
- * cards behind one tab.
+ * cards.
  */
 
 import { afterAll, describe, expect, it } from "bun:test";
@@ -168,11 +168,13 @@ describe("the skill's Studio page", () => {
         agentRow("@acme/other", "Autre", ["spc_a"]),
       ]);
     });
-    // Définition, with « Voir le package » to the sheet.
+    // Définition, then the package, with « Voir le package » to the sheet.
     expect(html).toContain(t("detail.overview.definition"));
     expect(html).toContain("Prend des notes de réunion.");
     expect(html).toContain('href="/o/acme/packages/@acme/notes"');
-    // Disponibilité ici: the space runs it, offered to its chat and MCP clients.
+    expect(html).toContain("@acme/notes</code>");
+    expect(html).not.toContain('role="tabpanel"');
+    // The space runs it, offered to its chat and MCP clients.
     expect(html).toContain(i18n.t("settings:packages.availability.here"));
     expect(html).toContain(t("skillPage.availability.served"));
     expect(html).toContain(t("skillPage.availability.runs"));
@@ -214,8 +216,9 @@ describe("the skill's Studio page", () => {
         agentRow("@acme/elsewhere", "Ailleurs", ["spc_b"]),
       ]);
     });
-    expect(html).toContain(t("skillPage.availability.activeIn"));
-    expect(html).toContain("Atelier, Studio");
+    expect(html).toContain(t("sheet.placements"));
+    expect(html).toContain(">Atelier<");
+    expect(html).toContain('aria-label="Actif aussi dans Studio"');
     expect(html).toContain(t("skillPage.availability.servedAcross"));
     expect(html).not.toContain(i18n.t("settings:packages.availability.here"));
     expectNoAgentsBlock(html);
@@ -307,7 +310,7 @@ describe("the skill page's Actions", () => {
 });
 
 describe("the skill page's skeleton", () => {
-  it("draws one tab's two cards, labels included", () => {
+  it("draws the page's two cards, labels included", () => {
     const html = renderPage(false, <PackageDetailSkeleton type="skill" />);
     expect(html).toContain(t("detail.overview.definition"));
     expect(html).toContain(i18n.t("settings:packages.availability.here"));
@@ -317,7 +320,7 @@ describe("the skill page's skeleton", () => {
 
   it("draws the spaces it is active in under « Tous les espaces »", () => {
     const html = renderPage(true, <PackageDetailSkeleton type="skill" />);
-    expect(html).toContain(t("skillPage.availability.activeIn"));
-    expect(html).not.toContain("Agents de vos espaces");
+    expect(html).toContain(t("sheet.placements"));
+    expect(html).not.toContain(i18n.t("settings:packages.availability.here"));
   });
 });

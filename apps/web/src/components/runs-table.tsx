@@ -13,12 +13,7 @@ import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunLineLink } from "../hooks/use-run-page-href";
 import type { RunsBelow } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
-import {
-  describeMessages,
-  heldConversation,
-  isConversationLine,
-  runRowKey,
-} from "../lib/run-conversation";
+import { describeExchange, isConversationLine, runRowKey } from "../lib/run-conversation";
 import { shownRunNumber } from "../lib/run-title";
 import { describeSubRuns } from "../lib/sub-runs";
 
@@ -82,14 +77,13 @@ export function RunsTable({
   const rowLabel = (row: RunTableRow) => {
     const number = shownRunNumber(row.run);
     const agent = agentName(row.run);
-    const conversation = heldConversation(row.run);
     return [
       number === null ? agent : t("runs.rowLabel", { number, agent }),
       row.kind === "sub" && t("runs.rowLevel", { level: row.level }),
       !isConversationLine(row.run) &&
         row.run.sub_runs &&
         describeSubRuns(row.run.sub_runs, t).sentence,
-      conversation && describeMessages(conversation, t).sentence,
+      describeExchange(row.run, t)?.words.sentence,
     ]
       .filter(Boolean)
       .join(", ");

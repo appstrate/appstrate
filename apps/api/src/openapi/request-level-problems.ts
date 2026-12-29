@@ -19,7 +19,7 @@ export const REQUEST_LEVEL_PROBLEMS = [
   {
     status: 400,
     code: "header_not_allowed",
-    when: "`Appstrate-User` comes with a credential other than an API key",
+    when: "`Appstrate-User` comes with a credential other than an API key, or on a realtime stream",
   },
   {
     status: 400,

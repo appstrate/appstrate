@@ -230,7 +230,8 @@ export function FileWidget(props: WidgetProps) {
           )}
           onClick={() => !locked && inputRef.current?.click()}
           onKeyDown={(e) => {
-            if (locked) return;
+            // With Cmd or Ctrl, Enter is the form's.
+            if (locked || e.metaKey || e.ctrlKey) return;
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               inputRef.current?.click();
@@ -269,6 +270,8 @@ export function FileWidget(props: WidgetProps) {
                   size="icon-sm"
                   className="text-muted-foreground desktop-pointer:size-7 ml-2 shrink-0"
                   disabled={locked}
+                  aria-label={`${ctx.labels?.removeItem ?? "Remove"} ${a.name}`}
+                  data-remove-file=""
                   onClick={() => remove(i)}
                 >
                   <X className="size-4" />

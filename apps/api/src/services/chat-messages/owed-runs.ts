@@ -26,6 +26,7 @@ import {
   isNull,
   lt,
   min,
+  not,
   or,
   sql,
   type SQL,
@@ -40,6 +41,7 @@ import { AGENT_OUTPUT_FILE_PURPOSE } from "@appstrate/core/file-uri";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { CHAT_TURN_DEADLINE_MS } from "@appstrate/core/chat-turn-metadata";
 import type { NoMessageReason, RunNotice } from "@appstrate/shared-types/chat/run-notice";
+import { isContinued } from "../run-answer.ts";
 import { appendNotices, lockIdle, type ConversationRef } from "./conversation.ts";
 import { endsTold } from "./ended-runs.ts";
 import { owedCards } from "./owed-cards.ts";
@@ -56,7 +58,7 @@ export interface OwedRun {
 }
 
 /**
- * How long an end, or an accepted card, waits for a message before its notice: past the longest one
+ * How long an end, or an answered card, waits for a message before its notice: past the longest one
  * can hold it.
  */
 export const MESSAGE_WAIT_MS = 3 * (CHAT_TURN_DEADLINE_MS + 60_000);
@@ -230,6 +232,8 @@ export interface AgentRun {
   status: string;
   /** What an inline run was composed with; absent, the run is a saved agent's. */
   inline?: InlineComposition;
+  /** Of the last run of an agent: its others that wait for an answer, oldest first. */
+  waiting?: AgentRun[];
 }
 
 export interface InlineComposition {
@@ -245,7 +249,8 @@ export interface InlineComposition {
  * its package name or its full id, an inline one by its display name or the id of one of its runs'
  * packages.
  * Each inline run has a package of its own: those of one name that continue one another are one
- * agent. Several only when two agents share the name.
+ * agent. Several only when two agents share the name. Each comes with its other runs that still wait
+ * for an answer, launched beside it or left behind.
  */
 export async function lastAgentRuns(
   conversation: ConversationRef,
@@ -256,8 +261,15 @@ export async function lastAgentRuns(
   const exchange = (run: typeof runs | typeof named) =>
     sql`coalesce(${run.conversationId}, ${run.id})`;
   const key = sql`case when ${packages.ephemeral} then ${exchange(runs)} else ${runs.packageId} end`;
+  // No parameter: DISTINCT ON and ORDER BY would not match.
+  const waitingId = sql`case when ${runs.status} = 'input_required' and ${not(isContinued())} then ${runs.id} end`;
   const rows = await db
-    .selectDistinctOn([key], {
+    .selectDistinctOn([key, waitingId], {
+      agent: sql<string>`${key}`,
+      waits: sql<boolean>`${waitingId} is not null`,
+      lastId: sql<string>`first_value(${runs.id}) over (
+        partition by ${key} order by ${runs.startedAt} desc, ${runs.id} desc)`,
+      startedAt: runs.startedAt,
       run: {
         id: runs.id,
         packageId: packages.id,
@@ -306,8 +318,18 @@ export async function lastAgentRuns(
         ),
       ),
     )
-    .orderBy(key, desc(runs.startedAt), desc(runs.id));
-  return rows.map(({ run, ephemeral, inline }) => (ephemeral ? { ...run, inline } : run));
+    .orderBy(key, waitingId, desc(runs.startedAt), desc(runs.id));
+  const runOf = ({ run, ephemeral, inline }: (typeof rows)[number]): AgentRun =>
+    ephemeral ? { ...run, inline } : run;
+  // Beside the last run of an agent, only those that wait are read.
+  return rows
+    .filter(({ run, lastId }) => run.id === lastId)
+    .map((last) => {
+      const waiting = rows
+        .filter(({ agent, run, waits }) => agent === last.agent && waits && run.id !== last.lastId)
+        .toSorted((a, b) => +a.startedAt - +b.startedAt);
+      return { ...runOf(last), ...(waiting.length > 0 && { waiting: waiting.map(runOf) }) };
+    });
 }
 
 /** How many runs each of `sessionIds` launched itself and are not over; one with none is absent. */
@@ -364,7 +386,7 @@ export async function runNotices(
 }
 
 /**
- * Post the notices of the runs a conversation is owed, and one for its accepted cards, with why no
+ * Post the notices of the runs a conversation is owed, and one for its answered cards, with why no
  * message could be opened on them, unless a message holds it or it waits for an answer. Behind the
  * lock of its row, which a starting message's claim contends on: nobody else tells what is read as
  * owed before this commits. Returns how many.

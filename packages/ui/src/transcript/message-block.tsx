@@ -7,18 +7,23 @@ import {
   CircleAlertIcon,
   FileIcon,
   PlugIcon,
-  UserIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "../cn.ts";
+import { GivenAnswer } from "./answer-lines.tsx";
 import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
-import { stepText, type MessageItem, type StepItem, type UserPart } from "./transcript-rows.ts";
+import {
+  messageText,
+  stepText,
+  type MessageItem,
+  type StepItem,
+  type UserPart,
+} from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
-function PartView({ part }: { part: UserPart }) {
+/** One part of a message the agent was given, beside its texts. */
+export function PartView({ part }: { part: Exclude<UserPart, { type: "text" }> }) {
   switch (part.type) {
-    case "text":
-      return <p className="break-words whitespace-pre-wrap">{part.content}</p>;
     case "file":
       return (
         <span className="text-muted-foreground inline-flex max-w-full items-center gap-1.5 text-xs">
@@ -40,58 +45,98 @@ function PartView({ part }: { part: UserPart }) {
           <span className="truncate">{part.name ?? part.packageId}</span>
         </span>
       );
+    case "agent_answer":
+      return <GivenAnswer questions={part.questions} outcome={part.reply} />;
   }
 }
 
-/** A text in the thread, after an icon on the column's edge. */
-function TextBlock({
+/**
+ * A text in the thread, after an icon on the column's edge. The icon is centred on the text's first
+ * line, whatever its height: it follows an empty character on the same baseline.
+ */
+export function TextBlock({
   icon: Icon,
   iconClassName = "text-muted-foreground",
+  className,
   children,
 }: {
   icon: LucideIcon;
-  iconClassName?: string;
+  iconClassName?: string | undefined;
+  className?: string | undefined;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 gap-2 py-2 text-sm">
-      <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", iconClassName)} />
+    <div
+      className={cn(
+        "desktop-pointer:text-sm flex min-w-0 items-baseline gap-2 py-2 text-base",
+        className,
+      )}
+    >
+      <span aria-hidden className={cn("flex shrink-0 items-center select-none", iconClassName)}>
+        {"\u200b"}
+        <Icon className="size-4" />
+      </span>
       {children}
     </div>
   );
 }
 
-/** What is said, under who speaks for a screen reader. */
-function Said({ label, children }: { label: string; children: ReactNode }) {
+/** What is said, under who speaks for a screen reader: the button that opens it, given `onOpen`. */
+export function Said({
+  label,
+  onOpen,
+  children,
+}: {
+  label: string;
+  onOpen?: (() => void) | undefined;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
-      <span className="sr-only">{label}</span>
+      {onOpen ? (
+        <button type="button" className="sr-only" onClick={onOpen}>
+          {label}
+        </button>
+      ) : (
+        <span className="sr-only">{label}</span>
+      )}
       {children}
     </div>
   );
 }
 
 /**
- * A text a user or the model wrote: its text and files, under who wrote it. The model's text is
- * markdown, drawn by the host's renderer when it provides one (`transcript-markdown.ts`).
+ * A text the model wrote, under who wrote it: markdown, drawn by the host's renderer when it
+ * provides one (`transcript-markdown.ts`).
  */
-export function MessageText({ item }: { item: MessageItem }) {
+export function MessageText({
+  item,
+  onOpen,
+}: {
+  item: MessageItem;
+  onOpen?: (() => void) | undefined;
+}) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
+  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
   return (
-    <Said label={t(`transcript.role.${item.role}`)}>
-      {item.role === "assistant" && markdown
-        ? markdown(item.parts.map((part) => (part.type === "text" ? part.content : "")).join(""))
-        : item.parts.map((part, index) => <PartView key={index} part={part} />)}
+    <Said label={messageText(item, t)} onOpen={onOpen}>
+      {markdown ? markdown(text) : <p className="break-words whitespace-pre-wrap">{text}</p>}
     </Said>
   );
 }
 
 /** {@link MessageText} after the icon of who wrote it. */
-export function MessageBlock({ item }: { item: MessageItem }) {
+export function MessageBlock({
+  item,
+  onOpen,
+}: {
+  item: MessageItem;
+  onOpen?: (() => void) | undefined;
+}) {
   return (
-    <TextBlock icon={item.role === "user" ? UserIcon : BotIcon}>
-      <MessageText item={item} />
+    <TextBlock icon={BotIcon}>
+      <MessageText item={item} onOpen={onOpen} />
     </TextBlock>
   );
 }
@@ -106,14 +151,14 @@ const LOG_LEVEL_ICONS: Record<string, { icon: LucideIcon; className: string }> =
  * What the agent told its user through its `log` tool: read whole, as the model's text is
  * (markdown through the host's renderer), under the icon of its level.
  */
-export function LogBlock({ item }: { item: StepItem }) {
+export function LogBlock({ item, onOpen }: { item: StepItem; onOpen?: (() => void) | undefined }) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
   const { label, detail = "" } = stepText(item.step, t);
   const level = LOG_LEVEL_ICONS[item.step.level];
   return (
     <TextBlock icon={level?.icon ?? BotIcon} iconClassName={level?.className}>
-      <Said label={label}>
+      <Said label={label} onOpen={onOpen}>
         {markdown ? markdown(detail) : <p className="break-words whitespace-pre-wrap">{detail}</p>}
       </Said>
     </TextBlock>

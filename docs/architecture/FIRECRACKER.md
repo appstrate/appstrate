@@ -508,6 +508,15 @@ nothing holds `127.0.0.1:53` and their lookups fail closed. The redirected flow
 keeps the output interface it was first routed to (eth0), hence its own accept
 rule in the filter chain.
 
+Runners and sidecar also share a source address, so a source port the kernel
+hands out again while conntrack still holds its last flow would give one the
+other's: the sidecar's lookup answered `127.0.0.1` (and the call refused
+`destination_ip_prohibited`), or a runner's lookup dropped. An `output_raw` chain
+therefore tracks the pool's DNS in a conntrack zone of its own.
+`apps/api/src/modules/firecracker/scripts/dev/guest-dns-netns.ts` forces that
+collision on a real kernel, without a microVM
+(`.github/workflows/firecracker-dnat.yml`).
+
 Under `SANDBOX_EGRESS=closed` a runner needs no rule
 of its own: these rules already leave it the loopback only, and its egress
 listener there refuses every destination (`SIDECAR.md`).
@@ -720,7 +729,8 @@ Two artifacts, shared by all sandboxes, validated at `initialize()`:
   6.1 kernel with the Firecracker project's own CI config as base, plus
   `NF_TABLES`/`NF_TABLES_INET`/`NETFILTER_XT_MATCH_OWNER`, and
   `NF_CONNTRACK`/`NF_NAT`/`NFT_NAT`/`NFT_REDIR` for the runner DNS redirect
-  (a kernel without them rejects the guest ruleset). The stock
+  (a kernel without them rejects the guest ruleset; `NF_CONNTRACK_ZONES`, which
+  it also needs, is in the base config). The stock
   Firecracker CI kernels canNOT be used as-is — runtime-verified to lack
   nftables AND the iptables owner match entirely (everything `=y`, nothing
   loadable), which would break the in-guest uid firewall.

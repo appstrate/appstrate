@@ -59,6 +59,7 @@ function refusedSend(error: unknown): readonly ChatThreadMessage[] {
       {
         localId: "l1",
         parts: [{ type: "text", content: "Bonjour" }],
+        after: "0",
         userEntryId: null,
         refusal: turnRefusalOf(error) ?? { status: 0 },
       },
@@ -115,6 +116,17 @@ describe("a failed chat turn, through the real assistant-ui runtime", () => {
     expect(html).toContain("turn.error.needsReconnection");
     expect(html).not.toContain("turn.error.unknown");
     expect(html).not.toContain("common:btn.retry");
+  });
+
+  it("links the models page beside a message no model could answer, and offers a retry", () => {
+    const body = conflict("no_enabled_model", "English prose for API consumers.").toProblemDetail(
+      "req_1",
+    );
+    const html = renderTurn(refusedSend(body), { ...member, can: () => true });
+    expect(html).toContain("turn.error.noEnabledModel");
+    expect(html).toContain('href="/o/acme/settings/models" target="_blank"');
+    expect(html).toContain("common:btn.retry");
+    expect(html).not.toContain("English prose");
   });
 
   it("names the integration a send was refused for, links its connection, and offers a retry", () => {

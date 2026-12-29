@@ -25,6 +25,7 @@ import { fileUri, isFileProducedByRun, parseFileUri } from "@appstrate/core/file
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
+import { askedQuestions, type AskedQuestion } from "@appstrate/core/question";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
 
 /**
@@ -41,6 +42,10 @@ export interface RunUpdate {
   rootRunId?: string | null | undefined;
   toolCalls?: number | null | undefined;
   subRuns?: { total: number; active: number; failed: number } | null | undefined;
+  /** The run it continues. */
+  previousRunId?: string | null | undefined;
+  /** Whether what it asked was answered, by a run the reader may not read included. */
+  answered?: boolean | undefined;
 }
 
 const runResourceSchema = z
@@ -55,13 +60,18 @@ const runResourceSchema = z
       .object({ total: z.number(), active: z.number(), failed: z.number() })
       .nullable()
       .optional(),
+    previous_response_id: z.string().nullable().optional(),
+    answered: z.boolean().optional(),
   })
-  .transform(({ agent_name, tool_call_count, sub_runs, ...rest }): RunUpdate => ({
-    ...rest,
-    agentName: agent_name,
-    toolCalls: tool_call_count,
-    subRuns: sub_runs,
-  }));
+  .transform(
+    ({ agent_name, tool_call_count, sub_runs, previous_response_id, ...rest }): RunUpdate => ({
+      ...rest,
+      agentName: agent_name,
+      toolCalls: tool_call_count,
+      subRuns: sub_runs,
+      previousRunId: previous_response_id,
+    }),
+  );
 
 const runPageSchema = z.object({ data: z.array(runResourceSchema), hasMore: z.boolean() });
 
@@ -76,6 +86,7 @@ export function runFactsOf({
   duration,
   toolCalls,
   subRuns,
+  answered,
 }: RunUpdate): RunFacts {
   return {
     status,
@@ -83,6 +94,7 @@ export function runFactsOf({
     duration: duration ?? null,
     toolCalls: toolCalls ?? null,
     subRuns: subRuns ?? null,
+    answered: answered ?? false,
   };
 }
 
@@ -176,25 +188,39 @@ export function extractRunFiles(result: unknown): ChatRunFile[] {
   return out;
 }
 
-/** A stored response never changes: its answer is read out of its content once. */
-const shownAnswers = new WeakMap<object, string | null>();
+/** What the platform showed the person of a run, as its agent wrote it. */
+interface ShownRun {
+  answer: string | null;
+  /** What the agent asks them, and the run that asks. */
+  question: { runId: string; questions: AskedQuestion[] } | null;
+}
+
+const NOTHING_SHOWN: ShownRun = { answer: null, question: null };
+
+/** A stored response never changes: its content is read once. */
+const shownRuns = new WeakMap<object, ShownRun>();
 
 /**
- * The agent's answer the platform showed the person as it is, off a launch's stored response;
- * `null` for any other. The platform alone decides it: `shownToUser`, beside the response's content.
- * Never blank: a frame is not drawn around nothing.
+ * What the run of a launch's stored response tells the person itself. The platform alone decides it:
+ * `shownToUser`, beside the response's content; without it, the agent answered or asked the assistant.
+ * Never a blank answer: a frame is not drawn around nothing.
  */
-export function shownAnswerOf(response: unknown): string | null {
+export function shownRunOf(response: unknown): ShownRun {
   const stored = asRecordOrNull(response);
-  if (stored?.shownToUser !== true) return null;
-  let answer = shownAnswers.get(stored);
-  if (answer === undefined) {
-    const result = asRecordOrNull(asRecordOrNull(unwrapMcpResult(stored))?.result);
-    const message = result?.message;
-    answer = typeof message === "string" && message.trim() ? message : null;
-    shownAnswers.set(stored, answer);
+  if (stored?.shownToUser !== true) return NOTHING_SHOWN;
+  let shown = shownRuns.get(stored);
+  if (!shown) {
+    const run = asRecordOrNull(unwrapMcpResult(stored));
+    const message = asRecordOrNull(run?.result)?.message;
+    const questions = askedQuestions(run?.question);
+    const asks = run?.status === "input_required" && questions.length > 0;
+    shown = {
+      answer: typeof message === "string" && message.trim() ? message : null,
+      question: asks && typeof run.id === "string" ? { runId: run.id, questions } : null,
+    };
+    shownRuns.set(stored, shown);
   }
-  return answer;
+  return shown;
 }
 
 const filePageSchema = z.object({

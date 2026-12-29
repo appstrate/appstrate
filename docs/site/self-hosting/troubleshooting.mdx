@@ -96,6 +96,16 @@ Each run uses one network, and Docker's default address pool holds about 31 on a
 
 Each `/16` base then yields about 256 networks. Appstrate also reclaims orphaned `appstrate-exec-*` networks after a failure and retries once.
 
+## Pages stay loading with several tabs open
+
+The dashboard loads in one tab, then its pages hang once a few tabs are open, while the API still answers `curl`. The browser reaches Appstrate over HTTP/1.1, which allows it six connections per host, and the tabs' event streams hold them all. Check the protocol with:
+
+```sh
+curl -sI -o /dev/null -w '%{http_version}\n' https://appstrate.example.com
+```
+
+`1.1` means HTTP/2 is off: turn it on in the reverse proxy. See [Reverse proxy](/self-hosting/docker-compose#reverse-proxy).
+
 ## 400 on API calls: missing organization or space
 
 Requests that belong to an organization need an `X-Org-Id` header, and space-scoped routes (agents, runs, schedules, end-users, API keys, notifications, packages, integrations, files and uploads) also need `X-Space-Id`. Without it you get `400`. An API key carries its own organization and space, so it needs neither header. With an API key, `X-Org-Id` is ignored (the key is bound to its organization) and only `X-Space-Id` is checked: a value that contradicts the key's space returns `403`.

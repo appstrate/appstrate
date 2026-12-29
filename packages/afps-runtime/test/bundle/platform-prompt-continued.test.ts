@@ -141,7 +141,7 @@ This run continues the conversation above: follow the instructions given there a
   it("says that the application answered the calls above, and gives no input when it sent none", () => {
     const continues = {
       known: readKnownContext(transcript(task(render({}))), PIN),
-      answered: true,
+      results: true,
     };
     const launch = `## Launch
 
@@ -155,6 +155,34 @@ This run continues the conversation above, where the application answered your c
     expect(render({}, { continues, template: "Answer in verse." }).task).toContain(
       "This run continues the conversation above, where the application answered your calls, under new instructions: follow",
     );
+  });
+
+  it("says that a question was answered, there or by this message, beside the calls or not", () => {
+    const known = readKnownContext(transcript(task(render({}))), PIN);
+    const told = (continues: { results?: true; question: "answered" | "in_message" }) => {
+      const of = { continues: { known, ...continues } };
+      const alone = render({}, { ...of, context: { runId: "run_x", input: null } }).task;
+      const conversation = alone
+        .split("\n\n")
+        .find((text) => text.startsWith("This run continues"))!;
+      return {
+        said: conversation.split("above, where ")[1]!.split(" What it does")[0]!,
+        listsInput: alone.includes("## User Input"),
+      };
+    };
+    const goOn = ": carry on from there, with what you were answered.";
+    expect(told({ question: "answered" })).toEqual({
+      said: `your question was answered${goOn}`,
+      listsInput: false,
+    });
+    expect(told({ question: "in_message" })).toEqual({
+      said: `you asked the question this message answers${goOn}`,
+      listsInput: true,
+    });
+    expect(told({ results: true, question: "in_message" })).toEqual({
+      said: `the application answered your calls and you asked the question this message answers${goOn}`,
+      listsInput: true,
+    });
   });
 
   it("states again what another run changed since, and says what was deleted", () => {
