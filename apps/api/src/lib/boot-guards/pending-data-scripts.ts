@@ -186,6 +186,17 @@ export const DIRECT_CALL_SELECTION = {
 };
 
 /**
+ * The integrations the release that ships `scripts/migration/0080-retire-api-integrations.ts` no
+ * longer carries, which the script imports. Removing an archive leaves its `packages` row, so a
+ * retired one would stay in every organization's catalogue. Deleted with the `0080` entry.
+ */
+export const RETIRED_API_INTEGRATIONS = [
+  "@appstrate/firecrawl",
+  "@appstrate/google-calendar",
+  "@appstrate/google-sheets",
+] as const;
+
+/**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. An entry goes with everything its `removeWhen` names, once the upgrade floor
  * reaches the release that shipped it (`docs/NO_TRANSITIONAL_CODE.md`, "How to retire").
@@ -337,6 +348,28 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "the upgrade floor reaches the release that ships `0079`: delete this entry, " +
       "`DIRECT_CALL_SELECTION`, the script, `scripts/test/0079-direct-call-out-of-drafts.test.ts` " +
       "and the `0079` section of `scripts/migration/README.md`.",
+  },
+  {
+    script: "scripts/migration/0080-retire-api-integrations.ts",
+    opens: "upgrade",
+    // The system packages `0080` deletes (`RETIRED_API_INTEGRATIONS`).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT count(*)::int AS pending FROM packages WHERE org_id IS NULL AND id IN (${sql.join(
+          RETIRED_API_INTEGRATIONS.map((id) => sql`${id}`),
+          sql`, `,
+        )})`,
+      ),
+    consequence:
+      "Integrations this release no longer ships (`RETIRED_API_INTEGRATIONS`) are still in the " +
+      "database. The agents that use one cannot run, since the platform has lost its definition, " +
+      "and every organization still sees it in its catalogue.",
+    removeWhen:
+      "the upgrade floor reaches the release that ships `0080`: delete this entry, " +
+      "`RETIRED_API_INTEGRATIONS`, the script, " +
+      "`scripts/test/0080-retire-api-integrations.test.ts` and the `0080` section of " +
+      "`scripts/migration/README.md`.",
   },
 ];
 
