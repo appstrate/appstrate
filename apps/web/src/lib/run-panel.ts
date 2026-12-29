@@ -72,6 +72,8 @@ export interface RunPanelState {
   /** The pages open over the tab, the shown one last, and the run they are of. */
   pages: Pages;
   pagesOf: string;
+  /** The page of that run the reader is back from, until another opens. */
+  leftPage: RunPanelPage | null;
   /** The address that goes with them is on its way. */
   awaited: boolean;
 }
@@ -117,21 +119,29 @@ export function initialRunPanel({
     runId,
     pages: pageOfLine(line),
     pagesOf: runId,
+    leftPage: null,
     awaited: false,
   };
 }
 
+const lineOf = (page: RunPanelPage | null) => (page?.kind === "line" ? page.id : null);
+
 /** The page shown is a line of the Trace of run `runId`: its id, else null. */
-export function lineShown({ pages, pagesOf }: RunPanelState, runId: string): string | null {
-  const page = pagesOf === runId ? shownPage(pages) : null;
-  return page?.kind === "line" ? page.id : null;
-}
+export const lineShown = ({ pages, pagesOf }: RunPanelState, runId: string): string | null =>
+  pagesOf === runId ? lineOf(shownPage(pages)) : null;
+
+/**
+ * The line the Trace of run `runId` marks: the one shown, else the one the reader is back from. The
+ * Trace cannot remember it by itself: React may not draw what is hidden before the way back is pressed.
+ */
+export const lineRead = (state: RunPanelState, runId: string): string | null =>
+  lineShown(state, runId) ?? (state.pagesOf === runId ? lineOf(state.leftPage) : null);
 
 /** Closing keeps the pages, drawn while the panel slides out: the next opening drops them. */
 export function runPanelReducer(state: RunPanelState, action: RunPanelAction): RunPanelState {
   switch (action.type) {
     case "open":
-      return { ...state, open: true, pages: NO_PAGES };
+      return { ...state, open: true, pages: NO_PAGES, leftPage: null };
     case "close":
       return { ...state, open: false, enlarged: false };
     case "enlarge":
@@ -142,15 +152,21 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
         open: true,
         pages: [{ page: action.page }],
         pagesOf: action.runId,
+        leftPage: null,
         awaited: action.moves,
       };
     case "open-page": {
       const { page } = action;
       const turns = page.kind === "line" && shownPage(state.pages)?.kind === "line";
-      return { ...state, pages: turns ? turnedTo(state.pages, page) : [...state.pages, { page }] };
+      const pages = turns ? turnedTo(state.pages, page) : [...state.pages, { page }];
+      return { ...state, pages, leftPage: null };
     }
     case "back":
-      return { ...state, pages: state.pages.slice(0, action.left) };
+      return {
+        ...state,
+        pages: state.pages.slice(0, action.left),
+        leftPage: shownPage(state.pages),
+      };
     case "arrive": {
       const { entry, runId, named, line, docked } = action;
       const another = runId !== state.runId;
@@ -164,6 +180,7 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
         runId,
         pages: awaited || !open ? state.pages : pageOfLine(line),
         pagesOf: awaited || !open ? state.pagesOf : runId,
+        leftPage: awaited || !open ? state.leftPage : null,
         awaited: false,
       };
     }

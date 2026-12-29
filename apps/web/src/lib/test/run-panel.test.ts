@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import { shownPage } from "../../components/side-panel/stacked-page.ts";
 import {
   initialRunPanel,
+  lineRead,
   namedTab,
   runPanelReducer,
   tabAddress,
@@ -66,7 +67,7 @@ describe("the panel as a page opens", () => {
 describe("the panel of a run's page", () => {
   const state = (over: Partial<RunPanelState> = {}): RunPanelState => ({
     ...{ open: true, enlarged: false, entry: "e1", runId: "r1", pages: [], pagesOf: "r1" },
-    awaited: false,
+    ...{ leftPage: null, awaited: false },
     ...over,
   });
   const after = (from: RunPanelState, ...actions: RunPanelAction[]) => {
@@ -180,5 +181,24 @@ describe("the panel of a run's page", () => {
     ],
   ])("%s", (_what, from, actions, expected) => {
     expect(after(from, ...actions)).toMatchObject(expected);
+  });
+
+  const back: RunPanelAction = { type: "back", left: 0 };
+  it.each<[string, RunPanelAction[], string | null]>([
+    ["marks the line shown", [], "l"],
+    ["then the one gone back from", [back], "l"],
+    ["the one it turned to", [{ type: "open-page", page: CALL }, back], "a"],
+    // A Trace that marks another line since would take the older one for a new opening.
+    ["none once another page opens", [back, { type: "open-page", page: FILE }], null],
+    ["none once a tab is chosen", [back, { type: "open" }], null],
+    ["none once the Journal shows a page", [back, show("r2"), arrive({ runId: "r1" })], null],
+    ["none at another address", [back, arrive({ runId: "r1" })], null],
+  ])("%s", (_what, actions, line) => {
+    expect(lineRead(actions.reduce(runPanelReducer, state(over)), "r1")).toBe(line);
+  });
+
+  it("marks a line in the Trace of its own run alone", () => {
+    const left = [show("r2"), arrive(), back].reduce(runPanelReducer, state());
+    expect([lineRead(left, "r2"), lineRead(left, "r1")]).toEqual(["a", null]);
   });
 });

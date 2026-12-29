@@ -98,7 +98,7 @@ function AgentTab({
   tab: RunPanelTab;
   /** What the Trace opens on. */
   filter: TranscriptFilter | undefined;
-  /** The line of its Trace whose page shows. */
+  /** The line its Trace marks. */
   over: string | null;
   onSelectTab: (tab: RunPanelTab, filter?: TranscriptFilter) => void;
   onOpen: OpenPage;
@@ -132,14 +132,14 @@ function AgentTabs({
   label,
   over,
   onOpen,
-  onLeaveLine,
+  onLeaveTrace,
 }: {
   agent: TreeRun;
   label: string;
   over: string | null;
   onOpen: OpenPage;
   /** The line read beside its Trace goes with it. */
-  onLeaveLine: () => void;
+  onLeaveTrace: () => void;
 }) {
   const tabs = useRunTabs();
   const [{ tab, filter }, setShown] = useState<{
@@ -153,7 +153,7 @@ function AgentTabs({
     <Tabs
       value={tab}
       onValueChange={(next) => {
-        if (over !== null) onLeaveLine();
+        onLeaveTrace();
         select(next as RunPanelTab);
       }}
       className="flex min-h-0 flex-1 flex-col"
@@ -210,7 +210,7 @@ export function ConversationAgentPage({
   /** "See in the thread" found no line for it. */
   missing: boolean;
   onShowInThread: () => void;
-  /** The line of its Trace whose page shows. */
+  /** The line its Trace marks. */
   over: string | null;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
@@ -257,7 +257,7 @@ export function ConversationAgentPage({
           label={title}
           over={over}
           onOpen={open}
-          onLeaveLine={() => dispatch({ type: "back" })}
+          onLeaveTrace={() => dispatch({ type: "leave-trace", runId: id })}
         />
       </div>
     </PanelPage>

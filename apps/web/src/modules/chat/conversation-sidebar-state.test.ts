@@ -9,6 +9,7 @@ import {
   firstTab,
   heldLocalUrl,
   lineOver,
+  lineRead,
   readContextTab,
   shownReply,
   threadItemPage,
@@ -60,7 +61,10 @@ describe("the context panel's state", () => {
     expect(shownPage(once.pages)).toEqual(agent("b"));
     // The page under is the same one: it stays mounted as it was.
     expect(once.pages[1]).toBe(stacked.pages[1]);
-    expect(after([{ type: "back" }, { type: "back" }], once)).toEqual(start);
+    expect(after([{ type: "back" }, { type: "back" }], once)).toEqual({
+      ...start,
+      leftPage: agent("a"),
+    });
   });
 
   it("shows what the thread opens over its own tab, in place of the pages open", () => {
@@ -86,6 +90,28 @@ describe("the context panel's state", () => {
     expect(after([{ type: "back", left: 0 }], turned).pages).toEqual([]);
     // One of another Trace opens over it.
     expect(after([open(line("d"))], state).pages).toHaveLength(3);
+  });
+
+  it("marks the line shown, then the one gone back from, in its own Trace, until another page opens", () => {
+    const marked = (state: ConversationSidebarState) => [
+      lineRead(state, "a"),
+      lineRead(state, null),
+    ];
+    const shown = after([open(agent("a")), open(line("c", "a"), "Agent A")]);
+    expect(marked(shown)).toEqual(["c", null]);
+    const left = after([{ type: "back" }], shown);
+    expect(marked(left)).toEqual(["c", null]);
+    for (const action of [
+      open(agent("b")),
+      show(line("d", "b")),
+      { type: "select-tab", tab: "trace" },
+      { type: "leave-trace", runId: "a" },
+    ] as const) {
+      expect(marked(after([action], left))).toEqual([null, null]);
+    }
+    // Left with the line still beside it, the Trace takes that line along, not the agent's page.
+    const beside = after([{ type: "leave-trace", runId: "a" }], shown);
+    expect([pagesOf(beside), ...marked(beside)]).toEqual([[agent("a")], null, null]);
   });
 
   it("opens the Trace on a reply, afresh each time, which is the one shown while its tab is", () => {

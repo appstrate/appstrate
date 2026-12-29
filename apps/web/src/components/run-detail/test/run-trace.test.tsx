@@ -168,6 +168,16 @@ describe("a run's Trace", () => {
     }
   });
 
+  it("marks the line read, however fast its reader goes back", async () => {
+    const page = await trace();
+    await page.pressAtOnce(REASONING, "Retour : Trace");
+    expect(detailed(page)).toBe(false);
+    expect(marked(page)).toEqual(["4:0"]);
+    // The one its page was turned to, not the one marked before.
+    await page.pressAtOnce(INSTRUCTIONS, "Ligne suivante", "Retour : Trace");
+    expect(marked(page)).toEqual(["2"]);
+  });
+
   it("unfolds nothing but a run it launched, by its chevron", async () => {
     const page = await trace();
     const folding = page

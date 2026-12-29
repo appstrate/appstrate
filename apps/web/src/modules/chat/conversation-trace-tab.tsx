@@ -30,7 +30,7 @@ import type { TraceExport } from "../../lib/run-trace";
 import type { ThreadStart } from "../../lib/thread-scroll";
 import { ConversationLine } from "./conversation-line-page";
 import {
-  lineOver,
+  lineRead,
   type ConversationSidebarAction,
   type ConversationSidebarState,
   type PanelPage,
@@ -144,7 +144,7 @@ function Trace({
   replies: readonly TracedReply[];
   /** The reply it was asked for. */
   asked: string | undefined;
-  /** The line opened. */
+  /** The line opened, or gone back from. */
   over: string | null;
   /** "See in the thread" found nothing for it. */
   missing: boolean;
@@ -264,7 +264,7 @@ export function ConversationTrace({
       replies={replies}
       {...read}
       asked={state.reply?.id}
-      over={lineOver(state, null)}
+      over={lineRead(state, null)}
       missing={state.revealMissed}
       onShowInThread={onShowInThread}
       dispatch={dispatch}
