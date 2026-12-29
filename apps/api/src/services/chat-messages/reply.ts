@@ -72,9 +72,9 @@ async function judgeReply(
 }
 
 /**
- * The spaces the exchange `runId` ends acted in, which the conversation gives back whole. Of each of
- * its runs: its own, those its calls named, and those of the runs and of the integration calls below
- * it. A run records none by itself; what it only found in a search is not known.
+ * The spaces each run of the exchange `runId` ends acted in: its own, those its calls named, and
+ * those of the runs and of the integration calls below it. A run records none by itself; what it
+ * only found in a search is not known.
  */
 async function spacesOfExchange(orgId: string, runId: string): Promise<string[]> {
   const rows = toRows<{ id: string }>(

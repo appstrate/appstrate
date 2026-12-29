@@ -2,6 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import { parseFileUri } from "@appstrate/core/file-uri";
+import { isImageMime } from "@appstrate/core/mime";
 import { FileChip, StoredFileThumbnail } from "@appstrate/ui/components/file-chip";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
@@ -130,18 +131,14 @@ export function SentFile({
   const readable = useRowSpaceGrants()(file.spaceId, "files:read");
   const space = useSpaceLabelOf()(file.spaceId);
   const noAccess = space ? t("chat:file.noAccessIn", { name: space }) : t("chat:file.noAccess");
-  const { mime_type: mime, name = file.uri, size = 0, spaceId } = file;
+  const { mime_type: mime, name = file.uri, spaceId } = file;
   const id = readable ? parseFileUri(file.uri) : null;
   return (
     <FileChip
       name={name}
       mime={mime}
       title={readable ? name : noAccess}
-      media={
-        id && hasListThumbnail({ mime, size, capabilities: { download: true } }) ? (
-          <Thumbnail file={{ id, mime, spaceId }} />
-        ) : undefined
-      }
+      media={id && isImageMime(mime) ? <Thumbnail file={{ id, mime, spaceId }} /> : undefined}
       action={
         id && onOpen
           ? { label: `${t("row.open")}: ${name}`, onActivate: () => onOpen({ id, name, spaceId }) }

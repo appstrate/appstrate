@@ -30,7 +30,7 @@ import {
   type OpenRun,
 } from "@appstrate/runner-pi";
 import type { ResolutionFieldError } from "../lib/errors.ts";
-import { writeFailure } from "../lib/db-helpers.ts";
+import { failureMessage } from "../lib/db-helpers.ts";
 import { logger } from "../lib/logger.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { waitForRunTerminal } from "./run-wait.ts";
@@ -212,7 +212,7 @@ export function watchRunTree(
       changed();
     });
     const end = await readEnd(runId, spaceId).catch((err): ChildRunEnd => {
-      const failure = writeFailure(err);
+      const failure = failureMessage(err);
       const error = `The run ended, but its result could not be read: ${failure}`;
       logger.warn("run tree: reading a child run's end failed", {
         runId,

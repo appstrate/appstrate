@@ -50,6 +50,7 @@ const { RunSnapshotInspector } =
   await import("../../components/run-detail/run-snapshot-inspector.tsx");
 const { RunTrace } = await import("../../components/run-detail/run-trace.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
+const { StoredFileThumbnail } = await import("@appstrate/ui/components/file-chip");
 const { QuestionForm } = await import("@appstrate/ui/transcript/question-form");
 const { ACTION_ROW_CLASS, TurnFooter } = await import("@appstrate/ui/transcript/turn-footer");
 
@@ -582,7 +583,7 @@ describe("the side panel of the page", () => {
     await page.follow("Voir le JSON");
     await page.settle();
     expect(page.address()).toBe("PUSH run_1#trace");
-    expect(window.location.search).toBe("?entry=4&action=0");
+    expect(window.location.search).toBe("?entry=4%3A0");
     expect(shows(page)).toEqual(["trace", "line"]);
     await page.press("Retour : Trace");
     expect(shows(page)).toEqual(["trace", null]);
@@ -913,6 +914,16 @@ describe("the page of a chat message's run", () => {
       kind: "file",
       file: { id: "file_achats_csv", name: "achats.csv", spaceId: "spc_a" },
     });
+  });
+
+  it("shows an image it was sent, to who may read it", async () => {
+    const image = { ...file("plan.png"), mime_type: "image/png", size: 5_000_000 };
+    const shown = async (options = {}) =>
+      (await open([sent(image, file("ventes.csv")), REPLY], {}, options))
+        .propsOf(StoredFileThumbnail)
+        .map(({ mime }) => mime);
+    expect(await shown()).toEqual(["image/png"]);
+    expect(await shown({ permissions: ["runs:read", "agents:read"] })).toEqual([]);
   });
 
   it("names its files to who may not read them, without opening them", async () => {

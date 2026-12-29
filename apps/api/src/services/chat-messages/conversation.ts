@@ -331,10 +331,7 @@ export async function tellEnds(
   if (runIds.length > 0) await db.transaction((tx) => markEndsTold(tx, conversation, runIds));
 }
 
-/**
- * {@link markEndsTold} in the transaction `tx` storing the entry that tells the end of `runId`: the
- * conversation, which the append would lock after the run, is locked first.
- */
+/** {@link markEndsTold}, the conversation locked first: the append would lock it after the run. */
 export async function tellEndWithEntry(
   tx: Tx,
   conversation: ConversationRef,

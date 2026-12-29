@@ -44,7 +44,6 @@ export function runUsageSnapshot(event: RunEvent): TokenUsage | null {
 
 type CarriedEntry = { entry: TranscriptEntryBody } | { error: string } | null;
 
-/** The transcript entry `event` carries, or why it is refused; null for an event that carries none. */
 export function carriedEntry(event: RunEvent): CarriedEntry {
   const transcript = readTranscriptEntryEvent(event);
   if (!transcript) return null;
@@ -56,15 +55,13 @@ export function carriedEntry(event: RunEvent): CarriedEntry {
     : { entry };
 }
 
-/** The tool calls an entry adds to `runs.tool_call_count`: those of an assistant message. */
 export function toolCallCount(entry: TranscriptEntryBody): number {
   if (entry.kind !== "message" || entry.role !== "assistant") return 0;
   return entry.parts.filter((part) => part.type === "tool_call").length;
 }
 
 /**
- * Dispatch one {@link RunEvent} through the platform write-through table: the transcript entry it
- * carries (`carried`, {@link carriedEntry} of the event) is
+ * Dispatch one {@link RunEvent} through the platform write-through table: a transcript entry is
  * appended (an invalid one is replaced by an `event_rejected` warning step), a metric feeds the
  * run's ledger, any other event writes nothing. Resolves with the id of the event's own entry,
  * `undefined` when none was stored. `executor` is a parameter so the

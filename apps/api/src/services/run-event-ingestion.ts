@@ -7,14 +7,7 @@
  * (`run-loop/in-process-sink.ts`). A remote runner posts HMAC-signed HTTP to
  * `POST /api/runs/:id/events` and `/events/finalize`, which the
  * `verifyRunSignature` middleware authenticates (it populates `c.get("run")`).
- * They delegate to:
- *
- *   - {@link ingestHostedEvent} (hosted) — sequence counter advance → `persistRunEvent`
- *   - {@link ingestRunEvent} (remote) — single CloudEvent → replay check
- *                                   → ordering buffer → sequence counter advance
- *                                   → `persistRunEvent`
- *   - {@link finalizeRun} (both)  — terminal RunResult → flush a remote run's buffer
- *                                   → close sink → onRunStatusChange broadcast
+ * They reach {@link ingestHostedEvent} and {@link ingestRunEvent}, and both {@link finalizeRun}.
  *
  * Invariant: a run's runner-sent transcript entries and its status-lifecycle updates have
  * **exactly one** caller chain, rooted here: `persistRunEvent` is called by
@@ -33,10 +26,9 @@ import { describeModelFailure } from "@appstrate/core/model-error";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs, type RunResultPayload } from "@appstrate/db/schema";
-import { COMPLETED_RUN_STATUSES, TERMINAL_RUN_EVENT_TYPES } from "@appstrate/db/run-status";
+import { COMPLETED_RUN_STATUSES } from "@appstrate/db/run-status";
 import { runEventFromEnvelope, type CloudEventEnvelope } from "@appstrate/afps-runtime/events";
 import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
-import { SINK_EVENT_RETRY_WAIT_MS } from "@appstrate/afps-runtime/sinks";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import {
   emptyRunResult,
@@ -209,14 +201,13 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
 /**
  * Re-read `runs.last_event_sequence` from the DB and, if it advanced past
  * the caller's in-memory snapshot, update `run.lastEventSequence` in place.
- * `closed`: the run takes no more events, its row deleted included.
  *
  * Concurrent POSTs each load their own snapshot in the verify-signature
  * middleware before any of them persists, so a parallel burst sees the
  * same stale value: only one wins the fast-path CAS, the others observe a
  * false gap-at-head. Refreshing from DB lets the loser's drain recompute
  * `next` against actual DB state instead of stranding buffered events
- * until finalize's gap_fill.
+ * until the run ends or the gap is given up.
  */
 async function refreshSequence(run: RunSinkContext): Promise<"advanced" | "unchanged" | "closed"> {
   const [fresh] = await db
@@ -255,16 +246,14 @@ export async function ingestHostedEvent(
 }
 
 /**
- * Process one CloudEvent envelope of a remote runner:
+ * Process one CloudEvent envelope:
  *
  *   1. Reject if the `webhook-id` has already been processed for this run
  *      (Redis dedup; idempotent 200 to the caller).
  *   2. If `envelope.sequence === last_event_sequence + 1`, fast-path: CAS
  *      the counter, dispatch to {@link persistRunEvent}, and return.
  *   3. Otherwise, append to a per-run Redis sorted set keyed by sequence.
- *      The next contiguous-prefix flush (triggered by the next arrival or a
- *      terminal event) drains the buffer in sequence order. A gap whose sender
- *      must have given up (`REMOTE_RUN_BUFFER_FLUSH_MS`) is claimed over.
+ *      The next arrival drains the buffer in sequence order, up to a gap still waited for.
  */
 export async function ingestRunEvent(input: IngestRunEventInput): Promise<IngestOutcome> {
   const { run, envelope, webhookId } = input;
@@ -298,7 +287,6 @@ async function ingestInner(
   const event = runEventFromEnvelope(envelope, run.id);
   const sequence = envelope.sequence;
 
-  // Already-seen sequence → idempotent ack, no-op.
   if (sequence <= run.lastEventSequence) return { status: "replay" };
 
   // 2. Fast path: contiguous sequence.
@@ -312,23 +300,14 @@ async function ingestInner(
   // 3. Out of order — buffer.
   await bufferEvent(run.id, sequence, event);
 
-  // Refresh the in-memory snapshot from DB and try a drain. Without this
-  // refresh + drain attempt, buffered events sit until finalize's gap_fill
-  // — collapsing real-time activity into a single visual burst.
+  // A parallel POST may have filled the gap since this snapshot; a true gap may be due to give up.
   if ((await refreshSequence(run)) === "closed") {
     // Finalize may have emptied the buffer before this event entered it.
     await (await getEventBuffer()).clear(run.id);
     throw closedInFlight(run);
   }
 
-  // Terminal events flush unconditionally (accept gaps).
-  if (TERMINAL_RUN_EVENT_TYPES.has(event.type)) {
-    await drainBufferedEvents(run, Infinity);
-    return { status: "persisted", sequence };
-  }
-
-  const waitMs = SINK_EVENT_RETRY_WAIT_MS + getEnv().REMOTE_RUN_BUFFER_FLUSH_MS;
-  await drainBufferedEvents(run, event.timestamp - waitMs);
+  await drainBufferedEvents(run, event.timestamp - getEnv().REMOTE_RUN_BUFFER_FLUSH_MS);
 
   return run.lastEventSequence >= sequence
     ? { status: "persisted", sequence }
@@ -340,7 +319,7 @@ async function ingestInner(
  * origin (hosted by this process, remote CLI, GitHub Action, ...). All post-run
  * logic lives here:
  *
- *   1. Drain a remote run's buffered events (accepting gaps — last chance).
+ *   1. Drain buffered events (accepting gaps — last chance).
  *   2. Load the package manifest (for output-schema validation).
  *   3. Derive the authoritative terminal status, starting from the
  *      runner's required `result.status`:
@@ -397,9 +376,9 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   const result = toPgSafe(input.result);
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
 
-  // 1. Flush any buffered events before we close the sink. A hosted run's never are.
-  const buffers = run.runOrigin === "remote";
-  if (buffers) await drainBufferedEvents(run, Infinity);
+  // 1. Flush any buffered events before we close the sink.
+  const remote = run.runOrigin === "remote";
+  if (remote) await drainBufferedEvents(run, Infinity);
 
   // 2. Load the manifest of the definition the run EXECUTED for output-schema
   //    validation — the pinned `package_versions` snapshot when `version_ref`
@@ -790,7 +769,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   //    closed, so no drain will ever look at this buffer again and its entries
   //    would linger until TTL. Best-effort: a failed clear costs memory (or
   //    Redis keys) for the TTL window, never correctness.
-  if (buffers) {
+  if (remote) {
     await getEventBuffer()
       .then((buffer) => buffer.clear(run.id))
       .catch((err) => {
@@ -976,7 +955,7 @@ async function persistEventAndAdvance(
   // means whoever loses the CAS observes zero affected rows and skips
   // dispatch entirely.
   //
-  // The CAS is on the exact snapshot, so this count holds whatever races it.
+  // Exact whatever races it: the CAS is on this snapshot.
   const missing = sequence - run.lastEventSequence - 1;
 
   // Wrap the CAS + dispatch in a single transaction so a transient
@@ -1092,7 +1071,7 @@ async function persistEventAndAdvance(
     // in-memory snapshot so the caller's drain loop recomputes `next`
     // against actual DB state — otherwise it bails out on a false
     // gap-at-head and strands every subsequent buffered event until
-    // finalize's gap_fill).
+    // the run ends or the gap is given up).
     return (await refreshSequence(run)) === "closed" ? "sink_closed" : "lost_race";
   }
 
@@ -1160,7 +1139,7 @@ async function dropBufferedEvent(
   }
 }
 
-/** Goes over a gap for the events emitted before `overGapsBefore`, on the runner's clock. */
+/** Gives up the gap before an event emitted before `overGapsBefore`, on the runner's clock. */
 async function drainBufferedEvents(run: RunSinkContext, overGapsBefore = -Infinity): Promise<void> {
   const buffer = await getEventBuffer();
 
@@ -1185,8 +1164,6 @@ async function drainBufferedEvents(run: RunSinkContext, overGapsBefore = -Infini
     if (head.sequence === next || head.event.timestamp < overGapsBefore) {
       const outcome = await persistEventAndAdvance(run, head.event, head.sequence);
       if (outcome === "sink_closed") {
-        // Finalize won mid-drain: the run is terminal, nothing more can be
-        // persisted. Its finalize empties the buffer once the sink is closed.
         logger.debug("drain stopped — sink closed mid-drain", { runId: run.id });
         return;
       }

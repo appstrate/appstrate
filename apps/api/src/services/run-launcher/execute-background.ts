@@ -9,13 +9,14 @@ import type { TranscriptStep } from "../state/transcript.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateRunPlan } from "./types.ts";
 import type { ExecutionContext } from "@appstrate/afps-runtime/types";
-import { runAgentInProcess, type InProcessRunDeps, type InProcessRunResult } from "./in-process.ts";
+import { runAgentInProcess, type InProcessRunDeps } from "./in-process.ts";
 import { localSpecs } from "./prompt-builder.ts";
 import { trackRun, untrackRun } from "../run-tracker.ts";
 import { emitEvent } from "../../lib/modules/module-loader.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
 import { synthesiseFinalize } from "../run-event-ingestion.ts";
 import { runWithSpan } from "@appstrate/core/telemetry";
+import { withSinkRetry } from "../run-loop/in-process-sink.ts";
 import type { SharedSandbox } from "../run-loop/shared-sandbox.ts";
 import type { HostedRunTreeScope } from "../run-tree.ts";
 import type { RunContinuation } from "../run-continuation.ts";
@@ -117,6 +118,12 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
   const timeoutGrace =
     input.timeoutBootGraceMs !== undefined ? { timeoutBootGraceMs: input.timeoutBootGraceMs } : {};
 
+  /** Retried as itself: a refusal of the database must not turn a timeout into a failure. */
+  const end = (terminal: Parameters<typeof synthesiseFinalize>[1]) => {
+    const durationMs = Date.now() - startTime;
+    return withSinkRetry(() => synthesiseFinalize(runId, { ...terminal, durationMs }));
+  };
+
   let leaveSandbox: (() => void) | null = null;
   try {
     if (input.sharedSandbox && localSpecs(plan).length > 0) {
@@ -124,46 +131,24 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
       leaveSandbox = await input.sharedSandbox.join(runId);
       if (!leaveSandbox) return;
     }
-    let lifecycle: InProcessRunResult;
-    try {
-      // The run flips to running once it holds a slot of the run gate.
-      lifecycle = await runAgentInProcess({
-        runId,
-        orgId,
-        spaceId,
-        context,
-        plan,
-        signal,
-        start,
-        payerUserId: input.payerUserId,
-        launchChild: input.launchChild,
-        ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
-        ...(input.sharedSandbox ? { sharedSandbox: input.sharedSandbox } : {}),
-        ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
-        ...(input.continuation ? { continuation: input.continuation } : {}),
-        ...timeoutGrace,
-        ...(input.inProcess ? { deps: input.inProcess } : {}),
-      });
-    } catch (thrown) {
-      // An infrastructure failure (a sandbox that did not start, a required integration that
-      // did not start, ...) before the runner finished. On an aborted signal the aborter
-      // owns the terminal — we only synthesise a terminal failure for genuine errors.
-      if (signal.aborted) return;
-      // The stack stays in this process's log: a run's error is read by its tenant.
-      const err = withoutQuery(thrown);
-      const message = getErrorMessage(err);
-      logger.error("run executor threw — synthesising failed terminal", {
-        runId,
-        error: message,
-        stack: err instanceof Error ? err.stack : undefined,
-      });
-      await synthesiseFinalize(runId, {
-        status: "failed",
-        error: { message },
-        durationMs: Date.now() - startTime,
-      });
-      return;
-    }
+    // The run flips to running once it holds a slot of the run gate.
+    const lifecycle = await runAgentInProcess({
+      runId,
+      orgId,
+      spaceId,
+      context,
+      plan,
+      signal,
+      start,
+      payerUserId: input.payerUserId,
+      launchChild: input.launchChild,
+      ...(input.deadlineAt !== undefined ? { deadlineAt: input.deadlineAt } : {}),
+      ...(input.sharedSandbox ? { sharedSandbox: input.sharedSandbox } : {}),
+      ...(input.launchSteps ? { launchSteps: input.launchSteps } : {}),
+      ...(input.continuation ? { continuation: input.continuation } : {}),
+      ...timeoutGrace,
+      ...(input.inProcess ? { deps: input.inProcess } : {}),
+    });
 
     // The loop ended. If it finalised the run, our synthesis is a CAS no-op. If it didn't
     // (timeout), we fill in the terminal state the platform observed — except on an aborted stop.
@@ -175,37 +160,30 @@ async function executeAgentInBackgroundImpl(input: ExecuteAgentInBackgroundInput
 
     if (lifecycle.timedOut) {
       const { afterSeconds } = lifecycle.timedOut;
-      await synthesiseFinalize(runId, {
+      await end({
         status: "timeout",
         error: {
           message: afterSeconds
             ? `Run timed out after ${afterSeconds}s`
             : "Run timed out before it started: the run that launched it is about to time out",
         },
-        durationMs: Date.now() - startTime,
       });
       return;
     }
 
     // The loop ran to its end and finalised the run; the CAS makes this a no-op then.
-    await synthesiseFinalize(runId, {
-      status: "success",
-      durationMs: Date.now() - startTime,
-    });
+    await end({ status: "success" });
   } catch (thrown) {
     if (signal.aborted) return;
+    // The stack stays in this process's log: a run's error is read by its tenant.
     const err = withoutQuery(thrown);
     const message = getErrorMessage(err);
-    logger.error("Unhandled error in executeAgentInBackground", {
+    logger.error("run executor threw — synthesising failed terminal", {
       runId,
       error: message,
       stack: err instanceof Error ? err.stack : undefined,
     });
-    await synthesiseFinalize(runId, {
-      status: "failed",
-      error: { message },
-      durationMs: Date.now() - startTime,
-    });
+    await end({ status: "failed", error: { message } });
   } finally {
     leaveSandbox?.();
     untrackRun(runId);

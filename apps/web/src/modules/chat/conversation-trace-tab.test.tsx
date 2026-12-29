@@ -435,7 +435,7 @@ describe("the page of a call of the assistant", () => {
     };
     // The assistant's message of the second turn is the fifth entry.
     expect(await links([wrote(0), wrote(1)])).toEqual([
-      "http://localhost/o/acme/s/spc_a/agents/@acme/assistant-1/runs/trn_1?entry=5&action=1#trace",
+      "http://localhost/o/acme/s/spc_a/agents/@acme/assistant-1/runs/trn_1?entry=5%3A1#trace",
     ]);
     expect(await links([wrote(0), wrote(1, { packageId: null })])).toEqual([]);
     expect(await links()).toEqual([]);
@@ -492,7 +492,10 @@ describe("the page of a call of the assistant", () => {
     get.mockImplementation(async (path: string) => {
       asked.push(path);
       if (path !== "/api/integrations/calls") throw new Error("unread");
-      return { data: { object: "list", data: [...recorded], hasMore: false } };
+      return {
+        data: { object: "list", data: [...recorded], hasMore: false },
+        response: new Response(),
+      };
     });
     const calls = ["list_deals", "get_me"].map((tool) =>
       toolPart("call_1", { name: `acme_crm__${tool}` }),

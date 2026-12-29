@@ -10,6 +10,7 @@ import { eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { logger } from "../../../src/lib/logger.ts";
+import * as messageLoop from "../../../src/services/chat-messages/loop.ts";
 import * as ingestion from "../../../src/services/run-event-ingestion.ts";
 import { hostedRunReleased } from "../../../src/services/run-tracker.ts";
 import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
@@ -68,7 +69,7 @@ describe("a message whose entries the database refuses", () => {
     ["the message that makes a call", "RETENIR"],
     ["the result of a call", "tool_call_response"],
   ] as const) {
-    it(`once, stores ${what} all the same, once and in order`, async () => {
+    it(`for a moment, stores ${what} once, in its place`, async () => {
       answering(CALL, "ENFIN");
       await failTranscriptInsert(marker, "40001", { once: true });
       const run = await chat.say(id, "bonjour");
@@ -79,7 +80,7 @@ describe("a message whose entries the database refuses", () => {
     });
   }
 
-  it("once, stores the result that tells a run's end, which is told once", async () => {
+  it("for a moment, stores the result that tells a run's end, and tells that end once", async () => {
     answering("Salut.");
     await chat.say(id, "salut");
     const ended = await seedLaunchedRun(ctx, id, { status: "success", completedAt: new Date() });
@@ -223,27 +224,22 @@ describe("a message whose entries the database refuses", () => {
     GIVEN_UP_MS,
   );
 
-  it("for good, counts each one when a stop is past its grace and the platform closes it", async () => {
-    const held = Promise.withResolvers<void>();
-    const calls = ["un", "deux", "trois", "quatre", "cinq"];
-    script(async ({ messages }) => {
-      if (messages.at(-1)!.role !== "tool") {
-        return calls.map((content) => ({ name: "note", arguments: { content } }));
-      }
-      held.resolve();
-      return new Promise<never>(() => {});
-    });
-    // Each response is refused for as long as its attempts last: together, for longer than a stop waits.
-    await failTranscriptInsert("tool_call_response", "40001");
-    const runId = await chat.accepted(id, "bonjour");
-    await held.promise;
-    expect((await chat.request(`/sessions/${id}/stop`, "POST")).ok).toBe(true);
-    const status = async () => (await db.select().from(runs).where(eq(runs.id, runId)))[0]!.status;
-    await waitUntil("its close", async () => (await status()) !== "running", GIVEN_UP_MS);
-    expect(await status()).toBe("cancelled");
-    expect(await transcript()).toEqual(["bonjour", "tool_call", "events_lost", "turn_end"]);
-    expect(await warningSteps(runId, "events_lost")).toMatchObject([
-      { data: { count: calls.length } },
-    ]);
-  }, 30_000);
+  it("is closed as failed when its loop throws, though the database first refuses that end", async () => {
+    const loop = spyOn(messageLoop, "runMessageLoop").mockImplementation(() =>
+      Promise.reject(new Error("a loop that broke")),
+    );
+    const { synthesiseFinalize } = ingestion;
+    const finalize = spyOn(ingestion, "synthesiseFinalize")
+      .mockImplementation(synthesiseFinalize)
+      .mockImplementationOnce(() => Promise.reject(new Error("connection reset")));
+    try {
+      const runId = await chat.accepted(id, "bonjour");
+      await hostedRunReleased(runId);
+      const [run] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(run).toMatchObject({ status: "failed", error: "The answer failed." });
+    } finally {
+      finalize.mockRestore();
+      loop.mockRestore();
+    }
+  });
 });

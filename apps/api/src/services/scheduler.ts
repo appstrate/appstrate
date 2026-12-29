@@ -45,7 +45,7 @@ import { ApiError, conflict, internalError } from "../lib/errors.ts";
 import {
   inTransaction,
   scopedWhere,
-  writeFailure,
+  failureMessage,
   type DbOrTx,
   type Tx,
 } from "../lib/db-helpers.ts";
@@ -607,7 +607,7 @@ export async function triggerScheduledRun(
         packageId,
         error: getErrorMessage(err),
       });
-      await failSchedule(`Preflight error: ${writeFailure(err)}`);
+      await failSchedule(`Preflight error: ${failureMessage(err)}`);
       return row;
     }
 

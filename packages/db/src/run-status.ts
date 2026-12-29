@@ -12,7 +12,7 @@ import {
 } from "@appstrate/core/run-status";
 
 /**
- * Terminal run statuses — used by event-ingestion ordering, SSE invalidation,
+ * Terminal run statuses — used by SSE invalidation,
  * and any caller that needs to short-circuit polling.
  */
 export const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(terminalRunStatusValues);
@@ -28,11 +28,3 @@ export const COMPLETED_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   "success",
   "input_required",
 ]);
-
-/**
- * RunEvent types that mark a run as terminal — `run.` and a terminal status, such as
- * `run.success` — the event-stream side of the boundary.
- */
-export const TERMINAL_RUN_EVENT_TYPES: ReadonlySet<string> = new Set(
-  terminalRunStatusValues.map((status) => `run.${status}`),
-);

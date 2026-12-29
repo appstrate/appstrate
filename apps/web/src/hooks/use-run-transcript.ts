@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useRunTranscript,
   type RunTranscriptPageReader,
@@ -14,7 +14,7 @@ import { usePublishedFiles } from "@appstrate/ui/transcript/published-files";
 import type { NestedRunHost } from "@appstrate/ui/transcript/nested-run-host";
 import { transcriptItems, type ToolCallItem } from "@appstrate/ui/transcript/rows";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { client } from "../api/client";
+import { $api, client } from "../api/client";
 import { ApiError, isUnreadable } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
 import { actionsOfCall } from "../lib/integration-calls";
@@ -107,13 +107,13 @@ export function useCallAction(call: IntegrationCall): ActionReading | undefined 
   const known = runId !== null && toolCallId !== null;
   const { header, enabled } = useSpaceReadScope("runs:read", spaceId);
   const params = { path: { id: runId ?? "" }, query: { tool_call_id: toolCallId ?? "" }, header };
-  const read = useQuery({
+  const read = $api.useQuery(
+    "get",
+    "/api/runs/{id}/transcript",
     // By call: what was read for another one of its id may be older than its own action.
-    queryKey: ["get", "/api/runs/{id}/transcript", { params }, call.id],
-    queryFn: async ({ signal }) =>
-      (await client.GET("/api/runs/{id}/transcript", { params, signal })).data!,
-    enabled: known && enabled,
-  });
+    { params, call: call.id },
+    { enabled: known && enabled },
+  );
   if (!known) return undefined;
   if (!enabled) return { state: "unavailable" };
   if (read.data) {

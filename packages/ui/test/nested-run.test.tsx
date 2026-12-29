@@ -104,6 +104,7 @@ describe("runCallOf", () => {
     expect(isRunLaunchCall("x__invoke_operation", { operation_id: "runAgent" })).toBe(false);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runAgent" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "runInline" })).toBe(true);
+    expect(isRunLaunchCall("invoke_operation", { operation_id: "answerRun" })).toBe(true);
     expect(isRunLaunchCall("invoke_operation", { operation_id: "listRuns" })).toBe(false);
     for (const [tool, args] of [
       ["start_run", {}],
@@ -205,6 +206,13 @@ describe("runCallOf", () => {
   it("says a launch that started no run failed, and leaves every other call alone", () => {
     const refused = call("start_run", AGENT, { response: "409", is_error: true }, "error");
     expect(runCallOf(refused)).toEqual({ runId: null, launchFailed: true });
+    // An answer is refused with the run it was meant for: that one is none it launched.
+    const answer = { operation_id: "answerRun", path_params: { id: "run_1" } };
+    const closed = { status: 409, body: { code: "run_already_answered", answered_by_run_id: "r" } };
+    expect(runCallOf(call("invoke_operation", answer, { response: closed }, "error"))).toEqual({
+      runId: null,
+      launchFailed: true,
+    });
     // A read returning a run resource is not that run.
     expect(runCallOf(call("get_run", {}, { response: { id: "run_x" } }))).toBeNull();
     expect(runCallOf(call("search", {}, { response: { results: [] } }))).toBeNull();

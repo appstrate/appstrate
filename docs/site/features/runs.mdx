@@ -226,7 +226,7 @@ The **Trace** tab reads one run from end to end, for whoever wants to know exact
 - A run that the agent launched also has an arrow after its name, which unfolds its work under the line.
 - You can filter by kind and search. The search also reads what the lines hold: a line found there says **in the content**. A response too long to be stored whole is searched as far as it was kept.
 - You can copy the transcript or export it as JSON. Each line has its raw entry and its link to copy.
-- `?entry=<id>` links to one entry, and `?entry=<id>&action=<n>` to its text, reasoning or tool call at place `n`, counted from 0 among all three: the Trace opens on that line, or on the first one of the entry without `action`.
+- `?entry=<id>` opens the Trace on the first line of an entry, and `?entry=<id>:<n>` on its text, reasoning or tool call at place `n`, counted from 0 among all three. The id of an entry that holds the response of a tool call opens that call.
 
 Whoever holds `integrations:configure` in the run's space also sees the calls a tool call made to the service, here and in the Journal. For an integration that runs in the sandbox, those calls name the run only.
 
