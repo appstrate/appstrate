@@ -66,7 +66,7 @@ describe("the integration page's Actions menu", () => {
     expect(render(true)).toContain("data-page-actions-trigger");
   });
 
-  it("is not drawn where the sheet does not open", () => {
-    expect(render(false)).not.toContain("data-page-actions-trigger");
+  it("still copies the identifier where the sheet does not open", () => {
+    expect(render(false)).toContain("data-page-actions-trigger");
   });
 });

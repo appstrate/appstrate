@@ -182,7 +182,7 @@ An agent people talk to answers one message per run (Preview). Declare no `outpu
 **Name its message field** (Preview): the input field that holds what the person says. Open the agent's editor and choose it under **Message field**, below its icon and colour. In the manifest, this writes `_meta["dev.appstrate/interaction"].message_field`. You need the right to edit the agent. Any input field can be chosen: a text, a number, a file. A manifest that names a field the input does not have is refused on save, on import and on publish, with the list of the fields it has.
 
 - The chat and the [Responses API](/api/responses-api) put the person's words in that field, in the version of the agent they run. In the chat, the assistant fills in a file field itself.
-- The agent wears a **Conversation** badge in the agent lists and on its page, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
+- The agent wears a **Conversation** badge in the agent lists, its page gives **Conversation agent** as its type, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
 - **Run** asks for the message, on several lines when its field is a plain text, then opens the run.
 - In the **Journal** of its runs, [each message stands above its answer](/features/continuing-runs#read-a-conversation) and, when the message field takes a text, a box sends the next one.
 

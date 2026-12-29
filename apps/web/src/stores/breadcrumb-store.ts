@@ -8,11 +8,24 @@
 import { useEffect, useId } from "react";
 import { createStore } from "zustand/vanilla";
 
+/** An agent, as its tile draws it (`PackageIcon`). */
+interface CrumbAgent {
+  id: string;
+  name?: string;
+  icon?: string | null;
+  color?: string | null;
+}
+
 export interface BreadcrumbEntry {
   label: string;
   href?: string;
   /** The header draws an empty slot; the page fills it via `ShellTrailContent` (a portal keeps the page's context). */
   slot?: true;
+  /**
+   * The agent an ancestor names: its tile stands before its name, and alone where the header has no
+   * room for the ancestors. `null` while it loads.
+   */
+  agent?: CrumbAgent | null;
 }
 
 interface BreadcrumbState {
@@ -28,7 +41,12 @@ function sameEntries(a: BreadcrumbEntry[], b: BreadcrumbEntry[]): boolean {
     a.length === b.length &&
     a.every((entry, i) => {
       const other = b[i]!;
-      return entry.label === other.label && entry.href === other.href && entry.slot === other.slot;
+      return (
+        entry.label === other.label &&
+        entry.href === other.href &&
+        entry.slot === other.slot &&
+        JSON.stringify(entry.agent) === JSON.stringify(other.agent)
+      );
     })
   );
 }

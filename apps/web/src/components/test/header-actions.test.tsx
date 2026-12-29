@@ -48,6 +48,25 @@ describe("detail page header controls", () => {
     }
   });
 
+  it("folds a run's deeds to their icons where there is no room, each still named", () => {
+    const html = render(
+      <RunHeaderActions
+        conversationHref="/o/acme/chat/cs_1"
+        onReply={() => {}}
+        replyPending={false}
+        canRerun
+        canCancel
+        rerunPending={false}
+        cancelPending={false}
+        onRerun={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(html).toContain('href="/o/acme/chat/cs_1"');
+    expect(html.match(/<svg/g)).toHaveLength(4);
+    expect(html.match(/class="max-sm:sr-only @max-xl\/bar:sr-only"/g)).toHaveLength(4);
+  });
+
   it("keeps the filled button at the same height, with the variant's own fill", () => {
     const [primary] = buttonClasses(
       render(<HeaderActionButton primary>Activate</HeaderActionButton>),

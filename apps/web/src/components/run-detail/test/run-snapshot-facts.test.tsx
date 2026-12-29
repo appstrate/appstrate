@@ -69,10 +69,20 @@ describe("RunSnapshotInspector — the run's facts", () => {
       expect(html).toContain(">veille</a>");
     });
 
-    it("leads nowhere when it is inline, deleted, or not the reader's to open", () => {
-      expect(executed({ packageId: "@inline/x", package_ephemeral: true })).toBe("veille");
-      expect(executed({ packageId: null })).toBe("veille");
-      expect(executed({}, ["runs:read"])).toBe("veille");
+    it("leads nowhere when it is inline or deleted, which it says, or not the reader's to open", () => {
+      const said = (...of: Parameters<typeof executed>) => {
+        const html = executed(...of);
+        expect(html).not.toContain("<a");
+        return html
+          .replace(/<[^>]*>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      };
+      expect(said({ packageId: "@inline/x", package_ephemeral: true })).toBe(
+        `veille ${agentsFr["runs.inlineBadge"]}`,
+      );
+      expect(said({ packageId: null })).toBe(`veille ${agentsFr["runs.deletedAgentBadge"]}`);
+      expect(said({}, ["runs:read"])).toBe("veille");
     });
   });
 

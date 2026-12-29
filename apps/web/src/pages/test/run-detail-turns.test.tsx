@@ -56,6 +56,27 @@ describe("the head of a run's page", () => {
   });
 });
 
+describe("the crumb of a run's agent", () => {
+  const agent = { icon: "lucide:telescope", color: "blue" };
+  const trail = () => breadcrumbStore.getState().entries;
+
+  it("carries the agent's tile, before the run's number", async () => {
+    await page(run(), { agent });
+    expect(trail().map(({ label }) => label)).toEqual(["Agents", "Rapport trimestriel", "Run #2"]);
+    expect(trail().map((entry) => entry.agent)).toEqual([
+      undefined,
+      { id: "@acme/reporter", name: "Rapport trimestriel", ...agent },
+      undefined,
+    ]);
+  });
+
+  it("is no part of a sub-run's trail, whose title names the agent", async () => {
+    await page(run({ root_run_id: "run_1" }), { agent });
+    expect(trail().some((entry) => entry.agent !== undefined)).toBe(false);
+    expect(trail()[trail().length - 1]!.label).toBe("reporter #2");
+  });
+});
+
 describe("the way from a run's page to the chat", () => {
   it("is « Répondre » where the server says the reader may: a new conversation opens", async () => {
     for (const can_reply of [undefined, false]) {

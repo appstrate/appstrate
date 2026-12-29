@@ -213,7 +213,7 @@ describe("« Voir le package » (the agent menu)", () => {
     const html = renderIn(false, <FirstGroupProbe />, (qc) =>
       qc.setQueryData(detailKey("spc_a"), reporter()),
     );
-    expect(html).toContain("<p>build:view-package</p>");
+    expect(html).toContain("<p>build:view-package,copy-id</p>");
   });
 });
 

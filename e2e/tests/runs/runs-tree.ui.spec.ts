@@ -241,7 +241,7 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
         toggle.boundingBox(),
         page.getByRole("heading", { level: 1 }).boundingBox(),
       ]);
-      // At the end of the title's row.
+      // At the end of the title's row, the header's only one.
       expect(button!.x + button!.width).toBeGreaterThan(width - 32);
       expect(button!.y).toBeLessThan(title!.y + title!.height);
       await toggle.click();
@@ -256,6 +256,43 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
       ({ parentElement: box }) => box!.scrollWidth - box!.clientWidth,
     );
     expect(hidden).toBe(0);
+  }
+});
+
+test("a run's header is one row, as tall as the sidebar's organization row, whatever its width", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  for (const run of runs) run.agent_name = `${run.agent_name} ${"au nom très long ".repeat(6)}`;
+  await mockRunTranscript(page, "veille", []);
+  const at = addressesOf(browserCtx.org);
+  const header = page.getByRole("main").locator("header").first();
+  const heightOf = async (box: Locator) => (await box.boundingBox())!.height;
+  // At 1920 and 1280 the panel is docked, open; under them its button is in the header.
+  for (const width of [1920, 1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    // A root, then a run three levels under it.
+    for (const id of ["veille", "fiche"]) {
+      await page.goto(at.studio(runRest("@acme/veille", id)));
+      await expect(header.getByRole("heading", { level: 1 })).toBeVisible();
+      const toggle = header.getByRole("button", { name: "Afficher les détails du run" });
+      if (width <= 1024) await expect(toggle).toBeInViewport({ ratio: 1 });
+      expect(await heightOf(header)).toBe(56);
+      // The tile is the agent's: on its crumb, which keeps it alone where there is no room for its
+      // name, and before the title of a sub-run, which names it.
+      const agent = header.getByRole("link", { name: "@acme/veille", exact: true });
+      if (id === "veille") {
+        await expect(agent).toBeInViewport({ ratio: 1 });
+        if (width === 390) expect((await agent.boundingBox())!.width).toBe(28);
+      } else await expect(agent).toHaveCount(0);
+      const title = header.getByRole("heading", { level: 1 }).locator("..");
+      await expect(title.locator(":scope > [aria-hidden]")).toHaveCount(id === "veille" ? 0 : 1);
+      if (width >= 768)
+        expect(await heightOf(page.locator('[data-sidebar="header"]').first())).toBe(56);
+      // Nothing of it runs past its box.
+      expect(await header.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
   }
 });
 
@@ -304,7 +341,7 @@ test("a run's panel keeps its text on one left edge and its sections edge to edg
   await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(960);
   await expectAligned(tab("Vue d’ensemble"));
   await panel.getByRole("button", { name: "Agrandir le panneau" }).click();
-  await expectAligned(panel.getByText("Run #42", { exact: true }));
+  await expectAligned(panel.getByTitle("@acme/veille", { exact: true }));
 });
 
 test("a launched run's line keeps its name and what it did in view, on a phone and in a wide column", async ({

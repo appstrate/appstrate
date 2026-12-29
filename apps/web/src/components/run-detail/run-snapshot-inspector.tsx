@@ -23,7 +23,9 @@ import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import { RunDuration } from "../run-duration";
 import type { OpenFile } from "../side-panel/file-page";
 import { PANEL_SECTIONS_CLASS, PanelSection } from "../side-panel/panel-section";
+import { RunProvenanceBadges } from "../run-provenance-badges";
 import { RunInput } from "./run-input";
+import { RunParentFact } from "./run-parent-fact";
 import { SnapshotValue } from "./run-input-facts";
 import { RunTreeCard } from "./run-tree-card";
 import { HealthAction, HealthCard, HealthCardItem } from "../health-card";
@@ -159,13 +161,16 @@ export function RunSnapshotInspector({
             <PanelSection title={t("run.infoExecution")} quiet>
               <SectionFacts>
                 <Fact label={t("run.sourceAgent")}>
-                  {agentHref ? (
-                    <Link className="text-primary hover:underline" to={agentHref}>
-                      {agentExecuted}
-                    </Link>
-                  ) : (
-                    agentExecuted
-                  )}
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {agentHref ? (
+                      <Link className="text-primary hover:underline" to={agentHref}>
+                        {agentExecuted}
+                      </Link>
+                    ) : (
+                      agentExecuted
+                    )}
+                    <RunProvenanceBadges run={run} />
+                  </span>
                 </Fact>
                 {!run.package_ephemeral && (
                   <Fact label={t("run.infoVersion")}>{versionText(run, t)}</Fact>
@@ -173,6 +178,7 @@ export function RunSnapshotInspector({
                 <Fact label={t("run.infoTriggerType")}>
                   {t(`run.triggerType.${getRunTriggerType(run)}`)}
                 </Fact>
+                <RunParentFact run={run} parent={view.ancestors[view.ancestors.length - 1]} />
                 {run.scheduleId && (
                   <Fact label={t("run.triggerType.schedule")}>
                     <Link

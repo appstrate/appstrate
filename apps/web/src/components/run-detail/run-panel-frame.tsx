@@ -2,8 +2,11 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "@appstrate/ui/cn";
 import { LOCAL_STORAGE_KEYS } from "@appstrate/ui/local-storage";
 import type { RunPanelPage, RunPanelState } from "../../lib/run-panel";
+import type { BreadcrumbEntry } from "../../stores/breadcrumb-store";
+import { CrumbName } from "../shell-breadcrumb";
 import { PanelContent } from "../side-panel/panel-content";
 import type { PanelNav } from "../side-panel/panel-page";
 import { createPanelWidth } from "../side-panel/panel-width";
@@ -32,6 +35,40 @@ export function RunPanelToggle({ panel }: { panel: RunPanel }) {
 }
 
 /**
+ * The run the enlarged panel is about, as the header it covers says it: its agent, then its number
+ * (`children`), which an inline run, alone of its agent, lacks.
+ */
+export function RunPanelSubject({
+  agent,
+  children,
+}: {
+  agent: BreadcrumbEntry;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <span
+        title={agent.label || undefined}
+        className={cn(
+          "flex min-w-0 items-center gap-2",
+          children && "text-muted-foreground text-sm font-normal",
+        )}
+      >
+        <CrumbName crumb={agent} />
+      </span>
+      {children && (
+        <>
+          <span aria-hidden className="text-border font-normal">
+            /
+          </span>
+          <span className="shrink-0">{children}</span>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
  * The side panel of a run's page, the run read or on its way: its three tabs over the shown one's
  * content (`children`), and the `pages` over them.
  */
@@ -46,7 +83,7 @@ export function RunPanelFrame({
   panel: RunPanel;
   /** The run drawn: another one starts afresh. */
   runId?: string;
-  /** The page's title, for the enlarged panel that covers it. */
+  /** A `RunPanelSubject`, for the enlarged panel that covers the header. */
   subject: ReactNode;
   pages: RunPanelState["pages"];
   renderPage: (page: RunPanelPage, nav: PanelNav) => ReactNode;

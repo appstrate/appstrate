@@ -180,10 +180,7 @@ describe("the parts of a thread", () => {
   it("hold their place for the run a plain press opens, not for one opened in another tab", async () => {
     const page = await view([message(1, null), message(2, 1)], { whole: true });
     const pick = spyOn(page.propsOf(ThreadScroller)[0]!.scroll, "pick");
-    const links = page
-      .elements()
-      .filter(({ tagName }) => tagName === "A")
-      .slice(0, 2);
+    const links = page.links().slice(0, 2);
     expect(links.map(({ attributes }) => attributes.get("href"))).toEqual([
       agentPage("run_1"),
       traceOf("run_1"),
@@ -441,7 +438,7 @@ describe("the side panel of the page", () => {
     expect(shows(await view(exchange()))).toEqual(["overview", null]);
   });
 
-  it("has one button, after the page's actions, or at the end of the title's row on a phone", async () => {
+  it("has one button, after the title and the page's actions, on a phone too", async () => {
     const inOrder = async () => {
       const page = await view(exchange(), { permissions: WRITER });
       await panelOf(page)?.close();
@@ -451,7 +448,7 @@ describe("the side panel of the page", () => {
         .map(nameOf)
         .filter((name) => /^Run #2$|Relancer|Afficher les détails/.test(name));
     };
-    expect(await inOrder()).toEqual(["Run #2", "Afficher les détails du run", "Relancer"]);
+    expect(await inOrder()).toEqual(["Run #2", "Relancer", "Afficher les détails du run"]);
     docked = true;
     expect(await inOrder()).toEqual(["Run #2", "Relancer", "Afficher les détails du run"]);
   });
@@ -606,7 +603,12 @@ describe("the side panel of the page", () => {
     expect(page.address()).toBe("PUSH run_1#results");
     expect(shows(page)).toEqual(["results", null]);
     expect(page.propsOf(SidePanel)[0]!.subject).toMatchObject({
-      props: { children: [{ props: { children: "Run #1" } }, expect.anything()] },
+      props: {
+        children: [
+          { props: { agent: { label: "Rapport trimestriel" }, children: "Run #1" } },
+          expect.anything(),
+        ],
+      },
     });
     // The way to its Trace is the page's own run's too.
     await page.follow("Trace");

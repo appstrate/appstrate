@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePackageDetail } from "../hooks/use-packages";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
+import { useAgentCrumb, useListedAgent } from "../hooks/use-agent-crumb";
 import { useInAppLinks } from "../hooks/use-in-app-links";
 import { useRun } from "../hooks/use-runs";
 import { useRefreshOnPublishedFiles } from "../hooks/use-run-transcript";
@@ -19,11 +20,11 @@ import { ResourceReadSpace } from "../components/resource-read-space";
 import { RunDetailSkeleton } from "../components/loading-skeletons";
 import { useReadShownRun } from "../hooks/use-run-reads";
 import { useUrlModal } from "../hooks/use-url-modal";
-import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { isUnreadable } from "../api/errors";
 import { formatDateField } from "../lib/format-date";
 import { conversationKey } from "../lib/run-conversation";
-import { agentsKeys, runConversationKeys } from "../lib/query-keys";
+import { runConversationKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
 import { shownRunStatus } from "../lib/shown-run-status";
 import { RunActions } from "../components/run-detail/run-actions";
@@ -42,17 +43,12 @@ import {
   type TranscriptReading,
 } from "@appstrate/ui/transcript/use-transcript";
 import { RunStatusBadge } from "../components/status-badge";
-import { RunProvenanceBadges } from "../components/run-provenance-badges";
-import { SubRunsPill } from "../components/sub-runs-pill";
-import { RunOriginLink, RunParentLink } from "../components/run-detail/run-parent-link";
-import { RunChatLink } from "../components/run-chat-link";
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
 import { OVERVIEW_HASH, TURNS_PARAM } from "../lib/run-panel";
 import { traceOpening } from "../lib/run-trace";
 import { isQueryInFlight } from "../lib/query-state";
-import { useStudioPath, useCurrentSpaceId, useCurrentOrgId } from "../hooks/use-scope";
-import { packageRest } from "../lib/addresses";
+import { useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
 
 /** Read in the run's own space (`ResourceReadSpace`). */
 export function RunDetailPage() {
@@ -142,15 +138,11 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const navigate = useNavigate();
   const followLink = useInAppLinks();
   const stateNumber = (location.state as { runNumber?: number } | null)?.runNumber;
-  const orgId = useCurrentOrgId();
-  const spaceId = useCurrentSpaceId();
   const { data: agent, isLoading: agentLoading } = usePackageDetail(
     "agent",
     isInlinePath ? undefined : packageId,
   );
   const runNumber = run.runNumber ?? stateNumber;
-
-  const qc = useQueryClient();
 
   useReadShownRun(run);
 
@@ -163,13 +155,11 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const agentName = useRunAgentName({ enabled: run.root_run_id != null });
   const turns = useUrlModal(TURNS_PARAM);
 
-  const knownAgent = qc
-    .getQueryData<AgentListItem[]>(agentsKeys.list(orgId, spaceId))
-    ?.find((candidate) => candidate.id === packageId);
-  const knownAgentName = knownAgent?.display_name;
-  // The agent's own tile, as its page and its cards draw it. An inline run has
-  // no agent to read it from and gets the default tile.
+  // The name and tile the agents list already holds stand in while the detail loads. An inline run
+  // has no agent to read them from and gets the default tile.
+  const knownAgent = useListedAgent(packageId);
   const identity = isInlinePath ? undefined : (agent ?? knownAgent);
+  const agentCrumb = useAgentCrumb(packageId, identity, agentLoading);
   const date = run.started_at ? formatDateField(run.started_at) : "";
   const isInline = enrichedRun.package_ephemeral;
   const inlineName = inlineRunDisplayName(enrichedRun.agent_name, t("runs.inlineBadge"));
@@ -178,7 +168,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   // the runs list for an inline run, which has no agent page. A sub-run sits
   // under the runs that led to it instead.
   const isSubRun = run.root_run_id != null;
-  const parent = ancestors[ancestors.length - 1];
   const firstCrumb = isInline ? { label: t("runs.title"), href: studio("runs") } : listCrumb;
   const trail = isSubRun
     ? [
@@ -190,16 +179,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
       ]
     : isInline
       ? [firstCrumb]
-      : [
-          firstCrumb,
-          // The name the agents list already holds stands in while the detail
-          // loads; the id is the fallback for an agent with no name, never a
-          // placeholder for one whose name is still on its way.
-          {
-            label: agent?.display_name || knownAgentName || packageId,
-            href: `${studio(packageRest("agent", packageId))}#runs`,
-          },
-        ];
+      : [firstCrumb, agentCrumb];
 
   const runCrumbLabel = runNumber
     ? t("run.breadcrumb", { number: runNumber })
@@ -213,35 +193,25 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     // The Work shell gives such a page its whole height, and none of its column.
     <div data-page-fill className="flex min-h-80 flex-1 flex-col" onClick={followLink}>
       <DetailBar
+        // The agent's tile stands before its name: the title of a sub-run and of an inline run is
+        // that name, any other run's is its number, after the agent's own crumb.
         icon={
-          <PackageIcon
-            type="agent"
-            id={packageId}
-            name={identity?.display_name}
-            icon={identity?.icon}
-            color={identity?.color}
-          />
+          (isSubRun || isInline) && (
+            <PackageIcon
+              type="agent"
+              id={packageId}
+              name={identity?.display_name}
+              icon={identity?.icon}
+              color={identity?.color}
+              size="sm"
+            />
+          )
         }
-        title={title}
+        title={isSubRun ? runReference(agentName(run), run) : title}
         trail={trail}
-        current={isSubRun ? runReference(agentName(run), run) : undefined}
-        badge={
-          <>
-            {/* No unread dot here: this page is the reading. */}
-            <RunStatusBadge status={shownRunStatus(enrichedRun)} />
-            <RunProvenanceBadges run={enrichedRun} />
-            <SubRunsPill subRuns={enrichedRun.sub_runs} />
-            {isSubRun ? (
-              // The trail names it from `md`: on a phone it keeps its last segment alone.
-              parent && (
-                <RunParentLink parent={parent} spaceId={run.spaceId} className="md:hidden" />
-              )
-            ) : (
-              <RunOriginLink run={enrichedRun} />
-            )}
-            <RunChatLink run={enrichedRun} />
-          </>
-        }
+        // No unread dot here: this page is the reading. Where the run comes from, what launched it
+        // and what it launched are its panel's.
+        badge={<RunStatusBadge status={shownRunStatus(enrichedRun)} compact />}
         actions={
           <RunActions
             key={runId}
@@ -260,7 +230,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
       </div>
       <RunJournal
         run={enrichedRun}
-        agentName={agent?.display_name || knownAgentName || packageId}
+        agentName={identity?.display_name || packageId}
         panel={{
           tab: state.open ? panel.tab : null,
           page: state.open ? shown : null,
@@ -279,7 +249,12 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
           },
         }}
       />
-      <RunSidePanel panel={panel} run={enrichedRun} title={title}>
+      <RunSidePanel
+        panel={panel}
+        run={enrichedRun}
+        agent={isInline ? { label: inlineName, agent: { id: packageId } } : agentCrumb}
+        title={title}
+      >
         <RunTab
           tab={panel.tab}
           view={view}
