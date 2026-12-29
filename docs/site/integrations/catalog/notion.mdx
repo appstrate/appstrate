@@ -1,40 +1,17 @@
 ---
 title: Notion
-description: Connect Notion to your Appstrate agents, with the direct API integration or Notion's hosted MCP server.
+description: Connect Notion to your Appstrate agents, through Notion's hosted MCP server.
 ---
 
 ## Overview
 
-Notion is a workspace for notes, docs and databases. Appstrate ships two Notion integrations, as separate packages.
-
-| Integration             | Source     | How the agent reaches Notion                                                                    |
-| ----------------------- | ---------- | ----------------------------------------------------------------------------------------------- |
-| `@appstrate/notion`     | `api_call` | Calls the Notion REST API directly. Needs an OAuth client registered by an administrator.       |
-| `@appstrate/notion-mcp` | Remote MCP | Uses Notion's hosted MCP server. The OAuth client is provisioned automatically at connect time. |
+Notion is a workspace for notes, docs and databases. `@appstrate/notion-mcp` reaches it through Notion's hosted MCP server and its tool catalogue.
 
 Notion does not use OAuth scopes: access is granted per page and database when the user authorizes.
 
 ## Connect Notion
 
-For the MCP integration, activate it and members click Connect. For the API integration:
-
-<Steps>
-<Step>
-
-Create a public integration (type "Public") under "My integrations" ([open](https://www.notion.so/my-integrations)).
-
-</Step>
-<Step>
-
-Register the redirect URI `APP_URL` followed by `/api/integrations/callback`, as shown in the integration's setup panel.
-
-</Step>
-<Step>
-
-In Appstrate, open the integration and register the OAuth client (client ID and client secret). See [Set Up an Integration](/integrations/oauth-clients#setting-up-an-integration).
-
-</Step>
-</Steps>
+Activate the integration, then members click Connect. The OAuth client is provisioned automatically at connect time: there is nothing to register.
 
 ## Use it in an agent
 

@@ -5,7 +5,7 @@ import { classify, loadClassified } from "./load.ts";
 import { declaredTools, serverEntryPoint, diffTools } from "./mcp-local-parity.ts";
 import { diffToolSets } from "./tool-diff.ts";
 import { resolveToken, resolveAccessToken, credentialedCount, _resetCredsCache } from "./creds.ts";
-import { remoteUrl, toolsPolicyKeys, authedEndpoint } from "./remote-parity.ts";
+import { remoteUrl, declaredServerTools, authedEndpoint } from "./remote-parity.ts";
 import {
   PUBLISHED_CATALOGS,
   checkPublishedCatalog,
@@ -499,12 +499,19 @@ describe("remote manifest accessors", () => {
   });
 
   it("reads tools_policy keys", () => {
-    expect(toolsPolicyKeys({ tools_policy: { create_task: {}, get_task: {} } }).sort()).toEqual([
-      "create_task",
-      "get_task",
-    ]);
-    expect(toolsPolicyKeys({})).toEqual([]);
-    expect(toolsPolicyKeys({ tools_policy: [] })).toEqual([]);
+    expect(declaredServerTools({ tools_policy: { create_task: {}, get_task: {} } }).sort()).toEqual(
+      ["create_task", "get_task"],
+    );
+    expect(declaredServerTools({})).toEqual([]);
+    expect(declaredServerTools({ tools_policy: [] })).toEqual([]);
+    // The platform serves an `api_call`: the server's listing never has it.
+    expect(
+      declaredServerTools({
+        auths: { oauth: {}, pat: {} },
+        tools_policy: { get_me: {}, api_call__oauth: {} },
+        _meta: { "dev.appstrate/api": { auths: { oauth: {}, pat: {} } } },
+      }),
+    ).toEqual(["get_me"]);
   });
 });
 
@@ -793,7 +800,7 @@ describe("checkAuthRejection", () => {
       manifest: { auths: { primary: { type: "oauth2" } } },
     });
     expect(await checkAuthRejection(slack, { fetchImpl: provider({}) })).toEqual([]);
-    expect(await checkAuthRejection(entry({ packageId: "@appstrate/notion" }))).toEqual([]);
+    expect(await checkAuthRejection(entry({ packageId: "@appstrate/linear" }))).toEqual([]);
   });
 
   it("FAILs a probed package whose manifest delivers no header", async () => {
@@ -933,9 +940,9 @@ describe("checkScopeEcho", () => {
 describe("checkAuthLiveness", () => {
   const okFetch = (status: number): typeof fetch =>
     (async () => new Response(null, { status })) as unknown as typeof fetch;
-  // @appstrate/github is a seeded probe.
-  const ghEntry = entry({
-    packageId: "@appstrate/github",
+  // @appstrate/brevo is a seeded probe.
+  const probed = entry({
+    packageId: "@appstrate/brevo",
     manifest: {
       auths: {
         primary: {
@@ -952,7 +959,7 @@ describe("checkAuthLiveness", () => {
   });
 
   it("returns [] for an uncovered package (no probe)", async () => {
-    const f = await checkAuthLiveness(entry({ packageId: "@appstrate/notion" }), {
+    const f = await checkAuthLiveness(entry({ packageId: "@appstrate/linear" }), {
       fetchImpl: okFetch(200),
     });
     expect(f).toEqual([]);
@@ -960,32 +967,32 @@ describe("checkAuthLiveness", () => {
 
   it("WARNs when a probe exists but no credential is configured", async () => {
     _resetCredsCache();
-    const f = await checkAuthLiveness(ghEntry, { fetchImpl: okFetch(200) });
+    const f = await checkAuthLiveness(probed, { fetchImpl: okFetch(200) });
     expect(f).toHaveLength(1);
     expect(f[0]!.severity).toBe("warn");
     expect(f[0]!.message).toContain("no credential");
   });
 
   it("INFO on expected status with a credential", async () => {
-    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/github": "tok" });
+    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/brevo": "tok" });
     _resetCredsCache();
-    const f = await checkAuthLiveness(ghEntry, { fetchImpl: okFetch(200) });
+    const f = await checkAuthLiveness(probed, { fetchImpl: okFetch(200) });
     expect(f[0]!.severity).toBe("info");
   });
 
   it("FAILs on an unexpected status (token rejected)", async () => {
-    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/github": "bad" });
+    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/brevo": "bad" });
     _resetCredsCache();
-    const f = await checkAuthLiveness(ghEntry, { fetchImpl: okFetch(401) });
+    const f = await checkAuthLiveness(probed, { fetchImpl: okFetch(401) });
     expect(f[0]!.severity).toBe("fail");
     expect(f[0]!.message).toContain("401");
   });
 
   it("reports a transport error without the query key its message quotes", async () => {
-    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/github": "s3cret" });
+    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/brevo": "s3cret" });
     _resetCredsCache();
     const f = await checkAuthLiveness(
-      entry({ packageId: "@appstrate/github", manifest: queryManifest }),
+      entry({ packageId: "@appstrate/brevo", manifest: queryManifest }),
       {
         fetchImpl: (async (url: string) => {
           throw new Error(`cannot reach ${url}`);
@@ -1016,12 +1023,12 @@ describe("checkAuthLiveness", () => {
   });
 
   it("WARNs on a network error", async () => {
-    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/github": "tok" });
+    process.env.CONFORMANCE_TOKENS = JSON.stringify({ "@appstrate/brevo": "tok" });
     _resetCredsCache();
     const boom = (async () => {
       throw new Error("ENOTFOUND");
     }) as unknown as typeof fetch;
-    const f = await checkAuthLiveness(ghEntry, { fetchImpl: boom });
+    const f = await checkAuthLiveness(probed, { fetchImpl: boom });
     expect(f[0]!.severity).toBe("warn");
   });
 });

@@ -51,7 +51,6 @@ interface AuthProbe {
 
 /** package id → probe. Each invalid-credential status was checked by hand. */
 export const AUTH_PROBES: Record<string, AuthProbe> = {
-  "@appstrate/github": { url: "https://api.github.com/user", expectStatus: [200] },
   "@appstrate/slack": {
     url: "https://slack.com/api/auth.test",
     expectStatus: [200],
