@@ -430,6 +430,26 @@ describe("named conversations", () => {
       expect(await conversationOf(opener.id)).toMatchObject({ id: row!.id, title: null });
     });
 
+    it("is no value of another type than a text, in a reply or before it", async () => {
+      const filed = "appfile://file_0123456789abcdef";
+      const fields = { message: { type: "object", properties: { text: { type: "string" } } } };
+      const typed = await seedServedAgent(ctx, "typed", { fields });
+      const say = (previous: { id: string }, message: object) =>
+        post(`/api/agents/${typed}/run`, { input: { message }, previous_response_id: previous.id });
+      const opened = (message: unknown, authoredFields: string[] | null) =>
+        seedTurn(ctx, typed, { messageField: "message", input: { message }, authoredFields });
+      for (const opener of [
+        await opened({ text: "Hidden" }, null),
+        await opened({ text: "Hello" }, ["message"]),
+        await opened(filed, ["message"]),
+      ]) {
+        await created(await say(opener, { text: "Go on" }));
+        expect(await stored(eq(chatSessions.exchangeId, opener.id))).toMatchObject([
+          { title: null },
+        ]);
+      }
+    });
+
     it.each([
       [
         "what they wrote",
@@ -544,6 +564,44 @@ describe("named conversations", () => {
         expect(await counted("between", who)).toBe(total);
       }
     });
+
+    it.each(["operator", "viewer"] as const)(
+      "shows no name to a member, %s, with a run of their own in the exchange, nor finds it",
+      async (preset) => {
+        const colleague = await memberContext(ctx, "member", preset);
+        const opener = await wrote("Hello");
+        const second = await reply(opener);
+        const own = await wrote("Theirs", { previous: opener, userId: colleague.user.id });
+        const [row] = await stored();
+        expect((await rename(row!.id, { title: "Between us" })).status).toBe(204);
+
+        const { rawKey } = await seedApiKey({
+          orgId: ctx.orgId,
+          spaceId: ctx.defaultSpaceId,
+          createdBy: colleague.user.id,
+          scopes: ["runs:read", "agents:read"],
+        });
+        const nameless = { id: null, title: null, total: 1 };
+        for (const headers of [authHeaders(colleague), { Authorization: `Bearer ${rawKey}` }]) {
+          const read = (path: string) => app.request(path, { headers });
+          expect((await read(`/api/runs/${second.id}`)).status).toBe(404);
+          const detail = (await (await read(`/api/runs/${own.id}`)).json()) as {
+            input: unknown;
+            conversation: Summary;
+          };
+          expect(detail).toMatchObject({ input: { message: "Theirs" }, conversation: nameless });
+          for (const path of ["/api/runs", orgRuns(), agentRuns()]) {
+            const { data } = (await (await read(path)).json()) as {
+              data: { id: string; conversation: Summary }[];
+            };
+            expect(data).toMatchObject([{ id: own.id, conversation: nameless }]);
+            expect(await found("between", headers, path)).toEqual([]);
+          }
+        }
+        expect(await counted("between", colleague)).toBe(0);
+        expect(await counted("between")).toBe(3);
+      },
+    );
 
     it("finds nothing by a name beside a run that shows none", async () => {
       const opener = await wrote("Between us");

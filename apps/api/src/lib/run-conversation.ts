@@ -26,6 +26,8 @@ import { likeContains } from "@appstrate/db/like-pattern";
 import { chatSessions, packages, runs } from "@appstrate/db/schema";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { actorOwns } from "./actor.ts";
+import { readsAgentContent, type SpaceGrant } from "./permissions.ts";
+import { canReadEveryRun } from "./run-visibility.ts";
 
 /** The id of the run that opened the conversation, which may be deleted. */
 export const conversationKey = sql<string>`coalesce(${runs.conversationId}, ${runs.id})`;
@@ -117,8 +119,7 @@ export function inConversation(readable: SQL): SQL {
 export interface NameReader {
   orgId: string;
   actor: Actor | null;
-  /** The spaces where they read what a run was given, which a name may come from. */
-  inputSpaces: ReadonlySet<string>;
+  grants: readonly SpaceGrant[];
 }
 
 /** Whether the named conversation of a `chat_sessions` row is the actor's own. */
@@ -126,9 +127,16 @@ export function ownName(actor: Actor | null): SQL {
   return actor?.type === "user" ? eq(chatSessions.userId, actor.id) : sql`false`;
 }
 
-/** Whether the reader is told the name a `chat_sessions` row holds. */
-export function nameServed({ actor, inputSpaces }: NameReader): SQL {
-  return or(ownName(actor), inArray(chatSessions.spaceId, [...inputSpaces]))!;
+/**
+ * Whether the reader is told the name a `chat_sessions` row holds: its person, and who reads the
+ * input of all their runs, where it comes from. A run of the reader's own in the exchange gives them
+ * nothing of its person's.
+ */
+export function nameServed({ actor, grants }: NameReader): SQL {
+  const spaceIds = grants
+    .filter((g) => canReadEveryRun(g.permissions) && readsAgentContent(g.permissions))
+    .map((g) => g.spaceId);
+  return or(ownName(actor), inArray(chatSessions.spaceId, spaceIds))!;
 }
 
 /**

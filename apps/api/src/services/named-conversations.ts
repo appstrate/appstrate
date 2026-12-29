@@ -7,6 +7,7 @@
  */
 
 import { and, asc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { FILE_URI_PREFIX, isFileUri } from "@appstrate/core/file-uri";
 import type { QuestionReply } from "@appstrate/core/question";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
@@ -36,13 +37,17 @@ export function announceConversations(conversations: readonly NamedConversation[
 
 /** What the person at the dashboard replies with: a message, or their answer to a question. */
 export interface DashboardReply {
-  message: string | null;
+  /** The value they gave the message field, of the type the agent declares; null when not theirs. */
+  message: unknown;
   answer: QuestionReply | undefined;
 }
 
-/** The words of a reply that are the person's own: the choices of a question are its agent's. */
+/**
+ * The words of a reply that are the person's own: a text, not a file or a value of another type
+ * ({@link firstWords} reads the same), and not the choices of a question, which are its agent's.
+ */
 function wordsOf({ message, answer }: DashboardReply): string | null {
-  if (message !== null) return message;
+  if (typeof message === "string" && !isFileUri(message)) return message;
   const answers = answer && "answers" in answer ? answer.answers : [];
   return answers.find((given) => given.text !== undefined)?.text ?? null;
 }
@@ -65,6 +70,8 @@ async function firstWords(
         runsOfConversation(exchangeId),
         eq(runs.userId, userId),
         sql`${runs.messageField} = ANY(${runs.authoredFields})`,
+        sql`jsonb_typeof(${runs.input} -> ${runs.messageField}) = 'string'`,
+        sql`NOT starts_with(${message}, ${FILE_URI_PREFIX})`,
         sql`${message} ~ '\\S'`,
       ),
     )

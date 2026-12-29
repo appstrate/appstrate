@@ -34,12 +34,7 @@ import { guardWhen } from "../middleware/handler-marker.ts";
 import { idempotency } from "../middleware/idempotency.ts";
 import { notFound, conflict, type ResolutionFieldError } from "../lib/errors.ts";
 import { assertRunVisible, messageReader, readNamedRun } from "../lib/named-run.ts";
-import {
-  continuesRun,
-  runReadCondition,
-  runVisibilityFilter,
-  requireRunsRead,
-} from "../lib/run-visibility.ts";
+import { continuesRun, runVisibilityFilter, requireRunsRead } from "../lib/run-visibility.ts";
 import { callerPermissions, callerSpaceGrant, type SpaceGrant } from "../lib/permissions.ts";
 import { parseStrictQuery } from "@appstrate/core/list-query";
 import { setCursorLinkHeader } from "../lib/pagination-link.ts";
@@ -62,7 +57,7 @@ import {
   assertContextFilesFieldAvailable,
   normalizeContextFileUris,
 } from "../services/inline-run.ts";
-import { agentReadIsSummary, holdsPackageWriteAuthority } from "../lib/package-access.ts";
+import { holdsPackageWriteAuthority } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
 import { withoutConnectOffers } from "../services/connect/preflight-connect-offer.ts";
@@ -244,8 +239,8 @@ export async function respondScopedRunList(
     ...parseRunListPage(c, query),
     previousRunId: query.previous_response_id || undefined,
     actor,
-    visibility: runReadCondition([callerSpaceGrant(c)], actor, { messages }),
-    canReadAgentInput: !agentReadIsSummary(c),
+    grant: callerSpaceGrant(c),
+    messages,
   });
   setCursorLinkHeader({ c, hasMore: result.hasMore, lastId: result.data.at(-1)?.id });
   return c.json(result);

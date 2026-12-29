@@ -170,8 +170,9 @@ An exchange its person goes on with from the dashboard has a name: a row of `cha
   wrote, else the text they reply with. Never what a schedule, a colleague or the agent wrote; with
   none, it has no name. `PATCH /api/conversations/{id}` renames it, and takes it
   off the chat list or puts it back (`listed`), from the dashboard alone, without moving it.
-- **The name is shown to its person and to whoever reads the input of the runs** it may come from;
-  `id` to its person alone. An exchange without a name and one whose name is kept read the same.
+- **The name is shown to its person and to whoever reads every run of the space with its input**
+  (`runs:read-all` and `agents:read`), where it may come from; a run of one's own in the exchange is
+  not enough. `id` is shown to its person alone. An exchange without a name and one whose name is kept read the same.
   The search of the run lists matches it for them alone, by the same rule (`nameServed`,
   `lib/run-conversation.ts`).
 - **The chat lists it and opens it, and does nothing else with it**

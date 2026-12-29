@@ -11868,7 +11868,7 @@ export interface components {
             conversation: {
                 /** @description The conversation as its person keeps it, which `PATCH /api/conversations/{id}` renames: made when they reply, from the dashboard, in an exchange one of their own runs opened. Null for anyone else, and for an exchange held otherwise, through the API for one. */
                 id: string | null;
-                /** @description The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads the runs' `input` with `agents:read`. Null for anyone else, and when it has none. */
+                /** @description The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads every run of the space (`runs:read-all`) and their `input` (`agents:read`). Null for anyone else, and when it has none. */
                 title: string | null;
                 /** @description How many messages: the runs of the conversation, without their sub-runs. */
                 total: number;
@@ -12163,7 +12163,7 @@ export interface components {
             conversation?: {
                 /** @description The conversation as its person keeps it, which `PATCH /api/conversations/{id}` renames: made when they reply, from the dashboard, in an exchange one of their own runs opened. Null for anyone else, and for an exchange held otherwise, through the API for one. */
                 id: string | null;
-                /** @description The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads the runs' `input` with `agents:read`. Null for anyone else, and when it has none. */
+                /** @description The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads every run of the space (`runs:read-all`) and their `input` (`agents:read`). Null for anyone else, and when it has none. */
                 title: string | null;
                 /** @description How many messages: the runs of the conversation, without their sub-runs. */
                 total: number;

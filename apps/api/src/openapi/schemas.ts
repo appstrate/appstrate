@@ -2545,7 +2545,7 @@ export const schemas = {
           title: {
             type: ["string", "null"],
             description:
-              "The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads the runs' `input` with `agents:read`. Null for anyone else, and when it has none.",
+              "The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads every run of the space (`runs:read-all`) and their `input` (`agents:read`). Null for anyone else, and when it has none.",
           },
           total: {
             ...RUN_SUMS_PROPERTIES.total,
