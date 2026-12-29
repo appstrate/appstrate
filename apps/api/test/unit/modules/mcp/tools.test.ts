@@ -73,6 +73,7 @@ function makeTools(
     fileAccess: async () => ({ grants: [] }),
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
+    recordAudit: async () => {},
     requestId: "req_test",
     followRunTranscript: () => () => {},
   });
@@ -178,6 +179,7 @@ describe("credential proxy closed in the space", () => {
     fileAccess: async () => ({ grants: [] }),
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
+    recordAudit: async () => {},
     requestId: "req_test",
     followRunTranscript: () => () => {},
   });
@@ -693,6 +695,7 @@ describe("describe", () => {
             fileAccess: async () => ({ grants: [] }),
             authorizeBundle: async () => {},
             placeRootAs: async () => null,
+            recordAudit: async () => {},
             requestId: "req_test",
             followRunTranscript: () => () => {},
           }).map((t) => [t.descriptor.name, t]),

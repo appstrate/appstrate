@@ -15,7 +15,15 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { spacePackages, packages, runs, uploads, chatSessions } from "@appstrate/db/schema";
+import {
+  apiKeys,
+  auditEvents,
+  spacePackages,
+  packages,
+  runs,
+  uploads,
+  chatSessions,
+} from "@appstrate/db/schema";
 import { uploadStream } from "@appstrate/db/storage";
 import type { Actor } from "@appstrate/connect";
 import { getTestApp } from "../../helpers/app.ts";
@@ -932,6 +940,26 @@ describe("mcp file-backed package workflow", () => {
       .from(spacePackages)
       .where(eq(spacePackages.packageId, packageId));
     expect(installed?.packageId).toBe(packageId);
+
+    // Attributed as the REST import is: the credential that acted, and the request it came with.
+    const audited = await db
+      .select({
+        actorType: auditEvents.actorType,
+        actorId: auditEvents.actorId,
+        spaceId: auditEvents.spaceId,
+        requestId: auditEvents.requestId,
+      })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "package.version_created"));
+    const [key] = await db.select({ id: apiKeys.id }).from(apiKeys);
+    expect(audited).toEqual([
+      {
+        actorType: "api_key",
+        actorId: key!.id,
+        spaceId: ctx.defaultSpaceId,
+        requestId: expect.stringMatching(/^req_/),
+      },
+    ]);
 
     const conflictDocId = await publishDoc(
       scope,

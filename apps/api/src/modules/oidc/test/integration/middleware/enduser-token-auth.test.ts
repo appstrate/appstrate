@@ -26,7 +26,7 @@ import * as jose from "jose";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import type { MeConnectionSourceGroup } from "@appstrate/shared-types";
-import { endUsers, integrationConnections, spaces } from "@appstrate/db/schema";
+import { auditEvents, endUsers, integrationConnections, spaces } from "@appstrate/db/schema";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import { createTestUser, createTestOrg } from "../../../../../../test/helpers/auth.ts";
 import { oidcEndUserProfiles } from "@appstrate/db/schema";
@@ -651,6 +651,60 @@ describe("OIDC auth strategy — end-to-end via getTestApp", () => {
     expect(((await ran.json()) as { detail: string }).detail).toContain("agents:run");
   });
 
+  it("a scope beyond the member's role opens nothing, one within it does", async () => {
+    const { organizationMembers, spaceMembers } = await import("@appstrate/db/schema");
+    await db.insert(organizationMembers).values({ userId: authUserId, orgId, role: "guest" });
+    await db.insert(spaceMembers).values({ spaceId, userId: authUserId, presetRole: "viewer" });
+    const { createClient } = await import("../../../services/oauth-admin.ts");
+    const client = await createClient({
+      level: "org",
+      name: "Internal tool",
+      redirectUris: ["https://example.com/cb"],
+      referencedOrgId: orgId,
+      scopes: ["openid", "schedules:read", "end-users:write"],
+    });
+    const token = await mintToken({
+      sub: authUserId,
+      azp: client.clientId,
+      actor_type: "dashboard_user",
+      org_id: orgId,
+      org_role: "guest",
+      email: "stage3@example.com",
+      scope: "openid schedules:read end-users:write",
+    });
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "X-Space-Id": spaceId,
+      "Content-Type": "application/json",
+    };
+    const createEndUser = () =>
+      app.request("/api/end-users", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "Created by a client" }),
+      });
+
+    expect((await app.request("/api/schedules", { headers })).status).toBe(200);
+    expect((await createEndUser()).status).toBe(403);
+
+    // The same token, once the member's role in the space carries the permission.
+    await db
+      .update(spaceMembers)
+      .set({ presetRole: "builder" })
+      .where(eq(spaceMembers.userId, authUserId));
+    const created = await createEndUser();
+    expect(created.status).toBe(201);
+
+    // The trail names the member as the actor, and the client that acted for them.
+    const { id } = (await created.json()) as { id: string };
+    const [event] = await db.select().from(auditEvents).where(eq(auditEvents.resourceId, id));
+    expect(event).toMatchObject({
+      actorType: "user",
+      actorId: authUserId,
+      after: { oauthClientId: client.clientId },
+    });
+  });
+
   it("ignores a spoofed X-Org-Id header when the JWT pinned a different org", async () => {
     // Cross-org escalation guard. A user who is a member of orgs X and Y
     // holds a dashboard token scoped to org X (consent only granted there).
@@ -735,8 +789,8 @@ describe("OIDC auth strategy — end-to-end via getTestApp", () => {
   //
   // The file read routes are gated on `files:read`. An OIDC token's
   // permissions are derived from its SCOPES, so the scope has to be in the
-  // requestable vocabulary (`OIDC_ALLOWED_SCOPES`, which also feeds
-  // `APPSTRATE_BUILTIN_SCOPES` → discovery `scopes_supported`) or every OIDC
+  // requestable vocabulary (`getAppstrateScopes()`, which also feeds
+  // discovery `scopes_supported`) or every OIDC
   // caller loses file access outright — including `start_run`'s
   // file enrichment, which is best-effort and would silently return an
   // EMPTY list rather than an error.
@@ -745,8 +799,7 @@ describe("OIDC auth strategy — end-to-end via getTestApp", () => {
   /**
    * Publish an `agent_output` document on a fresh run, attributed to the
    * principal that will read it. `files:read` alone reaches the caller's OWN
-   * runs; an actor-less run would be visible to `runs:read-all` holders only,
-   * and no OIDC token can carry that scope.
+   * runs; an actor-less run would be visible to `runs:read-all` holders only.
    */
   async function seedRunFile(attribution: {
     userId: string | null;

@@ -20,7 +20,7 @@ import {
   handleImportBundle,
   preflightBundleImport,
 } from "../../services/bundle-import.ts";
-import { recordAudit } from "../../services/audit.ts";
+import type { ContextAuditInput } from "../../services/audit.ts";
 import { asString, jsonResult, refusalResult, ToolRefusal } from "./tool-results.ts";
 import { OPERATION_SPACES_META_KEY } from "@appstrate/core/mcp-spaces";
 import { recordOperationSpaces, type OrgWideSpaces } from "./spaces.ts";
@@ -46,6 +46,11 @@ interface PackageFileToolContext {
     packageId: string,
     record?: (ids: readonly string[]) => Promise<boolean>,
   ) => ReturnType<Parameters<typeof handleImportBundle>[4]>;
+  /**
+   * Records an event of this request in the space the tool acted in (`recordAuditFromContext`):
+   * the principal, the client it came through and the request are the caller's, as on a REST route.
+   */
+  recordAudit: (event: ContextAuditInput, spaceId: string) => Promise<void>;
   orgSpaces?: OrgWideSpaces;
 }
 
@@ -255,16 +260,15 @@ function buildImportPackageFileTool(ctx: PackageFileToolContext): AppstrateToolD
         via: "import:file",
         fileId: file.fileId,
       })) {
-        await recordAudit({
-          orgId: ctx.scope.orgId,
-          spaceId: ctx.scope.spaceId,
-          actorType: "user",
-          actorId: ctx.actor.id,
-          action: "package.version_created",
-          resourceType: "package",
-          resourceId: audit.resourceId,
-          after: audit.after,
-        });
+        await ctx.recordAudit(
+          {
+            action: "package.version_created",
+            resourceType: "package",
+            resourceId: audit.resourceId,
+            after: audit.after,
+          },
+          ctx.scope.spaceId,
+        );
       }
       const response = jsonResult({ ...result, file_uri: fileUri(file.fileId) });
       if (operation.record) response._meta = { [OPERATION_SPACES_META_KEY]: [...operation.ids] };

@@ -233,7 +233,7 @@ export async function syncInstanceClientsFromEnv(): Promise<void> {
     // Deliberately keyed on "would this validate?", not on any particular bad
     // spelling. A rename whose data migration rewrote the stored row is one way
     // to land here and used to have its own branch; a typo, a scope dropped
-    // from `OIDC_ALLOWED_SCOPES`, or a module that stopped contributing one all
+    // from the vocabulary, or a module that stopped contributing one all
     // land here identically, and all of them deserve the same answer.
     const unusableScopes = invalidScopesIn(entry.scopes, "instance");
     if (unusableScopes.length > 0) {

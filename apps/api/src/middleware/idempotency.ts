@@ -16,7 +16,7 @@ import type { Context, Next } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { hasHandlerMarker, markHandler } from "./handler-marker.ts";
 import { ApiError } from "../lib/errors.ts";
-import { getActor } from "../lib/actor.ts";
+import { getActor, getOAuthClientId } from "../lib/actor.ts";
 import {
   acquireIdempotencyLock,
   storeIdempotencyResult,
@@ -121,14 +121,13 @@ export function idempotency(
       });
     }
 
-    const authExtra = c.get("authExtra") as { clientId?: unknown } | undefined;
     const scope: IdempotencyScope = {
       orgId: c.get("orgId"),
       spaceId: c.get("spaceId"),
       principal: idempotencyPrincipal({
         authMethod: c.get("authMethod"),
         apiKeyId: c.get("apiKeyId") ?? null,
-        clientId: typeof authExtra?.clientId === "string" ? authExtra.clientId : null,
+        clientId: getOAuthClientId(c),
         actor: getActor(c),
       }),
     };

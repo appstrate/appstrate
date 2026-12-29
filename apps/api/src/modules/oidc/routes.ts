@@ -31,7 +31,7 @@ import { markSpaceRescope } from "../../middleware/require-permission.ts";
 import { conflict, notFound, invalidRequest, forbidden } from "../../lib/errors.ts";
 import { auditSpaceAssignments, spaceAssignmentSchema } from "../../lib/space-role-assignment.ts";
 import { readJsonBody } from "@appstrate/core/request-body";
-import { listResponse } from "@appstrate/core/list-query";
+import { listResponse, parseStrictQuery } from "@appstrate/core/list-query";
 import { logger } from "../../lib/logger.ts";
 import { EncryptionKeyUnavailableError } from "../../lib/stored-credential.ts";
 import { getClientIp } from "../../lib/client-ip.ts";
@@ -101,7 +101,7 @@ import {
   CREDENTIAL_CHANGE_REVOCATION_FAILED,
   withSmtpOverride,
 } from "@appstrate/db/auth";
-import { getAppstrateScopes } from "./auth/scopes.ts";
+import { getAppstrateScopes, getClientScopes } from "./auth/scopes.ts";
 import { consumeLoginEmailAttempt, resetLoginEmailAttempts } from "./auth/guards.ts";
 import {
   UnverifiedEmailConflictError,
@@ -203,6 +203,8 @@ export const createOAuthClientSchema = z.discriminatedUnion("level", [
   createOrgClientSchema,
   createSpaceClientSchema,
 ]);
+
+const listScopesQuerySchema = z.strictObject({ level: z.enum(["org", "space"]).optional() });
 
 export const smtpConfigUpsertSchema = z
   .object({
@@ -592,7 +594,10 @@ export function createOidcRouter() {
     "/api/oauth/scopes",
     rateLimit(300),
     requireModulePermission("oauth-clients", "read"),
-    async (c) => c.json(listResponse([...getAppstrateScopes()])),
+    async (c) => {
+      const { level } = parseStrictQuery(c, listScopesQuerySchema);
+      return c.json(listResponse([...(level ? getClientScopes(level) : getAppstrateScopes())]));
+    },
   );
 
   router.get(

@@ -31,20 +31,30 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, spyOn
 import { forgetProtocolEras } from "@appstrate/mcp-transport/testing";
 import { getEnv } from "@appstrate/env";
 import type { IntegrationManifest } from "@appstrate/core/integration";
+import * as jose from "jose";
 import { eq, like } from "drizzle-orm";
-import { files, integrationConnections, oauthResource, runs, spaces } from "@appstrate/db/schema";
+import {
+  files,
+  integrationConnections,
+  oauthResource,
+  oidcEndUserProfiles,
+  runs,
+  spaces,
+} from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../test/helpers/app.ts";
 import { db, truncateAll } from "../../../../../test/helpers/db.ts";
 import { flushRedis } from "../../../../../test/helpers/redis.ts";
 import { isLookupTool, readToolPresentation } from "@appstrate/core/mcp-presentation";
 import {
   createTestContext,
+  createTestUser,
   memberContext,
   memberHolding,
   type TestContext,
 } from "../../../../../test/helpers/auth.ts";
 import {
   seedApiKey,
+  seedEndUser,
   seedSpace,
   seedSpaceMember,
   seedSpacePackage,
@@ -1004,6 +1014,55 @@ describe("mcp integration tools", () => {
       expect(await listedBy(caller)).toEqual(both.sort(([a], [b]) => a.localeCompare(b)));
       expect(await listedBy(await instanceCaller(member))).toEqual([[members, true]]);
     });
+  });
+
+  it("serves an end-user's token that end-user's own connection, never one a member shared", async () => {
+    const { publicKey, privateKey } = await jose.generateKeyPair("ES256", { extractable: true });
+    const jwk = { ...(await jose.exportJWK(publicKey)), kid: "mcp-eu", alg: "ES256", use: "sig" };
+    overrideJwks(async () => ({ keys: [jwk] }));
+    const endUser = await seedEndUser({ orgId: owner.orgId, spaceId: owner.defaultSpaceId });
+    const identity = await createTestUser();
+    await db.insert(oidcEndUserProfiles).values({
+      endUserId: endUser.id,
+      authUserId: identity.id,
+      emailVerified: true,
+      status: "active",
+    });
+    const own = await connect(owner, "eu");
+    await db
+      .update(integrationConnections)
+      .set({ userId: null, endUserId: endUser.id })
+      .where(eq(integrationConnections.id, own));
+    const shared = await connect(owner, "team");
+    await seedShares(shared, [owner.defaultSpaceId]);
+    const token = await new jose.SignJWT({
+      actor_type: "end_user",
+      end_user_id: endUser.id,
+      space_id: owner.defaultSpaceId,
+      scope: `${MCP_SCOPE} credential-proxy:call-own`,
+    })
+      .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+      .setSubject(identity.id)
+      .setIssuer(`${getEnv().APP_URL}/api/auth`)
+      .setAudience(getMcpOrgResourceUri(owner.orgId))
+      .setIssuedAt()
+      .setExpirationTime("2m")
+      .sign(privateKey);
+    const caller: Caller = {
+      path: `/api/mcp/o/${owner.orgId}`,
+      headers: { Authorization: `Bearer ${token}` },
+    };
+
+    const served = await callApi(caller, { requests: [get("/contacts")] });
+    expect(entries(served.data)[0]).toMatchObject({ status: 200, body: { ok: true } });
+    const named = await callApi(caller, {
+      requests: [get("/contacts", { connection_id: shared })],
+    });
+    expect(named.data).toMatchObject({
+      code: "invalid_argument",
+      arguments: ["arguments.requests[0].connection_id"],
+    });
+    expect(upstreamAuth()).toEqual(["Bearer tok-eu"]);
   });
 
   describe("the bounds of a result", () => {
