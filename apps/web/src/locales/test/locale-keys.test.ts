@@ -324,15 +324,17 @@ const DYNAMIC_KEY_PREFIXES = [
  */
 const SOURCE_BLOB = SOURCES.map((f) => readFileSync(f, "utf8")).join("\n");
 
+/**
+ * What stands between two same quotes on one line, read once for every key. The whole literal:
+ * `"detail.openRuns"` is no reference to `detail.open`. The closing quote is only looked at, since
+ * it may open the next one: which quote opens and which closes is not known without parsing.
+ */
+const QUOTED = new Set(
+  Array.from(SOURCE_BLOB.matchAll(/(["'`])([^"'`\n]+)(?=\1)/g), (match) => match[2]!),
+);
+
 function isReferenced(key: string): boolean {
-  for (const quote of ['"', "'", "`"]) {
-    // The whole literal, closing quote included: `"detail.open` is no
-    // reference to `detail.open` when it is the head of `"detail.openRuns"`.
-    if (SOURCE_BLOB.includes(quote + key + quote)) return true;
-    for (const ns of en.keys())
-      if (SOURCE_BLOB.includes(`${quote}${ns}:${key}${quote}`)) return true;
-  }
-  return false;
+  return QUOTED.has(key) || [...en.keys()].some((ns) => QUOTED.has(`${ns}:${key}`));
 }
 
 const SOURCE_TEXTS = SOURCES.map((f) => readFileSync(f, "utf8"));
@@ -373,8 +375,6 @@ function isShielded(ns: string, key: string): boolean {
 }
 
 describe("declared keys", () => {
-  // Scans every key against the whole source blob, so it grows with the app;
-  // past ~1000 keys it no longer fits the 5s default on a cold run.
   it(
     "are all still referenced by the source",
     () => {
