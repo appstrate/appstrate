@@ -43,7 +43,7 @@ import { useReadShownRun } from "../../hooks/use-run-reads";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../../hooks/use-run-transcript";
 import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";
-import { lineShown, NO_PAGES } from "../../lib/run-panel";
+import { lineRead, NO_PAGES, type RunPanelPage } from "../../lib/run-panel";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 import { AgentConversationMenu } from "./agent-conversation-menu";
 import { useConversationAgentName } from "./use-agent-conversation-name";
@@ -259,17 +259,20 @@ function ConversationRunTab({
   const view = useRunView(run, { memories: true });
   const [turns, setTurns] = useState(false);
   const { state, dispatch, filter } = panel;
+  // As from the thread: the panel's state follows no address here, which would tell it the run.
+  const openPage = (page: RunPanelPage) =>
+    dispatch({ type: "show-page", runId: run.id, page, moves: false });
   return (
     <RunTab
       tab={panel.tab}
       view={view}
       title={title}
       turnsDetail={{ open: turns, onOpen: () => setTurns(true), onClose: () => setTurns(false) }}
-      trace={{ key: filter ?? "", opening: { filter }, over: lineShown(state, run.id) }}
+      trace={{ key: filter ?? "", opening: { filter }, over: lineRead(state, run.id) }}
       onSelectTab={panel.selectTab}
-      onOpenLine={(id, among) => dispatch({ type: "open-page", page: { kind: "line", id, among } })}
+      onOpenLine={(id, among) => openPage({ kind: "line", id, among })}
       onOpenOutput={(id) => panel.openPage(run.id, { kind: "line", id })}
-      onOpenFile={(file) => dispatch({ type: "open-page", page: { kind: "file", file } })}
+      onOpenFile={(file) => openPage({ kind: "file", file })}
     />
   );
 }

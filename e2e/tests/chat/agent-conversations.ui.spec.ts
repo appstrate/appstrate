@@ -191,6 +191,12 @@ test("replying to a run puts its conversation in the chat, where it goes on at o
       .click();
     const panel = page.getByRole("complementary", { name: "Détails du run" });
     await expect(panel.getByRole("log")).toContainText("Réponse trois");
+    // A line of it opens, and is marked on the way back.
+    await panel.getByText("Réponse trois", { exact: true }).click();
+    await panel.getByRole("button", { name: "Retour : Trace" }).click();
+    await expect(panel.locator('[data-item-id][aria-current="true"]')).toContainText(
+      "Réponse trois",
+    );
     await expect(page).toHaveURL(atPath(here));
 
     // The run its person sent last is one press away.

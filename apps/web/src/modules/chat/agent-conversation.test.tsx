@@ -13,29 +13,36 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 import { nameOf } from "../../test/mount-node.tsx";
 
 const container = installPlainDocument();
+/** The window is wide enough for the panel beside the thread. */
+let docks = false;
 installSpaStorage({
   __APP_CONFIG__: { features: { chat: true }, trustedOrigins: [] },
   location: { pathname: "/", origin: "http://localhost" },
-  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  matchMedia: () => ({ matches: docks, addEventListener() {}, removeEventListener() {} }),
 });
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  docks = false;
+  localStorage.clear();
+});
 
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { MenuActionItem } = await import("../../components/menu-action.tsx");
 const { RenameModal } = await import("../../components/rename-modal.tsx");
+const { DocumentListPanel } = await import("../../components/document-list-panel.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { DropdownMenuContent } = await import("@appstrate/ui/components/dropdown-menu");
 const { ChatPage } = await import("@appstrate/module-chat/ui");
 const { makeConversation } = await import("../../test/run-fixture.ts");
-const { message, named, runPage } = await import("../../test/run-page.tsx");
+const { message, named, runPage, said } = await import("../../test/run-page.tsx");
 const { ChatModulePage } = await import("./chat-page.tsx");
 const { AgentConversationMenu } = await import("./agent-conversation-menu.tsx");
 const { SelectConversationProvider } = await import("@appstrate/module-chat/ui");
-const { mountNode } = await import("../../test/mount-node.tsx");
+const { fileFixture } = await import("../../test/render.tsx");
+const { mountNode, within } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 
 await i18nReady;
@@ -152,6 +159,90 @@ describe("a run of the conversation", () => {
     expect(panel.open).toBe(true);
     expect((panel.children as ReactElement<{ tab: string }>).props.tab).toBe("trace");
     expect(page.address()).toBe("POP chs_1");
+  });
+
+  describe("its Trace", () => {
+    const lines = [
+      { ...said(""), parts: [{ type: "reasoning", content: "Je réfléchis" }] },
+      said("Fini.", "2"),
+    ];
+    /** The Trace of run 1, opened from the thread. */
+    const traced = async () => {
+      docks = true;
+      const page = await chat(EXCHANGE, { transcripts: { run_1: lines, run_2: lines } });
+      const panel = within(() =>
+        page.elements().find(({ attributes }) => attributes.get("id") === "run-panel")!,
+      );
+      const open = async (n: number) => {
+        await within(() => page.parts()[n - 1]!).press("Trace");
+        await page.settle();
+      };
+      await open(1);
+      return { page, panel, open };
+    };
+    type Panel = Awaited<ReturnType<typeof traced>>["panel"];
+    const marked = (panel: Panel) =>
+      panel
+        .elements()
+        .filter(
+          ({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"),
+        )
+        .map(({ attributes }) => attributes.get("data-item-id"));
+
+    it("opens a line, which it marks once back, however fast its reader goes back", async () => {
+      const { panel } = await traced();
+      await panel.press("Je réfléchis");
+      expect(panel.names()).toContain("Retour : Trace");
+      await panel.press("Retour : Trace");
+      expect(marked(panel)).toEqual(["1:0"]);
+      await panel.pressAtOnce("Message de l’agent", "Retour : Trace");
+      expect(marked(panel)).toEqual(["2:0"]);
+    });
+
+    it.each<[string, (at: Awaited<ReturnType<typeof traced>>) => Promise<unknown>]>([
+      [
+        "another tab",
+        async ({ panel }) => {
+          await panel.press("Vue d’ensemble");
+          await panel.press("Trace");
+        },
+      ],
+      ["another run", ({ open }) => open(2)],
+      [
+        "another run, then this one again",
+        async ({ open }) => {
+          await open(2);
+          await open(1);
+        },
+      ],
+      [
+        "the panel closed",
+        async ({ page, panel, open }) => {
+          await panel.press("Fermer");
+          await page.settle();
+          await open(1);
+        },
+      ],
+    ])("marks it no more after %s", async (_what, leave) => {
+      const at = await traced();
+      await at.panel.pressAtOnce("Je réfléchis", "Retour : Trace");
+      expect(marked(at.panel)).toEqual(["1:0"]);
+      await leave(at);
+      expect(at.panel.text()).toContain("Je réfléchis");
+      expect(marked(at.panel)).toEqual([]);
+    });
+  });
+
+  it("opens one of the files it published, from its results", async () => {
+    docks = true;
+    const files = ["bilan.pdf", "notes.md"].map((name) => fileFixture({ name, runId: "run_3" }));
+    const page = await chat(EXCHANGE, { files, permissions: [...WRITER, "files:read"] });
+    await within(() => page.parts()[2]!).press("Trace");
+    await page.press("Résultats");
+    await page.settle();
+    const [list] = page.propsOf(DocumentListPanel);
+    await act(async () => list!.onOpen!(files[0]!));
+    expect(page.names()).toContain("Retour : Résultats");
   });
 });
 
