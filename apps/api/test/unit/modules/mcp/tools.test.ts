@@ -799,11 +799,11 @@ describe("invoke_operation", () => {
     await byName
       .get("invoke_operation")!
       .handler(
-        { operation_id: op.operationId, path_params: { packageId: "@appstrate/firecrawl" } },
+        { operation_id: op.operationId, path_params: { packageId: "@appstrate/firecrawl-mcp" } },
         noExtra,
       );
     const pathname = new URL(calls[0]!.url).pathname;
-    expect(pathname).toContain("@appstrate/firecrawl");
+    expect(pathname).toContain("@appstrate/firecrawl-mcp");
     expect(pathname).not.toContain("%2F");
     expect(pathname).not.toContain("%40");
   });

@@ -28,6 +28,7 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0077`](#0077-run_and_wait-calls-renamed-start_run)                 | `run_and_wait` calls renamed `start_run`     | Release after `beta.77`, app serving      | No                |
 | [`0078`](#0078-chat-messages-as-runs)                                | Every chat message becomes a run             | Release after `beta.77`, after `0076`     | Yes               |
 | [`0079`](#0079-the-direct-call-out-of-agent-drafts)                  | Drafts lose `call_integration_tool`          | Release after `beta.77`, after `0078`     | Yes               |
+| [`0080`](#0080-the-retired-api-integrations)                         | Retired integrations to their organizations  | Release after `beta.77`, after `0079`     | Yes               |
 
 ## The upgrade floor
 
@@ -129,7 +130,7 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
    [`0078`](#0078-chat-messages-as-runs), each dry run then `--apply`. The release refuses to boot,
    naming the script, while either has work left. An instance that ran a build of `main` since
    `v1.0.0-beta.77` runs [`0079`](#0079-the-direct-call-out-of-agent-drafts) next; elsewhere it has
-   nothing to do.
+   nothing to do. Last, [`0080`](#0080-the-retired-api-integrations), on every instance.
 4. Start the release. From here on, going back to `v1.0.0-beta.77` means restoring the dump of step 1:
    no older release reads a conversation `0078` converted, or that a new message was added to.
 5. With the app serving, run [`0077`](#0077-run_and_wait-calls-renamed-start_run).
@@ -895,6 +896,76 @@ while a draft is left; run again, it writes nothing.
 
 Rollback: select the tool again in the agent's editor, on a build that offers it.
 
+## `0080`: the retired API integrations
+
+**Ships in the release after `v1.0.0-beta.77`. Run on every instance with the app STOPPED, after `0079`:
+the release refuses to boot while one of the three packages is left (the `0080` entry of
+`PENDING_DATA_SCRIPTS`).** Staging applies it unattended.
+
+The release no longer ships `@appstrate/firecrawl`, `@appstrate/google-calendar` and
+`@appstrate/google-sheets`: `@appstrate/firecrawl-mcp`, `@appstrate/google-calendar-mcp` and
+`@appstrate/google-sheets-mcp` replace them. Removing an archive leaves its row, which every
+organization would keep seeing, so the script deletes the three. An organization that uses one first
+gets it as a package of its own.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0080-retire-api-integrations.ts [--apply]`;
+under PGlite, the database named (`lib/database-target.ts`). It copies archives, so it needs the
+platform's file storage as well as its database: the `S3_*` and `AWS_*` variables of the platform's
+container and a reachable bucket, or its `FS_STORAGE_PATH`. It stops, the dry run included, when the
+archive to copy is not there.
+
+**Who gets a copy.** An organization that has it switched on in a space, holds a connection, an OAuth
+client, a pin, a default or an offer of it, or has a package (draft or published version) that names
+it. The others no longer see it.
+
+**The copy.** The version shipped last, named `@<organization slug>/<name>`, or `<name>-api` when that
+id is taken. It works as before and gets no update from Appstrate: the organization edits it from
+then on. Its home is a team space where it was on, the default one first, else the default space,
+where it stays off. Whoever may configure integrations in that space (its builders and
+administrators) can now edit the copy, the addresses its credentials may be sent to included, and
+manage its OAuth clients, which only the organization's administrators could. Every OAuth client of
+it serves that space too; a space keeps the default client it had. Move the home if that space is
+the wrong one.
+
+**What follows it.** Connections, with their credentials, OAuth clients, pins, defaults, offers, tool
+approvals, schedules, runs that wait for an answer, call history, webhooks filtered on it, and every
+draft and published version that names it. It stays on where it was on and off where it was off,
+personal spaces included, where no access screen lists it. A space that never switched it on no
+longer finds it in its catalogue, until it is shared from its home. The archives of the published
+versions keep the former id, and a run reads the database's manifest, as with `0071`. A webhook
+filtered on it is switched off in an organization that gets no copy.
+
+**Version ranges.** The platform ran the shipped version whatever an agent, a schedule or a run asked
+for. A copy's range is obeyed, so one the copied version does not satisfy, `draft` included, becomes
+`^<version>`; the report counts them.
+
+**To do by hand.** The names of its tools change: they start with the copy's id, cut at 20
+characters, which the report gives (`appstrate_firecrawl__` becomes `acme_firecrawl__` for `acme`,
+`acme_company_firecra__` for `acme-company`). Two integrations of a run cut to the same prefix are
+told apart by a number, `_2` for the second. The report lists the packages whose draft text
+names the former id or its tools: the script corrects none. Correct them, then publish, since an
+agent runs its latest published version.
+
+**It refuses, changing nothing,** while an organization uses the platform's OAuth client
+(`SYSTEM_INTEGRATIONS`) of one of the three, and names it: that client serves the id it is declared
+for, so the connections would no longer renew. On the release that runs, that organization registers
+an OAuth client of its own, its members reconnect with it, and it deletes the platform's. Then remove
+the entry of the retired id from `SYSTEM_INTEGRATIONS`.
+
+`--apply` runs in one transaction, prints `0080: APPLIED — committed.` and exits 1 while one of the
+three is left; run again, it writes nothing. Two queries say the same before and after:
+
+```sql
+-- 0 once applied
+SELECT count(*) FROM packages WHERE org_id IS NULL
+  AND id IN ('@appstrate/firecrawl', '@appstrate/google-calendar', '@appstrate/google-sheets');
+-- the same count before and after, under the copies' ids
+SELECT integration_package_id, count(*) FROM integration_connections GROUP BY 1 ORDER BY 1;
+```
+
+Rollback: restore the `pg_dump`. The former archives stay in the storage, which
+`scripts/storage-orphans.ts` lists.
+
 ## Drizzle `0132` to `0134` (no data script)
 
 None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the
@@ -1035,3 +1106,4 @@ rows.
 | 0077 | not yet             | stored `run_and_wait` calls renamed `start_run`; display only ([section](#0077-run_and_wait-calls-renamed-start_run))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0078 | not yet             | chat messages converted to runs of their author's assistant; boot guard ([section](#0078-chat-messages-as-runs))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0079 | not yet             | `call_integration_tool` taken out of agent drafts; boot guard ([section](#0079-the-direct-call-out-of-agent-drafts))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| 0080 | not yet             | `@appstrate/firecrawl`, `@appstrate/google-calendar` and `@appstrate/google-sheets` handed to the organizations that use them; boot guard ([section](#0080-the-retired-api-integrations))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
