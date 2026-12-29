@@ -565,6 +565,40 @@ describe("calls that bear the same id", () => {
       ]);
     });
 
+    it("draw it on a line of its own, at its place, once settled without its call or its response", () => {
+      const entries = [
+        search("1"),
+        answers("2", "call_1", "found"),
+        launched("3", "run_a"),
+        launched("4", "run_b"),
+        assistant("5", [{ type: "text", content: "Done." }]),
+        step("6", "child_run_ended", "info", { runs: [{ id: "run_a", status: "failed" }] }),
+      ];
+      const items = transcriptItems(entries, [], { running: false });
+      expect(items.map(({ id }) => id)).toEqual(["1:0", "3:0", "4:0", "5:0", "6"]);
+      expect(items[1]).toMatchObject({ launched: { runId: "run_a" }, runEnded: "failed" });
+      expect(transcriptBlocks(items).map(({ kind, id }) => [kind, id])).toEqual([
+        ["activity", "activity:1:0:0"],
+        ["runs", "3:0"],
+        ["runs", "4:0"],
+        ["message", "5:0"],
+      ]);
+      expect(transcriptCounts(items)).toMatchObject({ tools: 3, errors: 0 });
+      expect(toolCallText(items[1] as ToolCallItem, t)).toMatchObject({
+        label: "tool.name.start_run",
+        idText: "@acme/digest",
+      });
+    });
+
+    it("draw it on no line of its own while its call may still be stored, nor once a call has it", () => {
+      const early = [launched("1", "run_a")];
+      expect(transcriptItems(early, [], { running: true })).toEqual([]);
+      for (const running of [true, false]) {
+        const items = transcriptItems([...early, start("2")], [], { running });
+        expect(items.map(({ id }) => id)).toEqual(["2:0"]);
+      }
+    });
+
     it("draw it on a call whose name says nothing", () => {
       expect(runs(search("1"), launched("2", "run_a"))).toEqual([["1:0", "run_a"]]);
     });
@@ -1137,7 +1171,8 @@ describe("filters, search, counts, text", () => {
       step("4", "warning", "warn", { message: "slow", code: "slow_tool" }),
       step("5", "error", "error", { message: "quota", error_category: "rate_limited" }),
       step("6", "file_published", "info", { name: "report.pdf" }),
-      // The platform's record of a launch is no line: no filter, search, count or copy finds it.
+      // While the run goes, the platform's record of a launch is no line: no filter, search, count
+      // or copy finds it.
       step("7", "run_launched", "info", {
         tool_call_id: "c9",
         runId: "run_launched9",
@@ -1146,7 +1181,7 @@ describe("filters, search, counts, text", () => {
       }),
     ],
     [],
-    { running: false },
+    { running: true },
   );
 
   it("keeps the items of a kind, any of several, and every item without a filter", () => {

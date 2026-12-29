@@ -408,6 +408,32 @@ describe("the line an address names", () => {
     }
   });
 
+  it("is that of a run whose call and response were lost, whose link leads back to it", async () => {
+    const launch = {
+      tool_call_id: "c1",
+      runId: "run_c",
+      spaceId: "spc_a",
+      packageId: "@acme/fiche",
+    };
+    const transcript = [said("Avant."), step("2", "run_launched", "info", launch)];
+    const page = await trace("", {}, transcript);
+    expect(lines(page)).toEqual(["1:0", "2:0"]);
+    expect(page.said()).toContain("@acme/fiche");
+    await pressLine(page, "2:0");
+    const [link] = page
+      .propsOf(CopyButton)
+      .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
+    const { search } = new URL(link!);
+    expect(search).toBe("?entry=2%3A0");
+    for (const address of [search, "?entry=2"]) {
+      const opened = await trace(address, {}, transcript);
+      expect(detailed(opened)).toBe(true);
+      expect(opened.text()).toContain("Lancement · @acme/fiche");
+      await opened.press("Retour : Trace");
+      expect(marked(opened)).toEqual(["2:0"]);
+    }
+  });
+
   it("waits on its page for the transcript, says that it could not be read, and reads it again", async () => {
     let answer = () => {};
     let answers = false;
