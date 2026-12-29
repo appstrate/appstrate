@@ -184,10 +184,8 @@ interface RunRequest extends Pick<
   "launchedBy" | "clientTools" | "loopLimits" | "openingEntries" | "fromDashboard"
 > {
   input: Record<string, unknown> | undefined;
-  /** The input of the run it replays, in place of `input`. */
-  replayed?: Record<string, unknown>;
-  /** The fields of either that the person gave themselves, from the dashboard; none for any other caller. */
-  authoredFields?: readonly string[] | null;
+  /** The run it replays, whose input is used without `input`. */
+  replayed?: RunInputOptions["replayed"];
   continuation?: RunContinuation | undefined;
   /**
    * How it answers the run it continues, which asked. A reply stands for an input; without one, the
@@ -235,13 +233,13 @@ export async function launchRun(
   const { orgId, spaceId, actor } = caller;
   const { inputOptions, warnings, ...launched } = definition;
   const { agent } = launched;
-  const { input, replayed, authoredFields, answer, ...asked } = request;
+  const { input, replayed, answer, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
   if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
   // The agent's input schema is for a message: results or a reply alone bring none.
   const replies = answer !== undefined && !("in_message" in answer);
   const answersAlone =
-    (!!asked.openingEntries?.length || replies) && input === undefined && !replayed;
+    (!!asked.openingEntries?.length || replies) && input === undefined && !replayed?.input;
   const response = await answerTo(
     orgId,
     asked.continuation && continuedTurn(asked.continuation),
@@ -261,7 +259,7 @@ export async function launchRun(
     parsed = await resolveRunInput(caller, { input }, runId, inputSchema, {
       ...(answersAlone ? {} : inputOptions),
       replayed,
-      authoredFields,
+      fromDashboard: asked.fromDashboard !== undefined,
       continuation: asked.continuation,
     });
     signal?.throwIfAborted();

@@ -91,6 +91,21 @@ describe("named conversations", () => {
   const given = (message: string, overrides: Turn = {}) =>
     wrote(message, { authoredFields: null, ...overrides });
 
+  /** A schedule that runs the agent as its person. */
+  const scheduled = () =>
+    seedSchedule({
+      packageId: agent,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+    });
+  const theirKey = () => ({
+    orgId: ctx.orgId,
+    spaceId: ctx.defaultSpaceId,
+    createdBy: ctx.user.id,
+    scopes: ["agents:run", "agents:read", "runs:read"],
+  });
+
   const post = (path: string, body: object, headers: Headers = authHeaders(ctx), env?: object) =>
     app.request(
       path,
@@ -162,12 +177,7 @@ describe("named conversations", () => {
       [
         "an API key",
         async () => {
-          const { rawKey } = await seedApiKey({
-            orgId: ctx.orgId,
-            spaceId: ctx.defaultSpaceId,
-            createdBy: ctx.user.id,
-            scopes: ["agents:run", "agents:read", "runs:read"],
-          });
+          const { rawKey } = await seedApiKey(theirKey());
           return { Authorization: `Bearer ${rawKey}` };
         },
       ],
@@ -238,13 +248,8 @@ describe("named conversations", () => {
     });
 
     it("may continue a scheduled run", async () => {
-      const schedule = await seedSchedule({
-        packageId: agent,
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-      });
-      await reply(await given("Every morning", { scheduleId: schedule.id }), "And yesterday?");
+      const { id: scheduleId } = await scheduled();
+      await reply(await given("Every morning", { scheduleId }), "And yesterday?");
       expect(await stored()).toMatchObject([{ title: "And yesterday?" }]);
     });
 
@@ -335,7 +340,7 @@ describe("named conversations", () => {
       const second = await wrote("Go on", { previous: opener });
       const relaunches = [
         { rerun_from: second.id },
-        { input: { message: "Otherwise" }, previous_response_id: opener.id },
+        { rerun_from: second.id, input: { message: "Otherwise" } },
       ];
       for (const body of relaunches) {
         await created(await launch(body));
@@ -437,6 +442,40 @@ describe("named conversations", () => {
       expect(await conversationOf(opener.id)).toMatchObject({ id: row!.id, title: null });
     });
 
+    // The form of a relaunch sends the whole input, what they left as it was included.
+    it.each([
+      ["a schedule's", async () => ({ scheduleId: (await scheduled()).id })],
+      ["a colleague's", async () => ({ userId: (await memberContext(ctx, "admin")).user.id })],
+      ["an API key's", async () => ({ apiKeyId: (await seedApiKey(theirKey())).id })],
+    ])("is no message of %s run they relaunched from its form", async (_, launchedBy) => {
+      const input = { message: "Not theirs", note: "Neither" };
+      const source = await given("", { input, ...(await launchedBy()) });
+      const relaunch = async (change: object) => {
+        const body = { rerun_from: source.id, input: { ...input, ...change } };
+        const { id } = await created<{ id: string }>(await launch(body));
+        await runEnded(id);
+        await reply({ id }, "Now mine");
+        const [row] = await stored(eq(chatSessions.exchangeId, id));
+        return row!.title;
+      };
+      expect(await relaunch({})).toBe("Now mine");
+      expect(await relaunch({ note: "Mine" })).toBe("Now mine");
+      expect(await relaunch({ message: "Reworded" })).toBe("Reworded");
+    });
+
+    it("is no message they left at its default", async () => {
+      const fields = { message: { type: "string", default: "Sum up the day" } };
+      const ready = await seedServedAgent(ctx, "ready", { fields });
+      const say = async (message: string, previous?: string) => {
+        const body = { input: { message }, previous_response_id: previous };
+        const run = await created<{ id: string }>(await post(`/api/agents/${ready}/run`, body));
+        await runEnded(run.id);
+        return run.id;
+      };
+      await say("And yesterday?", await say("Sum up the day"));
+      expect(await stored()).toMatchObject([{ title: "And yesterday?" }]);
+    });
+
     it("is no value of another type than a text, in a reply or before it", async () => {
       const filed = "appfile://file_0123456789abcdef";
       const fields = { message: { type: "object", properties: { text: { type: "string" } } } };
@@ -515,12 +554,7 @@ describe("named conversations", () => {
     };
 
     it("finds every run of an exchange by its name, in every list", async () => {
-      const { id: scheduleId } = await seedSchedule({
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        packageId: agent,
-        userId: ctx.user.id,
-      });
+      const { id: scheduleId } = await scheduled();
       const opener = await wrote("Invoices of November", { scheduleId });
       const second = await reply(opener, "And the others");
       await wrote("Invoices, once");

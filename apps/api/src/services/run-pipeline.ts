@@ -106,7 +106,7 @@ export interface RunPipelineParams {
    */
   payerUserId: string | null;
   input?: Record<string, unknown> | null;
-  /** The fields of `input` the person gave themselves, from the dashboard (`runs.authored_fields`). */
+  /** See `ParsedInput.authoredFields`. */
   authoredFields?: string[] | null;
   files?: FileReference[];
   /**

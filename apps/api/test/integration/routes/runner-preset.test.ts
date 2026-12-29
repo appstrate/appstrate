@@ -915,6 +915,14 @@ describe("runner preset", () => {
       expect(await inputRead(id)).toEqual(own);
     });
 
+    it("is nothing of the values their form had before they touched it", async () => {
+      const { tone: _, ...shown } = IMPOSED;
+      const untouched = await launch({ input: shown });
+      expect(await inputRead(untouched.id)).toBeNull();
+      const { id } = await launch({ input: { ...shown, ...WORDS, folder: "mine" } });
+      expect(await inputRead(id)).toEqual({ ...WORDS, folder: "mine" });
+    });
+
     it("is nothing when they gave nothing", async () => {
       const { id } = await launch({ input: {} });
       expect(await inputRead(id)).toBeNull();
@@ -968,6 +976,37 @@ describe("runner preset", () => {
       expect(await inputRead(since.id, owner)).toEqual({ ...IMPOSED, ...WORDS });
       // What they gave the first run is still theirs to read there.
       expect(await inputRead(id)).toEqual({ ...WORDS, folder: "mine" });
+    });
+
+    it("is, of a relaunch whose input they reviewed, what was theirs and what they changed", async () => {
+      const attachment = await seedUpload(runner, { name: "notes.txt", text: "My notes" });
+      const { id } = await launch({ input: { topic: WORDS.topic, attachment } });
+      await waitForRunPipelineSettled();
+      const { topic, attachment: file } = (await inputRead(id)) as Record<string, string>;
+      const { tone: _, ...shown } = IMPOSED;
+      const reviewed = { ...shown, topic, attachment: file };
+      const same = await launch({ rerun_from: id, input: reviewed });
+      expect(await inputRead(same.id)).toEqual({ topic, attachment: file });
+      const changed = await launch({ rerun_from: id, input: { ...reviewed, region: "mine" } });
+      expect(await inputRead(changed.id)).toEqual({ topic, attachment: file, region: "mine" });
+
+      // The input sent is the whole of it: what they removed is not given again.
+      const { attachment: __, ...without } = reviewed;
+      const removed = await launch({ rerun_from: id, input: without });
+      expect(await inputRead(removed.id, owner)).toEqual({ ...IMPOSED, topic });
+
+      await db
+        .update(spacePackages)
+        .set({ inputSettings: { values: STORED, locked: ["tone", "topic"] } })
+        .where(eq(spacePackages.packageId, LAUNCH_AGENT_ID));
+      const since = await launch({ rerun_from: id, input: { attachment: file } });
+      expect(await inputRead(since.id)).toEqual({ attachment: file });
+      const refused = await app.request(RUN_PATH, {
+        method: "POST",
+        headers: authHeaders(runner, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ rerun_from: id, input: reviewed }),
+      });
+      expect(await refused.json()).toMatchObject({ status: 400, code: "locked_input_field" });
     });
 
     it("holds nothing of a colleague's run they relaunched", async () => {

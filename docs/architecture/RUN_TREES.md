@@ -98,9 +98,11 @@ continue a run of any tree, or of none.
   that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
   and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.
-  `rerun_from`, which gives the new run the input of the old one, asks the same of the run it names. It
-  refuses a run launched with an application's tools, or with its results of their calls
-  (`409 run_has_client_tools`): an input is all it replays.
+  `rerun_from`, which gives the new run the input of the old one, or the `input` sent in its place,
+  asks the same of the run it names. It refuses a run launched with an application's tools, or with
+  its results of their calls (`409 run_has_client_tools`): an input is all it replays. One that
+  answered a question gives that answer again, and takes no `input` (`409 run_already_answered`): it
+  would be a second answer.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
@@ -167,8 +169,9 @@ An exchange its person goes on with from the dashboard has a name: a row of `cha
 - **One for an exchange**, by a unique index: the next reply finds it, puts it back in its person's list
   (`unlisted`) and moves its `updated_at`, as the end of a run of theirs does (`recordExchangeEnd`).
 - **Its first name is the person's own words**: the first message `runs.authored_fields` says they
-  wrote, else the text they reply with. Never what a schedule, a colleague or the agent wrote; with
-  none, it has no name. `PATCH /api/conversations/{id}` renames it, and takes it
+  wrote ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), else the text they reply with. Never
+  what a schedule, a colleague or the agent wrote, even relaunched from the form, nor a default left as
+  it was; with none, it has no name. `PATCH /api/conversations/{id}` renames it, and takes it
   off the chat list or puts it back (`listed`), from the dashboard alone, without moving it.
 - **The name is shown to its person and to whoever reads every run of the space with its input**
   (`runs:read-all` and `agents:read`), where it may come from; a run of one's own in the exchange is

@@ -225,7 +225,11 @@ If your role lets you read every run of the space, set the **Scope** filter to *
 
 ## Repeat a run with the same input
 
-Send `rerun_from` instead of `input`. Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable. A rerun of a run that [continued](#continue-a-run) another one continues that same run again, and one that opened on the answer to a question opens on the same answer (Preview).
+Send `rerun_from` alone: the new run gets the input of the run it names. Send `input` beside it to correct that input (Preview): it is used whole in its place, so a field you leave out is not taken from the earlier run.
+
+Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable.
+
+A rerun of a run that [continued](#continue-a-run) another one continues that same run again, and one that opened on the answer to a question opens on the same answer (Preview). `input` is refused on the latter (`409 run_already_answered`), since a question is answered once.
 
 A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, an answer to a question included, or launch a new run. **Re-run** is disabled on such a run (Preview).
 

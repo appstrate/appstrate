@@ -367,7 +367,7 @@ const canonicalRunsPaths = {
         "- an `appfile://file_xxx` reference to an existing file;\n" +
         "- a data URI `data:<mime>;name=<filename>;base64,<payload>` of at most 4 MiB decoded (`name` is optional), the single-call way for JSON-only clients such as MCP.\n\n" +
         "Inline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.\n\n" +
-        "**Replay or continue.** `rerun_from` replays a previous run's input instead of `input`. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n" +
+        "**Replay or continue.** `rerun_from` replays a previous run, under its stored input unless `input` is sent. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n" +
         "**Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.\n\n" +
         "**Bad artifacts refuse the launch.** The bundle is assembled from stored artifacts first, and no run is created on `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid`, `422 bundle_signature_invalid` or `500 bundle_integrity_mismatch`.",
       parameters: [
@@ -410,12 +410,12 @@ const canonicalRunsPaths = {
                 rerun_from: {
                   type: "string",
                   description:
-                    "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n" +
+                    "Id of a run to replay, under its stored `input`, or under the `input` sent beside it, used whole in its place. Cannot be sent with `previous_response_id` (`400`).\n\n" +
                     "`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\n" +
                     "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
                     "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
                     "A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.\n\n" +
-                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again.",
+                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; `input` is then refused (`409 run_already_answered`), since it would be another answer.",
                 },
                 previous_response_id: {
                   type: "string",
@@ -558,7 +558,7 @@ const canonicalRunsPaths = {
           description:
             "The launch is refused as written:\n" +
             "- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n" +
-            "- `invalid_request`: `rerun_from` sent with `input` or `previous_response_id`, a malformed file reference, or a dependency override that is neither `draft` nor a version spec;\n" +
+            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, or a dependency override that is neither `draft` nor a version spec;\n" +
             "- `locked_input_field`: the input sets a locked field;\n" +
             "- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n" +
             "- `model_not_configured`, `model_credential_missing`;\n" +

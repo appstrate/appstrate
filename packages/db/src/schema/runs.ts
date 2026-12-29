@@ -293,8 +293,9 @@ export const runs = pgTable(
     // (`readAgentMessageField`). NULL when it names none, or for a run created before the column.
     // An assistant's may name none: `ofAssistant` tells its runs (`runRowToWireDto`, apps/api).
     messageField: text("message_field"),
-    // The top-level fields of `input` that the person's own dashboard request carried: they read them
-    // back whatever their role. Never a field the author, the space or a schedule filled in.
+    // The top-level fields of `input` that the person gave from the dashboard, a value other than the
+    // one each had without them: they read them back whatever their role. Never one that the author,
+    // the space, a schedule or the run they replayed filled in.
     // NULL = not recorded: any other caller, an inline run, whose input is all its caller's, or a run
     // created before the column.
     authoredFields: text("authored_fields").array(),

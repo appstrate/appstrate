@@ -105,9 +105,8 @@ export const runAgentBodySchema = z
   .object({
     input: runInputSchema.optional(),
     /**
-     * Replay a prior run's persisted input. Emptiness and the mutual exclusion
-     * with `input` are checked in `resolveReplayedRun`, which owns the message
-     * naming the field — neither is a shape.
+     * Replay a prior run, under its persisted input or the `input` beside it. Emptiness is
+     * checked in `resolveReplayedRun`, which owns the message naming the field.
      */
     rerun_from: z.string().optional(),
     /** The finished run of this agent the new one continues; judged by `resolveRunContinuation`. */

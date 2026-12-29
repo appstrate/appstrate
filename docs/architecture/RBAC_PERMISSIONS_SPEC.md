@@ -204,11 +204,21 @@ views hide write controls the caller lacks. The server decides; the SPA only sha
 **Run visibility does not show an agent's imposed input values.** Without `agents:read`, responses for
 runs of a registered agent hide the input (launch, lists, cancellation, long polling), which also
 protects past values after locks change or an agent is reactivated. The person's own words are the
-exception: `runs.authored_fields` records the top-level fields their dashboard request carried, and on
+exception: `runs.authored_fields` records the top-level fields they gave from the dashboard, and on
 their own run they are served those and nothing else (`readableInput`, `services/state/runs.ts`). It is
 NULL, hence `input: null`, for every other caller: an API key, an MCP client, the CLI, an application,
-a chat message, a schedule, a parent run. A `rerun_from` keeps the record of the caller's own run, less
-the fields locked since, and records nothing of another person's. The transcript's `user` message stays
+a chat message, a schedule, a parent run.
+
+One rule says which fields are theirs (`resolveRunInput`, `services/input-parser.ts`): those given
+another value than the one the field had without them. A launch form sends every value it shows, so
+the request alone does not tell. That value is the one of the run they replay (`rerun_from`), else
+the default in force: the author's, the space's or the organization's. A field left as the replayed
+run had it keeps that run's record: theirs if they gave it there, nobody's if it is another person's
+run or records none. It is no oracle on a default, which the form shows, nor on a locked field, which
+no launch may send. A replay of one's own run confirms a guess: a field they are not shown, sent with
+the value it had there, reads as not theirs. Continuing that run can tell more (`RUN_TREES.md`).
+
+The transcript's `user` message stays
 withheld: it mixes those words with the rest. Inline inputs stay visible,
 and execution and server-side reruns keep the full stored input. `rerun_from` hands that input to a
 new run, so replaying a run another launched takes `agents:read` beside `runs:read-all`, and replaying

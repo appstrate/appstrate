@@ -36,7 +36,7 @@ import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { askedVersion, continuedManifest, optionsInForce, type AskedRun } from "./asked-run.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
-import { requestInputCaller, resolveReplayedRun, type ReplayedRun } from "./input-parser.ts";
+import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
@@ -146,19 +146,6 @@ async function requestedContinuation(
   });
 }
 
-/**
- * The input fields the person at the dashboard gives this run themselves; `null` for any other
- * caller. On a replay, those they gave the run it replays.
- */
-function authoredFields(
-  c: Context<AppEnv>,
-  input: Record<string, unknown> | undefined,
-  replayed?: ReplayedRun,
-): string[] | null {
-  if (!isDashboardSession(c)) return null;
-  return replayed ? replayed.authoredFields : Object.keys(input ?? {});
-}
-
 /** Launch a saved agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
   const { agent, version, body, inputFor, launchedBy, application, answer } = launch;
@@ -183,13 +170,14 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
 
   // Same-agent gate for `rerun_from` — replaying another agent's run
   // input is rejected with 409 `rerun_agent_mismatch`.
-  const replayed = await resolveReplayedRun(c, { ...body, input }, agent.id);
+  const replayed = await resolveReplayedRun(c, body.rerun_from, agent.id);
   const previousRunId = body.previous_response_id ?? replayed?.continued?.runId;
   // Replayed without the context it answered, a turn would mean something else.
   if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
   const continuation = await requestedContinuation(c, previousRunId, {
     saved: { agent, overrideVersionLabel },
-    again: replayed && eq(runs.id, replayed.runId),
+    // It answers a question again as that run did: under another input, it would be a second answer.
+    again: replayed && input === undefined ? eq(runs.id, replayed.runId) : undefined,
     resends: application !== undefined,
   });
   const opening = application
@@ -226,8 +214,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     application && !from.byLoop ? { byLoop: false, ceiling: null } : from;
   return launchForRequest(c, launchedFrom, definition, {
     input,
-    replayed: replayed?.input,
-    authoredFields: application ? null : authoredFields(c, input, replayed),
+    replayed,
     continuation,
     answer: answer ?? opening.answer ?? replayed?.answer,
     fromDashboard: !application && isDashboardSession(c) ? { answer } : undefined,

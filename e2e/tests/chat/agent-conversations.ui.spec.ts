@@ -12,6 +12,7 @@ import type { ApiClient } from "../../helpers/api-client.ts";
 import { withLocalChatModel } from "../../helpers/chat-model.ts";
 import { completionFrame } from "../../helpers/completion-stream.ts";
 import { menuItem } from "../../helpers/menu.ts";
+import { createApiKey } from "../../helpers/seed.ts";
 
 /** `text` as a model writes it, a few words at a time. */
 const written = (text: string) => {
@@ -197,6 +198,37 @@ test("replying to a run puts its conversation in the chat, where it goes on at o
     await expect(page).toHaveURL(/\/runs\//);
     await expect(parts(page).last()).toContainText("Réponse trois");
     await expect(parts(page).last()).toHaveAttribute("aria-current", "true");
+  });
+});
+
+test("a run relaunched as it was from its form is named by the reply that follows", async ({
+  authedPage: page,
+  apiClient,
+  request,
+  browserCtx: { org },
+}) => {
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const { key } = await createApiKey(apiClient);
+    const launched = await request.post(`/api/agents/${agent}/run`, {
+      headers: { Authorization: `Bearer ${key}` },
+      data: { input: { message: "Demande automatique" } },
+    });
+    expect(launched.ok(), await launched.text()).toBe(true);
+    const { id } = (await launched.json()) as { id: string };
+    await apiClient.get(`/runs/${id}?wait=true`);
+
+    await page.goto(addressesOf(org).studio(runRest(agent, id)));
+    await page.getByRole("button", { name: "Relancer", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Lancer", exact: true }).click();
+    await expect(page).not.toHaveURL(new RegExp(id));
+    await expect(parts(page).last()).toContainText("Réponse automatique");
+    await say(page, "Demande mienne");
+    await expect(parts(page)).toHaveCount(2);
+    await expect(parts(page).last()).toContainText("Réponse mienne");
+    await page.getByRole("link", { name: "Ouvrir dans le chat", exact: true }).click();
+    await expect(rowOf(page, "Demande mienne")).toBeVisible();
+    await expect(rowOf(page, "Demande automatique")).toHaveCount(0);
   });
 });
 

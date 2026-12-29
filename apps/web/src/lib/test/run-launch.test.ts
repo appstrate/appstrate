@@ -355,36 +355,28 @@ describe("the launch body", () => {
 });
 
 describe("replayLaunch", () => {
-  const ran = { id: "run_2", version_ref: "1.2.0", previous_response_id: null };
-  const turn = { ...ran, previous_response_id: "run_1" };
+  const ran = { id: "run_2", version_ref: "1.2.0" };
   /** What reaches the API: a launch field its body leaves out would be lost silently. */
   const sent = (launch: ReturnType<typeof replayLaunch>) => {
     const { params, body } = runAgentRequest("@acme/reporter", launch, "spc_a");
     return { version: params.query.version, body: body as Record<string, unknown> };
   };
 
-  it("sends the reviewed input on the version the run executed", () => {
+  it("names the run, on the version it executed, with the input when it was reviewed", () => {
+    expect(sent(replayLaunch(ran, true))).toEqual({
+      version: "1.2.0",
+      body: { rerun_from: "run_2" },
+    });
     expect(sent(replayLaunch(ran, true, { topic: "reviewed" }))).toEqual({
       version: "1.2.0",
-      body: { input: { topic: "reviewed" } },
+      body: { rerun_from: "run_2", input: { topic: "reviewed" } },
     });
-  });
-
-  it("continues the run the replayed one continued", () => {
-    expect(sent(replayLaunch(turn, true, { topic: "reviewed" })).body).toEqual({
-      input: { topic: "reviewed" },
-      previous_response_id: "run_1",
-    });
-  });
-
-  it("names the run alone when the server replays its input: it continues the same run itself", () => {
-    expect(sent(replayLaunch(turn, true, null)).body).toEqual({ rerun_from: "run_2" });
   });
 
   it("replays a draft for its author alone", () => {
-    const draft = { ...turn, version_ref: "draft" };
-    expect(sent(replayLaunch(draft, true, null)).version).toBe("draft");
-    expect(sent(replayLaunch(draft, false, null)).version).toBeUndefined();
+    const draft = { ...ran, version_ref: "draft" };
+    expect(sent(replayLaunch(draft, true)).version).toBe("draft");
+    expect(sent(replayLaunch(draft, false)).version).toBeUndefined();
   });
 });
 
