@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
+import type { TracedReply } from "@appstrate/module-chat/conversation-trace";
 import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
@@ -16,9 +17,25 @@ import { AgentLineOf } from "./conversation-agents-tab";
 import { NotInThreadNote, ShowInThreadAction } from "./show-in-thread-action";
 import { useConversationReplies } from "./use-conversation-messages";
 
-/** The page of line `id` of the conversation's own Trace: a run's, placed by its reply. */
-export function ConversationLinePage({
-  conversationId,
+interface ConversationLineProps {
+  id: string;
+  /** The lines it leads to; all of the conversation's by default. */
+  among: readonly string[] | undefined;
+  /** None beside the Trace. */
+  nav: PanelNav | null;
+  /** "See in the thread" found no line for it. */
+  missing: boolean;
+  onShowInThread: (item: ThreadItem) => void;
+  onTurn: (id: string) => void;
+  /** Over this page, whose title is `back`. */
+  onOpenAgent: (runId: string, back: string) => void;
+}
+
+/** Line `id` of the conversation's own Trace, of its `replies`: a run's, placed by its reply. */
+export function ConversationLine({
+  replies,
+  runs,
+  spanning,
   id,
   among,
   nav,
@@ -26,32 +43,20 @@ export function ConversationLinePage({
   onShowInThread,
   onTurn,
   onOpenAgent,
-}: {
-  conversationId: string | null;
-  id: string;
-  /** The lines it leads to; all of the conversation's by default. */
-  among: readonly string[] | undefined;
-  nav: PanelNav;
-  /** "See in the thread" found no line for it. */
-  missing: boolean;
-  onShowInThread: (item: ThreadItem) => void;
-  onTurn: (id: string) => void;
-  /** Over this page, whose title is `back`. */
-  onOpenAgent: (runId: string, back: string) => void;
-}) {
+}: ConversationLineProps & {
+  replies: readonly TracedReply[];
+} & Pick<ReturnType<typeof useConversationReplies>, "runs" | "spanning">) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
-  const { replies, runs, spanning, failure } = useConversationReplies(conversationId);
   const traceLink = useTraceLink();
   const spaceLabelOf = useSpaceLabelOf();
   const own = useOwnPersonalSpaceId();
 
-  const reply = replies?.find(({ items }) => items.some((item) => item.id === id));
+  const reply = replies.find(({ items }) => items.some((item) => item.id === id));
   const item = reply?.items.find((each) => each.id === id);
   const run = reply?.runId ? runs.get(reply.runId) : undefined;
   if (!item || !reply?.runId) {
-    const waits = item !== undefined || (replies === undefined && conversationId !== null);
-    return <MissingLinePage nav={nav} waits={waits} failure={failure} />;
+    return <MissingLinePage nav={nav} waits={item !== undefined} failure={null} />;
   }
   const call = item.kind === "tool" ? item : undefined;
   const launched = call && runCallOf(call)?.runId;
@@ -73,7 +78,7 @@ export function ConversationLinePage({
           />
         )
       }
-      turn={{ among: among ?? lineIds(replies!.flatMap(({ items }) => items)), onTurn }}
+      turn={{ among: among ?? lineIds(replies.flatMap(({ items }) => items)), onTurn }}
       entry={reply.entries.find((entry) => entry.id === item.entryId)}
       link={run && traceLink(run, item)}
     >
@@ -88,4 +93,17 @@ export function ConversationLinePage({
       ) : null}
     </LinePage>
   );
+}
+
+/** The page of {@link ConversationLine}, over the Trace, once the conversation is read. */
+export function ConversationLinePage({
+  conversationId,
+  ...line
+}: ConversationLineProps & { conversationId: string | null }) {
+  const { replies, runs, spanning, failure } = useConversationReplies(conversationId);
+  if (replies) {
+    return <ConversationLine {...line} replies={replies} runs={runs} spanning={spanning} />;
+  }
+  const waits = replies === undefined && conversationId !== null;
+  return <MissingLinePage nav={line.nav} waits={waits} failure={failure} />;
 }

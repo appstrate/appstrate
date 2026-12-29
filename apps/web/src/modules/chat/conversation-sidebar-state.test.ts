@@ -76,12 +76,16 @@ describe("the context panel's state", () => {
     }
   });
 
-  it("turns a page into another, the way back as it was, over the Trace of its run", () => {
+  it("puts a line in the place of another of its Trace, the way back as it was", () => {
     const state = after([open(agent("a")), open(line("c", "a"), "Agent A")]);
-    const turned = after([{ type: "turn-page", page: line("d", "a") }], state);
+    const turned = after([open(line("d", "a"), "Agent A")], state);
     expect(turned.pages.slice(1)).toEqual([{ page: line("d", "a"), back: "Agent A" }]);
     expect([lineOver(turned, "a"), lineOver(turned, null)]).toEqual(["d", null]);
     expect(lineOver(after([{ type: "back" }], turned), "a")).toBeNull();
+    // The agent's page goes with the line read beside its Trace.
+    expect(after([{ type: "back", left: 0 }], turned).pages).toEqual([]);
+    // One of another Trace opens over it.
+    expect(after([open(line("d"))], state).pages).toHaveLength(3);
   });
 
   it("opens the Trace on a reply, afresh each time, which is the one shown while its tab is", () => {

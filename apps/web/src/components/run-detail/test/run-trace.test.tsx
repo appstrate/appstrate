@@ -516,6 +516,109 @@ describe("the detail of a line", () => {
   });
 });
 
+describe("an action pressed in the Journal", () => {
+  it("is read over the Trace, where its line is marked, whatever the panel was on", async () => {
+    const whole = await view([message(1, null, { input: null })], {
+      rest: "?traceFilter=errors#trace",
+      transcripts: { run_1: [called("1", "c1", "crm__find", {}), said("Fini.", "2")] },
+    });
+    const panel = inPanel(whole);
+    await whole.press("1 action");
+    // The filter would hide it; then from another tab; then where it is already.
+    for (const tab of [null, "Résultats", null]) {
+      if (tab) await panel.press(tab);
+      await whole.press("crm__find");
+      await whole.settle();
+      expect(whole.address()).toBe("PUSH run_1#trace");
+      expect(detailed(panel)).toBe(true);
+      await panel.press("Retour : Trace");
+      expect(marked(panel)).toEqual(["tool:c1"]);
+      expect(lines(panel)).toHaveLength(2);
+    }
+    // Back goes to where it was pressed.
+    await whole.go(-1);
+    expect(whole.address()).toBe("POP run_1#results");
+    expect(detailed(panel)).toBe(false);
+  });
+});
+
+describe("a Trace in a wide panel", () => {
+  /** The row the panel is docked in has room; enlarged, the panel takes it all. */
+  const wide = async (search = "", run: Parameters<typeof trace>[1] = {}) => {
+    const node = Object.getPrototypeOf(container()) as object;
+    Object.defineProperty(node, "offsetParent", {
+      configurable: true,
+      value: { clientWidth: 1200 },
+    });
+    try {
+      const page = await trace(search, run);
+      await page.press("Agrandir le panneau");
+      return page;
+    } finally {
+      Reflect.deleteProperty(node, "offsetParent");
+    }
+  };
+  const read = (page: Page) =>
+    page.elements().find(({ attributes }) => attributes.get("aria-label") === "Détail de la ligne")!
+      .textContent;
+
+  it("reads its active line at its right, the first one until another is opened", async () => {
+    const page = await wide();
+    expect(marked(page)).toEqual(["1"]);
+    expect(read(page)).toContain("Tu es un agent.");
+    await pressLine(page, "4:0");
+    expect(detailed(page)).toBe(false);
+    expect(lines(page)).toHaveLength(8);
+    expect(marked(page)).toEqual(["4:0"]);
+    expect(read(page)).toContain(REASONED);
+    await page.press("Ligne suivante");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(read(page)).toContain(ANSWERED);
+    // Another tab leaves it.
+    await page.press("Résultats");
+    await page.press("Trace");
+    expect(marked(page)).toEqual(["1"]);
+  });
+
+  it("counts the input among its lines, the first of them", async () => {
+    const page = await wide("", { input: { message: "Le bilan" } });
+    expect(marked(page)).toEqual(["input"]);
+    expect(read(page)).toContain("Le bilan");
+    expect(positions(page)).toEqual(["Ligne 1 sur 9"]);
+    await page.press("Ligne suivante");
+    expect(marked(page)).toEqual(["1"]);
+    expect(positions(page)).toEqual(["Ligne 2 sur 9"]);
+    await page.press("Ligne précédente");
+    expect(marked(page)).toEqual(["input"]);
+  });
+
+  it("is on the line its address names", async () => {
+    const page = await wide("?entry=5&action=c1");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(read(page)).toContain(ANSWERED);
+  });
+
+  it("goes from the one a search keeps to the next, the one read staying until then", async () => {
+    const page = await wide();
+    await pressLine(page, "4:0");
+    await page.type("quarante");
+    expect(marked(page)).toEqual([]);
+    expect(read(page)).toContain(REASONED);
+    await page.press("crm__find");
+    expect(marked(page)).toEqual(["tool:c1"]);
+    expect(read(page)).toContain(ANSWERED);
+  });
+
+  it("goes back to one column with the line read over it", async () => {
+    const page = await wide();
+    await pressLine(page, "4:0");
+    await page.press("Réduire");
+    expect(detailed(page)).toBe(true);
+    await page.press("Retour : Trace");
+    expect(marked(page)).toEqual(["4:0"]);
+  });
+});
+
 describe("a Trace that still grows", () => {
   it("is followed to its end until its reader leaves it, with the way back", async () => {
     const page = await trace("", { status: "running" });

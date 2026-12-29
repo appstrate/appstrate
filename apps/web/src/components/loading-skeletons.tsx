@@ -30,6 +30,7 @@ import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { RunPanelFrame, RunPanelToggle } from "./run-detail/run-panel-frame";
 import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
 import { ThreadLine } from "./run-thread/thread-line";
+import { PanelColumns } from "./side-panel/panel-columns";
 import { PANEL_TEXT_CLASS, PanelPage } from "./side-panel/panel-page";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
 import type { ReactNode } from "react";
@@ -391,14 +392,17 @@ export function ThreadSkeleton() {
 
 /** A run's Trace: its toolbar, with the actions menu, then its lines. */
 export function RunTraceSkeleton() {
+  const { t } = useTranslation("agents");
   return (
-    <Waiting>
-      <div className="px-4 pt-4">
-        <ToolbarBlocks action={<Skeleton className="ml-auto h-8 w-24 @max-xl/bar:w-8" />} />
-      </div>
-      <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
-        <ThreadAnswerSkeleton />
-      </div>
+    <Waiting className="h-full">
+      <PanelColumns label={t("log.lineDetail")} detail={<TextSkeleton lines={3} className="p-4" />}>
+        <div className="px-4 pt-4">
+          <ToolbarBlocks action={<Skeleton className="ml-auto h-8 w-24 @max-xl/bar:w-8" />} />
+        </div>
+        <div className={cn(PANEL_TEXT_CLASS, "px-4")}>
+          <ThreadAnswerSkeleton />
+        </div>
+      </PanelColumns>
     </Waiting>
   );
 }

@@ -38,6 +38,7 @@ const { inPanel } = await import("../../test/panel-frame.tsx");
 const { makeRun, STARTED_AT } = await import("../../test/run-fixture.ts");
 const { failRead, memberSpaceClient, renderInSpace, testSpace } =
   await import("../../test/space-context.ts");
+const { PanelWideProvider } = await import("../../components/side-panel/panel-frame.ts");
 const { TraceView } = await import("../../components/run-detail/trace-view.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { ConversationContext } = await import("./conversation-sidebar.tsx");
@@ -133,7 +134,7 @@ beforeEach(() => {
 });
 
 /** The panel on `queryClient`, after `actions`. */
-async function open(queryClient: QueryClient, actions = [ON_TRACE]) {
+async function open(queryClient: QueryClient, actions = [ON_TRACE], wide = false) {
   function Panel() {
     const [state, dispatch] = useReducer(conversationSidebarReducer, stateAfter(actions));
     return <ConversationContext conversationId="chs_1" state={state} dispatch={dispatch} />;
@@ -141,7 +142,9 @@ async function open(queryClient: QueryClient, actions = [ON_TRACE]) {
   const panel = await mountPanel(
     mount,
     <QueryClientProvider client={queryClient}>
-      <Panel />
+      <PanelWideProvider value={wide}>
+        <Panel />
+      </PanelWideProvider>
     </QueryClientProvider>,
     SPACES,
   );
@@ -211,6 +214,23 @@ describe("the Trace of a conversation", () => {
     expect(panel.position()).toBe(`${all.indexOf("tool:c") + 1} sur ${all.length}`);
     expect(panel.text()).toContain("Réponse 2");
     await panel.press("Retour : Trace");
+    const current = panel
+      .elements()
+      .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"));
+    expect(current.map(({ attributes }) => attributes.get("data-item-id"))).toEqual(["tool:c"]);
+  });
+
+  it("reads its active line at its right in a wide panel, from the last reply's first", async () => {
+    const panel = await open(conversation(TURNS, [wrote(0), wrote(1)]), [ON_TRACE], true);
+    const all = panel.lines();
+    // What was asked, first under the heading.
+    const asked = all.indexOf("tool:b") + 1;
+    expect(panel.position()).toBe(`${asked + 1} sur ${all.length}`);
+    expect(panel.text()).toContain("Réponse 2 · ");
+    for (let at = asked; at < all.indexOf("tool:c"); at += 1) await panel.press("Ligne suivante");
+    expect(panel.names()).not.toContain("Retour : Trace");
+    expect(panel.names()).toContain(i18n.t("chat:context.showInThread"));
+    expect(panel.lines()).toEqual(all);
     const current = panel
       .elements()
       .filter(({ attributes }) => attributes.has("data-item-id") && attributes.has("aria-current"));

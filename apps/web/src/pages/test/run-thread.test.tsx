@@ -295,7 +295,8 @@ describe("the parts of a thread", () => {
     const [first] = page.parts();
     await page.press("crm__find");
     await page.settle();
-    expect(page.address()).toBe("PUSH run_1");
+    // It is read over the Trace of its run.
+    expect(page.address()).toBe("PUSH run_1#trace");
     expect(page.said()).toContain("Question 2");
     expect(page.parts()[0]).toBe(first);
     const panel = panelOf(page)!;

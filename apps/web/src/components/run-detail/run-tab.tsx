@@ -14,6 +14,7 @@ import type { RunView } from "./use-run-view";
 export function RunTab({
   tab,
   view,
+  title,
   turnsDetail,
   trace,
   onSelectTab,
@@ -24,6 +25,8 @@ export function RunTab({
 }: {
   tab: RunPanelTab;
   view: RunView;
+  /** The run's own. */
+  title: string;
   turnsDetail: TurnsDetail;
   /** What the Trace opens on, afresh for another `key`, and its line whose page is `over` it. */
   trace: { key: string; opening: TraceOpening; over: string | null };
@@ -55,10 +58,12 @@ export function RunTab({
           key={trace.key}
           run={view.run}
           transcript={view.transcript}
+          title={title}
           opening={trace.opening}
           over={trace.over}
           onOpenLine={onOpenLine}
           onOpenRun={onOpenRun}
+          onOpenFile={onOpenFile}
         />
       );
   }

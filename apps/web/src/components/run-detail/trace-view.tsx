@@ -27,6 +27,8 @@ import { ListToolbar, type FilterSpec } from "../list-toolbar";
 import { PageActionsMenu } from "../page-actions-menu";
 import { EmptyState } from "../page-states";
 import { ThreadScroller } from "../run-thread/thread-scroller";
+import { PanelColumns } from "../side-panel/panel-columns";
+import { usePanelWide } from "../side-panel/panel-frame";
 import { traceMarkdown } from "../transcript-markdown";
 
 /** The lines of one run, or of one reply of a conversation. */
@@ -43,8 +45,8 @@ const GroupLines = memo(TranscriptBlocks);
 
 /**
  * All that was recorded, each entry on its own line, under what searches, filters, copies and exports
- * it: a run's Trace, a conversation's. Pressed anywhere, a line opens as a page. It fills its tab of a
- * side panel and scrolls inside.
+ * it: a run's Trace, a conversation's. Pressed anywhere, a line opens: at the right where the panel is
+ * wide, else as a page. It fills its tab of a side panel and scrolls inside.
  */
 export function TraceView({
   groups,
@@ -53,10 +55,12 @@ export function TraceView({
   focus,
   over,
   lead,
+  leadLine,
   notice,
   empty,
   exported,
   onOpenLine,
+  renderLine,
   trailing,
   externalTool,
   runLine,
@@ -68,10 +72,12 @@ export function TraceView({
   filter?: TranscriptFilter | undefined;
   /** The line it opens on, marked; a run it launched, unfolded. */
   focus?: TranscriptItem | undefined;
-  /** The line whose page is open over it: once back, the reader finds it marked, in view. */
+  /** The line opened, at the right or over it: once back, the reader finds it marked, in view. */
   over: string | null;
   /** Over every line, until a search or a filter keeps some; given the id of the marked one. */
   lead?: ((marked: string | null) => ReactNode) | undefined;
+  /** The line `lead` holds, by its id. */
+  leadLine?: string | undefined;
   /** Over the lines, whatever is searched. */
   notice?: ReactNode;
   /** In the place of the lines, while there is none. */
@@ -80,6 +86,8 @@ export function TraceView({
   exported: (() => TraceExport) | null;
   /** Opens a line, `among` those a search or a filter keeps. */
   onOpenLine: (item: TranscriptItem, among: string[] | undefined) => void;
+  /** What line `id` holds, at the right, leading to the others `among` them. */
+  renderLine: (id: string, among: string[] | undefined) => ReactNode;
   /** On a call's line, before its duration. */
   trailing?: ((item: ToolCallItem) => ReactNode) | undefined;
   externalTool?: BlockRendering["externalTool"];
@@ -92,8 +100,8 @@ export function TraceView({
   const [scroll] = useState(createThreadScroll);
   const followed = useSyncExternalStore(scroll.subscribe, scroll.isFollowing, scroll.isFollowing);
 
+  const wide = usePanelWide();
   const [left, setLeft] = useState(over);
-  if (over !== null && over !== left) setLeft(over);
   const marked = left ?? focus?.id ?? null;
 
   const [query, setQuery] = useState("");
@@ -134,6 +142,17 @@ export function TraceView({
     [groups, everything, filters, normalizedQuery, i18n.language, words],
   );
   const shown = useMemo(() => kept.flatMap(({ items }) => items), [kept]);
+  if (over !== null && over !== left) {
+    setLeft(over);
+    // Asked for from elsewhere, it is hidden by no search.
+    if (!everything && !shown.some(({ id }) => id === over)) reset();
+  }
+  /** Read at the right until the reader opens one: the first of where the Trace opens. */
+  const first = () =>
+    everything && leadLine !== undefined
+      ? leadLine
+      : lineIds((kept.find(({ id }) => id === opensOn.id) ?? kept[0])?.items ?? [])[0];
+  const active = marked ?? (wide ? (first() ?? null) : null);
 
   const filterSpecs: FilterSpec[] = [
     {
@@ -170,7 +189,7 @@ export function TraceView({
   const grows = kept.some(({ running }) => running);
 
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <PanelColumns label={t("log.lineDetail")} detail={active !== null && renderLine(active, among)}>
       <div className="shrink-0 px-4 pt-4">
         <ListToolbar
           search={{ value: query, onChange: setQuery, placeholder: t("log.search") }}
@@ -211,7 +230,7 @@ export function TraceView({
       >
         {notice}
         <div>
-          {everything && lead?.(marked)}
+          {everything && lead?.(active)}
           <TranscriptMarkdownContext value={traceMarkdown}>
             {kept.map(({ id, items, running, heading }, index) => (
               <div
@@ -225,7 +244,7 @@ export function TraceView({
                   open={open}
                   onOpenChange={choose}
                   running={running}
-                  focusItemId={marked}
+                  focusItemId={active}
                   onOpenItem={openLine}
                   trailing={lineEnd}
                   externalTool={externalTool}
@@ -250,6 +269,6 @@ export function TraceView({
           )}
         </div>
       </ThreadScroller>
-    </div>
+    </PanelColumns>
   );
 }

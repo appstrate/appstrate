@@ -25,6 +25,8 @@ import {
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { EmptyState } from "../page-states";
 import { TranscriptReadError } from "../transcript-read-error";
+import type { OpenFile } from "../side-panel/file-page";
+import { RunLinePage } from "./line-page";
 import { PreviousRunLine } from "./previous-run-line";
 import { RunTranscriptScope } from "./run-transcript-scope";
 import { TraceView, type TraceGroup } from "./trace-view";
@@ -34,13 +36,17 @@ import { useExternalToolFacts } from "./use-external-tool-facts";
 export function RunTrace({
   run,
   transcript,
+  title,
   opening: { filter, entryId = null, callId = null },
   over,
   onOpenLine,
   onOpenRun,
+  onOpenFile,
 }: {
   run: EnrichedRun;
   transcript: TranscriptReading;
+  /** The run's own, which places its lines. */
+  title: string;
   /** Read as it is mounted: mounted anew for another. */
   opening: TraceOpening;
   /** The line whose page is over it, as {@link lineAt} reads it. */
@@ -48,6 +54,7 @@ export function RunTrace({
   onOpenLine: (id: string, among: string[] | undefined) => void;
   /** Opens the run it continues. Default: a link to its page. */
   onOpenRun?: ((run: RelatedRun) => void) | undefined;
+  onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
   const { entries, live, status } = transcript;
@@ -72,6 +79,7 @@ export function RunTrace({
         filter={filter}
         focus={lineOf(items, entryId, callId)}
         over={over && (lineAt(items, over)?.id ?? over)}
+        leadLine={count > 0 ? INPUT_LINE : undefined}
         // The message received holds the input too: a search or a filter finds it there.
         lead={(marked) => (
           <>
@@ -112,6 +120,17 @@ export function RunTrace({
         }
         exported={status === "ready" ? () => transcriptExport(run.id, entries) : null}
         onOpenLine={(item, among) => onOpenLine(item.id, among)}
+        renderLine={(id, among) => (
+          <RunLinePage
+            nav={null}
+            run={run}
+            title={title}
+            id={id}
+            among={among}
+            onTurn={(next) => onOpenLine(next, among)}
+            onOpenFile={onOpenFile}
+          />
+        )}
         externalTool={(item) =>
           item.kind === "client_result" && item.answer ? answerFacts : externalToolFacts(item)
         }

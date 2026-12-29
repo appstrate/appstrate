@@ -901,6 +901,7 @@
   "log.tool": "Outil",
   "log.previousLine": "Ligne précédente",
   "log.nextLine": "Ligne suivante",
+  "log.lineDetail": "Détail de la ligne",
   "log.linePosition": "Ligne {{at}} sur {{total}}",
   "log.foundInside": "dans le contenu",
   "log.kind.messages": "Messages",

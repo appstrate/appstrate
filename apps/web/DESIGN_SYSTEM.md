@@ -1017,10 +1017,11 @@ picks a model uses this component.
   before them: the run it continues (`PreviousRunLine`), a link to that run's Trace, then its input,
   whether or not the agent names a message field; a search or a filter leaves it out, and finds it in
   the message received. The toolbar: search, « Type », copy, export.
-  - **Every line opens as a page of the panel, pressed anywhere on it** (`TranscriptLine`), at every
-    width: a call, a reasoning, a text, a step, the input. No icon stands at its end for it. The line
-    holds one button of its own for the keyboard, its text can be selected, and a link in it keeps its
-    click. What is still being written opens nothing yet.
+  - **Every line opens what it holds, pressed anywhere on it** (`TranscriptLine`): a call, a
+    reasoning, a text, a step, the input. A wide panel reads it at the right of the list, whose line
+    is marked; narrower, it is a page over the list (§13 « A list and its detail »). No icon stands at
+    its end for it. The line holds one button of its own for the keyboard, its text can be selected,
+    and a link in it keeps its click. What is still being written opens nothing yet.
   - Nothing unfolds in the list. What the agent wrote, an error and an external tool's frame are read
     whole there; what the model was given (the system instructions, the message received) and its
     reasoning are one line each. A run it launched is the one exception: its chevron, and it alone,
@@ -1031,14 +1032,16 @@ picks a model uses this component.
     from every page. The input is drawn as the overview does (`RunInput`).
   - It has arrows and its place among the lines, « 9 / 31 » (`LineSteps`): all those of the run, or
     those a search or a filter kept. An arrow with nowhere to go is `aria-disabled`, so that it keeps
-    the focus. Back in the Trace, the last line read is marked, and brought into view when it is not.
-    Opened from the Journal, from the thread of a chat or from a Trace, it is one page.
+    the focus. The line read is marked in the list, and brought into view when it is not. A wide panel
+    where none was opened reads the first line of where the Trace opens.
+  - An action pressed in the Journal, or in the thread of a chat, leads there: to the Trace of its run,
+    on that line, no filter hiding it.
   - The chat's is the same component (`TraceView`, `run-detail/trace-view.tsx`), a heading over each
     reply (§13 « Context panel »).
   - A search reads what the pages hold too, and says « dans le contenu » on a line found by it.
   - A count of the overview opens it on its filter. The address of a line (`entryLink`) opens its page
-    over the Trace. From where that line is read already (« Voir dans la Trace », « Voir dans le
-    run »), the link leads to it alone, marked (`IN_PLACE`).
+    over the Trace. From where that line is read already (« Voir dans le run »), the link leads to it
+    alone, marked (`IN_PLACE`).
 
 ### Model configurations
 
@@ -1783,6 +1786,13 @@ and the scroll as they were. The focus goes to a page's way back as it opens, th
 opened it, in the panel or beside it, else to the shown tab, which also takes it when another run's
 content replaces the control that had it (`usePageFocus`).
 
+**A list and its detail** (`PanelColumns`): from 680 px, enlarged or not, the panel holds a list and
+what is read of its active line side by side, the list on the left. Narrower, the same thing is a page
+over the list. The state is one, a page of the stack in both: `besideList` says which pages stand
+beside their list, and crossing the width moves nothing else. The detail is the page's own component
+without a way back (`PanelPage` with no `nav`): its title stays in view, its actions at the end of the
+title. Never choose between the two by hand (`usePanelWide` is for what the list itself does).
+
 A link drawn by a package, which knows no router, is a plain `<a href>`: `useInAppLinks`, on the root
 of the run's page and of the chat's, follows it without a reload.
 
@@ -1791,9 +1801,9 @@ The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
 without changing that choice, and once it has slid out the address names none. Its pages are a line
 of the Trace and a file; the address of a line opens its page, unless the link asks for the
-line alone (`RunPageState`). The page of a line turns into that of another (`turn-page`): the band stays,
-with the focus. `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first
-frame when it will be open, with the blocks of the tab it opens on.
+line alone (`RunPageState`). A line takes the place of the one shown: the band stays, with the focus.
+`RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first frame when it
+will be open, with the blocks of the tab it opens on.
 
 The chat's (`modules/chat/conversation-sidebar.tsx`) starts closed and has four tabs, each named by
 its text: Agents (how many, and how many of them go) and Files (how many), then « Infos » and

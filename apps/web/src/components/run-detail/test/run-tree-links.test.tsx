@@ -116,6 +116,8 @@ describe("a child's line in its parent's transcript", () => {
         opening={{}}
         over={null}
         onOpenLine={() => {}}
+        onOpenFile={() => {}}
+        title="Run #1"
         run={published({ id: "run_p", status: "success", ...over })}
         transcript={
           {

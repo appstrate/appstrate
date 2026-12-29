@@ -4,7 +4,7 @@
 
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import type { StoredPanelFile } from "../components/side-panel/file-page";
-import { turnedTo, type StackedPage } from "../components/side-panel/stacked-page";
+import { shownPage, turnedTo, type StackedPage } from "../components/side-panel/stacked-page";
 import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM } from "./run-trace";
 import { searchOf } from "./url-search";
 
@@ -49,7 +49,7 @@ export function tabAddress(
   return { search: searchOf(params), hash: tabHash(tab) };
 }
 
-/** A page over a tab, by the id of its line in the run's transcript or by its file. */
+/** A page over a tab, by the id of its line in the run's transcript, over the Trace, or by its file. */
 export type RunPanelPage =
   /** It leads to the others, or to those of `among` alone. */
   | { kind: "line"; id: string; among?: readonly string[] | undefined }
@@ -72,6 +72,8 @@ export interface RunPanelState {
   /** The pages open over the tab, the shown one last, and the run they are of. */
   pages: Pages;
   pagesOf: string;
+  /** The address that goes with them is on its way. */
+  awaited: boolean;
 }
 
 interface Arrival {
@@ -91,13 +93,12 @@ export type RunPanelAction =
   | { type: "open" }
   | { type: "close" }
   | { type: "enlarge"; enlarged: boolean }
-  /** From the Journal: `page`, of run `runId`, over the tab. */
-  | { type: "show-page"; runId: string; page: RunPanelPage }
-  /** From inside the panel: over what it shows. */
+  /** From the Journal: `page`, of run `runId`. It `moves` to the address of that run, of that tab. */
+  | { type: "show-page"; runId: string; page: RunPanelPage; moves: boolean }
+  /** From inside the panel: over what it shows, a line in the place of another. */
   | { type: "open-page"; page: RunPanelPage }
-  /** In the place of the page shown. */
-  | { type: "turn-page"; page: RunPanelPage }
-  | { type: "back" }
+  /** To the first `left` pages. */
+  | { type: "back"; left: number }
   | ({ type: "arrive" } & Arrival);
 
 /** As the page opens. `remembered`: the reader's last choice, which a sheet does not follow. */
@@ -116,7 +117,14 @@ export function initialRunPanel({
     runId,
     pages: pageOfLine(line),
     pagesOf: runId,
+    awaited: false,
   };
+}
+
+/** The page shown is a line of the Trace of run `runId`: its id, else null. */
+export function lineShown({ pages, pagesOf }: RunPanelState, runId: string): string | null {
+  const page = pagesOf === runId ? shownPage(pages) : null;
+  return page?.kind === "line" ? page.id : null;
 }
 
 /** Closing keeps the pages, drawn while the panel slides out: the next opening drops them. */
@@ -129,18 +137,25 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
     case "enlarge":
       return { ...state, enlarged: action.enlarged };
     case "show-page":
-      return { ...state, open: true, pages: [{ page: action.page }], pagesOf: action.runId };
-    case "open-page":
-      return { ...state, pages: [...state.pages, { page: action.page }] };
-    case "turn-page":
-      return { ...state, pages: turnedTo(state.pages, action.page) };
+      return {
+        ...state,
+        open: true,
+        pages: [{ page: action.page }],
+        pagesOf: action.runId,
+        awaited: action.moves,
+      };
+    case "open-page": {
+      const { page } = action;
+      const turns = page.kind === "line" && shownPage(state.pages)?.kind === "line";
+      return { ...state, pages: turns ? turnedTo(state.pages, page) : [...state.pages, { page }] };
+    }
     case "back":
-      return { ...state, pages: state.pages.slice(0, -1) };
+      return { ...state, pages: state.pages.slice(0, action.left) };
     case "arrive": {
       const { entry, runId, named, line, docked } = action;
       const another = runId !== state.runId;
-      // Pressed in the Journal, the page of the run it leads to.
-      const awaited = another && state.open && state.pagesOf === runId;
+      // Pressed in the Journal, the page it leads to.
+      const awaited = state.awaited && state.open && state.pagesOf === runId;
       const open = named || awaited || (state.open && (docked || !another));
       return {
         open,
@@ -149,6 +164,7 @@ export function runPanelReducer(state: RunPanelState, action: RunPanelAction): R
         runId,
         pages: awaited || !open ? state.pages : pageOfLine(line),
         pagesOf: awaited || !open ? state.pagesOf : runId,
+        awaited: false,
       };
     }
   }

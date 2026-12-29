@@ -86,6 +86,7 @@ type OpenPage = (page: Page) => void;
 /** What `tab` holds of the agent, read in its own space: the page's of the run. */
 function AgentTab({
   run,
+  title,
   tab,
   filter,
   over,
@@ -93,6 +94,7 @@ function AgentTab({
   onOpen,
 }: {
   run: EnrichedRun;
+  title: string;
   tab: RunPanelTab;
   /** What the Trace opens on. */
   filter: TranscriptFilter | undefined;
@@ -109,6 +111,7 @@ function AgentTab({
     <RunTab
       tab={tab}
       view={view}
+      title={title}
       turnsDetail={{ open: turns, onOpen: () => setTurns(true), onClose: () => setTurns(false) }}
       trace={{ key: run.id, opening: { filter }, over }}
       onSelectTab={onSelectTab}
@@ -129,11 +132,14 @@ function AgentTabs({
   label,
   over,
   onOpen,
+  onLeaveLine,
 }: {
   agent: TreeRun;
   label: string;
   over: string | null;
   onOpen: OpenPage;
+  /** The line read beside its Trace goes with it. */
+  onLeaveLine: () => void;
 }) {
   const tabs = useRunTabs();
   const [{ tab, filter }, setShown] = useState<{
@@ -146,7 +152,10 @@ function AgentTabs({
   return (
     <Tabs
       value={tab}
-      onValueChange={(next) => select(next as RunPanelTab)}
+      onValueChange={(next) => {
+        if (over !== null) onLeaveLine();
+        select(next as RunPanelTab);
+      }}
       className="flex min-h-0 flex-1 flex-col"
     >
       <TabsList
@@ -169,6 +178,7 @@ function AgentTabs({
           <ReadSpaceProvider spaceId={spaceId}>
             <AgentTab
               run={run}
+              title={label}
               tab={tab}
               filter={filter}
               over={over}
@@ -242,7 +252,13 @@ export function ConversationAgentPage({
           />
         </PanelPageTitle>
         {missing ? <NotInThreadNote label={t("context.agents.notInThread")} /> : null}
-        <AgentTabs agent={run} label={title} over={over} onOpen={open} />
+        <AgentTabs
+          agent={run}
+          label={title}
+          over={over}
+          onOpen={open}
+          onLeaveLine={() => dispatch({ type: "back" })}
+        />
       </div>
     </PanelPage>
   );
@@ -268,13 +284,5 @@ export function ConversationAgentLinePage({
     const failure = error ? { error, retry: () => void refetch(), retrying: isFetching } : null;
     return <MissingLinePage nav={nav} waits failure={failure} />;
   }
-  return (
-    <RunLinePage
-      run={run}
-      title={runReference(agentName(run), run)}
-      nav={nav}
-      overTrace
-      {...line}
-    />
-  );
+  return <RunLinePage run={run} title={runReference(agentName(run), run)} nav={nav} {...line} />;
 }

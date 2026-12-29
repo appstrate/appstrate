@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState, type Dispatch } from "react";
 import { ListTreeIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TracedReply } from "@appstrate/module-chat/conversation-trace";
+import type { ThreadItem } from "@appstrate/module-chat/ui";
 import { ActivityOpening } from "@appstrate/ui/transcript/activity-line";
 import { callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { CallLine, CallName } from "@appstrate/ui/transcript/call-step";
@@ -27,6 +28,7 @@ import { useTranscriptWords } from "../../hooks/use-run-transcript";
 import type { TreeRun } from "../../hooks/use-run-tree";
 import type { TraceExport } from "../../lib/run-trace";
 import type { ThreadStart } from "../../lib/thread-scroll";
+import { ConversationLine } from "./conversation-line-page";
 import {
   lineOver,
   type ConversationSidebarAction,
@@ -134,14 +136,19 @@ function Trace({
   spanning,
   asked,
   over,
+  missing,
+  onShowInThread,
   dispatch,
 }: Omit<ReturnType<typeof useConversationReplies>, "replies" | "failure"> & {
   conversationId: string;
   replies: readonly TracedReply[];
   /** The reply it was asked for. */
   asked: string | undefined;
-  /** The line whose page is over it. */
+  /** The line opened. */
   over: string | null;
+  /** "See in the thread" found nothing for it. */
+  missing: boolean;
+  onShowInThread: (item: ThreadItem) => void;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
@@ -150,7 +157,7 @@ function Trace({
   const [opensOn] = useState((): { id: string; start: ThreadStart } => {
     if (asked !== undefined) return { id: asked, start: "head" };
     const last = replies[replies.length - 1];
-    return last && !last.running ? { id: last.id, start: "head" } : { id: "", start: "end" };
+    return { id: last?.id ?? "", start: last && !last.running ? "head" : "end" };
   });
   const groups = useMemo(
     () =>
@@ -201,6 +208,26 @@ function Trace({
         empty={<EmptyState message={t("context.trace.empty")} icon={ListTreeIcon} compact />}
         exported={whole ? () => conversationExport(conversationId, replies) : null}
         onOpenLine={openLine}
+        renderLine={(id, among) => {
+          const turn = (next: string) =>
+            dispatch({ type: "open-page", page: { kind: "line", runId: null, id: next, among } });
+          return (
+            <ConversationLine
+              nav={null}
+              replies={replies}
+              runs={runs}
+              spanning={spanning}
+              id={id}
+              among={among}
+              missing={missing}
+              onShowInThread={onShowInThread}
+              onTurn={turn}
+              onOpenAgent={(agent) =>
+                dispatch({ type: "open-page", page: { kind: "agent", id: agent } })
+              }
+            />
+          );
+        }}
         trailing={trailing}
         runLine={runLine}
       />
@@ -212,10 +239,13 @@ function Trace({
 export function ConversationTrace({
   conversationId,
   state,
+  onShowInThread,
   dispatch,
 }: {
   conversationId: string | null;
   state: ConversationSidebarState;
+  /** "See in the thread": bring a call's line into view. */
+  onShowInThread: (item: ThreadItem) => void;
   dispatch: Dispatch<ConversationSidebarAction>;
 }) {
   const { t } = useTranslation("chat");
@@ -235,6 +265,8 @@ export function ConversationTrace({
       {...read}
       asked={state.reply?.id}
       over={lineOver(state, null)}
+      missing={state.revealMissed}
+      onShowInThread={onShowInThread}
       dispatch={dispatch}
     />
   );

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, SearchX } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { cn } from "@appstrate/ui/cn";
@@ -19,7 +18,7 @@ import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text"
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { ReadSpaceProvider } from "../../hooks/read-space";
 import { useFiles } from "../../hooks/use-files";
-import { IN_PLACE, useTraceLink } from "../../hooks/use-run-page-href";
+import { useTraceLink } from "../../hooks/use-run-page-href";
 import {
   useRunItems,
   useRunTranscriptIn,
@@ -92,7 +91,10 @@ function LineContent({
   return item.role === "assistant" ? <MessageText item={item} /> : <InstructionsText item={item} />;
 }
 
-/** A line of a transcript: an action, what it was given and answered, else {@link LineContent}. */
+/**
+ * A line of a transcript: an action, what it was given and answered, else {@link LineContent}. A page
+ * over its Trace, or with no `nav` beside it.
+ */
 export function LinePage({
   nav,
   item,
@@ -104,7 +106,7 @@ export function LinePage({
   link,
   children,
 }: {
-  nav: PanelNav;
+  nav: PanelNav | null;
   item: TranscriptItem;
   /** The run it is a line of; its space is null while it is not known. */
   run: { id: string; spaceId: string | null };
@@ -135,12 +137,14 @@ export function LinePage({
           <LineSteps ids={turn.among} shown={item.id} onTurn={turn.onTurn} />
         </>
       }
+      title={
+        <PanelPageTitle title={lineTitle(item, words.t)}>
+          {[...facts, action?.state === "running" ? t("common:status.running") : lasted]
+            .filter(Boolean)
+            .join(" · ")}
+        </PanelPageTitle>
+      }
     >
-      <PanelPageTitle title={lineTitle(item, words.t)}>
-        {[...facts, action?.state === "running" ? t("common:status.running") : lasted]
-          .filter(Boolean)
-          .join(" · ")}
-      </PanelPageTitle>
       {children}
       <div className={cn(PANEL_TEXT_CLASS, "flex flex-col gap-4 p-4")}>
         {entry && (
@@ -179,7 +183,7 @@ export function MissingLinePage({
   waits,
   failure,
 }: {
-  nav: PanelNav;
+  nav: PanelNav | null;
   waits: boolean;
   failure: Pick<TranscriptReading, "error" | "retry" | "retrying"> | null;
 }) {
@@ -204,27 +208,32 @@ export function MissingLinePage({
   );
 }
 
-/** What a run was launched with, field by field, read where its Trace has read it already. */
+/** What a run was launched with, field by field. */
 function RunInputPage({
   nav,
-  run: { id, spaceId },
+  run,
   title,
+  steps,
   onOpenFile,
 }: {
-  nav: PanelNav;
-  run: Pick<EnrichedRun, "id" | "spaceId">;
+  nav: PanelNav | null;
+  run: EnrichedRun;
   title: string;
+  steps: ReactNode;
   onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation("agents");
-  const { data: run } = useRun(id, { inSpace: spaceId });
-  const files = useFiles({ runId: id, limit: 100, enabled: !!run && run.file_counts.input > 0 });
-  if (!run) return <MissingLinePage nav={nav} waits failure={null} />;
+  const files = useFiles({ runId: run.id, limit: 100, enabled: run.file_counts.input > 0 });
   return (
-    <PanelPage nav={nav}>
-      <PanelPageTitle title={t("run.thread.input", { count: inputCount(run) })}>
-        {title}
-      </PanelPageTitle>
+    <PanelPage
+      nav={nav}
+      actions={steps}
+      title={
+        <PanelPageTitle title={t("run.thread.input", { count: inputCount(run) })}>
+          {title}
+        </PanelPageTitle>
+      }
+    >
       <div className={cn(PANEL_TEXT_CLASS, "p-4")}>
         <RunInput run={run} files={files} onOpenFile={onOpenFile} />
       </div>
@@ -232,37 +241,45 @@ function RunInputPage({
   );
 }
 
-/** The page of line `id` of a run's Trace. Not `overTrace`, it leads to its line there. */
+/** Line `id` of a run's Trace: {@link LinePage}, or what the run was launched with. */
 export function RunLinePage({
   nav,
   run,
   title,
   id,
   among,
-  overTrace,
   onTurn,
   onOpenFile,
 }: {
-  nav: PanelNav;
+  nav: PanelNav | null;
   run: Pick<EnrichedRun, "id" | "spaceId" | "packageId" | "status">;
   /** The run's own. */
   title: string;
   id: string;
   /** The lines it leads to; all of the run's by default. */
   among: readonly string[] | undefined;
-  overTrace: boolean;
   onTurn: (id: string) => void;
   onOpenFile: OpenFile;
 }) {
-  const { t } = useTranslation("agents");
   const trace = useTraceLink();
   const transcript = useRunTranscriptIn(run);
   const { entries, live, status } = transcript;
   const items = useRunItems(run, entries, live);
+  // Read where its Trace has read it already.
+  const { data: read } = useRun(run.id, { inSpace: run.spaceId });
+  const input = read && inputCount(read) > 0 ? [INPUT_LINE] : [];
+  const turn = { among: among ?? [...input, ...lineIds(items)], onTurn };
   if (id === INPUT_LINE) {
+    if (!read) return <MissingLinePage nav={nav} waits failure={null} />;
     return (
       <ReadSpaceProvider spaceId={run.spaceId}>
-        <RunInputPage nav={nav} run={run} title={title} onOpenFile={onOpenFile} />
+        <RunInputPage
+          nav={nav}
+          run={read}
+          title={title}
+          steps={<LineSteps ids={turn.among} shown={id} onTurn={onTurn} />}
+          onOpenFile={onOpenFile}
+        />
       </ReadSpaceProvider>
     );
   }
@@ -276,26 +293,15 @@ export function RunLinePage({
       />
     );
   }
-  const href = trace(run, item);
   return (
     <LinePage
       nav={nav}
       item={item}
       run={run}
       facts={[title]}
-      actions={
-        href &&
-        !overTrace && (
-          <ArtifactAction
-            icon={ExternalLinkIcon}
-            label={t("run.viewInTrace")}
-            render={<Link to={href} state={IN_PLACE} />}
-          />
-        )
-      }
-      turn={{ among: among ?? lineIds(items), onTurn }}
+      turn={turn}
       entry={entries.find((each) => each.id === item.entryId)}
-      link={href}
+      link={trace(run, item)}
     />
   );
 }
