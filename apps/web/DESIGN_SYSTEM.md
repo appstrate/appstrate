@@ -878,7 +878,10 @@ picks a model uses this component.
   3. **Columns resize.** Drag the right edge of a head; a double-click gives the column back its
      declared width. The width is kept per table (its `tableId`) in `localStorage`, never goes under
      the declared one, and the table works without it (`stores/column-widths-store.ts`). Fixed-size
-     ticks and the row's end have no handle.
+     ticks, the row's end, a column of icons (`resizable: false`, a run's status) and the table's
+     last column (its right edge is the table's) have no handle. When the widths the reader chose
+     leave no elastic column, the last one with a head takes the room left: every other column keeps
+     its width.
 - **List state lives in the URL** (`lib/list-params.ts`: `useListParams` on a page,
   `useLocalListParams` in a panel over or beside a page): filters are pushed, the search is
   replaced, a reset is one update. Runs and schedules are tables; files, integrations and the
