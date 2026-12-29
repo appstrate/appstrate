@@ -36,7 +36,6 @@ import { SHEET_TAB_LABEL, sheetTabsOf } from "../components/package-sheet/sheet-
 import { EditorDirtyReportContext } from "../hooks/use-editor-state";
 import { useToolPolicyView } from "../hooks/use-integrations";
 import { libraryRow, useCatalogueLibrary, type LibraryPackageItem } from "../hooks/use-library";
-import { useOrg } from "../hooks/use-org";
 import { usePermissions } from "../hooks/use-permissions";
 import {
   useAgentBundleExport,
@@ -102,7 +101,6 @@ function PackageSheetBody({
   const { scope, name } = useParams<{ scope: string; name: string }>();
   const { search } = useLocation();
   const sheet = useSheetPath();
-  const { currentOrg } = useOrg();
   const isVersionView = !!versionParam;
 
   const detailQuery = usePackageDetail(type, packageId);
@@ -218,9 +216,6 @@ function PackageSheetBody({
     icon: SHEET_TAB_LABEL[value].icon,
     count: value === "tools" ? pendingTools : undefined,
   }));
-  const provenance = system
-    ? t("catalogue.sourceSystem", { ns: "settings" })
-    : t("catalogue.sourceOrg", { ns: "settings", name: currentOrg?.name ?? "" });
 
   const actions = (
     <>
@@ -250,9 +245,7 @@ function PackageSheetBody({
           color={agent?.color}
           version={downloadVersion}
           historical={isHistoricalVersion}
-          system={system}
           assistant={row.is_assistant}
-          provenance={provenance}
           tabs={tabDefs}
           actions={actions}
         />

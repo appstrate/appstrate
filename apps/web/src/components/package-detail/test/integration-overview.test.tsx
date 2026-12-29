@@ -152,12 +152,19 @@ function renderOverview(
   ]);
   return renderInSpace(
     <IntegrationOverview
-      packageId="@acme/gmail"
+      facts={{
+        id: "@acme/gmail",
+        displayName: "Gmail",
+        type: "integration",
+        source: "local",
+        homeSpaceId: "spc_b",
+        spaceIds,
+      }}
+      description="Lit et envoie des messages."
       detail={{
         ...detail,
         availability: detail.availability && { ...detail.availability, ...entry },
       }}
-      spaceIds={spaceIds}
       dependentIds={dependentIds}
       onOpenConnections={() => {}}
       onConfigureAuth={configures ? () => {} : undefined}
@@ -282,30 +289,33 @@ describe("the integration overview", () => {
     });
   });
 
-  describe("the availability card", () => {
+  describe("the package card", () => {
     const t = i18nModule.default.getFixedT("fr", "settings");
     it("says how the working space got the integration", () => {
       const html = renderOverview([]);
-      expect(html).toContain(t("packages.availability.title"));
-      expect(statValue(html, t("packages.availability.here"))).toBe(
-        t("packages.availability.sharedBy_integration", { name: "Ada" }),
-      );
+      expect(html).toContain(t("packages.availability.here"));
+      expect(html).toContain(t("packages.availability.sharedBy_integration", { name: "Ada" }));
+      expect(html).toContain("@acme/gmail");
+      expect(html).toContain(t("catalogue.homeSpace"));
     });
 
-    it("is hidden in « Tous les espaces », which has no working-space answer", () => {
+    it("says nothing of the working space in « Tous les espaces », which has none", () => {
       const html = renderOverview([], { spanning: true, spaceIds: ["spc_a"] });
-      expect(html).not.toContain(t("packages.availability.title"));
+      expect(html).not.toContain(t("packages.availability.here"));
+      // CONTROL: the card stands, with the spaces it is active in.
+      expect(html).toContain("@acme/gmail</code>");
+      expect(html).toContain('data-testid="package-spaces"');
     });
 
-    it("draws the offer row only when the offer stands or the reader may change it", () => {
+    it("says who can use it only when the offer stands or the reader may change it", () => {
       const none = renderOverview([]);
-      expect(none).not.toContain(t("audience.label"));
+      expect(none).not.toContain('data-testid="package-audience"');
       for (const patch of [
         { allowed_actions: ["set_axis" as const] },
         { access: { all_team_spaces: true, space_ids: [] } },
       ]) {
         const html = renderOverview([], { entry: patch });
-        expect(html).toContain(t("audience.label"));
+        expect(html).toContain('data-testid="package-audience"');
       }
     });
   });

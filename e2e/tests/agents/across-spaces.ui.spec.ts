@@ -67,15 +67,13 @@ test("in « Tous les espaces », « Lancer » launches in the space chosen in it
     // It reads the package in a space that holds it; the address stays under `all`.
     await expect(page).toHaveURL(atPath(agentPage));
     await expect(page.getByText(`Test Agent ${name}`, { exact: true }).first()).toBeVisible();
-    // The header names the spaces it runs in, after the id chip: its home, then behind the count
-    // the reader's personal space (it reaches what reaches their team spaces) and Beta.
-    const headerLine = page
-      .locator("div")
-      .filter({ has: page.getByText("dans", { exact: true }) })
-      .last();
-    // Each space is its tile, its name the tile's title.
-    await expect(headerLine.getByTitle(alpha.name, { exact: true })).toBeAttached();
-    await expect(headerLine.getByText("A1", { exact: true }).first()).toBeVisible();
+    // The header shows the tiles of the spaces it runs in after its name, one image that names them.
+    const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
+    await expect(
+      trail.getByRole("img", { name: `Actif dans ${alpha.name}, Mon espace, ${beta.name}` }),
+    ).toBeVisible();
+    // The overview names its home, then behind the count the reader's personal space (it reaches
+    // what reaches their team spaces) and Beta.
     await expect(
       page.getByRole("img", { name: `Actif aussi dans Mon espace, ${beta.name}` }),
     ).toBeVisible();

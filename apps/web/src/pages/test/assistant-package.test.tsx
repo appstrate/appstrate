@@ -36,6 +36,7 @@ const { AgentDetailPage } = await import("../agent-detail.tsx");
 const { PackageReadSpace } = await import("../../components/package-read-space.tsx");
 const { CataloguePage } = await import("../catalogue.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
+const { ShellBreadcrumb } = await import("../../components/shell-breadcrumb.tsx");
 const { ShellFrameProvider, HeaderSlotOutlet } =
   await import("../../components/shell-header-slots.tsx");
 const { PackageActionsMenu } =
@@ -55,7 +56,6 @@ await i18n.loadNamespaces(["chat", "common", "agents", "settings"]);
 
 const MINE = "@acme/assistant-1";
 const OTHER = "@acme/brouillon";
-const PROVENANCE = "Acme (organisation)";
 const GRANTS = [
   "chat:write",
   "chat:read",
@@ -146,7 +146,7 @@ async function visit(path: string) {
   const page = await mount(
     <TooltipProvider>
       <ShellFrameProvider>
-        <HeaderSlotOutlet slot="lead" />
+        <ShellBreadcrumb />
         <HeaderSlotOutlet slot="actions" />
         <HeaderSlotOutlet slot="tabs" />
         <Routes>
@@ -239,11 +239,9 @@ describe("the assistant's package page", () => {
     expect(reads.some((path) => path.endsWith("/versions"))).toBe(false);
   });
 
-  it("wears no version and no organization, and leads back to « Mon assistant »", async () => {
+  it("wears no version, and leads back to « Mon assistant »", async () => {
     const { text } = await sheet();
-    expect(text()).toContain("Agent");
     expect(text()).not.toContain("v1.0.0");
-    expect(text()).not.toContain(PROVENANCE);
     expect(breadcrumbStore.getState().entries[0]).toEqual({
       label: "Mon assistant",
       href: "/o/acme/s/all/assistant",
@@ -254,7 +252,7 @@ describe("the assistant's package page", () => {
     open.id = OTHER;
     const access = await sheet("access");
     expect(access.propsOf(SheetAccess)).toHaveLength(1);
-    for (const label of [...TABS, "v1.0.0", PROVENANCE]) expect(access.text()).toContain(label);
+    for (const label of [...TABS, "v1.0.0"]) expect(access.text()).toContain(label);
     expect(breadcrumbStore.getState().entries[0]).toEqual({ label: "Catalogue" });
     unmount();
     const versions = await sheet("versions");
@@ -319,16 +317,6 @@ describe("the assistant's Studio page", () => {
     open.id = OTHER;
     await visit(`/o/acme/s/spc_me/agents/${OTHER}`);
     expect(breadcrumbStore.getState().entries[0]?.href).toBe("/o/acme/s/spc_me/agents");
-  });
-
-  it("names no catalogue on the way to its package page", async () => {
-    const mine = await visit(`/o/acme/s/spc_me/agents/${MINE}`);
-    expect(mine.links()).toContain(MINE);
-    expect(mine.links()).not.toContain(`Voir dans le catalogue : ${MINE}`);
-    unmount();
-    open.id = OTHER;
-    const other = await visit(`/o/acme/s/spc_me/agents/${OTHER}`);
-    expect(other.links()).toContain(`Voir dans le catalogue : ${OTHER}`);
   });
 });
 

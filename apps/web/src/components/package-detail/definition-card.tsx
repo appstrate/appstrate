@@ -3,7 +3,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText } from "lucide-react";
-import { useSheetPath } from "../../hooks/use-scope";
 import { useSheetOpens } from "../../hooks/use-sheet-opens";
 import { DetailSectionCard } from "../detail-section-card";
 import { OperationalStat } from "../operational-stat";
@@ -14,9 +13,9 @@ const SHEET_READ = ["spaces:read"];
 
 /**
  * A Studio page's « Définition » card, and its skeleton: what the package is, read-only — its
- * description, then `children` rows. It is edited on its sheet (spec §6.1), which « Voir le
- * package » opens for a reader the sheet opens for; else, once that is known, the role's refusal
- * stands where the link would be.
+ * description, then `children` rows. It is edited on its sheet (spec §6.1), which the « Package »
+ * card beside it opens (`PackageCard`); for a reader the sheet does not open for, once that is
+ * known, the role's refusal stands under it.
  */
 export function DefinitionCard({
   packageId,
@@ -28,23 +27,13 @@ export function DefinitionCard({
   children?: ReactNode;
 }) {
   const { t } = useTranslation("agents");
-  const sheet = useSheetPath();
   const { opens, settled } = useSheetOpens();
   const open = !!packageId && opens(packageId);
   return (
-    <DetailSectionCard
-      title={t("detail.overview.definition")}
-      icon={FileText}
-      bodyClassName="p-0"
-      headerAction={
-        open && packageId
-          ? { label: t("detail.overview.viewPackage"), to: sheet(packageId) }
-          : undefined
-      }
-    >
+    <DetailSectionCard title={t("detail.overview.definition")} icon={FileText} bodyClassName="p-0">
       <dl className="divide-y">
         <OperationalStat
-          size="sm"
+          size="text"
           label={t("detail.overview.description")}
           value={
             description || (

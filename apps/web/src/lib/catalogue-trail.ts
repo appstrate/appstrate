@@ -15,26 +15,17 @@ export function catalogueTrail(t: TFunction, type: string | undefined): Breadcru
   ];
 }
 
-/** On a version's address the package links back to its sheet before the version. */
+/** A sheet's ancestors: the catalogue, then the list of its kind. */
 export function sheetTrail({
   t,
   org,
   type,
-  title,
-  sheetHref,
-  version,
 }: {
   t: TFunction;
   org: string | null | undefined;
   type: PackageType | undefined;
-  title?: string;
-  sheetHref?: string;
-  version?: string | null;
 }): BreadcrumbEntry[] {
-  return [
-    ...catalogueTrail(t, type).map((entry, i) =>
-      i === 1 && org && type ? { ...entry, href: catalogueHref(org, type) } : entry,
-    ),
-    ...(version && title ? [{ label: title, href: sheetHref }] : []),
-  ];
+  return catalogueTrail(t, type).map((entry, i) =>
+    i === 1 && org && type ? { ...entry, href: catalogueHref(org, type) } : entry,
+  );
 }

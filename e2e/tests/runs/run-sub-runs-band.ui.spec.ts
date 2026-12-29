@@ -51,7 +51,7 @@ for (const { writes, format } of [
     const { orgId, defaultSpaceId } = browserCtx.org;
     const { studio } = addressesOf(browserCtx.org);
     const tell = await holdStream(page);
-    const { runs } = await stubRunTree(page, defaultSpaceId, {
+    const { runs, treeReads } = await stubRunTree(page, defaultSpaceId, {
       status: "running",
       started_at: new Date(Date.now() - 300_000).toISOString(),
       completed_at: null,
@@ -92,14 +92,14 @@ for (const { writes, format } of [
     };
 
     await page.goto(studio(runRest("@acme/veille", "veille")));
-    const main = page.getByRole("main");
-    const thread = main.getByRole("log");
+    const thread = page.getByRole("main").getByRole("log");
     const band = page.getByTestId("running-sub-runs");
     const box = page.getByTestId("exchange-message");
     const lastLine = thread.getByText("Ligne 40 du compte rendu.", { exact: true });
     await expect(lastLine).toBeInViewport();
     await expect(box).toHaveCount(writes ? 1 : 0);
-    await expect(main.getByText("3 sous-runs", { exact: false }).first()).toBeVisible();
+    // Its sub-runs are read, and none is running.
+    await expect.poll(() => treeReads).toContain("veille");
     await expect(band).toHaveCount(0);
 
     // At the thread's end, then higher up: a line stays where it is read.
@@ -125,7 +125,6 @@ for (const { writes, format } of [
 
       await move("running", "rapport", "fiche");
       await expect(band).toContainText("2 sous-runs en cours");
-      await expect(main.getByText(/2 en cours/).first()).toBeVisible();
       await stands();
 
       const banded = (await band.boundingBox())!;
@@ -139,7 +138,6 @@ for (const { writes, format } of [
 
       await move("success", "rapport");
       await expect(band).toContainText("1 sous-run en cours");
-      await expect(main.getByText(/1 en cours/).first()).toBeVisible();
       await band.getByRole("button", { name: "Détails" }).click();
       await expect(band.getByText("Fiche fournisseur").first()).toBeVisible();
       await stands();

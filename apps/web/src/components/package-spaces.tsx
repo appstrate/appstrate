@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
+import { cn } from "@appstrate/ui/cn";
 import { LabelledTileStack, NamedTileStack } from "@appstrate/ui/components/named-tile-stack";
 import { STACK_TILE } from "@appstrate/ui/components/tile-stack";
 import { useSpaceLabelOf, useSpaces } from "../hooks/use-spaces";
@@ -16,20 +17,23 @@ export interface PackageSpacesOf {
 }
 
 /**
- * The spaces a package is active in (`spaceIds`), in a list spanning spaces or a detail header,
+ * The spaces a package is active in (`spaceIds`), in a list spanning spaces or on its page,
  * named as every list names several things ({@link NamedTileStack}): its home's tile with the
  * others' stacked behind, its home's name, then the others as a count. Switched off at home, its
  * first active space leads instead. A system package has no home: its first active space leads
  * the same way, and nothing is drawn when it is active nowhere. A home withheld from the reader is
- * named by a muted label, and the count covers every space. With `tilesOnly` (a card's footer),
+ * named by a muted label, and the count covers every space. With `tilesOnly` (a card's footer, a
+ * page's header),
  * the tiles alone, every space it is active in named in their tooltip.
  */
 export function PackageSpaces({
   item,
   tilesOnly = false,
+  className,
 }: {
   item: PackageSpacesOf;
   tilesOnly?: boolean;
+  className?: string;
 }) {
   const { t } = useTranslation("common");
   const system = item.source === "system";
@@ -76,7 +80,7 @@ export function PackageSpaces({
       othersLabel={t(homeActive ? "packageSpaces.alsoActiveIn" : "packageSpaces.availableIn", {
         names: names.join(", "),
       })}
-      className="text-muted-foreground"
+      className={cn("text-muted-foreground", className)}
       testId="package-spaces"
       tilesTestId="space-tile-stack"
     />

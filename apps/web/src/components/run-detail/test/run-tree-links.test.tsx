@@ -14,7 +14,7 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 const { default: i18n, i18nReady } = await import("../../../i18n.ts");
 const { ApiError } = await import("../../../api/errors.ts");
 const { RunTrace } = await import("../run-trace.tsx");
-const { RunOriginLink, RunParentLink } = await import("../run-parent-link.tsx");
+const { RunParentFact } = await import("../run-parent-fact.tsx");
 const { useLaunchedRunFacts, useLaunchedRuns } = await import("../../../hooks/use-run-in-tree.ts");
 const { runTreeQuery } = await import("../../../hooks/use-run-tree.ts");
 const { ACROSS_SPACES, agentsKeys, runKeys } = await import("../../../lib/query-keys.ts");
@@ -218,21 +218,23 @@ describe("a child's line in its parent's transcript", () => {
   });
 });
 
-describe("RunOriginLink", () => {
+describe("RunParentFact", () => {
   const PARENT_PATH = "/api/orgs/{orgId}/runs/{id}";
   // No `root_run_id`: launched through the MCP server, and listed by the parent's card all the same.
   const launched = child({ origin_run_id: "run_p", root_run_id: null });
   const link = (queryClient: QueryClient, run = launched) =>
-    inAtelier(<RunOriginLink run={run} />, queryClient);
+    inAtelier(<RunParentFact run={run} parent={undefined} />, queryClient);
 
-  it("opens a sub-run's parent the same way, where its page puts it", () => {
+  it("names a sub-run's parent from its tree, with no read", () => {
+    const queryClient = memberSpaceClient(SPACES);
     const html = inAtelier(
-      <RunParentLink parent={parent} spaceId="spc_a" className="md:hidden" />,
-      memberSpaceClient(SPACES),
+      <RunParentFact run={child({ origin_run_id: "run_p" })} parent={parent} />,
+      queryClient,
     );
     expect(html).toContain('href="/o/acme/s/spc_a/agents/@acme/reporter/runs/run_p"');
-    expect(html).toContain('title="Lancé par reporter #3"');
-    expect(html).toContain("md:hidden");
+    expect(html).toContain(">Run parent</dt>");
+    expect(html).toContain(">reporter #3</a>");
+    expect(isEnabled(queryOf(queryClient, PARENT_PATH))).toBe(false);
   });
 
   it("reads and draws nothing for a run no run launched", () => {
@@ -251,26 +253,24 @@ describe("RunOriginLink", () => {
     const html = link(queryClient);
     expect(html).toContain('href="/o/acme/s/spc_b/agents/@acme/reporter/runs/run_p"');
     // The stamped name stands in until the agents are read, then the name the card shows.
-    expect(html).toContain('title="Lancé par reporter #3"');
+    expect(html).toContain(">reporter #3</a>");
     queryClient.setQueryData(agentsKeys.list("org_1", ACROSS_SPACES), [
       { id: "@acme/reporter", display_name: "Rapport trimestriel" },
     ]);
-    const named = link(queryClient);
-    expect(named).toContain('title="Lancé par Rapport trimestriel #3"');
-    expect(named).toContain('<span class="truncate">Lancé par Rapport trimestriel #3</span>');
+    expect(link(queryClient)).toContain(">Rapport trimestriel #3</a>");
   });
 
   it("takes the parent from its page just left, with no read", () => {
     const queryClient = memberSpaceClient(SPACES);
     queryClient.setQueryData(runKeys.detail("org_1", "spc_a", "run_p"), parent);
-    expect(link(queryClient)).toContain("Lancé par reporter #3");
+    expect(link(queryClient)).toContain(">reporter #3</a>");
     expect(queryOf(queryClient, PARENT_PATH).isStale()).toBe(false);
   });
 
   it("takes the parent its own row names, with no read, an inline one without its number", () => {
     const queryClient = memberSpaceClient(SPACES);
     const named = { ...launched, origin_run: { ...parent, runNumber: 1, package_ephemeral: true } };
-    expect(link(queryClient, named)).toContain('title="Lancé par reporter"');
+    expect(link(queryClient, named)).toContain(">reporter</a>");
     expect(isEnabled(queryOf(queryClient, PARENT_PATH))).toBe(false);
   });
 

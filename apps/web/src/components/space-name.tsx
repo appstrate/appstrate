@@ -73,12 +73,15 @@ export function SpaceName({
   size = "sm",
   title,
   className,
+  labelClassName,
   children,
 }: {
   space: SpaceListed;
   size?: keyof typeof SIZES;
   title?: string;
   className?: string;
+  /** The name's own: where the line may leave the tile alone. */
+  labelClassName?: string;
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -86,7 +89,7 @@ export function SpaceName({
   return (
     <span className={cn("flex min-w-0 items-center", SIZES[size].box, className)}>
       <SpaceTile space={space} size={size} />
-      <span className="relative z-10 truncate" title={title ?? label}>
+      <span className={cn("relative z-10 truncate", labelClassName)} title={title ?? label}>
         {label}
       </span>
       {children}

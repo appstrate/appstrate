@@ -27,7 +27,7 @@ import { ScheduleOverviewSkeleton } from "./schedule-overview-skeleton";
 import { RunOverviewSkeleton } from "./run-detail/run-snapshot-inspector";
 import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
-import { RunPanelFrame, RunPanelToggle } from "./run-detail/run-panel-frame";
+import { RunPanelFrame, RunPanelSubject, RunPanelToggle } from "./run-detail/run-panel-frame";
 import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
 import { ThreadLine } from "./run-thread/thread-line";
 import { PanelColumns } from "./side-panel/panel-columns";
@@ -77,8 +77,9 @@ import { PageHeading } from "./page-header";
 import { CONTENT_TAB_RULE } from "./detail-tabs";
 import { SpaceSettingsHeading } from "./space-name";
 import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
-import { ACROSS_SPACES, agentsKeys, packageKeys } from "../lib/query-keys";
+import { ACROSS_SPACES, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
+import { useAgentCrumb, useListedAgent } from "../hooks/use-agent-crumb";
 import { DetailBarSkeleton } from "./detail-bar";
 import { ItemListSkeleton } from "./item-list";
 import {
@@ -185,19 +186,17 @@ export function DetailPageSkeleton({
   trail,
   tabCount,
   panel,
-  packageId,
-  meta,
   spaces,
   actions,
+  badges,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
   tabCount: number;
-  /** The next four: `DetailBarSkeleton`'s own. */
+  /** The next three: `DetailBarSkeleton`'s own. */
   actions?: boolean | number;
-  packageId?: boolean;
-  meta?: boolean;
   spaces?: boolean;
+  badges?: number;
   /** The first tab's own skeleton, when the page has one; generic blocks otherwise. */
   panel?: ReactNode;
 }) {
@@ -207,10 +206,9 @@ export function DetailPageSkeleton({
         title={title}
         trail={trail}
         tabCount={tabCount}
-        packageId={packageId}
-        meta={meta}
         spaces={spaces}
         actions={actions}
+        badges={badges}
       />
       {/* The first tab lays its blocks on the page, like `DetailTabPanel`: no frame around them. */}
       {panel ?? <CardBlocks count={3} />}
@@ -427,20 +425,16 @@ function useCachedPackageName(type: PackageType, packageId: string | undefined) 
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const spaceId = useCurrentSpaceId();
-  if (!packageId) return undefined;
-  const cached = <Row extends { id: string }>(...keys: (readonly unknown[])[]) =>
-    keys.flatMap((key) => qc.getQueryData<Row[]>(key) ?? []).find((row) => row.id === packageId);
-  if (type === "agent") {
-    return cached<{ id: string; display_name?: string }>(
-      agentsKeys.list(orgId, spaceId),
-      agentsKeys.list(orgId, ACROSS_SPACES),
-    )?.display_name;
-  }
+  const agent = useListedAgent(packageId);
+  if (type === "agent") return agent?.display_name;
   const segment = PACKAGE_TYPE_ROUTE_SEGMENT[type];
-  return cached<{ id: string; name?: string }>(
-    packageKeys.list(segment, orgId, spaceId),
-    packageKeys.list(segment, orgId, ACROSS_SPACES),
-  )?.name;
+  return [spaceId, ACROSS_SPACES]
+    .flatMap(
+      (space) =>
+        qc.getQueryData<{ id: string; name?: string }[]>(packageKeys.list(segment, orgId, space)) ??
+        [],
+    )
+    .find((row) => row.id === packageId)?.name;
 }
 
 const PACKAGE_TAB_COUNT: Record<PackageType, number> = { agent: 4, integration: 4, skill: 1 };
@@ -476,11 +470,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       title={title}
       trail={[listCrumb]}
       tabCount={PACKAGE_TAB_COUNT[type]}
-      // Most readers reach a space it is active in, so its spaces are drawn; its origin, drawn
-      // only on wide screens and only for some, is not waited for.
-      packageId
-      spaces
-      meta={false}
+      // Most readers reach a space it is active in, so its spaces are drawn where the page names them.
+      spaces={spanning}
       actions={PACKAGE_HEADER_CONTROLS[type]}
       panel={
         type !== "skill" && tab === CONFIGURATION_TAB ? (
@@ -501,7 +492,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
         ) : type === "skill" ? (
           <SkillOverviewSkeleton packageId={packageId} />
         ) : (
-          <IntegrationOverviewSkeleton />
+          <IntegrationOverviewSkeleton packageId={packageId} />
         )
       }
     />
@@ -509,23 +500,28 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
 }
 
 /**
- * A run's page, under its agent (an inline run, which has no agent page, under the runs list): its
+ * A run's page, under its agent (an inline run, which has no agent page, under the runs list; a
+ * sub-run is told apart only once read): its
  * Journal, on a run of no exchange, beside the page's own `panel`, open or closed as the page will have it.
  */
 export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
   const { t } = useTranslation("agents");
   const { scope, name } = useParams();
-  const listCrumb = usePackageListCrumb("agent", `${scope}/${name}`);
+  const packageId = `${scope}/${name}`;
+  const listCrumb = usePackageListCrumb("agent", packageId);
+  const agentCrumb = useAgentCrumb(packageId, useListedAgent(packageId), true);
   const studio = useStudioPath();
   const inline = scope === "@inline";
   const mayRerun = usePermissions().can("agents:run") && !inline;
   return (
     <div data-page-fill className="flex min-h-80 flex-1 flex-col">
       <DetailBarSkeleton
-        trail={inline ? [{ label: t("runs.title"), href: studio("runs") }] : [listCrumb]}
+        trail={
+          inline ? [{ label: t("runs.title"), href: studio("runs") }] : [listCrumb, agentCrumb]
+        }
         tabCount={0}
         titleWidth="w-20"
-        meta={false}
+        tile={inline}
         actions={Number(mayRerun)}
         badges={1}
         panelToggle={<RunPanelToggle panel={panel} />}
@@ -538,7 +534,11 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
       </Waiting>
       <RunPanelFrame
         panel={panel}
-        subject={<SkeletonLine className="w-20" />}
+        subject={
+          <RunPanelSubject agent={agentCrumb}>
+            {!inline && <SkeletonLine className="w-20" />}
+          </RunPanelSubject>
+        }
         pages={panel.state.pages}
         renderPage={(_page, nav) => (
           <PanelPage nav={nav}>
@@ -601,7 +601,6 @@ export function FileReaderSkeleton() {
     <DetailPageSkeleton
       trail={[{ label: t("nav.files"), href: studio("files") }]}
       tabCount={0}
-      meta={false}
       spaces={elsewhere}
       actions={elsewhere}
       panel={
@@ -628,7 +627,7 @@ export function ScheduleDetailSkeleton() {
     <DetailPageSkeleton
       trail={[{ label: t("common:nav.schedules"), href: studio("schedules") }]}
       tabCount={3}
-      meta={false}
+      badges={1}
       panel={
         tab === "settings" ? (
           <RailPanelBlocks rows={1 + SCHEDULE_SETTINGS_SECTIONS.length} />

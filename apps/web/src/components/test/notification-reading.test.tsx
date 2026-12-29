@@ -35,6 +35,7 @@ const { NotificationItem } = await import("../notification-item.tsx");
 const { TableRowActions } = await import("../table-row-actions.tsx");
 const { NotificationDetailPage } = await import("../../pages/notification-detail.tsx");
 const { HeaderSlotOutlet, ShellFrameProvider } = await import("../shell-header-slots.tsx");
+const { ShellBreadcrumb } = await import("../shell-breadcrumb.tsx");
 const { RunMessageNotice } = await import("../run-detail/run-message-notice.tsx");
 
 await i18nReady;
@@ -253,7 +254,7 @@ describe("a notification's own page", () => {
     const page = await mountNode(
       container(),
       <ShellFrameProvider>
-        <HeaderSlotOutlet slot="lead" />
+        <ShellBreadcrumb />
         <HeaderSlotOutlet slot="actions" />
         <Routes>
           <Route path="/o/:org/s/:space/notifications/:id" element={<NotificationDetailPage />} />
@@ -279,7 +280,7 @@ describe("a notification's own page", () => {
     await open(makeNotification("agent_message"));
     expect(breadcrumbStore.getState().entries).toEqual([
       { label: "Notifications", href: "/o/acme/me/notifications" },
-      { label: "Factures prêtes" },
+      { label: "Factures prêtes", slot: true },
     ]);
   });
 

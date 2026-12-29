@@ -9,6 +9,7 @@ import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
+import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
 import type { RunPageState } from "../hooks/use-run-page-href.ts";
 import { runRest, studioPath } from "../lib/addresses.ts";
@@ -282,7 +283,7 @@ export function runPage(container: () => HTMLElement) {
       container(),
       <TooltipProvider>
         <ShellFrameProvider>
-          <HeaderSlotOutlet slot="lead" />
+          <ShellBreadcrumb />
           <HeaderSlotOutlet slot="actions" />
           <Address />
           <Suspense fallback={<RouteWaits />}>
@@ -331,6 +332,11 @@ export function runPage(container: () => HTMLElement) {
     if (shown.near) await comeNear(...shown.near);
     await settle();
     const elements = mounted.elements;
+    /** The links of the page, its header's trail left out. */
+    const links = () => {
+      const trail = elements().find(({ attributes }) => attributes.has("data-trail"));
+      return elements().filter((at) => at.tagName === "A" && !trail?.contains(at));
+    };
     const thread = () => elements().find((at) => at.attributes.get("role") === "log");
     const areas = () => elements().filter(({ tagName }) => tagName === "TEXTAREA");
     return {
@@ -358,10 +364,8 @@ export function runPage(container: () => HTMLElement) {
         });
         await settle();
       },
-      hrefs: () =>
-        elements().flatMap(({ tagName, attributes }) =>
-          tagName === "A" ? [attributes.get("href")!] : [],
-        ),
+      links,
+      hrefs: () => links().map(({ attributes }) => attributes.get("href")!),
       /** What the thread says. */
       said: () => thread()?.textContent ?? "",
       byTestId: (id: string) =>

@@ -313,7 +313,7 @@ test("a runner lands on the agents page, can run, and cannot read what it runs",
     // runs, where a full reader opens on the overview. The overview says the role does not
     // open what the agent is made of, where a full reader sees its definition. The package's sheet
     // asks for `spaces:read`, which the preset withholds: the page draws no link to it (no « Voir le
-    // package », and the id is text, not the « Voir dans le catalogue : <id> » chip).
+    // package »), and its « Package » card still gives the id.
     const detailPath = at.studio(packageRest("agent", `${scope}/${agentName}`));
     await page.goto(detailPath);
     await expect(page.getByRole("button", { name: /^(Lancer|Run)$/ }).first()).toBeVisible();
@@ -328,7 +328,6 @@ test("a runner lands on the agents page, can run, and cannot read what it runs",
       }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Voir le package" })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: /^Voir dans le catalogue/ })).toHaveCount(0);
     // The id stays readable, as text outside any link.
     const idText = { hasText: `${scope}/${agentName}` };
     await expect(page.getByRole("main").locator("code", idText)).toBeVisible();
