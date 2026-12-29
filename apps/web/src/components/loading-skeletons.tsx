@@ -184,19 +184,17 @@ export function DetailPageSkeleton({
   trail,
   tabCount,
   panel,
-  packageId,
-  meta,
   spaces,
   actions,
+  badges,
 }: {
   title?: string;
   trail?: readonly BreadcrumbEntry[];
   tabCount: number;
-  /** The next four: `DetailBarSkeleton`'s own. */
+  /** The next three: `DetailBarSkeleton`'s own. */
   actions?: boolean | number;
-  packageId?: boolean;
-  meta?: boolean;
   spaces?: boolean;
+  badges?: number;
   /** The first tab's own skeleton, when the page has one; generic blocks otherwise. */
   panel?: ReactNode;
 }) {
@@ -206,10 +204,9 @@ export function DetailPageSkeleton({
         title={title}
         trail={trail}
         tabCount={tabCount}
-        packageId={packageId}
-        meta={meta}
         spaces={spaces}
         actions={actions}
+        badges={badges}
       />
       {/* The first tab lays its blocks on the page, like `DetailTabPanel`: no frame around them. */}
       {panel ?? <CardBlocks count={3} />}
@@ -479,11 +476,8 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
       title={title}
       trail={[listCrumb]}
       tabCount={PACKAGE_TAB_COUNT[type]}
-      // Most readers reach a space it is active in, so its spaces are drawn; its origin, drawn
-      // only on wide screens and only for some, is not waited for.
-      packageId
-      spaces
-      meta={false}
+      // Most readers reach a space it is active in, so its spaces are drawn where the page names them.
+      spaces={spanning}
       actions={PACKAGE_HEADER_CONTROLS[type]}
       panel={
         type !== "skill" && tab === CONFIGURATION_TAB ? (
@@ -504,7 +498,7 @@ export function PackageDetailSkeleton({ type }: { type: PackageType }) {
         ) : type === "skill" ? (
           <SkillOverviewSkeleton packageId={packageId} />
         ) : (
-          <IntegrationOverviewSkeleton />
+          <IntegrationOverviewSkeleton packageId={packageId} />
         )
       }
     />
@@ -528,7 +522,6 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
         trail={inline ? [{ label: t("runs.title"), href: studio("runs") }] : [listCrumb]}
         tabCount={0}
         titleWidth="w-20"
-        meta={false}
         actions={Number(mayRerun)}
         badges={1}
         panelToggle={<RunPanelToggle panel={panel} />}
@@ -604,7 +597,6 @@ export function FileReaderSkeleton() {
     <DetailPageSkeleton
       trail={[{ label: t("nav.files"), href: studio("files") }]}
       tabCount={0}
-      meta={false}
       spaces={elsewhere}
       actions={elsewhere}
       panel={
@@ -631,7 +623,7 @@ export function ScheduleDetailSkeleton() {
     <DetailPageSkeleton
       trail={[{ label: t("common:nav.schedules"), href: studio("schedules") }]}
       tabCount={3}
-      meta={false}
+      badges={1}
       panel={
         tab === "settings" ? (
           <RailPanelBlocks rows={1 + SCHEDULE_SETTINGS_SECTIONS.length} />

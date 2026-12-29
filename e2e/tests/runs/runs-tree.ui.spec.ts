@@ -241,7 +241,7 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
         toggle.boundingBox(),
         page.getByRole("heading", { level: 1 }).boundingBox(),
       ]);
-      // At the end of the title's row.
+      // At the end of the title's row, the header's only one.
       expect(button!.x + button!.width).toBeGreaterThan(width - 32);
       expect(button!.y).toBeLessThan(title!.y + title!.height);
       await toggle.click();
@@ -256,6 +256,34 @@ test("the execution tree tells apart two deep sub-runs whose names differ by the
       ({ parentElement: box }) => box!.scrollWidth - box!.clientWidth,
     );
     expect(hidden).toBe(0);
+  }
+});
+
+test("a run's header is one row, as tall as the sidebar's organization row, whatever its width", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
+  for (const run of runs) run.agent_name = `${run.agent_name} ${"au nom très long ".repeat(6)}`;
+  await mockRunTranscript(page, "veille", []);
+  const at = addressesOf(browserCtx.org);
+  const header = page.getByRole("main").locator("header").first();
+  const heightOf = async (box: Locator) => (await box.boundingBox())!.height;
+  // At 1920 and 1280 the panel is docked, open; under them its button is in the header.
+  for (const width of [1920, 1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    // A root, then a run three levels under it.
+    for (const id of ["veille", "fiche"]) {
+      await page.goto(at.studio(runRest("@acme/veille", id)));
+      await expect(header.getByRole("heading", { level: 1 })).toBeVisible();
+      const toggle = header.getByRole("button", { name: "Afficher les détails du run" });
+      if (width <= 1024) await expect(toggle).toBeInViewport({ ratio: 1 });
+      expect(await heightOf(header)).toBe(56);
+      if (width >= 768)
+        expect(await heightOf(page.locator('[data-sidebar="header"]').first())).toBe(56);
+      // Nothing of it runs past its box.
+      expect(await header.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
   }
 });
 

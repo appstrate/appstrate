@@ -25,7 +25,6 @@ const { fileFixture } = await import("../../test/render.tsx");
 const { makeRun, makeSubRuns } = await import("../../test/run-fixture.ts");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
-const { SubRunsPill } = await import("../../components/sub-runs-pill.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -140,9 +139,8 @@ describe("the band of the sub-runs that go", () => {
     sub("quatre", { status: "pending", started_at: null }),
   ];
 
-  it("says the title's own number, every level counted, and since the first of them", async () => {
+  it("counts those that go at every level, and since the first of them", async () => {
     const page = await view([GOING], { permissions: ALL, tree: FIVE });
-    expect(page.propsOf(SubRunsPill)[0]!.subRuns).toMatchObject({ total: 5, active: 4 });
     expect(nameOf(band(page)!)).toBe("4 sous-runs en cours");
     expect(band(page)!.textContent).toMatch(/^4 sous-runs en cours7\s+min/);
     expect(page.reads.filter((read) => read.startsWith("tree"))).toEqual(["tree run_1"]);

@@ -42,10 +42,6 @@ import {
   type TranscriptReading,
 } from "@appstrate/ui/transcript/use-transcript";
 import { RunStatusBadge } from "../components/status-badge";
-import { RunProvenanceBadges } from "../components/run-provenance-badges";
-import { SubRunsPill } from "../components/sub-runs-pill";
-import { RunOriginLink, RunParentLink } from "../components/run-detail/run-parent-link";
-import { RunChatLink } from "../components/run-chat-link";
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
 import { OVERVIEW_HASH, TURNS_PARAM } from "../lib/run-panel";
@@ -178,7 +174,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   // the runs list for an inline run, which has no agent page. A sub-run sits
   // under the runs that led to it instead.
   const isSubRun = run.root_run_id != null;
-  const parent = ancestors[ancestors.length - 1];
   const firstCrumb = isInline ? { label: t("runs.title"), href: studio("runs") } : listCrumb;
   const trail = isSubRun
     ? [
@@ -220,28 +215,14 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             name={identity?.display_name}
             icon={identity?.icon}
             color={identity?.color}
+            size="sm"
           />
         }
-        title={title}
+        title={isSubRun ? runReference(agentName(run), run) : title}
         trail={trail}
-        current={isSubRun ? runReference(agentName(run), run) : undefined}
-        badge={
-          <>
-            {/* No unread dot here: this page is the reading. */}
-            <RunStatusBadge status={shownRunStatus(enrichedRun)} />
-            <RunProvenanceBadges run={enrichedRun} />
-            <SubRunsPill subRuns={enrichedRun.sub_runs} />
-            {isSubRun ? (
-              // The trail names it from `md`: on a phone it keeps its last segment alone.
-              parent && (
-                <RunParentLink parent={parent} spaceId={run.spaceId} className="md:hidden" />
-              )
-            ) : (
-              <RunOriginLink run={enrichedRun} />
-            )}
-            <RunChatLink run={enrichedRun} />
-          </>
-        }
+        // No unread dot here: this page is the reading. Where the run comes from, what launched it
+        // and what it launched are its panel's.
+        badge={<RunStatusBadge status={shownRunStatus(enrichedRun)} compact />}
         actions={
           <RunActions
             key={runId}

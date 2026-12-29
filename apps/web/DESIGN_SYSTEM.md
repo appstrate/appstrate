@@ -211,9 +211,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   accessible name says them, and it carries the unread dot of the Runs entry it hides, that of an
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
-  - Then the trail (the last segment alone on a phone; where it lacks room, the parents are cut
-    first), the page's controls and, from `md` up, the
-    notification bell.
+  - Then the trail (the last segment alone on a phone, or once a docked panel leaves the header
+    under 576 px; where it lacks room, the parents are cut first, never below 32 px), the page's
+    controls and, from `md` up, the notification bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
     44 px on touch.
@@ -223,18 +223,22 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     panel. For a writer the « … »
     is the same menu as its row (its spaces, Renommer, Supprimer); a reader's « … » opens a small
     panel listing the conversation's spaces.
-- A detail page that draws its title in the header (the agent, skill, run, schedule and integration
-  pages of the Work shell, a package's sheet in the Organization shell, through `DetailBar`,
-  `components/detail-bar.tsx`) fills three slots the header exposes
-  (`components/shell-header-slots.tsx`): the **lead** (identity tile, title and its pills, then the
-  id), the **actions** (the right end of the lead's row) and the **tabs** (`HeaderTabBar`,
-  underlined, on the band's rule). The slots are portals: the page keeps its context, so the tab bar
-  still answers the page's own `<DetailTabs>`, which therefore wraps the whole page, header
-  included. The header's first row is the same on every page, a detail page included: the shell's
-  leading control, trail, bell (from `md` up). `DetailBar` publishes the trail (its `trail`
-  ancestors, then its title) like any page, and the lead, its actions and the tabs are rows under
-  it.
-- A fourth slot, `panel`, stands beside the page and its header (`ShellPanel`, the Work shell
+- **One row, `h-header` (56 px)**, the height of the sidebar's organization row and of a side
+  panel's band, so that the three rules under them make one line. On a run's page, which has no tabs,
+  it is the whole header (measured in `e2e/tests/runs/runs-tree.ui.spec.ts`).
+- A detail page (the agent, skill, run, schedule and integration pages of the Work shell, a package's
+  sheet in the Organization shell, through `DetailBar`, `components/detail-bar.tsx`) closes the trail
+  with its own title: its last entry is a `slot` (`stores/breadcrumb-store.ts`) that
+  `ShellTrailContent` fills with the identity tile, the `<h1>` and its pill. Its controls take the
+  **actions** slot, left of the bell, and its tabs the **tabs** slot, a second row on the band's rule
+  (`HeaderTabBar`), drawn only when there is a tab to choose. All are portals: the page keeps its
+  context, so the tab bar still answers the page's own `<DetailTabs>`, which therefore wraps the
+  whole page, header included.
+- The **lead** slot is a row under the trail for the heading of a page with no detail bar
+  (`ShellPageHeading`: an onboarding step, a sign-in form).
+- The header is the container `bar`: what stands in it folds with its own width, which a docked panel
+  narrows, and not with the window's (`TOOLBAR_PHONE_ICON`, `BAR_SPACE`).
+- The last slot, `panel`, stands beside the page and its header (`ShellPanel`, the Work shell
   alone): the page's side panel, never filled but through `SidePanel` (§13 « Context panel »).
 - Outside that, the header's right end stays personal (the notification bell, from `md` up). A
   page's controls reach it only through a slot, never by drawing in it.
@@ -371,42 +375,38 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
 Top to bottom, every detail page (agent, run, schedule, integration in the Work shell, a package's
 sheet in the Organization shell). The sheet fills the same header slots through `DetailBar`
 (`SheetHeader`, `components/package-sheet/sheet-header.tsx`): its trail « Catalogue › <kind> ›
-<package> [› <version>] », its identity (icon, title, type · version · provenance badges, id), its
-actions (« Actions ») and its tabs; its page column holds only the open tab's panel.
+<package> », its version beside the name, its actions (« Actions ») and its tabs; its page column
+holds only the open tab's panel. A past version reads « / v1.2.0 » and « Lecture seule », and the name
+leads back to the sheet.
 
 ### Header
 
-- **A detail page has no `PageHeader`**: its title, pills, actions and tabs are in the shell header
-  (section 2). What would sit under the title opens the overview tab: a package's description
-  (`DefinitionCard`). A run's page has no tabs there: it is its Journal, and what else there is to
+- **A detail page has no `PageHeader`**: its title, pill, actions and tabs are in the shell header
+  (section 2), which says which page this is and nothing more. What describes the resource is in the
+  overview: a package's description (`DefinitionCard`), its id, owner, spaces and access
+  (`PackageCard`). A run's page has no tabs there: it is its Journal, and what else there is to
   know of the run is in the side panel (« A run's page », §7).
   - A settings page's sub-page (a webhook) keeps the section heading and draws its tabs in the page
     with `ContentTabBar`.
-- **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon` (`PackageIcon`), the
-  `title`, its pills in `badge` (only what the reader would not assume: a draft or « Modifié », an
-  older version read-only, an availability other than « active in its home space » — never the
-  current version), the line under the title, the page's ancestors in `trail`, the `tabs`, and in
-  `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`), so a caller
-  passes siblings and never wraps them.
+- **`DetailBar`** (`components/detail-bar.tsx`): the identity tile in `icon` (28 px: `PackageIcon`,
+  or `BAR_TILE_CLASS` for what is no package), the `title`, one pill in `badge` (a run's status, a
+  sheet's version, a state other than « active in its home space »), the page's ancestors in `trail`,
+  the `tabs`, and in `actions` the page's controls. `DetailBar` lays `actions` out (one row, `gap-2`),
+  a thin rule between them and the bell, so a caller passes siblings and never wraps them.
+  - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
+    none; the header narrow, their tiles alone (`BAR_SPACE`). A row's page (a run, a schedule, a file)
+    says the space it reads in there by itself.
   - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
   - Every one is `TOOLBAR_ACTION` (`lib/toolbar-button.ts`: outline, 32 px, `bg-card`) — a
     `HeaderActionButton` (`components/header-action-button.tsx`), `AgentPageButton` given that class,
     or the menu's own trigger. Never a bare `<Button size="sm">`, which is 36 px. The bar's one
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
-    its own `className` (`text-primary`, `text-destructive`). A link that loses its label under `lg`
-    becomes a square icon (`max-lg:w-8 max-lg:px-0`).
-  - The line under the title (`DetailBarLine`) has one order on every package page
-    (`PackageDetailBar`): the package's id (`packageId`), « · dans » and the resource's `spaces`
-    (only when spaces follow), then the rest of `meta` (« Intégré », « Appartient à … »).
-  - The id is the door to the package's sheet: for a reader the sheet opens for (`useSheetOpens`),
-    `DetailBarId` draws it as a chip linking to the sheet (neutral fill, border, book icon, the id
-    in mono truncating inside, a chevron; named « Voir dans le catalogue : @scope/name »; 44 px tall
-    on touch, 20 px under `desktop-pointer:`), its copy button beside it and never inside the link.
-  - For anyone else the id is plain mono text with its copy button: no dead link.
-  - A page with no package (a run, a schedule, a file) opens the line with its spaces, a dot, then
-    its `meta`. `DetailBarSkeleton` draws the same line, a chip-shaped block first when `packageId`
-    is set.
+    its own `className` (`text-primary`, `text-destructive`). Where the header has no
+    room for words, a control is its icon alone (`TOOLBAR_PHONE_ICON`, `TOOLBAR_PHONE_LABEL`), its
+    label still its accessible name.
+  - `DetailBarSkeleton` holds the same places: a tile, the title when a cached row names it, a block
+    per pill (`badges`) and per control (`actions`).
 - `PageHeading` with `variant="collection"` titles a level-one page: a list, the dashboard, a
   settings page (`SettingsPane`). Title and actions, then the toolbar at the same spacing on every
   list. `description` is a status line (the dashboard's date and running count), never an
@@ -444,7 +444,7 @@ actions (« Actions ») and its tabs; its page column holds only the open tab's 
   - « Accès » is one place, the package sheet's tab (`components/package-sheet/sheet-access.tsx`,
     framed like « Définition », a draft with its save bar, read-only with a `RoleLimitNotice` for a
     reader holding no deed on it): every door to it (a catalogue card or row, the sheet's overview,
-    the Studio's availability card) is a link there, never a dialog or a menu entry.
+    the Studio's « Package » card) is a link there, never a dialog or a menu entry.
   - A Studio « Activer » that must widen the access first leads there with the working space ticked
     (`?activate=<spaceId>`, read once); switching an agent on there asks about the integrations the
     space does not run (`useActivationClosure`), as the catalogue's bulk activation does.
@@ -487,6 +487,13 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
 
 ### Overview and configuration
 
+- **The « Package » card** (`PackageCard`, `components/package-detail/package-card.tsx`) stands beside
+  « Définition » at the head of every package page of the Studio, two columns from `lg`: Identifiant
+  (mono, with its copy button), Propriétaire, Espaces, « Dans cet espace » (outside « Tous les
+  espaces »), Type for an agent made to be talked to, and Accès with « Gérer l'accès ». It is
+  read-only: its arrow leads to the package's sheet, for a reader the sheet opens for
+  (`useSheetOpens`). The page's « Actions » menu holds « Voir le package » and « Copier l'identifiant »
+  (`usePackageEntries`), for every tab.
 - **Aperçu** (a run's and a schedule's « Vue d'ensemble »): a schedule's is a grid of
   `DetailSectionCard` (`components/detail-section-card.tsx`), each with an icon, a title and, when
   it summarises a settings section, a header arrow that opens it (`headerAction`). A run's, in its
@@ -505,9 +512,9 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
     The runs launched through MCP stand under a heading of their own, out of the count and the
     total.
   - A sub-run's trail is the runs above it, root first, instead of its agent (« Agent exécuté »
-    links to that one); a phone's header keeps the last segment alone, so « Lancé par » stands
-    beside the title there. A chat message's link to the chat (`RunChatLink`) stands there
-    at every width. « Relancer » is refused before the press,
+    links to that one). The panel's « Exécution » names the run that launched it, linked
+    (`RunParentFact`), for a header too narrow to show the trail. A chat message's way to its
+    conversation is a button of the header. « Relancer » is refused before the press,
     with its reason, when the server is sure to refuse the turn (`turnReplayRefusal`).
   - **A run served by another model than the one chosen** is told after the launch, never as a band
     (the run starts anyway): a `warning` `HealthCard` « Modèle remplacé » on the run's overview (the
@@ -1900,9 +1907,8 @@ Every screen at 390 px:
   », « Retour à Catalogue », a kind's view and filters riding along as the list's links carry them),
   and from a list, a package's sheet or an onboarding step back to Work. No page draws a phone bar
   or a row of kind chips of its own.
-- Below `md` a page's title block takes the header's full width and its controls go to a row of
-  their own under it, from its start and wrapping (`ShellHeader`); from `md` up they stand at the
-  title's row end.
+- A page's title and its controls share the header's one row at every width: the title is cut, the
+  controls fold to their icons.
 - A rail split inside a page (`AgentDetailSplit`) folds its rail into a menu sheet
   (`PhoneNavigation`).
 - Tabs tighten to `px-2` below `sm` (`UnderlineTabList`) so four of them fit 390 px.

@@ -2,6 +2,8 @@
 
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useTranslation } from "react-i18next";
+import { PackagePlus } from "lucide-react";
+import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../lib/toolbar-button";
 import { DisabledReasonTooltip } from "./disabled-reason-tooltip";
 import { HeaderActionButton } from "./header-action-button";
 import { usePackageActivation } from "../hooks/use-library";
@@ -29,8 +31,8 @@ export function ActivateIntegrationButton({
     pending: pending || loading,
     disabled: !mayActivate,
     onClick: () => activate({ onSuccess: onActivated }),
-    children: t("detail.activate"),
   };
+  const label = t("detail.activate");
   return (
     <DisabledReasonTooltip
       reason={
@@ -40,14 +42,24 @@ export function ActivateIntegrationButton({
       }
     >
       {variant === "header" ? (
-        <HeaderActionButton primary data-testid="detail-activate-btn" {...props} />
+        <HeaderActionButton
+          primary
+          className={TOOLBAR_PHONE_ICON}
+          data-testid="detail-activate-btn"
+          {...props}
+        >
+          {!props.pending && <PackagePlus />}
+          <span className={TOOLBAR_PHONE_LABEL}>{label}</span>
+        </HeaderActionButton>
       ) : (
         <PendingButton
           size="sm"
           variant="outline"
           data-testid={`integration-activate-${packageId}`}
           {...props}
-        />
+        >
+          {label}
+        </PendingButton>
       )}
     </DisabledReasonTooltip>
   );

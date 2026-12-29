@@ -7,17 +7,16 @@ import { Button } from "@appstrate/ui/components/button";
 import { Database, LayoutGrid, Play, SlidersHorizontal } from "lucide-react";
 import { useAssistantAccess } from "../hooks/use-assistant";
 import { useIsAssistant } from "../hooks/use-library";
-import { usePackageOwnerOf } from "../hooks/use-spaces";
 import { useTabWithHash } from "../hooks/use-tab-with-hash";
 import { usePackageDetail } from "../hooks/use-packages";
 import { RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { isQueryInFlight } from "../lib/query-state";
-import { TOOLBAR_ACTION } from "../lib/toolbar-button";
+import { TOOLBAR_ACTION, TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../lib/toolbar-button";
+import { cn } from "@appstrate/ui/cn";
 import { CONFIGURATION_TAB } from "../lib/settings-section-href";
 import { PackageDetailSkeleton } from "../components/loading-skeletons";
 import { PackageOwnershipNotice } from "../components/package-detail/package-ownership";
-import { AvailabilityBadge } from "../components/package-detail/availability-card";
 import { AgentActions } from "../components/package-detail/agent-actions";
 import { AgentRunsTab, AgentMemoryTab } from "../components/package-detail/agent-tabs";
 import { PackageOffHereAlert } from "../components/package-detail/package-off-here-alert";
@@ -26,14 +25,12 @@ import { UnplacedPackagePage } from "../components/package-detail/unplaced-packa
 import {
   AgentDefinitionCard,
   AgentOverviewTab,
+  AgentPackageCard,
 } from "../components/agent-detail/agent-overview-tab";
-import {
-  PackageDetailBar,
-  type PackageDetailBarDetail,
-} from "../components/package-detail/package-detail-bar";
+import { PackageDetailBar } from "../components/package-detail/package-detail-bar";
+import { agentFacts } from "../components/agent-detail/agent-facts";
 import { AgentConfigurationRail } from "../components/agent-detail/agent-configuration-rail";
 import { DetailTabs, DetailTabPanel, type DetailTab } from "../components/detail-tabs";
-import { ConversationBadge } from "../components/conversation-badge";
 import { AgentPageButton } from "../components/package-detail/agent-page-button";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { useAgentModelBlocker } from "../hooks/use-agent-readiness";
@@ -101,30 +98,19 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
 
   const assistant = useIsAssistant(packageId);
   const answersInChat = useAssistantAccess() === "granted" && assistant;
-  const homeOwner = usePackageOwnerOf()(detail?.home_space_id) ?? null;
 
   const [tab, setTab] = useTabWithHash<AgentTab>(AGENT_TABS, defaultTab);
 
   if (isQueryInFlight(detailQuery)) return <PackageDetailSkeleton type="agent" />;
   if (error || !detail) return <UnreadableDetail kind="agent" id={packageId} error={error} />;
 
-  const bar: PackageDetailBarDetail = {
-    id: packageId,
-    displayName: detail.display_name ?? packageId,
-    type: "agent",
-    source: detail.source,
-    homeSpaceId: detail.home_space_id ?? null,
-    homeOwner,
-    spaceIds: detail.space_ids,
-    icon: detail.icon,
-    color: detail.color,
-  };
+  const facts = agentFacts(packageId, detail);
   const off = offHere(detail);
   // Read from another of the reader's spaces: this one holds nothing of it to show.
   if (off === "unplaced")
     return (
       <UnplacedPackagePage
-        bar={bar}
+        detail={facts}
         definition={<AgentDefinitionCard packageId={packageId} detail={detail} />}
       />
     );
@@ -135,24 +121,12 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
     icon,
   }));
 
-  // The working space's: in « Tous les espaces » the spaces it is active in say it. Absent from a
-  // summary read (`agents:run` without `agents:read`), which the library does not answer.
-  const availabilityBadge = !spanning && detail.availability && (
-    <AvailabilityBadge type="agent" availability={detail.availability} />
-  );
-
   return (
     // The tabs root wraps the whole page, header included: the tab bar is portalled into the shell
     // header and must still answer these tabs.
     <DetailTabs value={tab} onChange={setTab}>
       <PackageDetailBar
-        detail={bar}
-        status={
-          <>
-            {availabilityBadge}
-            <ConversationBadge messageField={detail.message_field} />
-          </>
-        }
+        detail={facts}
         tabs={tabs}
         actions={
           <>
@@ -161,7 +135,8 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
               packageId={packageId}
               variant="outline"
               size="sm"
-              className={TOOLBAR_ACTION}
+              className={cn(TOOLBAR_ACTION, TOOLBAR_PHONE_ICON)}
+              labelClassName={TOOLBAR_PHONE_LABEL}
             />
             <AgentActions packageId={packageId} />
           </>
@@ -192,7 +167,7 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
           <AgentOverviewTab packageId={packageId} detail={detail} />
         ) : (
           // Without `agents:read` the summary's fields (manifest, prompt, authoring history) are not
-          // served: say what the role allows.
+          // served: say what the role allows, then the package's own facts, which are.
           <div className="flex flex-col gap-4">
             <RoleLimitNotice
               refusal={{
@@ -213,6 +188,7 @@ function AgentDetailBody({ packageId }: { packageId: string }) {
                 {t("detail.roleLimit.seeRuns")}
               </Button>
             )}
+            <AgentPackageCard packageId={packageId} detail={detail} />
           </div>
         )}
       </DetailTabPanel>

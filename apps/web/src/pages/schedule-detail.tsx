@@ -18,6 +18,7 @@ import { Fact, FactGrid } from "@appstrate/ui/components/fact-grid";
 import { RoleLimitNotice } from "../components/role-limit-notice";
 import { PageActionsMenu } from "../components/page-actions-menu";
 import { DetailBar } from "../components/detail-bar";
+import { BAR_TILE_CLASS } from "../lib/detail-bar";
 import { DisabledReasonTooltip } from "../components/disabled-reason-tooltip";
 import { EmptyState } from "../components/page-states";
 import { UnreadableDetail } from "../components/unreadable-detail";
@@ -104,8 +105,8 @@ function ScheduleDetailBody() {
         <DetailBar
           title={schedule.name || t("schedule.unnamed")}
           icon={
-            <span className="bg-muted text-muted-foreground flex size-10 shrink-0 items-center justify-center rounded-[10px]">
-              <CalendarClock className="size-5" aria-hidden />
+            <span className={BAR_TILE_CLASS}>
+              <CalendarClock aria-hidden />
             </span>
           }
           badge={<ScheduleStatusBadge schedule={schedule} />}

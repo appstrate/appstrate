@@ -25,7 +25,7 @@ import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useScheduleCreation } from "./use-schedule-creation";
 import { placementEntries, usePlacementDeeds } from "./use-placement-deeds";
 import { offHere } from "../../lib/package-availability";
-import { useViewPackageEntry } from "./use-view-package-entry";
+import { usePackageEntries } from "./use-package-entries";
 import { menuSections, type PackageMenuEntry } from "./package-menu";
 import { deedEntry, deedOfAction, spacesDeed, type SpaceDeed } from "../space-deed";
 import { SpaceField, type StepChoiceSpace } from "../space-step-dialog";
@@ -67,7 +67,7 @@ export function useAgentActions(packageId: string) {
   const { can } = usePermissions();
   const spaceLabelOf = useSpaceLabelOf();
   const { data: detail } = usePackageDetail("agent", packageId);
-  const viewPackage = useViewPackageEntry(packageId);
+  const packageEntries = usePackageEntries(packageId);
   const spaceIds = detail?.space_ids ?? NO_SPACES;
   const deleteRuns = useDeleteAgentRuns(packageId);
   const deleteAllMemories = useDeleteAgentMemories(packageId);
@@ -162,7 +162,7 @@ export function useAgentActions(packageId: string) {
     clearMemories,
   } satisfies Record<string, SpaceDeed>;
   const entries: PackageMenuEntry[] = [
-    viewPackage,
+    ...packageEntries,
     {
       id: "run-options",
       group: "execution",

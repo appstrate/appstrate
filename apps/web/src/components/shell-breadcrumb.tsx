@@ -68,22 +68,24 @@ export function ShellBreadcrumb() {
     >
       <BreadcrumbList className="min-w-0 flex-nowrap gap-1.5 sm:gap-1.5">
         {entries.map((crumb, i) => (
-          // A phone's header has room for where you are: the last segment alone.
+          // A phone's header, or one a docked panel narrows, has room for where you are: the last
+          // segment alone.
           <Fragment key={i}>
             {i > 0 && (
-              <BreadcrumbSeparator className="text-border shrink-0 select-none max-md:hidden">
+              <BreadcrumbSeparator className="text-border shrink-0 select-none max-md:hidden @max-xl/bar:hidden">
                 /
               </BreadcrumbSeparator>
             )}
             <BreadcrumbItem
               className={cn(
-                "min-w-0",
-                // The parents give way first: where you are keeps its name until they have none left.
-                i < entries.length - 1 && "shrink-[999999] max-md:hidden",
+                // The parents give way first, down to a first letter or two: never a bare separator.
+                i < entries.length - 1
+                  ? "min-w-8 shrink-[999999] max-md:hidden @max-xl/bar:hidden"
+                  : "min-w-0",
               )}
             >
               {crumb.slot ? (
-                <span ref={registerTrailSlot} className="flex min-w-0" />
+                <div ref={registerTrailSlot} className="flex min-w-0 items-center gap-2" />
               ) : crumb.href ? (
                 <CrumbLink href={crumb.href} label={crumb.label} />
               ) : i < entries.length - 1 ? (

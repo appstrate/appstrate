@@ -6,14 +6,14 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { useChatPath } from "../hooks/use-scope";
 import { RunLine } from "./run-line";
 
-/** The chat a run is a message of; nothing for any other run. */
+/** In a list, the chat a run is a message of; nothing for any other run. */
 export function RunChatLink({
   run,
   name,
 }: {
   run: Pick<EnrichedRun, "message_session_id">;
-  /** In a list, the listed run (`runReference`): its link is raised over the row's. */
-  name?: string;
+  /** The listed run (`runReference`): its link is raised over the row's. */
+  name: string;
 }) {
   const { t } = useTranslation("agents");
   const chat = useChatPath();
@@ -24,10 +24,7 @@ export function RunChatLink({
       icon={MessageSquare}
       label={t("run.openConversation")}
       subject={name}
-      className={
-        name &&
-        "focus-visible:outline-ring relative z-10 -my-1 rounded-sm py-1 hover:underline focus-visible:outline-2"
-      }
+      className="focus-visible:outline-ring relative z-10 -my-1 rounded-sm py-1 hover:underline focus-visible:outline-2"
     />
   );
 }

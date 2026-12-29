@@ -131,7 +131,7 @@ export function mayOpenAudience(pkg: AudienceFacts, audienceSpaces: ReadonlySet<
 }
 
 /**
- * The audience line (`OrgOfferRow`) stands: an offer or a deployment default, or the reader may
+ * The audience line (`PackageAudienceLine`) stands: an offer or a deployment default, or the reader may
  * change it.
  */
 export function audienceLineShown(

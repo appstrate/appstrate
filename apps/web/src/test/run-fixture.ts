@@ -58,6 +58,7 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
 export const makeRunView = (run: EnrichedRun, overrides: Partial<RunView> = {}) =>
   ({
     run,
+    ancestors: [],
     below: null,
     transcriptLoading: false,
     running: false,
