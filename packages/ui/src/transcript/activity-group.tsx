@@ -32,6 +32,8 @@ export interface ActivityGroupProps {
   renderItem: (item: ActivityItem) => React.ReactNode;
   /** The activity is what the transcript is on now: its line shimmers and names the step in progress. */
   running: boolean;
+  /** Ends its line (`TurnLoader`). */
+  loader?: React.ReactNode;
   /** The line leads with an icon; else its label starts on the column's edge. */
   icon?: boolean | undefined;
   /** What stays in view under the line whatever the fold (a connect card, a created package). */
@@ -41,8 +43,9 @@ export interface ActivityGroupProps {
 
 /**
  * An activity: one line that names the step in progress, else counts its calls (« 3 consultations ·
- * 1 action ») or names its reasoning, its failures, the subjects it acted on; its steps on a rail
- * under it once open. That the model thinks is not said here: the row under the turn does. A reasoning alone that says nothing past its first line
+ * 1 action »), and that the model thinks after them, or names its reasoning, its failures, the
+ * subjects it acted on; its steps on a rail under it once open. The loader comes last, so that
+ * nothing on the line moves as it leaves. A reasoning alone that says nothing past its first line
  * is that line, with nothing to open. What it keeps in view (`breakout`) follows the line in one
  * place of the tree, whatever the line becomes, so it never remounts.
  */
@@ -52,6 +55,7 @@ export function ActivityGroup({
   onOpenChange,
   renderItem,
   running,
+  loader,
   icon = false,
   breakout,
   agentGlyph,
@@ -61,11 +65,18 @@ export function ActivityGroup({
   const step = running ? activityStep(block.items, t) : undefined;
   const lead = icon ? <SparklesIcon aria-hidden /> : null;
   const title = (!running && facts.title) || t("reasoning.done");
+  const thinksAfterCalls = running && !step && facts.calls > 0;
   const label = (
     <>
-      <ActivityLabel active={running}>
-        {step?.label ?? (facts.calls === 0 ? title : activityCounts(t, facts))}
-      </ActivityLabel>
+      {thinksAfterCalls ? (
+        <ActivityLabel>
+          {activityCounts(t, facts)} · <span className="shimmer-text">{t("reasoning.next")}</span>
+        </ActivityLabel>
+      ) : (
+        <ActivityLabel active={running}>
+          {step?.label ?? (facts.calls === 0 ? title : activityCounts(t, facts))}
+        </ActivityLabel>
+      )}
       {step?.idText ? <ActivityId>{step.idText}</ActivityId> : null}
     </>
   );
@@ -79,7 +90,10 @@ export function ActivityGroup({
 
   const line =
     facts.calls === 0 && !facts.saysMore ? (
-      <ActivityLine lead={lead}>{label}</ActivityLine>
+      <ActivityLine lead={lead}>
+        {label}
+        {loader}
+      </ActivityLine>
     ) : (
       <Collapsible open={open} onOpenChange={onOpenChange}>
         <ActivityLine lead={lead}>
@@ -91,6 +105,7 @@ export function ActivityGroup({
             <SubjectStack subjects={facts.subjects} agentGlyph={agentGlyph} />
           ) : null}
           {failures}
+          {loader}
         </ActivityLine>
         <CollapsibleContent className={ACTIVITY_CONTENT_CLASS}>
           <ActivityRail>

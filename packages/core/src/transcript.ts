@@ -14,12 +14,12 @@
  * schedule or an API caller) and everything the agent does until it settles. A run has exactly one
  * turn, whose id is the run id; a chat message is a run, so the `user` entry and every entry
  * answering it carry that id. A notice the platform posts into a conversation outside any turn (a
- * run that finished after its turn, a change of settings accepted) is a turn of its own,
+ * run that finished after its turn, an answer to a proposed change of settings) is a turn of its own,
  * `run_notice_` + the run id or `proposal_notice_` + the proposal id. A prompt the platform injects
  * into a loop (a run's output re-prompt or deadline nudge, the chat's final step) opens no turn: it
  * is a `reprompt` step of the turn it serves, never a `user` message. A chat turn the platform
- * starts because runs ended, or because the person accepted a change of settings, opens on one too
- * ({@link RUNS_ENDED_REASON}, {@link PROPOSAL_ACCEPTED_REASON}).
+ * starts because runs ended, or because the person answered a proposed change of settings, opens on
+ * one too ({@link RUNS_ENDED_REASON}, {@link PROPOSAL_ANSWERED_REASON}).
  *
  * System instructions. A run's transcript holds one `system` message: the instructions its
  * model is given apart from the conversation (OpenTelemetry's `gen_ai.system_instructions`), once,
@@ -48,11 +48,10 @@ import { tokenUsageSchema } from "./token-usage.ts";
 export const RUNS_ENDED_REASON = "runs_ended";
 
 /**
- * `reason` of the `reprompt` step opening a chat turn on a change of settings the person accepted,
- * which gives their assistant more on an integration. With ended runs to tell too, the turn opens on
- * {@link RUNS_ENDED_REASON}.
+ * `reason` of the `reprompt` step opening a chat turn on the person's answer to a change of settings
+ * their assistant proposed. With ended runs to tell too, the turn opens on {@link RUNS_ENDED_REASON}.
  */
-export const PROPOSAL_ACCEPTED_REASON = "proposal_accepted";
+export const PROPOSAL_ANSWERED_REASON = "proposal_answered";
 
 /** `reason` of the `reprompt` step opening a message whose person answered a question on its card. */
 export const QUESTION_ANSWERED_REASON = "question_answered";

@@ -2,7 +2,7 @@
 
 /**
  * What the conversation is told with no message: a run that finished after the turn that launched it
- * (its status, its page, what it published), or changes of settings the person accepted.
+ * (its status, its page, what it published), or proposed changes of settings the person answered.
  */
 
 import { FileIcon, InfoIcon } from "lucide-react";

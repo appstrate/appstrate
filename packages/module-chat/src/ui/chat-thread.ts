@@ -26,7 +26,7 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import {
-  PROPOSAL_ACCEPTED_REASON,
+  PROPOSAL_ANSWERED_REASON,
   RUNS_ENDED_REASON,
   type AgentAnswerPart,
   type PublicTranscriptEntry,
@@ -495,23 +495,21 @@ export function turnEndOf(message: unknown): ChatTurnEnd | null {
 
 const OPENED_BY_PLATFORM: ReadonlySet<unknown> = new Set([
   RUNS_ENDED_REASON,
-  PROPOSAL_ACCEPTED_REASON,
+  PROPOSAL_ANSWERED_REASON,
 ]);
 
 /**
- * Whether the reply behind `message` answers no user message above it: ended runs or an accepted
- * change of settings started it (`chat-messages/wake.ts` of the API).
+ * The step opening the reply behind `message` when no user message above it did: ended runs or the
+ * answer to a proposed change of settings started it (`chat-messages/wake.ts` of the API).
  */
-export function startedUnwritten(message: unknown): boolean {
+export function resumedBy(message: unknown): StepEntry | undefined {
   const source = chatSourceOf(message);
-  return (
-    source?.role === "assistant" &&
-    source.entries.some(
-      (entry) =>
-        entry.kind === "step" &&
-        entry.type === "reprompt" &&
-        OPENED_BY_PLATFORM.has(asRecordOrNull(entry.data)?.reason),
-    )
+  if (source?.role !== "assistant") return undefined;
+  return source.entries.find(
+    (entry): entry is StepEntry =>
+      entry.kind === "step" &&
+      entry.type === "reprompt" &&
+      OPENED_BY_PLATFORM.has(asRecordOrNull(entry.data)?.reason),
   );
 }
 

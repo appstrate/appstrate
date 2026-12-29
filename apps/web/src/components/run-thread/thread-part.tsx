@@ -15,7 +15,6 @@ import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { MessageText } from "@appstrate/ui/transcript/message-block";
 import {
-  stepInHand,
   type MessageItem,
   type ToolCallItem,
   type TranscriptItem,
@@ -24,7 +23,6 @@ import { RunWork } from "@appstrate/ui/transcript/run-work";
 import { ToolCallLine } from "@appstrate/ui/transcript/tool-call-line";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
-import { useTranscriptText } from "@appstrate/ui/transcript/transcript-text";
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
 import {
   ACTION_BAR_CLASS,
@@ -32,6 +30,7 @@ import {
   TurnModel,
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
+import { TurnLoader } from "@appstrate/ui/transcript/turn-loader";
 import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { useRunWork } from "@appstrate/ui/transcript/use-run-work";
 import type { VersionStep } from "@appstrate/ui/transcript/version-step";
@@ -132,7 +131,6 @@ export function ThreadPart({
   onChoose: ChooseVersion;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const words = useTranscriptText();
   const { message: row, gap } = turn;
   const ref = useRef<HTMLElement>(null);
   const scroller = useContext(TranscriptScrollContext)?.element ?? null;
@@ -168,6 +166,12 @@ export function ThreadPart({
   const blocks = (saidTwice ? work.blocks.slice(0, -1) : work.blocks).filter(
     (block) => !(block.kind === "client_result" && block.answer),
   );
+
+  // Until its loop opens: the sandbox starts, the tools connect. Unread, its status tells.
+  const starting =
+    reading === "ready"
+      ? !entries.some((entry) => entry.kind === "step" && entry.type === "runtime_ready")
+      : run.status === "pending";
 
   // A message is in the run's detail, an answer opens its transcript: drawn once it is known which.
   const given = answers && reading === "loading" && entries.length === 0 ? undefined : read;
@@ -282,6 +286,7 @@ export function ThreadPart({
                   compact
                 />
               )}
+              loader={<TurnLoader startedAt={run.started_at ?? undefined} />}
               externalTool={externalTool}
               slots={slots}
               agentGlyph={KnownAgentIcon}
@@ -319,7 +324,8 @@ export function ThreadPart({
           {work.inFlight ? (
             <WorkingStatus
               startedAt={run.started_at ?? undefined}
-              step={stepInHand(work.blocks, words.t)}
+              blocks={blocks}
+              starting={starting}
             />
           ) : (
             outcome && <PartSignature run={outcome} items={work.items} />

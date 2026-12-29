@@ -3,18 +3,13 @@
 /**
  * A change of its own settings the assistant proposed, in the conversation where it did. Every
  * value comes from the platform; the assistant's own words are its reason alone. Only a click here
- * applies it, all of it or nothing.
+ * applies it, all of it or nothing. Answered, the card stays as it was, its buttons out of use, for
+ * the thread not to move: the conversation goes on under it.
  */
 
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown } from "lucide-react";
 import { Badge } from "@appstrate/ui/components/badge";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@appstrate/ui/components/collapsible";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -87,7 +82,7 @@ function Unread({ children }: { children: ReactNode }) {
 function ProposalSkeleton() {
   return (
     <Waiting className={cn(CARD_CLASS, "flex flex-col gap-3")}>
-      <Skeleton className="h-5 w-40" />
+      <Skeleton className="h-6 w-40" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-3/4" />
       <div className="flex gap-2">
@@ -99,35 +94,26 @@ function ProposalSkeleton() {
 }
 
 function Proposal({ proposal }: { proposal: AssistantProposal }) {
-  const { t } = useTranslation(["chat", "common"]);
+  const { t } = useTranslation("chat");
   const { status } = proposal;
+  const answered = status !== "open";
   const titleId = useId();
   const outcome = useRef<HTMLDivElement>(null);
   const answer = useAnswerProposal(proposal.id);
-  // Answered under the reader's eyes, it stays unfolded.
-  const [answeredBefore] = useState(status !== "open");
   const { spaceId } = useOwnPersonalSpaceId();
   const permissions = useSpaceGrant(spaceId)?.permissions;
   const missing =
     permissions && proposal.required_permissions.find((need) => !permissions.includes(need));
+  // Said of an applied card, whose reader's role changed since, it would be wrong.
+  const limited = status === "applied" ? undefined : missing;
 
   const give = (choice: "accept" | "refuse") =>
-    // The buttons that held the focus leave with the answer.
-    answer.mutate(choice, { onSuccess: () => outcome.current?.focus() });
+    // The button that held the focus is out of use from now on.
+    answer.mutate(choice, { onSuccess: () => outcome.current?.focus({ preventScroll: true }) });
   // The other answer was given first, in another tab.
   const elsewhere =
     (answer.variables === "accept" && status === "refused") ||
     (answer.variables === "refuse" && status === "applied");
-
-  const changes = (
-    <ul className="divide-border divide-y">
-      {proposal.changes.map((change, index) => (
-        <li key={index} className="py-3 first:pt-0 last:pb-0">
-          <ChangeDetail change={change} card={proposal.changes} />
-        </li>
-      ))}
-    </ul>
-  );
 
   return (
     <section
@@ -136,14 +122,13 @@ function Proposal({ proposal }: { proposal: AssistantProposal }) {
       data-status={status}
       className={cn(CARD_CLASS, "flex flex-col gap-3")}
     >
-      <div className="flex min-h-5 flex-wrap items-center gap-2">
+      {/* As high without its badge as with it. */}
+      <div className="flex min-h-6 flex-wrap items-center gap-2">
         <h3 id={titleId} className="font-medium">
           {t("proposal.title")}
         </h3>
-        <div ref={outcome} tabIndex={-1} role="status" className="rounded-full outline-none">
-          {status !== "open" && (
-            <Badge variant={STATUS[status].variant}>{t(STATUS[status].labelKey)}</Badge>
-          )}
+        <div ref={outcome} tabIndex={-1} role="status" className="flex rounded-full outline-none">
+          {answered && <Badge variant={STATUS[status].variant}>{t(STATUS[status].labelKey)}</Badge>}
         </div>
       </div>
       {proposal.reason && (
@@ -151,59 +136,45 @@ function Proposal({ proposal }: { proposal: AssistantProposal }) {
           {proposal.reason}
         </blockquote>
       )}
-      {elsewhere && <p>{t("proposal.answeredElsewhere")}</p>}
-      {status === "out_of_date" && <p>{t("proposal.outOfDateHint")}</p>}
-      {answeredBefore ? (
-        <Collapsible className="group/changes">
-          <CollapsibleTrigger className="focus-visible:ring-ring desktop-pointer:min-h-6 inline-flex min-h-10 items-center gap-1 rounded-sm text-xs font-medium outline-none hover:underline focus-visible:ring-2">
-            <span className="group-data-open/changes:hidden">
-              {t("common:settingRow.showDetails")}
-            </span>
-            <span className="hidden group-data-open/changes:inline">
-              {t("common:settingRow.hideDetails")}
-            </span>
-            <ChevronDown
-              aria-hidden
-              className="size-3 group-data-open/changes:rotate-180 motion-safe:transition-transform"
-            />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-3">{changes}</CollapsibleContent>
-        </Collapsible>
-      ) : (
-        changes
+      <ul className="divide-border divide-y">
+        {proposal.changes.map((change, index) => (
+          <li key={index} className="py-3 first:pt-0 last:pb-0">
+            <ChangeDetail change={change} card={proposal.changes} />
+          </li>
+        ))}
+      </ul>
+      {limited && (
+        <RoleLimitNotice
+          refusal={{ refusal: "chat:proposal.roleLimit", needs: [limited], spaceId }}
+        />
       )}
-      {status === "open" && (
-        <>
-          {missing && (
-            <RoleLimitNotice
-              refusal={{ refusal: "chat:proposal.roleLimit", needs: [missing], spaceId }}
-            />
-          )}
-          <div className="flex flex-wrap gap-2">
-            {!missing && (
-              <PendingButton
-                size="sm"
-                className="max-sm:h-10"
-                pending={answer.isPending && answer.variables === "accept"}
-                disabled={answer.isPending}
-                onClick={() => give("accept")}
-              >
-                {t("proposal.apply")}
-              </PendingButton>
-            )}
-            <PendingButton
-              size="sm"
-              variant="outline"
-              className="max-sm:h-10"
-              pending={answer.isPending && answer.variables === "refuse"}
-              disabled={answer.isPending}
-              onClick={() => give("refuse")}
-            >
-              {t("proposal.refuse")}
-            </PendingButton>
-          </div>
-        </>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {!limited && (
+          <PendingButton
+            size="sm"
+            className="max-sm:h-10"
+            pending={answer.isPending && answer.variables === "accept"}
+            disabled={answered || answer.isPending}
+            onClick={() => give("accept")}
+          >
+            {t("proposal.apply")}
+          </PendingButton>
+        )}
+        <PendingButton
+          size="sm"
+          variant="outline"
+          className="max-sm:h-10"
+          pending={answer.isPending && answer.variables === "refuse"}
+          disabled={answered || answer.isPending}
+          onClick={() => give("refuse")}
+        >
+          {t("proposal.refuse")}
+        </PendingButton>
+      </div>
+      <p role="status" className="text-muted-foreground empty:hidden">
+        {elsewhere && t("proposal.answeredElsewhere")}
+        {status === "out_of_date" && t("proposal.outOfDateHint")}
+      </p>
     </section>
   );
 }

@@ -85,8 +85,8 @@ function parts(html: string) {
   const reply = html.slice(html.indexOf("group flex flex-col py-2"));
   const [above, rowClass, row, ...more] = reply.split(ROW);
   expect(more).toEqual([]);
-  // What takes room in the lines: their elements, whatever they say.
-  return { html, above: above!, row: row!, rowClass, lines: above!.match(/<[a-z]+/g) };
+  // What gives the lines their height: their boxes, whatever each one says.
+  return { html, above: above!, row: row!, rowClass, lines: above!.match(/<(?:div|button|p)\b/g) };
 }
 const disclosures = (html: string) => count(html, "aria-expanded=");
 
@@ -202,18 +202,30 @@ describe("a running reply", () => {
     }),
   ];
 
-  /** Each moment of a turn, and the step its status announces; without one, that the model thinks. */
-  const moments: [string, string, Parameters<typeof render>[0], LiveTranscriptMessage[]?][] = [
-    ["has only started", "reasoning.running", []],
+  /**
+   * Each moment of a turn, the step its status announces, and where its one loader is: on the line
+   * at work, in the row under the lines, or nowhere, when what is drawn says enough.
+   */
+  type Moment = [
+    moment: string,
+    step: string | null,
+    loader: "line" | "row" | null,
+    entries: Parameters<typeof render>[0],
+    live?: LiveTranscriptMessage[],
+  ];
+  const moments: Moment[] = [
+    ["has only started", "reasoning.running", "row", []],
     [
       "thinks",
       "Lire le fichier.",
+      "line",
       [],
       writing({ index: 0, type: "reasoning", content: "**Lire le fichier.**\nPuis" }),
     ],
     [
       "writes calls",
       "tool.preparing:2",
+      "line",
       [],
       writing(
         ...["c1", "c2"].map((id, index) => ({
@@ -225,27 +237,57 @@ describe("a running reply", () => {
         })),
       ),
     ],
-    ["calls", "tool.name.search", [assistantEntry("e_a", [search("c1")])]],
-    ["waits on a run", "@acme/digest", launched],
+    ["calls", "tool.name.search", "line", [assistantEntry("e_a", [search("c1")])]],
+    [
+      "thinks after a call",
+      "reasoning.running",
+      "line",
+      [assistantEntry("e_a", [search("c1")]), answered("c1")],
+    ],
+    ["waits on a run", "@acme/digest", null, launched],
+    [
+      "calls while a run goes",
+      "tool.name.search",
+      "line",
+      [assistantEntry("e_a", [search("c1"), runCall("c_run")])],
+    ],
+    [
+      "goes on from an ended run",
+      "reasoning.running",
+      "row",
+      [
+        ...launched,
+        toolEntry("e_r", [
+          toolResponsePart("c_run", { id: "run_1", status: "success", packageId: "@acme/digest" }),
+        ]),
+      ],
+    ],
     [
       "writes",
-      "reasoning.running",
+      "turn.writing",
+      null,
       [assistantEntry("e_a", [search("c1")]), answered("c1")],
       writing({ index: 0, type: "text", content: "Voici" }),
     ],
     [
       "asks the person",
-      "reasoning.running",
+      null,
+      null,
       [assistantEntry("e_a", [questionPart("c_q", { question: "Quel nom ?" })])],
     ],
   ];
-  for (const [moment, step, entries, live] of moments) {
-    it(`says that it works in its row alone while it ${moment}`, () => {
+  for (const [moment, step, loader, entries, live] of moments) {
+    const place = loader ? `with one loader, in its ${loader}` : "without a loader";
+    it(`says that it works while it ${moment}, ${place}`, () => {
       const { above, row, html } = parts(render(entries, { running: true, live }));
       expect(statusRegions(html)).toBe(1);
       expect(statusRegions(row)).toBe(1);
-      expect(row).toContain(`<span class="sr-only">${step}</span>`);
-      expect(above).not.toContain("spark");
+      const [status] = row.slice(row.indexOf('data-testid="turn-status"')).split("</div>");
+      const announced = [...status!.matchAll(/class="sr-only">([^<]*)</g)].map(([, said]) => said);
+      expect(announced).toEqual(step === null ? [] : [step]);
+      expect(count(above, 'class="spark"')).toBe(loader === "line" ? 1 : 0);
+      expect(count(row, 'class="spark"')).toBe(loader === "row" ? 1 : 0);
+      expect(row.includes('shimmer-text">reasoning.running<')).toBe(loader === "row");
       // Neither a model nor a copy before there is an answer.
       expect(row).not.toContain("common:btn.copy");
     });
@@ -296,7 +338,7 @@ describe("a running reply", () => {
   });
 
   it("counts the calls being written on the turn's one line, naming none", () => {
-    const [, , , live] = moments.find(([moment]) => moment === "writes calls")!;
+    const [, , , , live] = moments.find(([moment]) => moment === "writes calls")!;
     const html = render([], { running: true, live });
     expect(html).toContain("tool.preparing:2");
     expect(html).not.toContain("acme_gmail__api_call");
@@ -658,26 +700,59 @@ describe("a run the reply continued", () => {
   });
 });
 
-describe("replies in a row", () => {
+describe("a reply the assistant goes on from by itself", () => {
   const OPUS = { model_label: "Opus", connection_label: "Team key" };
-  const reply = (id: string) => [
+  const HAIKU = { model_label: "Haiku", connection_label: "Team key" };
+  const naming = testHost({
+    t: (key, options) => (options?.cause ? `${key}:${options.cause}` : key),
+  });
+  const reply = (id: string, end: Record<string, unknown> = OPUS) => [
     assistantEntry(`e_${id}`, `Réponse ${id}.`),
-    turnEndEntry(`e_end_${id}`, OPUS),
+    turnEndEntry(`e_end_${id}`, end),
   ];
-  const wake = stepEntry("e_wake", "reprompt", { reason: "runs_ended" });
+  const wake = (data: Record<string, unknown>) => stepEntry("e_wake", "reprompt", data);
+  const answered = wake({ reason: "proposal_answered" });
+  const RESUMED = "thread.resumed:transcript.step.reprompt.proposal_answered";
+  const draw = (entries: PublicTranscriptEntry[], running = false) =>
+    render(entries, { running, chatHost: naming });
+  /** Down the thread: why it goes on, the model that signs, that it works. */
+  const said = (html: string) =>
+    [...html.matchAll(/thread\.resumed:[^<]*|(?:Opus|Haiku) · Team key(?=<)|turn-status/g)].map(
+      ([text]) => text,
+    );
 
-  it("keep their row each, from the first frame of the next one", () => {
+  it("says why in its row, from the first frame of the next one, which signs for both", () => {
     const [one, started, two] = [
-      render(reply("a")),
-      render([...reply("a"), wake], { running: true }),
-      render([...reply("a"), wake, ...reply("b")]),
+      draw(reply("a")),
+      draw([...reply("a"), answered], true),
+      draw([...reply("a"), answered, ...reply("b")]),
     ];
-    const named = (html: string) => count(html, 'class="sr-only">model.answeredBy');
+    expect([one, started, two].map(said)).toEqual([
+      ["Opus · Team key"],
+      [RESUMED, "turn-status"],
+      [RESUMED, "Opus · Team key"],
+    ]);
+    // A row each all along, at one height: nothing moves. The user's own message is copied too.
     expect([one, started, two].map(rows)).toEqual([1, 2, 2]);
-    expect([one, started, two].map(named)).toEqual([1, 1, 2]);
-    expect(statusRegions(started)).toBe(1);
-    // The user's own message and both replies.
     expect(count(two, 'aria-label="common:btn.copy"')).toBe(3);
+  });
+
+  it("names the agents whose end it goes on from", () => {
+    const runs = [{ id: "run_1", name: "Rédacteur", status: "success" }];
+    const html = draw([...reply("a"), wake({ reason: "runs_ended", runs }), ...reply("b")]);
+    expect(said(html)[0]).toBe("thread.resumed:Rédacteur · common:status.success");
+  });
+
+  it("keeps its model when another one, or none, signs what follows", () => {
+    const signed = (end: Record<string, unknown>) =>
+      said(draw([...reply("a"), answered, ...reply("b", end)]));
+    expect(signed(HAIKU)).toEqual([RESUMED, "Opus · Team key", "Haiku · Team key"]);
+    expect(signed({})).toEqual([RESUMED, "Opus · Team key"]);
+  });
+
+  it("changes nothing when the person wrote between the two", () => {
+    const html = draw([...reply("a"), userEntry("e_u", "merci"), ...reply("b")]);
+    expect(said(html)).toEqual(["Opus · Team key", "Opus · Team key"]);
   });
 });
 

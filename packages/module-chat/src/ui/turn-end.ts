@@ -65,7 +65,7 @@ export interface ChatTurnEnd {
   toolStepBudgetReached?: true;
   /** The turn is a run's notice: no model answered. */
   runNotice?: RunNotice;
-  /** The turn is the notice of accepted changes of settings: no model answered. */
+  /** The turn is the notice of answered changes of settings: no model answered. */
   proposalNotice?: ProposalNotice;
   context?: TurnContext;
 }
