@@ -287,6 +287,26 @@ describe("resizing", () => {
     expect([...html.matchAll(/role="separator"/g)]).toHaveLength(1);
   });
 
+  it("leaves a column that is not resizable at its declared width, without a handle", () => {
+    storage.setItem("appstrate:web:columnWidths:icon", JSON.stringify({ num: 80 }));
+    const columns = COLUMNS.map((c) => (c.id === "num" ? { ...c, resizable: false as const } : c));
+    const html = table({ columns, tableId: "icon" });
+    expect(html).toContain("width:56px");
+    expect(html).not.toContain("width:80px");
+    expect(html).not.toContain('aria-label="Redimensionner la colonne #"');
+    expect([...html.matchAll(/role="separator"/g)]).toHaveLength(COLUMNS.length - 1);
+  });
+
+  it("gives the room left to the last resizable column once the reader fixed the elastic one", () => {
+    storage.setItem("appstrate:web:columnWidths:fixed", JSON.stringify({ name: 300 }));
+    const actions: DataColumn<Row> = { id: "end", header: "", width: 48, cell: () => null };
+    const heads =
+      table({ columns: [...COLUMNS, actions], tableId: "fixed" }).match(/<th[^>]*>/g) ?? [];
+    const widthOf = (id: string) =>
+      heads.find((h) => h.includes(`data-column="${id}"`))?.match(/[";]width:(\d+)px/)?.[1];
+    expect(["num", "name", "when", "end"].map(widthOf)).toEqual(["56", "300", undefined, "48"]);
+  });
+
   it("keeps the chosen width when the table's accessible label changes language", () => {
     storage.setItem("appstrate:web:columnWidths:measured", JSON.stringify({ name: 321 }));
     const french = table({ tableId: "measured", label: "Mesuré" });

@@ -65,6 +65,8 @@ export interface DataColumn<T> {
   wideOnly?: true;
   /** Takes its share of the room the fixed columns leave. */
   elastic?: boolean;
+  /** Always its declared width: its content has one size (an icon), so dragging would only add a gap. */
+  resizable?: false;
   /** Numbers, durations and dates read against the right edge. */
   align?: "end";
   cell: (row: T) => ReactNode;
@@ -228,7 +230,21 @@ const MAX_COLUMN_WIDTH = 720;
 
 /** What a reader can drag: a column with a head, bar the fixed-size ticks and buttons. */
 function isResizable<T>(column: DataColumn<T>): boolean {
-  return Boolean(column.header || column.headerNode) && !(column.control && !column.elastic);
+  return (
+    column.resizable !== false &&
+    Boolean(column.header || column.headerNode) &&
+    !(column.control && !column.elastic)
+  );
+}
+
+/**
+ * With every column fixed, the browser shares the room left among them all and none keeps its
+ * width: when the widths the reader chose leave no elastic column, the last resizable one is it.
+ */
+function keepOneElastic<T>(columns: DataColumn<T>[]): DataColumn<T>[] {
+  if (columns.some((column) => column.elastic)) return columns;
+  const last = columns.filter((column) => isResizable(column) && !column.wideOnly).pop();
+  return columns.map((column) => (column === last ? { ...column, elastic: true } : column));
 }
 
 /** The drag handle on a head's right edge; its parent is the head, whose width is the column's. */
@@ -303,12 +319,20 @@ export function DataTable<T>({
   // width stops sharing the room: it is exactly that wide.
   const stored = useColumnWidths(tableId);
   const [dragged, setDragged] = useState<{ id: string; width: number } | null>(null);
-  const columns = declared.map((column) => {
-    const width = dragged?.id === column.id ? dragged.width : stored.widths[column.id];
-    return width
-      ? { ...column, width: Math.max(width, column.width), narrowWidth: undefined, elastic: false }
-      : column;
-  });
+  const columns = keepOneElastic(
+    declared.map((column) => {
+      if (!isResizable(column)) return column;
+      const width = dragged?.id === column.id ? dragged.width : stored.widths[column.id];
+      return width
+        ? {
+            ...column,
+            width: Math.max(width, column.width),
+            narrowWidth: undefined,
+            elastic: false,
+          }
+        : column;
+    }),
+  );
 
   // One frame per table: its own card on a page, none inside a surface that is already framed
   // (`INTEGRATED_TABLE_SURFACE`: every modal, a framed detail tab), whose card it shares.
