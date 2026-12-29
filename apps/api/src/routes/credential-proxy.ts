@@ -18,8 +18,8 @@
  * Security: this is the single most sensitive endpoint in the public
  * API surface. Controls:
  *
- *   - Bearer auth only — API keys (headless / GitHub Action) and
- *     device-flow JWTs (`oauth2-instance`, `oauth2-dashboard`). Cookie
+ *   - Bearer auth only — API keys (headless / GitHub Action) and OIDC
+ *     JWTs (`oauth2-instance`, `oauth2-dashboard`, `oauth2-end-user`). Cookie
  *     sessions are rejected because the drive-by CSRF threat model
  *     doesn't fit an endpoint that reaches third-party providers.
  *   - Permissions (`credential-proxy/access.ts`): `credential-proxy:call` with
@@ -164,7 +164,8 @@ export function createCredentialProxyRouter() {
     requirePermission("credential-proxy", "call-own"),
     async (c: Context<AppEnv>) => {
       // Accept headless API keys, bearer JWTs from the interactive CLI
-      // (device-flow `oauth2-instance`) or dashboard (`oauth2-dashboard`).
+      // (device-flow `oauth2-instance`), a dashboard (`oauth2-dashboard`) or an
+      // end-user (`oauth2-end-user`).
       // Cookie sessions are refused — they would let a drive-by CSRF trigger
       // arbitrary upstream calls on behalf of a logged-in user.
       const authMethod = c.get("authMethod");

@@ -57,6 +57,7 @@ function makeTools(permissions: string[], status = 200, observer?: McpToolContex
     fileAccess: async () => ({ grants: [] }),
     authorizeBundle: async () => {},
     placeRootAs: async () => null,
+    recordAudit: async () => {},
     requestId: "req_test",
     followRunTranscript: () => () => {},
   };

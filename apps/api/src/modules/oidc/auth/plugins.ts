@@ -119,19 +119,6 @@ export async function sha256HexVerify(clientSecret: string, storedHash: string):
   return timingSafeEqual(a, b);
 }
 
-interface OidcBetterAuthPluginsOptions {
-  /**
-   * ClientIds of first-party (`skip_consent = true`) OAuth clients known at
-   * boot. Forwarded to `oauthProvider({ cachedTrustedClients })` so the
-   * plugin's in-memory TTLCache short-circuits the DB lookup on authorize /
-   * introspect / revoke for trusted clients. Static snapshot — clients
-   * promoted to first-party post-boot fall back to the regular DB lookup
-   * until the next restart. See `listFirstPartyClientIds` in
-   * `services/oauth-admin.ts`.
-   */
-  cachedTrustedClientIds?: readonly string[];
-}
-
 /**
  * Platform policy gate for a CIMD `client_id` URL, run before the document is
  * fetched. The LITERAL denylist (`@appstrate/core/ssrf`) — IP literals,
@@ -147,18 +134,11 @@ export function isCimdMetadataDocumentUrlAllowed(clientIdUrl: string): boolean {
   return !isBlockedUrl(clientIdUrl);
 }
 
-export function oidcBetterAuthPlugins(opts: OidcBetterAuthPluginsOptions = {}): unknown[] {
+export function oidcBetterAuthPlugins(): unknown[] {
   const env = getEnv();
-  // Scopes a self-service (DCR / CIMD) client may request: identity scopes +
-  // module-contributed end-user-grantable scopes (currently mcp:read/invoke).
-  // Deliberately EXCLUDES core action scopes (agents:run, llm-proxy:call, …) —
-  // those remain for admin-managed first-party clients. The user-consent screen
-  // and the caller's own permissions still gate the actual grant on top of this.
+  // What a self-service (DCR / CIMD) client may request: the identity and MCP scopes, no other
+  // permission. The consent screen and the caller's own permissions gate the grant on top of it.
   const selfServiceScopes = getSelfServiceScopes();
-  const cachedTrustedClients =
-    opts.cachedTrustedClientIds && opts.cachedTrustedClientIds.length > 0
-      ? new Set(opts.cachedTrustedClientIds)
-      : undefined;
   return [
     oidcGuardsPlugin(),
     socialOverridePlugin(),
@@ -237,9 +217,8 @@ export function oidcBetterAuthPlugins(opts: OidcBetterAuthPluginsOptions = {}): 
       // no level confinement and the signed-in user's full authority.
       // Unauthenticated dynamic registration does not consult this hook.
       clientPrivileges: async () => false,
-      // OIDC scope vocabulary (identity scopes + OIDC_ALLOWED_SCOPES). Owned
-      // wholly by this module — there is no cross-module scope contribution
-      // point, so load ordering is irrelevant. Advertised in discovery
+      // OIDC scope vocabulary (identity scopes + core's permission lists, module
+      // contributions included: `createAuth()` runs after `loadModules()`). Advertised in discovery
       // `scopes_supported` and enforced by the oauth-provider plugin's own
       // scope filter.
       scopes: [...getAppstrateScopes()],
@@ -269,7 +248,8 @@ export function oidcBetterAuthPlugins(opts: OidcBetterAuthPluginsOptions = {}): 
       // that behaviour byte for byte. Tightening it is a product decision, not
       // a dependency-bump side effect.
       enforcePerClientResources: false,
-      cachedTrustedClients,
+      // No `cachedTrustedClients`: the provider would keep the row of each client it names until the
+      // next restart, and `services/oauth-admin.ts` edits those rows.
       // Dynamic Client Registration (RFC 7591) — the fallback discovery path
       // for MCP clients that can't host a CIMD document. Unauthenticated
       // registration is what lets a fresh `claude mcp add` self-register with

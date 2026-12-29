@@ -21,7 +21,7 @@
  *      `credential-proxy:call` for a run the caller executes, and outside one on the
  *      connections usable in the space, shared ones included; `credential-proxy:call-own`
  *      outside a run on the caller's own connections only. The owner of a personal space,
- *      which no API key enters, holds both there.
+ *      which no API key enters, holds both there. An end-user's token holds `call-own` at most.
  *
  * Injection itself is covered by `credential-proxy-injection.test.ts`. Here we
  * only care that the auth gate lets the right principals in, on the right
@@ -32,18 +32,25 @@
 
 import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { eq } from "drizzle-orm";
+import * as jose from "jose";
 import { db } from "@appstrate/db/client";
 import { user as userTable, session as sessionTable } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import {
   createTestContext,
+  createTestUser,
   memberContext,
   memberHolding,
   type TestContext,
 } from "../../../../../../test/helpers/auth.ts";
 import { flushRedis } from "../../../../../../test/helpers/redis.ts";
-import { seedPackage, seedRun, seedSpace } from "../../../../../../test/helpers/seed.ts";
+import {
+  seedEndUser,
+  seedPackage,
+  seedRun,
+  seedSpace,
+} from "../../../../../../test/helpers/seed.ts";
 import { expectProblem } from "../../../../../../test/helpers/assertions.ts";
 import { seedShares } from "../../../../../../test/helpers/connection-shares.ts";
 import {
@@ -57,8 +64,14 @@ import {
 import oidcModule from "../../../index.ts";
 import { resetOidcGuardsLimiters } from "../../../auth/guards.ts";
 import { ensureCliClient } from "../../../services/ensure-cli-client.ts";
-import { deviceCode, spacePackages } from "@appstrate/db/schema";
+import {
+  deviceCode,
+  integrationConnections,
+  oidcEndUserProfiles,
+  spacePackages,
+} from "@appstrate/db/schema";
 import { overrideJwks } from "../../../services/enduser-token.ts";
+import { createClient } from "../../../services/oauth-admin.ts";
 
 const app = getTestApp({ modules: [oidcModule] });
 
@@ -409,5 +422,75 @@ describe("POST /api/credential-proxy/proxy — the permission of each path, thro
     const res = await call(owner, { "X-Space-Id": personal.id });
     expect(res.status, await res.clone().text()).toBe(200);
     expect(upstreamAuth).toEqual(["Bearer perso"]);
+  });
+
+  it("an end-user's token: their own connection only, never the run path, and only with the scope", async () => {
+    const { publicKey, privateKey } = await jose.generateKeyPair("ES256", { extractable: true });
+    const jwk = { ...(await jose.exportJWK(publicKey)), kid: "proxy-eu", alg: "ES256", use: "sig" };
+    overrideJwks(async () => ({ keys: [jwk] }));
+    const endUser = await seedEndUser({ orgId: owner.orgId, spaceId: owner.defaultSpaceId });
+    const identity = await createTestUser();
+    await db.insert(oidcEndUserProfiles).values({
+      endUserId: endUser.id,
+      authUserId: identity.id,
+      emailVerified: true,
+      status: "active",
+    });
+    const client = await createClient({
+      level: "space",
+      name: "Embedded app",
+      redirectUris: ["https://example.com/cb"],
+      referencedSpaceId: owner.defaultSpaceId,
+      scopes: ["openid", "credential-proxy:call-own"],
+    });
+    const theirs = await seedProxyConnection(owner, INTEGRATION_ID, "api", { api_key: "eu" }, "eu");
+    await db
+      .update(integrationConnections)
+      .set({ userId: null, endUserId: endUser.id })
+      .where(eq(integrationConnections.id, theirs));
+
+    const withScope = async (scope: string, path: string, extra: Record<string, string> = {}) => {
+      const token = await new jose.SignJWT({
+        azp: client.clientId,
+        actor_type: "end_user",
+        end_user_id: endUser.id,
+        space_id: owner.defaultSpaceId,
+        scope,
+      })
+        .setProtectedHeader({ alg: "ES256", kid: jwk.kid })
+        .setSubject(identity.id)
+        .setIssuer(`${process.env.APP_URL!}/api/auth`)
+        .setAudience(process.env.APP_URL!)
+        .setIssuedAt()
+        .setExpirationTime("2m")
+        .sign(privateKey);
+      mockUpstream();
+      return app.request(path, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "X-Integration-Id": INTEGRATION_ID,
+          "X-Target": "https://1.1.1.1/v1/items",
+          "X-Session-Id": crypto.randomUUID(),
+          ...extra,
+        },
+      });
+    };
+    const PROXY = "/api/credential-proxy/proxy";
+    const OWN = "openid credential-proxy:call-own";
+
+    const own = await withScope(OWN, PROXY);
+    expect(own.status, await own.clone().text()).toBe(200);
+    expect((await withScope(OWN, "/api/credential-proxy/tools")).status).toBe(200);
+    await expectProblem(await withScope(OWN, PROXY, { "X-Connection-Id": shared }), 404, {
+      code: "credential_not_found",
+    });
+    // A scope no end-user can hold gives nothing, the `call-own` it implies included.
+    await expectProblem(await withScope("openid credential-proxy:call", PROXY), 403, {
+      code: "forbidden",
+    });
+    const forRun = await withScope(OWN, PROXY, { "X-Run-Id": await remoteRunOf(owner) });
+    const refusal = await expectProblem(forRun, 403, { code: "forbidden" });
+    expect(refusal.detail).toContain("credential-proxy:call required");
+    expect(upstreamAuth).toEqual(["Bearer eu"]);
   });
 });

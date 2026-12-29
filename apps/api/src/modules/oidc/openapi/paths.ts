@@ -251,7 +251,7 @@ const updateClientRequest = {
       type: "array",
       items: { type: "string", minLength: 1 },
       description:
-        "OAuth scopes granted to this client. Must be a subset of `/api/oauth/scopes` — minus the scopes no end-user token can carry (`runs:read-all`) when the client is space-level. Existing access tokens retain the scopes they were minted with; updating this field only affects subsequent authorizations.",
+        "OAuth scopes granted to this client. Must be a subset of `GET /api/oauth/scopes?level=` for the client's level. An access token already issued keeps its scopes until it expires, a refresh token holding a scope removed here is refused, and the next authorizations follow the new list, without a consent screen for a first-party client.",
     },
     disabled: { type: "boolean" },
     isFirstParty: { type: "boolean" },
@@ -454,8 +454,17 @@ export const oidcPaths = {
       tags: ["OAuth Clients"],
       summary: "List supported OAuth scopes",
       description:
-        "The scopes this instance knows, those of its enabled modules included: the values a client's `scopes` may take. Requires `oauth-clients:read`.",
-      parameters: [{ $ref: "#/components/parameters/XOrgId" }],
+        "The values a client's `scopes` may take, those of the enabled modules included. An `org` client may ask for every permission an API key can hold, except `oauth-clients:*` and `spaces:write`; a `space` client only for what an end-user can hold, except `llm-proxy:call`. A scope never grants more than the person's own role. Requires `oauth-clients:read`.",
+      parameters: [
+        { $ref: "#/components/parameters/XOrgId" },
+        {
+          name: "level",
+          in: "query",
+          required: false,
+          description: "Only what a client of this level may ask for. Without it, every scope.",
+          schema: { type: "string", enum: ["org", "space"] },
+        },
+      ],
       responses: {
         "200": {
           description: "List of supported OAuth scopes.",
@@ -474,6 +483,7 @@ export const oidcPaths = {
             },
           },
         },
+        "400": { $ref: "#/components/responses/ValidationError" },
         "403": { $ref: "#/components/responses/Forbidden" },
         "429": { $ref: "#/components/responses/RateLimited" },
       },

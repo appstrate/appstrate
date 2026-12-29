@@ -64,11 +64,7 @@ import {
 } from "./routes.ts";
 import { oidcPaths } from "./openapi/paths.ts";
 import { oidcSchemas } from "./openapi/schemas.ts";
-import {
-  ensureInstanceClient,
-  getInstanceClientId,
-  listFirstPartyClientIds,
-} from "./services/oauth-admin.ts";
+import { ensureInstanceClient, getInstanceClientId } from "./services/oauth-admin.ts";
 import { ensureCliClient } from "./services/ensure-cli-client.ts";
 import { syncInstanceClientsFromEnv } from "./services/instance-client-sync.ts";
 import { oidcRealmResolver } from "./services/oidc-realm-resolver.ts";
@@ -82,12 +78,6 @@ import {
 import { revokeOidcAccessAfterCredentialChange } from "./services/credential-change.ts";
 import { setRunnerResolver } from "../../lib/runner-resolver.ts";
 import { lookupCliDeviceName } from "./services/cli-tokens.ts";
-
-// Snapshot of first-party clientIds captured at `init()` time and forwarded
-// to `oauthProvider({ cachedTrustedClients })` when `betterAuthPlugins()` is
-// invoked — the boot sequence calls `getModuleContributions()` after every
-// module's `init()` has completed (see `apps/api/src/lib/boot.ts`).
-let cachedTrustedClientIds: readonly string[] = [];
 
 const oidcModule: AppstrateModule = {
   manifest: { id: "oidc", name: "OIDC Identity Provider", version: "1.0.0" },
@@ -131,14 +121,6 @@ const oidcModule: AppstrateModule = {
     // platform client always has the earliest `created_at` — see
     // `getInstanceClientId()` for why that ordering matters.
     await syncInstanceClientsFromEnv();
-    // Snapshot first-party clientIds AFTER both provisioning steps — the
-    // platform client + any env-declared satellites with `skipConsent: true`
-    // are now present in the DB.
-    cachedTrustedClientIds = await listFirstPartyClientIds();
-    logger.info("OIDC cached trusted clients snapshotted", {
-      module: "oidc",
-      count: cachedTrustedClientIds.length,
-    });
     // Register the runner-name resolver so `lib/runner-context.ts` can
     // map a CLI JWT's `cli_family_id` claim to the device name persisted
     // at login. Pure module-owned lookup — core stays vocabulary-free.
@@ -188,7 +170,7 @@ const oidcModule: AppstrateModule = {
   },
 
   betterAuthPlugins() {
-    return oidcBetterAuthPlugins({ cachedTrustedClientIds });
+    return oidcBetterAuthPlugins();
   },
 
   // The OIDC tables (jwks, oauth_clients, …) live in the core schema barrel —
