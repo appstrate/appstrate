@@ -110,8 +110,11 @@ type ProxiedMcpOperationInput = McpOperationInput & {
  */
 const MAX_EXCHANGE_BYTES = 2 * 1024 * 1024;
 
-/** The bound of a call whose tool answers a file: 10 MiB of it in base64, and the JSON around it. */
-const MAX_FILE_EXCHANGE_BYTES = 14 * 1024 * 1024;
+/**
+ * The bound of a call whose tool answers a file: 10 MiB of it in base64, written twice (servers
+ * repeat their JSON as text and as `structuredContent`), and the JSON around it.
+ */
+const MAX_FILE_EXCHANGE_BYTES = 28 * 1024 * 1024;
 
 /** The bound a remote server's MCP answer is read under, on every path. */
 function exchangeBound(answersFile: boolean): number {

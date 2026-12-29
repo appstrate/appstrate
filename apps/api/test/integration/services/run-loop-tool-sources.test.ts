@@ -546,7 +546,14 @@ describe("remote MCP tool source: a file answered as base64 inside the JSON", ()
       title: "Rapport T4.pdf",
     };
     server.setTools([
-      { name: "download", result: { content: [{ type: "text", text: JSON.stringify(answer) }] } },
+      {
+        name: "download",
+        // The JSON twice, as MCP asks of a structured answer.
+        result: {
+          content: [{ type: "text", text: JSON.stringify(answer) }],
+          structuredContent: answer,
+        },
+      },
     ]);
     const files = {
       tools: {
@@ -620,7 +627,7 @@ describe("remote MCP tool source: a file answered as base64 inside the JSON", ()
   });
 
   it("refuses a larger file", async () => {
-    await expect(download(pdfOf(11 * MIB))).rejects.toThrow("more than 14680064 bytes");
+    await expect(download(pdfOf(11 * MIB))).rejects.toThrow("more than 29360128 bytes");
   });
 
   it("counts downloads toward the run's calls in flight: the others queue and all complete", async () => {
