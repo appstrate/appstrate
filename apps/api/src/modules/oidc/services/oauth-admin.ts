@@ -38,7 +38,7 @@ import { spaces } from "@appstrate/db/schema";
 import { oauthClient } from "@appstrate/db/schema";
 import { prefixedId } from "@appstrate/db/ids";
 import { logger } from "../../../lib/logger.ts";
-import { getAppstrateScopeSet, getEndUserScopeSet } from "../auth/scopes.ts";
+import { getClientScopes } from "../auth/scopes.ts";
 import type { SpaceAssignment } from "@appstrate/core/permissions";
 import { assertSpaceAssignmentsValid } from "../../../services/space-assignments.ts";
 import type { AssignableOrgRole } from "@appstrate/shared-types";
@@ -90,11 +90,8 @@ export class OAuthAdminValidationError extends Error {
  * and for `undefined`/empty input (nothing to validate, the caller's default
  * applies).
  *
- * The vocabulary is level-dependent because the token shape is: a space-level
- * client only ever mints `end_user` tokens, whose scopes are filtered through
- * the end-user allowlist at every mint, so a dashboard-only scope registered
- * there would be silently dropped forever. Instance and org clients get the
- * full vocabulary.
+ * The vocabulary is level-dependent because the token shape is
+ * ({@link getClientScopes}).
  *
  * Exported for `instance-client-sync.ts`, which must know whether a declaration
  * would SURVIVE a re-create before it tells an operator to delete a row and
@@ -106,17 +103,13 @@ export function invalidScopesIn(
   level: OAuthClientLevel,
 ): string[] {
   if (!scopes || scopes.length === 0) return [];
-  // OIDC owns its scope vocabulary directly (identity scopes + OIDC_ALLOWED_SCOPES
-  // + the dashboard-only scopes, which space clients cannot carry).
-  const allowed = level === "space" ? getEndUserScopeSet() : getAppstrateScopeSet();
+  const allowed = new Set(getClientScopes(level));
   return scopes.filter((s) => !allowed.has(s));
 }
 
 /**
- * Reject any requested scope a client at `level` cannot register — outside the
- * OIDC vocabulary (identity scopes + `OIDC_ALLOWED_SCOPES` +
- * `OIDC_DASHBOARD_ONLY_SCOPES` + module `endUserGrantable` contributions), or,
- * for a space-level client, outside the end-user half of it.
+ * Reject any requested scope a client at `level` cannot register: outside the
+ * OIDC vocabulary, or, for a space-level client, outside the end-user half of it.
  *
  * `undefined` / empty in — nothing to validate, the caller's own default
  * applies.
@@ -128,9 +121,9 @@ function assertValidScopes(scopes: readonly string[] | undefined, level: OAuthCl
   throw new OAuthAdminValidationError(
     "scopes",
     `OIDC: scopes rejected at service boundary for a ${level}-level client: ${invalid.join(", ")}. ` +
-      `A space-level client may only register scopes an end-user token can carry ` +
-      `(identity scopes + OIDC_ALLOWED_SCOPES); every other level may register the ` +
-      `full OIDC vocabulary.`,
+      `A space-level client may only register scopes an end-user token can carry; every ` +
+      `other level may register what an API key can hold, except oauth-clients:*. ` +
+      `GET /api/oauth/scopes?level=${level === "space" ? "space" : "org"} lists them.`,
   );
 }
 

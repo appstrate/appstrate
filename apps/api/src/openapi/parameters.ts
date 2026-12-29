@@ -4,6 +4,7 @@ import { SPACE_ROLE_PRESETS } from "@appstrate/core/permissions";
 import { runStatusValues } from "@appstrate/core/run-status";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { SPACE_ID_RE } from "@appstrate/db/ids";
+import { END_USER_ALLOWED_SCOPES } from "../lib/permissions.ts";
 
 /**
  * Reusable OpenAPI parameter definitions.
@@ -190,7 +191,9 @@ export const parameters = {
     in: "header" as const,
     required: false,
     description:
-      "End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth.",
+      "End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. " +
+      "The request then holds only the permissions of the key that an end-user can hold: " +
+      `${[...END_USER_ALLOWED_SCOPES].map((scope) => `\`${scope}\``).join(", ")}, and those of a module that allows it (\`mcp:*\`).`,
     schema: { type: "string" },
   },
   AppstrateVersion: {

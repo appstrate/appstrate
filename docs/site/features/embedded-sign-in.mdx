@@ -64,16 +64,16 @@ Logout (see [below](#log-the-person-out)) only redirects to a URL registered in 
 
 #### Scopes
 
-A scope is a permission name taken verbatim, so `agents:run` grants `agents:run`. `GET /api/oauth/scopes` returns the live list for your instance. The built-in vocabulary:
+A scope is a permission name taken verbatim, so `agents:run` grants `agents:run`. `GET /api/oauth/scopes` returns the live list for your instance, and `?level=org` or `?level=space` what a client of that level may request. The built-in vocabulary:
 
-| Kind                    | Scopes                                                                                                                                                                                        |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Identity                | `openid`, `profile`, `email`, `offline_access` (`offline_access` is what makes the server issue a refresh token)                                                                              |
-| Usable by end-users     | `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `llm-proxy:call` |
-| Dashboard users only    | `runs:read-all`                                                                                                                                                                               |
-| Added by loaded modules | For example `mcp:read` and `mcp:invoke`, when the `mcp` module is loaded                                                                                                                      |
+| Kind                    | Scopes                                                                                                                                                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity                | `openid`, `profile`, `email`, `offline_access` (`offline_access` is what makes the server issue a refresh token)                                                                                                           |
+| Usable by end-users     | `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call` |
+| Members only            | Every other scope an [API key](/features/api-keys) can hold, except `oauth-clients:*`: `runs:read-all`, `schedules:read` or `agents:write`, for example                                                                    |
+| Added by loaded modules | `mcp:read` and `mcp:invoke` (end-users and members), `webhooks:*` (members), when their module is loaded                                                                                                                   |
 
-A space client may only register the identity scopes and the scopes usable by end-users, plus module scopes. `runs:read-all` is refused for it with `400`, because no end-user token can carry it. Changing a client's scopes affects new authorizations only, and tokens already issued keep theirs.
+An organization client acts for a member, so it may request what an API key can hold. A scope never gives more than the member's own role: a token granted `agents:write` writes agents only in the spaces where that member can. A space client acts for an end-user: a scope for members only is refused for it with `400`, because no end-user token can carry it. Changing a client's scopes affects new authorizations only, and tokens already issued keep theirs.
 
 #### First-party clients
 

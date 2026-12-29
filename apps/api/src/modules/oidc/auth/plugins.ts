@@ -237,9 +237,8 @@ export function oidcBetterAuthPlugins(opts: OidcBetterAuthPluginsOptions = {}): 
       // no level confinement and the signed-in user's full authority.
       // Unauthenticated dynamic registration does not consult this hook.
       clientPrivileges: async () => false,
-      // OIDC scope vocabulary (identity scopes + OIDC_ALLOWED_SCOPES). Owned
-      // wholly by this module — there is no cross-module scope contribution
-      // point, so load ordering is irrelevant. Advertised in discovery
+      // OIDC scope vocabulary (identity scopes + core's permission lists, module
+      // contributions included: `createAuth()` runs after `loadModules()`). Advertised in discovery
       // `scopes_supported` and enforced by the oauth-provider plugin's own
       // scope filter.
       scopes: [...getAppstrateScopes()],

@@ -500,6 +500,26 @@ describe("OAuth clients admin routes (polymorphic)", () => {
     expect(body.object).toBe("list");
     expect(body.hasMore).toBe(false);
     expect(body.data).toContain("openid");
+    expect(body.data).toContain("schedules:read");
+  });
+
+  it("GET /api/oauth/scopes?level= answers what a client of that level may register", async () => {
+    const scopesOf = async (level: string) => {
+      const res = await app.request(`/api/oauth/scopes?level=${level}`, {
+        headers: authHeaders(ctx),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { data: string[] }).data;
+    };
+    expect(await scopesOf("org")).toContain("schedules:read");
+    expect(await scopesOf("org")).not.toContain("oauth-clients:write");
+    expect(await scopesOf("space")).toContain("credential-proxy:call-own");
+    expect(await scopesOf("space")).not.toContain("schedules:read");
+
+    const unknown = await app.request("/api/oauth/scopes?level=instance", {
+      headers: authHeaders(ctx),
+    });
+    expect(unknown.status).toBe(400);
   });
 
   it("PATCH updates scopes", async () => {

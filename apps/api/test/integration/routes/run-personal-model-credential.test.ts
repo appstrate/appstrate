@@ -38,6 +38,7 @@ import {
   forceModelConfigSide,
   seedAgent,
   seedApiKey,
+  seedPublishedVersion,
   seedEndUser,
   seedModelConfigFor,
   seedOrgModelProviderKey,
@@ -339,6 +340,7 @@ describe("run payer — personal model credentials", () => {
       draftManifest: { name: agentId, version: "0.1.0", type: "agent", description: "Subscribed" },
       draftContent: "Say hello.",
     });
+    await seedPublishedVersion(agentId, "0.1.0");
     await activatePackage({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, agentId);
     const oauth = await seedOrgModelProviderOAuth({ orgId: ctx.orgId, createdBy: ctx.user.id });
     // The key's creator holds a personal subscription that would rank first for them:
@@ -364,9 +366,8 @@ describe("run payer — personal model credentials", () => {
     });
     const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
 
-    const actors: Record<string, string>[] = [{}, { "Appstrate-User": endUser.id }];
-    for (const actor of actors) {
-      const res = await app.request(`/api/agents/${agentId}/run?version=draft`, {
+    const launch = (actor: Record<string, string>, query = "") =>
+      app.request(`/api/agents/${agentId}/run${query}`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${key.rawKey}`,
@@ -375,6 +376,12 @@ describe("run payer — personal model credentials", () => {
         },
         body: JSON.stringify({}),
       });
+    const asEndUser = { "Appstrate-User": endUser.id };
+    // An end-user cannot hold `agents:write`, whatever the key does: it runs what is published.
+    expect((await launch(asEndUser, "?version=draft")).status).toBe(403);
+
+    for (const actor of [{}, asEndUser]) {
+      const res = await launch(actor);
       expect(res.status, await res.clone().text()).toBe(201);
       const { id } = (await res.json()) as { id: string };
       await waitForRunPipelineSettled();

@@ -1163,18 +1163,16 @@ describe("Schedules API", () => {
           });
           expect(patched.status).toBe(200);
 
-          // Borrowing one end user, it names another: the key's own reach, not a self-match.
-          const second = await seedEndUser({
-            orgId: ctx.orgId,
-            spaceId: ctx.defaultSpaceId,
-            externalId: `ext-${crypto.randomUUID()}`,
-          });
-          const asOther = await app.request(`/api/agents/${fid}/schedules`, {
+          // Acting for the end user it holds only what an end user can: no `schedules:*`.
+          const asEndUser = { ...keyHeaders, "Appstrate-User": eu };
+          const created = await app.request(`/api/agents/${fid}/schedules`, {
             method: "POST",
-            headers: { ...keyHeaders, "Appstrate-User": second.id },
+            headers: asEndUser,
             body,
           });
-          expect(asOther.status).toBe(201);
+          expect(created.status).toBe(403);
+          const listed = await app.request("/api/schedules", { headers: asEndUser });
+          expect(listed.status).toBe(403);
 
           const deleted = await app.request(`/api/schedules/${id}`, {
             method: "DELETE",

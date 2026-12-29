@@ -16,11 +16,11 @@ import { ScopeList } from "../oauth-client-form-modal.tsx";
 await i18nReady;
 await i18n.changeLanguage("fr");
 
-const selected = new Set(["openid", "profile", "email"]);
+const selected = ["openid", "profile", "email", "runs:read"];
 
 function list(scopes: string[] | undefined, error: unknown = null): string {
   return render(
-    <ScopeList scopes={scopes} error={error} selected={selected} onToggle={() => {}} />,
+    <ScopeList scopes={scopes} error={error} selected={selected} onChange={() => {}} />,
   );
 }
 
@@ -28,7 +28,7 @@ describe("useOAuthScopes", () => {
   it("reads the catalogue from the organization's settings, where no space is current", () => {
     let fetchStatus = "";
     function Probe() {
-      ({ fetchStatus } = useOAuthScopes());
+      ({ fetchStatus } = useOAuthScopes("org"));
       return null;
     }
     renderAtAddress(<Probe />, { path: "/o/acme/settings/oauth" });
@@ -52,5 +52,12 @@ describe("ScopeList", () => {
   it("draws the server's list once known", () => {
     const html = list(["openid", "profile", "email", "offline_access"]);
     expect(html).toContain("oauth-scope-offline_access");
+  });
+
+  it("picks the permissions as API keys do, outside the identity checklist", () => {
+    const html = list(["openid", "runs:read", "schedules:read"]);
+    expect(html).toContain("oauth-scope-openid");
+    expect(html).not.toContain("oauth-scope-runs:read");
+    expect(html).toContain(i18n.t("settings:permissions.resource.runs"));
   });
 });

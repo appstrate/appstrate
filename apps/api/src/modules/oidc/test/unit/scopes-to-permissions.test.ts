@@ -3,14 +3,17 @@
 import { describe, it, expect, spyOn, afterEach } from "bun:test";
 import { scopesToPermissions } from "../../auth/claims.ts";
 import { logger } from "../../../../lib/logger.ts";
-import { apiKeyCeiling, orgPermissions, presetPermissions } from "../../../../lib/permissions.ts";
+import {
+  API_KEY_ALLOWED_SCOPES,
+  END_USER_ALLOWED_SCOPES,
+  orgPermissions,
+  presetPermissions,
+} from "../../../../lib/permissions.ts";
 import {
   getAppstrateScopes,
-  getAppstrateScopeSet,
-  getEndUserScopeSet,
+  getClientScopes,
   getSelfServiceScopes,
-  OIDC_ALLOWED_SCOPES,
-  OIDC_DASHBOARD_ONLY_SCOPES,
+  OIDC_IDENTITY_SCOPES,
 } from "../../auth/scopes.ts";
 import {
   setModulePermissionsProvider,
@@ -33,7 +36,7 @@ describe("scopesToPermissions — end_user flow", () => {
     expect([...perms]).toEqual(["runs:read"]);
   });
 
-  it("drops destructive permissions not in OIDC_ALLOWED_SCOPES", () => {
+  it("drops permissions an end-user cannot hold", () => {
     // Scope drops are logged at `debug` (not `warn`) — scope downgrade is
     // normal RFC 6749 behavior that fires per token mint, not an anomaly.
     const debugSpy = spyOn(logger, "debug").mockImplementation(() => {});
@@ -50,7 +53,7 @@ describe("scopesToPermissions — end_user flow", () => {
   });
 
   it("never advertises the session-only integration governance permissions", () => {
-    const vocabulary = getAppstrateScopeSet();
+    const vocabulary = new Set(getAppstrateScopes());
     expect(vocabulary.has("integrations:configure")).toBe(false);
     expect(vocabulary.has("org-integrations:configure")).toBe(false);
     expect(vocabulary.has("org-agents:configure")).toBe(false);
@@ -69,14 +72,14 @@ describe("scopesToPermissions — end_user flow", () => {
     }
   });
 
-  it("every OIDC_ALLOWED_SCOPES entry is a real core permission a member can reach", () => {
+  it("every END_USER_ALLOWED_SCOPES entry is a real core permission a member can reach", () => {
     // The org half plus the preset an ordinary member holds in an open space.
     // An entry outside both would be a scope no end-user could ever exercise.
     const memberPerms = new Set<string>([
       ...orgPermissions("member"),
       ...presetPermissions("operator"),
     ]);
-    for (const scope of OIDC_ALLOWED_SCOPES) {
+    for (const scope of END_USER_ALLOWED_SCOPES) {
       expect(memberPerms.has(scope)).toBe(true);
     }
   });
@@ -157,13 +160,13 @@ describe("scopesToPermissions — module endUserGrantable propagation", () => {
     }
   });
 
-  it("module scope opted in for end-users coexists with core OIDC_ALLOWED_SCOPES", () => {
+  it("module scope opted in for end-users coexists with core END_USER_ALLOWED_SCOPES", () => {
     installSnapshot({ endUserAllowed: new Set(["tasks:read", "notifications:read"]) });
     const perms = scopesToPermissions(
       "openid runs:read tasks:read notifications:read agents:write",
       "end_user",
     );
-    // `runs:read` is in core OIDC_ALLOWED_SCOPES, the two module scopes
+    // `runs:read` is in core END_USER_ALLOWED_SCOPES, the two module scopes
     // come from endUserAllowed, and `agents:write` is neither → dropped.
     expect([...perms].sort()).toEqual(["notifications:read", "runs:read", "tasks:read"]);
   });
@@ -171,7 +174,7 @@ describe("scopesToPermissions — module endUserGrantable propagation", () => {
   it("OSS baseline (empty provider) preserves the pre-module filter behavior", () => {
     installSnapshot({}); // endUserAllowed defaults to empty
     const perms = scopesToPermissions("tasks:read runs:read", "end_user");
-    // Only core OIDC_ALLOWED_SCOPES survives.
+    // Only core END_USER_ALLOWED_SCOPES survives.
     expect([...perms]).toEqual(["runs:read"]);
   });
 
@@ -192,38 +195,48 @@ describe("scopesToPermissions — module endUserGrantable propagation", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Requestable vocabulary vs end-user allowlist (issue #1372)
-//
-// The two used to be the same array, so a scope kept out of the end-user
-// allowlist was also absent from the provider's vocabulary: no client could ask
-// for it, and every dashboard token was capped at its own runs with no way to
-// widen. These assertions hold the split — requestable at the provider,
-// ungrantable to an end-user.
+// Requestable vocabulary: what an API key can hold is what a client acting for a member can ask for,
+// what an end-user can hold is all a space-level client can.
 // ---------------------------------------------------------------------------
 
-describe("dashboard-only scopes", () => {
-  it("are requestable — present in the provider vocabulary", () => {
-    const vocabulary = new Set(getAppstrateScopes());
-    for (const scope of OIDC_DASHBOARD_ONLY_SCOPES) {
-      expect(vocabulary.has(scope)).toBe(true);
-    }
-    expect(vocabulary.has("runs:read-all")).toBe(true);
+describe("requestable vocabulary", () => {
+  afterEach(() => {
+    setModulePermissionsProvider(null);
   });
 
-  it("are excluded from the end-user allowlist and from the self-service ceiling", () => {
-    for (const scope of OIDC_DASHBOARD_ONLY_SCOPES) {
-      expect((OIDC_ALLOWED_SCOPES as ReadonlySet<string>).has(scope)).toBe(false);
-      expect(getEndUserScopeSet().has(scope)).toBe(false);
-      expect(getSelfServiceScopes()).not.toContain(scope);
-    }
+  it("is what an API key can hold, core and modules, less the OAuth client registry", () => {
+    installSnapshot({
+      apiKeyAllowed: new Set(["tasks:write", "oauth-clients:read", "oauth-clients:write"]),
+      endUserAllowed: new Set(["tasks:read"]),
+    });
+    expect([...getAppstrateScopes()].sort()).toEqual(
+      [...OIDC_IDENTITY_SCOPES, ...API_KEY_ALLOWED_SCOPES, "tasks:read", "tasks:write"].sort(),
+    );
+    expect(getClientScopes("org")).toEqual(getAppstrateScopes());
+    expect(getClientScopes("instance")).toEqual(getAppstrateScopes());
   });
 
-  it("are withheld from an API key acting for an end-user, as from the end-user's own token", () => {
-    const ceiling = apiKeyCeiling(OIDC_DASHBOARD_ONLY_SCOPES, "end_user");
-    for (const scope of OIDC_DASHBOARD_ONLY_SCOPES) expect(ceiling.has(scope)).toBe(false);
+  it("stops at what an end-user can hold for a space client", () => {
+    installSnapshot({
+      apiKeyAllowed: new Set(["tasks:write"]),
+      endUserAllowed: new Set(["tasks:read"]),
+    });
+    expect([...getClientScopes("space")].sort()).toEqual(
+      [...OIDC_IDENTITY_SCOPES, ...END_USER_ALLOWED_SCOPES, "tasks:read"].sort(),
+    );
   });
 
-  it("reach a dashboard token whose role carries them", () => {
+  it("leaves a self-registered client the module entries only", () => {
+    installSnapshot({
+      apiKeyAllowed: new Set(["tasks:write"]),
+      endUserAllowed: new Set(["tasks:read"]),
+    });
+    expect(getSelfServiceScopes()).toEqual([...OIDC_IDENTITY_SCOPES, "tasks:read"]);
+  });
+});
+
+describe("a member-only scope", () => {
+  it("reaches a dashboard token whose role carries it", () => {
     // The mint admits every space-level permission; the per-request
     // intersection with the subject's membership in the pinned space is what
     // narrows it (RBAC spec §7.2), exactly as for `agents:delete` above.
@@ -231,7 +244,7 @@ describe("dashboard-only scopes", () => {
     expect([...perms].sort()).toEqual(["runs:read", "runs:read-all"]);
   });
 
-  it("are still dropped from an end-user token that asks for them", () => {
+  it("is dropped from an end-user token that asks for it", () => {
     const debugSpy = spyOn(logger, "debug").mockImplementation(() => {});
     try {
       const perms = scopesToPermissions("runs:read runs:read-all", "end_user");

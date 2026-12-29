@@ -1817,7 +1817,7 @@ describe("POST /api/credential-proxy/proxy — outside a run with credential-pro
     expect(upstreamAuth).toEqual(["Bearer tok-own-elsewhere", "Bearer tok-own-elsewhere"]);
   });
 
-  // `Appstrate-User` on an API key: the actor is the end-user, with the key's permissions.
+  // `Appstrate-User` on an API key: the actor is the end-user.
   it("an end-user reaches the end-user's own connections only, and the key's creator never theirs", async () => {
     const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
     const asEndUser = { "Appstrate-User": endUser.id };
@@ -2105,28 +2105,33 @@ describe("POST /api/credential-proxy/proxy — outside a run, credential-proxy:c
     });
   });
 
-  // `Appstrate-User` on an API key: the actor is the end-user, with the key's permissions.
-  it("an end-user under a key holding credential-proxy:call reaches a member's shared connection, never the creator's unshared one", async () => {
+  // `Appstrate-User` on an API key: `credential-proxy:call` leaves the `call-own` it implies.
+  it("an end-user under a key holding credential-proxy:call reaches their own connection only, and no run", async () => {
     const endUser = await seedEndUser({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
     const asEndUser = { "Appstrate-User": endUser.id };
+    const theirs = await seedGmailConnection(ctx, "eu-own", { endUserId: endUser.id });
     const shared = await seedGmailConnection(colleague, "theirs-shared", { shared: true });
     const creators = await seedGmailConnection(ctx, "creator-own");
 
-    expect((await call("call", shared, asEndUser)).status).toBe(200);
-    await expectProblem(await call("call", creators, asEndUser), 404, {
-      code: "credential_not_found",
-    });
-    expect(upstreamAuth).toEqual(["Bearer tok-theirs-shared"]);
+    expect((await call("call", theirs, asEndUser)).status).toBe(200);
+    for (const other of [shared, creators]) {
+      await expectProblem(await call("call", other, asEndUser), 404, {
+        code: "credential_not_found",
+      });
+    }
+    const forRun = await call("call", theirs, { ...asEndUser, "X-Run-Id": "run_any" });
+    expect(forRun.status).toBe(403);
+    expect(upstreamAuth).toEqual(["Bearer tok-eu-own"]);
 
     await drainAudits(5_000);
     const rows = await db.select().from(connectionCalls);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      connectionId: shared,
+      connectionId: theirs,
       actorType: "end_user",
       actorId: endUser.id,
-      ownerType: "user",
-      ownerId: colleague.user.id,
+      ownerType: "end_user",
+      ownerId: endUser.id,
     });
   });
 

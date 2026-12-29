@@ -15,6 +15,7 @@ import { FormModal } from "@/components/form-modal";
 import { ErrorState } from "@/components/page-states";
 import { TextSkeleton } from "@/components/loading-skeletons";
 import { RowsEditor } from "@/components/rows-editor";
+import { ScopeMultiSelect } from "@/components/scope-multi-select";
 import { Input } from "@appstrate/ui/components/input";
 import { Label } from "@appstrate/ui/components/label";
 import { CheckboxField } from "@/components/app-ui/checkbox-field";
@@ -68,7 +69,7 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
   const catalog = useAssignmentCatalog(isOrgLevel);
   const createMutation = useCreateOAuthClient(level);
   const updateMutation = useUpdateOAuthClient({ errorHandledByCaller: true });
-  const { data: availableScopes, error: scopesError } = useOAuthScopes();
+  const { data: availableScopes, error: scopesError } = useOAuthScopes(level);
   const isPending = createMutation.isPending || updateMutation.isPending;
 
   const [redirectUris, setRedirectUris] = useState<string[]>(() =>
@@ -77,8 +78,8 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
   const [postLogoutRedirectUris, setPostLogoutRedirectUris] = useState<string[]>(() =>
     client?.postLogoutRedirectUris?.length ? [...client.postLogoutRedirectUris] : [""],
   );
-  const [selectedScopes, setSelectedScopes] = useState<Set<string>>(
-    () => new Set(client?.scopes?.length ? client.scopes : REQUIRED_SCOPES),
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(() =>
+    client?.scopes?.length ? [...client.scopes] : [...REQUIRED_SCOPES],
   );
   const [isFirstParty, setIsFirstParty] = useState(client?.isFirstParty ?? false);
   // Unified signup opt-in (instance/org/space). Secure-by-default:
@@ -103,16 +104,6 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
   } = useAppForm<FormData>({
     defaultValues: { name: client?.name ?? "" },
   });
-
-  function toggleScope(scope: string) {
-    if (REQUIRED_SCOPES.has(scope)) return;
-    setSelectedScopes((prev) => {
-      const next = new Set(prev);
-      if (next.has(scope)) next.delete(scope);
-      else next.add(scope);
-      return next;
-    });
-  }
 
   /**
    * Derive a sensible post-logout redirect URI default from the first
@@ -194,7 +185,7 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
           body: {
             redirectUris: cleaned,
             postLogoutRedirectUris: cleanedPostLogout,
-            scopes: Array.from(selectedScopes),
+            scopes: selectedScopes,
             ...(can("oauth-clients:write") ? { isFirstParty } : {}),
             // Unified `allowSignup` (all levels). `signupRole` is org-only.
             allowSignup,
@@ -214,7 +205,7 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
           name: data.name.trim(),
           redirectUris: cleaned,
           ...(cleanedPostLogout.length > 0 && { postLogoutRedirectUris: cleanedPostLogout }),
-          scopes: Array.from(selectedScopes),
+          scopes: selectedScopes,
           ...(isFirstParty && { isFirstParty: true }),
           allowSignup,
           ...(isOrgLevel ? { signupRole, signupSpaceAssignments } : {}),
@@ -307,7 +298,7 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
           scopes={availableScopes}
           error={scopesError}
           selected={selectedScopes}
-          onToggle={toggleScope}
+          onChange={setSelectedScopes}
         />
       </div>
 
@@ -348,54 +339,65 @@ export function OAuthClientFormModal({ client, level, onClose, onCreated }: Prop
   );
 }
 
+/** An Appstrate permission, as opposed to an OIDC identity scope (`openid`, `offline_access`). */
+const isPermission = (scope: string) => scope.includes(":");
+
 /**
- * The scope checklist. The catalogue is the server's: until it answers there is no list to draw
- * (only the required scopes would show, then the rest would grow the modal).
+ * The identity scopes as a checklist, the permissions in the picker API keys use. The catalogue is
+ * the server's: until it answers there is no list to draw (only the required scopes would show,
+ * then the rest would grow the modal).
  */
 export function ScopeList({
   scopes,
   error,
   selected,
-  onToggle,
+  onChange,
 }: {
   scopes: string[] | undefined;
   error: unknown;
-  selected: ReadonlySet<string>;
-  onToggle: (scope: string) => void;
+  selected: string[];
+  onChange: (scopes: string[]) => void;
 }) {
   const { t } = useTranslation("settings");
   if (!scopes) return error ? <ErrorState error={error} compact /> : <TextSkeleton lines={6} />;
   return (
     <div className="flex flex-col gap-1.5">
-      {scopes.map((scope) => {
-        const required = REQUIRED_SCOPES.has(scope);
-        return (
-          <CheckboxField
-            key={scope}
-            id={`oauth-scope-${scope}`}
-            checked={selected.has(scope)}
-            disabled={required}
-            onCheckedChange={() => onToggle(scope)}
-            label={
-              <span className="flex items-center gap-2">
-                <span>
-                  {t(`oauthClients.scopeLabels.${scope}`, {
-                    keySeparator: false,
-                    nsSeparator: false,
-                    defaultValue: scope,
-                  })}
+      {scopes
+        .filter((scope) => !isPermission(scope))
+        .map((scope) => {
+          const required = REQUIRED_SCOPES.has(scope);
+          return (
+            <CheckboxField
+              key={scope}
+              id={`oauth-scope-${scope}`}
+              checked={selected.includes(scope)}
+              disabled={required}
+              onCheckedChange={(checked) =>
+                onChange(
+                  checked === true ? [...selected, scope] : selected.filter((s) => s !== scope),
+                )
+              }
+              label={
+                <span className="flex items-center gap-2">
+                  <span>{t(`oauthClients.scopeLabels.${scope}`)}</span>
+                  {required && (
+                    <span className="text-muted-foreground text-xs">
+                      ({t("oauthClients.scopeRequired")})
+                    </span>
+                  )}
                 </span>
-                {required && (
-                  <span className="text-muted-foreground text-xs">
-                    ({t("oauthClients.scopeRequired")})
-                  </span>
-                )}
-              </span>
-            }
-            description={<span className="font-mono">{scope}</span>}
-          />
-        );
-      })}
+              }
+              description={<span className="font-mono">{scope}</span>}
+            />
+          );
+        })}
+      <ScopeMultiSelect
+        available={scopes.filter(isPermission)}
+        selected={selected.filter(isPermission)}
+        onChange={(permissions) =>
+          onChange([...selected.filter((scope) => !isPermission(scope)), ...permissions])
+        }
+      />
     </div>
   );
 }
