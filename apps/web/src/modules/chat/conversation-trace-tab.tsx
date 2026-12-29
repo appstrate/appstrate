@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState, type Dispatch } from "react";
+import { useCallback, useMemo, useState, type Dispatch } from "react";
 import { ListTreeIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TracedReply } from "@appstrate/module-chat/conversation-trace";
 import { ActivityChevron, ActivityTrigger } from "@appstrate/ui/transcript/activity-line";
 import { callSpaceOf } from "@appstrate/ui/transcript/call-outcome";
 import { CallLine, CallName } from "@appstrate/ui/transcript/call-step";
-import { NestedRunBlock } from "@appstrate/ui/transcript/nested-run";
+import { NestedRunBlock, type NestedRunBlockProps } from "@appstrate/ui/transcript/nested-run";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { AgentTile, type AgentNames } from "../../components/agent-line";
+import { AgentTile } from "../../components/agent-line";
 import { RunTraceSkeleton } from "../../components/loading-skeletons";
 import { EmptyState, ErrorState } from "../../components/page-states";
 import { TraceView, type TraceGroup } from "../../components/run-detail/trace-view";
@@ -26,6 +27,7 @@ import {
   leftLine,
   type ConversationSidebarAction,
   type ConversationSidebarState,
+  type PanelPage,
 } from "./conversation-sidebar-state";
 import { useConversationAgentNames } from "./use-conversation-lists";
 import { useConversationReplies } from "./use-conversation-messages";
@@ -60,17 +62,16 @@ function ReplyHeading({
 /** An agent the assistant launched, on one line that opens its page. */
 function LaunchedAgentLine({
   run,
-  names,
   spaced,
   onOpen,
 }: {
   run: TreeRun;
-  names: AgentNames;
   /** It names its space. */
   spaced: boolean;
   onOpen: () => void;
 }) {
   const { t } = useTranslation(["chat", "common"]);
+  const names = useConversationAgentNames();
   const over = isTerminalRunStatus(run.status);
   return (
     <CallLine
@@ -147,7 +148,6 @@ function Trace({
 }) {
   const { t } = useTranslation("chat");
   const words = useTranscriptWords();
-  const names = useConversationAgentNames();
   // As it opens: a reply that comes later does not move the reader.
   const [opensOn] = useState((): { id: string; start: ThreadStart } => {
     if (asked !== undefined) return { id: asked, start: "head" };
@@ -163,6 +163,37 @@ function Trace({
       }),
     [replies, runs],
   );
+  // Stable, for the replies already written to be left as they are at each piece of the next.
+  const openPage = useCallback(
+    (page: PanelPage) => dispatch({ type: "open-page", page }),
+    [dispatch],
+  );
+  const openLine = useCallback(
+    (id: string, among: string[] | undefined) => openPage({ kind: "line", runId: null, id, among }),
+    [openPage],
+  );
+  const trailing = useCallback(
+    (item: ToolCallItem) => (spaced ? <RowSpaceName spaceId={callSpaceOf(item)} /> : null),
+    [spaced],
+  );
+  const runLine = useCallback(
+    (props: NestedRunBlockProps) => {
+      const { runId } = props.call;
+      const run = runId === null ? undefined : runs.get(runId);
+      if (run) {
+        const open = () => openPage({ kind: "agent", id: run.id });
+        return <LaunchedAgentLine run={run} spaced={spaced} onOpen={open} />;
+      }
+      return runId !== null && reading ? (
+        <div className="desktop-pointer:h-8 flex h-10 items-center">
+          <SkeletonLine className="w-40 text-sm" />
+        </div>
+      ) : (
+        <NestedRunBlock {...props} />
+      );
+    },
+    [runs, reading, spaced, openPage],
+  );
   return (
     <TranscriptTextContext value={words}>
       <TraceView
@@ -171,26 +202,9 @@ function Trace({
         left={left}
         empty={<EmptyState message={t("context.trace.empty")} icon={ListTreeIcon} compact />}
         exported={whole ? () => conversationExport(conversationId, replies) : null}
-        onOpenLine={(id, among) =>
-          dispatch({ type: "open-page", page: { kind: "line", runId: null, id, among } })
-        }
-        trailing={(item) => (spaced ? <RowSpaceName spaceId={callSpaceOf(item)} /> : null)}
-        runLine={(props) => {
-          const { runId } = props.call;
-          const run = runId === null ? undefined : runs.get(runId);
-          if (run) {
-            const page = { kind: "agent", id: run.id } as const;
-            const open = () => dispatch({ type: "open-page", page });
-            return <LaunchedAgentLine run={run} names={names} spaced={spaced} onOpen={open} />;
-          }
-          return runId !== null && reading ? (
-            <div className="desktop-pointer:h-8 flex h-10 items-center">
-              <SkeletonLine className="w-40 text-sm" />
-            </div>
-          ) : (
-            <NestedRunBlock {...props} />
-          );
-        }}
+        onOpenLine={openLine}
+        trailing={trailing}
+        runLine={runLine}
       />
     </TranscriptTextContext>
   );

@@ -7,7 +7,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { useReducer } from "react";
+import { act, useReducer } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
@@ -20,6 +20,10 @@ installSpaStorage({
   matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
 });
 
+const { createChatThread } = await import("@appstrate/module-chat/chat-thread");
+const { publishLiveConversation, withdrawLiveConversation } =
+  await import("@appstrate/module-chat/live-conversation");
+const { ToolCallLine } = await import("@appstrate/ui/transcript/tool-call-line");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
@@ -27,7 +31,7 @@ const { formatDateField } = await import("../../lib/format-date.ts");
 const { formatDuration } = await import("../../lib/format-duration.ts");
 const { orgSlugStore } = await import("../../lib/request-scope.ts");
 const { entryLink } = await import("../../lib/run-trace.ts");
-const { storedConversation, toolPart, TRANSCRIPT_KEY, withLiveConversation } =
+const { entriesOf, storedConversation, toolPart, TRANSCRIPT_KEY, withLiveConversation } =
   await import("../../test/conversation-fixture.ts");
 const { mountPanel } = await import("../../test/mount-panel.tsx");
 const { inPanel } = await import("../../test/panel-frame.tsx");
@@ -304,6 +308,29 @@ describe("the Trace of a conversation", () => {
       expect(html).toContain("Réponse 2");
       expect(html).toContain("shimmer-text");
     });
+  });
+
+  it("leaves the replies already written as they are while the next is", async () => {
+    const calls = ["b", "c"].map((id) => toolPart(id));
+    const entries = entriesOf([{ calls: [toolPart("a")] }, { calls }], { open: true });
+    const thread = createChatThread();
+    const write = (count: number) => {
+      const held = { entries: entries.slice(0, count), live: [], pending: [], running: true };
+      publishLiveConversation("chs_1", { messages: thread(held), whole: true });
+    };
+    write(entries.length - 1);
+    try {
+      const panel = await open(memberSpaceClient(SPACES));
+      const [first, second] = panel.propsOf(ToolCallLine);
+      await act(async () => write(entries.length));
+      const lines = panel.propsOf(ToolCallLine);
+      expect(lines).toHaveLength(3);
+      expect(lines[0]).toBe(first);
+      expect(lines[1]).not.toBe(second!);
+    } finally {
+      unmount();
+      withdrawLiveConversation("chs_1");
+    }
   });
 
   it("says a conversation not saved, one without a reply, and a read that failed", () => {

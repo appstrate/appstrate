@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -72,6 +72,22 @@ export interface TraceLead {
   draw: (fold: { open: boolean; onOpenChange: (open: boolean) => void }) => ReactNode;
 }
 
+/** A group's lines, left as they are while another group's change: a conversation has hundreds. */
+const GroupLines = memo(function GroupLines({
+  items,
+  opens,
+  chosen,
+  ...rendering
+}: Omit<BlockRendering, "open"> & {
+  items: readonly TranscriptItem[];
+  /** Whether a line is open, `chosen` aside. */
+  opens: (item: TranscriptItem) => boolean;
+  chosen: Readonly<Record<string, boolean>>;
+}) {
+  const open = { ...Object.fromEntries(items.map((item) => [item.id, opens(item)])), ...chosen };
+  return <TranscriptBlocks blocks={items} open={open} {...rendering} />;
+});
+
 /**
  * All that was recorded, each entry on its own line, under what searches, filters, copies and exports
  * it: a run's Trace, a conversation's. A text unfolds under its line, a call opens as a page. It fills
@@ -131,7 +147,10 @@ export function TraceView({
   const [all, setAll] = useState<boolean | null>(null);
   /** What the reader opened or closed since: a line closed before a search is open once found. */
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
-  const choose = (id: string, next: boolean) => setChosen((prev) => ({ ...prev, [id]: next }));
+  const choose = useCallback(
+    (id: string, next: boolean) => setChosen((prev) => ({ ...prev, [id]: next })),
+    [],
+  );
 
   const search = (next: string) => {
     setQuery(next);
@@ -164,23 +183,24 @@ export function TraceView({
       }),
     [groups, everything, filters, normalizedQuery, i18n.language, words],
   );
-  const shown = kept.flatMap(({ items }) => items);
+  const shown = useMemo(() => kept.flatMap(({ items }) => items), [kept]);
 
-  const found = (item: TranscriptItem) =>
-    normalizedQuery !== "" &&
-    foundInside(item, { query: normalizedQuery, locale: i18n.language, t: words.t });
-  const opensItself = (item: TranscriptItem) =>
-    item === focus ||
-    (unfoldsMessage && item.kind === "message" && item.role === "user") ||
-    found(item);
-  const open: Record<string, boolean> = {};
-  for (const item of shown) {
-    // A run it launched is read once open: only its reader, or the address, opens it.
-    open[item.id] =
-      item.kind === "tool" && isRunCall(item)
-        ? item === focus && all !== false
-        : (all ?? opensItself(item));
-  }
+  const found = useCallback(
+    (item: TranscriptItem) =>
+      normalizedQuery !== "" &&
+      foundInside(item, { query: normalizedQuery, locale: i18n.language, t: words.t }),
+    [normalizedQuery, i18n.language, words],
+  );
+  const opens = useCallback(
+    (item: TranscriptItem) => {
+      // A run it launched is read once open: only its reader, or the address, opens it.
+      if (item.kind === "tool" && isRunCall(item)) return item === focus && all !== false;
+      if (all !== null) return all;
+      const received = item.kind === "message" && item.role === "user";
+      return item === focus || (unfoldsMessage && received) || found(item);
+    },
+    [focus, all, unfoldsMessage, found],
+  );
 
   const filterSpecs: FilterSpec[] = [
     {
@@ -197,36 +217,43 @@ export function TraceView({
     const json = `${JSON.stringify(content, null, 2)}\n`;
     triggerBlobDownload(json, filename);
   };
-  const openLine = (id: string) => onOpenLine(id, everything ? undefined : callIds(shown));
-  const itemActions = (item: TranscriptItem) =>
-    item.entryId && !opensAsPage(item) ? (
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={t("log.details")}
-        onClick={() => openLine(item.id)}
-      >
-        <PanelRightOpen />
-      </Button>
-    ) : null;
-  const slots: TranscriptSlots = {
-    toolLine: (props) => (
-      <ToolCallLine
-        {...props}
-        inList
-        onOpen={() => openLine(props.item.id)}
-        trailing={
-          <>
-            {trailing?.(props.item)}
-            {found(props.item) ? (
-              <span className="shrink-0 text-xs">{t("log.foundInside")}</span>
-            ) : null}
-          </>
-        }
-      />
-    ),
-    run: runLine,
-  };
+  const among = useMemo(() => (everything ? undefined : callIds(shown)), [everything, shown]);
+  const openLine = useCallback((id: string) => onOpenLine(id, among), [onOpenLine, among]);
+  const itemActions = useCallback(
+    (item: TranscriptItem) =>
+      item.entryId && !opensAsPage(item) ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("log.details")}
+          onClick={() => openLine(item.id)}
+        >
+          <PanelRightOpen />
+        </Button>
+      ) : null,
+    [openLine, t],
+  );
+  const slots = useMemo(
+    (): TranscriptSlots => ({
+      toolLine: (props) => (
+        <ToolCallLine
+          {...props}
+          inList
+          onOpen={() => openLine(props.item.id)}
+          trailing={
+            <>
+              {trailing?.(props.item)}
+              {found(props.item) ? (
+                <span className="shrink-0 text-xs">{t("log.foundInside")}</span>
+              ) : null}
+            </>
+          }
+        />
+      ),
+      run: runLine,
+    }),
+    [openLine, trailing, found, runLine, t],
+  );
   const FoldIcon = all ? ChevronsDownUp : ChevronsUpDown;
   const grows = kept.some(({ running }) => running);
 
@@ -297,9 +324,10 @@ export function TraceView({
                 className={cn("outline-none", index > 0 && "mt-5 border-t")}
               >
                 {heading}
-                <TranscriptBlocks
-                  blocks={items}
-                  open={{ ...open, ...chosen }}
+                <GroupLines
+                  items={items}
+                  opens={opens}
+                  chosen={chosen}
                   onOpenChange={choose}
                   running={running}
                   focusItemId={left?.id ?? focus?.id}

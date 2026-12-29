@@ -35,7 +35,7 @@ const step = (type: string, data: Record<string, unknown> = {}) => ({
 const message = (role: string, parts: unknown[]) => ({ kind: "message", role, parts });
 
 /** The transcript of `turns`; `open`: the last one still runs. */
-function entriesOf(turns: StoredTurn[], { open = false }: { open?: boolean } = {}) {
+export function entriesOf(turns: StoredTurn[], { open = false }: { open?: boolean } = {}) {
   return turns
     .flatMap(({ asked, calls = [], summaries = 0, end = {} }, i) => {
       const responses = calls.flatMap(({ response }) => (response ? [response] : []));
