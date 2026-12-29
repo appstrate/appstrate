@@ -111,10 +111,11 @@ test("a chevron unfolds, a line opens the agent's page, and the way back finds t
   await expect(line("Retour : Agents")).toBeFocused();
   await expect(panel.getByRole("heading", { name: "Rapport comparatif #16" })).toBeVisible();
   await expect.poll(() => transcripts).toEqual(["rapport"]);
-  await line("Fiche fournisseur").press("Enter");
+  const below = panel.getByRole("link", { name: /^Fiche fournisseur/ });
+  await below.press("Enter");
   await expect(line("Retour : Rapport comparatif #16")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(line("Fiche fournisseur")).toBeFocused();
+  await expect(below).toBeFocused();
   await line("Retour : Agents").press("Enter");
   await expect(report).toBeFocused();
   await expect(chevron).toHaveAttribute("aria-expanded", "true");
@@ -122,6 +123,8 @@ test("a chevron unfolds, a line opens the agent's page, and the way back finds t
 
   // The panel is narrow on a wide screen too: a result reads in one column.
   await lead.click();
+  await panel.getByRole("tab", { name: "Résultats" }).click();
+  await expect(panel.getByText("prix", { exact: true })).toBeVisible();
   const [first, second] = await Promise.all(
     ["resume", "prix"].map((key) => panel.getByText(key, { exact: true }).boundingBox()),
   );
@@ -138,7 +141,7 @@ test("a conversation read while the person is in the panel leaves them there", a
   const held = new Promise<void>((resolve) => (read = resolve));
   const fixtures = { page, browserCtx, orgOnlyClient };
   const { panel } = await openPanel(fixtures, "Focus", {}, () => {}, held);
-  const tab = panel.getByRole("tab", { name: "Conversation" });
+  const tab = panel.getByRole("tab", { name: "Infos" });
   await tab.click();
   await expect(tab).toBeFocused();
   const composer = page.getByRole("main").locator("[contenteditable]");
@@ -153,33 +156,65 @@ test("a conversation read while the person is in the panel leaves them there", a
   await expect(tab).toBeFocused();
 });
 
-test("the assistant's calls are a page of Conversation, and lead to the agents' own", async ({
+test("the Trace opens from under a reply, and a call of it leads to the next and to the thread", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
 }) => {
-  const { panel, line } = await openPanel({ page, browserCtx, orgOnlyClient }, "Appels");
-  await panel.getByRole("tab", { name: "Conversation" }).click();
-  await panel.getByRole("button", { name: /^Appels de l’assistant/ }).click();
-  await expect(line("Retour : Conversation")).toBeFocused();
-  await expect(panel.getByText(/^10 appels faits par 5 agents/)).toBeVisible();
-  await line("Voir dans Agents").click();
-  await expect(line("Veille concurrentielle #42")).toBeVisible();
-
-  // A call of the thread opens over their list, and takes the focus.
+  const { panel, line } = await openPanel({ page, browserCtx, orgOnlyClient }, "Trace");
   const thread = page.getByRole("main");
-  await thread.getByRole("button", { name: "1 action", exact: true }).click();
+  const trace = thread.getByRole("button", { name: "Trace", exact: true });
+  await expect(trace).not.toHaveAttribute("aria-current");
+  await trace.click();
+  await expect(panel.getByRole("tab", { name: "Trace", selected: true })).toBeVisible();
+  await expect(trace).toHaveAttribute("aria-current", "true");
+  await expect(panel.getByRole("heading", { name: "Réponse 1" })).toBeVisible();
+  const received = panel.getByRole("button", { name: "Message reçu par l’assistant" });
+  await expect(received).toHaveAttribute("aria-expanded", "false");
+
+  await panel.getByRole("button", { name: /read_page/ }).click();
+  await expect(line("Retour : Trace")).toBeFocused();
+  await expect(panel.getByRole("button", { name: "Copier l’entrée" })).toBeVisible();
+  await line("Voir dans le fil").click();
+  await expect(thread.getByRole("button", { name: /read_page/ })).toBeInViewport();
+  await line("Retour : Trace").click();
+  await expect(received).toBeVisible();
+
+  // A call of the thread opens over the same tab, and takes the focus.
+  await panel.getByRole("tab", { name: "Infos" }).click();
   await thread.getByRole("button", { name: /read_page/ }).click();
-  await expect(line("Retour : Appels de l’assistant")).toBeFocused();
+  await expect(line("Retour : Trace")).toBeFocused();
 });
 
-test("Conversation divides its cost, and a share leads to its agents", async ({
+test("an agent's page holds the tabs of its run's, its tree leading to the agents below it", async ({
+  authedPage: page,
+  browserCtx,
+  orgOnlyClient,
+}) => {
+  const { panel, line } = await openPanel({ page, browserCtx, orgOnlyClient }, "Onglets");
+  await line("Veille concurrentielle #42").click();
+  const tabs = panel.getByRole("tablist", { name: "Veille concurrentielle #42" });
+  await expect(tabs.getByRole("tab")).toHaveText(["Vue d’ensemble", "Résultats", "Trace"]);
+  await tabs.getByRole("tab", { name: "Trace" }).click();
+  await panel.getByRole("button", { name: /read_page/ }).click();
+  await expect(line("Retour : Veille concurrentielle #42")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(tabs.getByRole("tab", { name: "Trace" })).toHaveAttribute("aria-selected", "true");
+
+  await tabs.getByRole("tab", { name: "Vue d’ensemble" }).click();
+  const address = page.url();
+  await panel.getByRole("link", { name: /^Rapport comparatif/ }).click();
+  await expect(panel.getByRole("heading", { name: "Rapport comparatif #16" })).toBeVisible();
+  expect(page.url()).toBe(address);
+});
+
+test("« Infos » divides the cost, and a share leads to its agents", async ({
   authedPage: page,
   browserCtx,
   orgOnlyClient,
 }) => {
   const { panel } = await openPanel({ page, browserCtx, orgOnlyClient }, "Coûts");
-  await panel.getByRole("tab", { name: "Conversation" }).click();
+  await panel.getByRole("tab", { name: "Infos" }).click();
   const cost = panel.getByRole("region", { name: "Coût estimé" });
   await expect(cost.getByRole("listitem")).toHaveText([
     /^Assistant/,

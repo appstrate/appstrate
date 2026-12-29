@@ -197,9 +197,9 @@ The panel's Agents tab (`conversation-agents-tab.tsx`) lists the runs the conver
 - **The totals come from the server** (`GET /api/orgs/{orgId}/runs/summary`): how many agents, how many still go, their cost and their calls, sub-agents included. No count is made from the rows a page holds.
 - **The list is paged, and a search or a filter is asked of the server** over every level (`context_chat_session_id`); without either it holds the launches alone (`chat_session_id`).
 - **A tree is read for an agent unfolded or open, a transcript for the open one.** Nothing is read while the tab or the panel is closed.
-- **An open agent shows its tool calls, never its journal**, which stays in the thread and on the run's page.
-- **The calls page of the Conversation tab holds the assistant's own calls alone**, then one line counting its agents' calls. The number is left out when one of those runs has none recorded, or still goes: the sum is not read again at each call.
-- **The Conversation tab says what the conversation cost**: its own ledger rows (`RUN_COST.md`), then the summary of its runs, asked again for the ones it launched (`level=root`) and the ones below them (`level=sub`) only when there is one. The total waits for the summary: the assistant's share alone would pass for the whole. No cost is written in the thread.
+- **An open agent shows the three tabs of its run's page, never its Journal**, which stays in the thread and on that page. The same component draws them, reading in the agent's own space (`ReadSpaceProvider`).
+- **The Trace tab holds the assistant's own lines alone**, a heading over those of each reply (`conversation-trace.ts`). They come from the conversation's transcript, read once for the thread and the panel. The run of a message (its date, its duration, the address of its page) is read by a grouped list, up to 100 of them at once (`useReplyRuns`), and a line is drawn without waiting for it.
+- **The « Infos » tab says what the conversation cost**: its own ledger rows (`RUN_COST.md`), then the summary of its runs, asked again for the ones it launched (`level=root`) and the ones below them (`level=sub`) only when there is one. The total waits for the summary: the assistant's share alone would pass for the whole. No cost is written in the thread.
 - **A sub-agent's frame refreshes the list and the trees being read** through the shell's own invalidation (`createBroadInvalidator`), whatever its depth: the panel opens no stream and polls nothing.
 
 ## What a conversation reached
