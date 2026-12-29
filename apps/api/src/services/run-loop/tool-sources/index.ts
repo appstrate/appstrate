@@ -7,7 +7,6 @@
  */
 
 import type { IntegrationSpawnSpec, UnavailableToolReason } from "@appstrate/core/sidecar-types";
-import { getErrorMessage } from "@appstrate/core/errors";
 import type { AppstrateManual } from "@appstrate/afps-runtime/bundle";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { warningStep } from "../../state/transcript.ts";
@@ -289,7 +288,7 @@ async function openSources(
       } catch (error) {
         logger.warn("the Appstrate tools of a run could not be opened", {
           runId: host.id,
-          error: getErrorMessage(error),
+          error: writeFailure(error),
         });
         warn("appstrate_tools_unavailable", APPSTRATE_TOOLS_UNAVAILABLE);
       }

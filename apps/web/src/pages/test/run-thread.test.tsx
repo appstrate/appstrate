@@ -940,24 +940,63 @@ describe("the page of a chat message's run", () => {
     ]);
   });
 
-  it("draws an agent it names by its own tile, the commands read once and for it alone", async () => {
-    const agents = [
-      { name: "run-bilan", packageId: "@acme/bilan", icon: "lucide:chart-bar", color: null },
-    ];
+  describe("an agent it names", () => {
+    const agent = (name: string, icon: string | null) => ({
+      ...{ name, title: "Bilan", description: "", packageId: "@acme/bilan", spaceId: "spc_a" },
+      ...{ icon, color: null, integrations: [] },
+    });
     const words = text(":agent[Bilan]{name=run-bilan} puis :agent[Autre]{name=run-autre}");
     const may = {
       permissions: ["runs:read", "chat:read", "chat:write", "mcp:read"],
-      commands: agents,
+      commands: () => [agent("run-bilan", "lucide:chart-bar")],
     };
-    const page = await open([sent(words), REPLY], {}, may);
-    const robots = page
-      .byTestId("reference-chip")
-      .map((chip) => elementsOf(chip).some((at) => /lucide-bot/.test(at.attributes.get("class")!)));
-    expect(robots).toEqual([false, true]);
-    expect(page.reads.filter((read) => read === "commands")).toHaveLength(1);
-    // Neither a message that names none, nor a reader who does not write in the chat.
-    expect((await open([sent(text("Bonjour")), REPLY], {}, may)).reads).not.toContain("commands");
-    expect((await open([sent(words), REPLY])).reads).not.toContain("commands");
+    /** The glyph of each chip. */
+    const glyphs = (page: Awaited<ReturnType<typeof open>>) =>
+      page.byTestId("reference-chip").map(
+        (chip) =>
+          elementsOf(chip)
+            .map((at) => /lucide-(bot|chart-bar|mail)/.exec(at.attributes.get("class") ?? "")?.[1])
+            .find(Boolean) ?? null,
+      );
+    const ofCommands = (reads: string[]) => reads.filter((read) => read.startsWith("commands"));
+
+    it("is drawn by its own tile, the commands read once and for it alone", async () => {
+      const page = await open([sent(words), REPLY], {}, may);
+      expect(glyphs(page)).toEqual(["chart-bar", "bot"]);
+      expect(ofCommands(page.reads)).toEqual(["commands null"]);
+      // Neither a message that names none, nor a reader who does not write in the chat.
+      for (const { reads } of [
+        await open([sent(text("Bonjour")), REPLY], {}, may),
+        await open([sent(words), REPLY]),
+      ]) {
+        expect(reads.filter((read) => /^(commands|conversation)/.test(read))).toEqual([]);
+      }
+    });
+
+    it("follows a package write, as in the chat, whose reading it shares", async () => {
+      let icon = "lucide:chart-bar";
+      const commands = () => [agent("run-bilan", icon)];
+      const page = await open([sent(words), REPLY], {}, { ...may, commands });
+      icon = "lucide:mail";
+      await act(() => page.queryClient.invalidateQueries({ queryKey: ["packages"] }));
+      await page.settle();
+      expect(glyphs(page)).toEqual(["mail", "bot"]);
+      expect(
+        page.queryClient.getQueryData(["packages", "chat-commands", "org_1", null]),
+      ).toBeDefined();
+    });
+
+    it("is the one of the space its conversation is limited to, for who may write there", async () => {
+      const commands = (spaceId: string | null) => [
+        agent("run-bilan", spaceId === "spc_b" ? "lucide:mail" : "lucide:chart-bar"),
+      ];
+      const limited = { ...may, commands, limitedTo: "spc_b" };
+      const page = await open([sent(words), REPLY], {}, limited);
+      expect(glyphs(page)).toEqual(["mail", "bot"]);
+      expect(ofCommands(page.reads)).toEqual(["commands spc_b"]);
+      const reader = { ...limited, elsewhere: ["runs:read", "chat:read"] };
+      expect(ofCommands((await open([sent(words), REPLY], {}, reader)).reads)).toEqual([]);
+    });
   });
 
   it("says it to a reader of no agent, whatever the run's own input", async () => {

@@ -1055,9 +1055,9 @@ picks a model uses this component.
   - The chat's is the same component (`TraceView`, `run-detail/trace-view.tsx`), a heading over each
     reply (§13 « Context panel »).
   - A search reads what the pages hold too, and says « dans le contenu » on a line found by it.
-  - A count of the overview opens it on its filter. The address of a line (`entryLink`) opens its page
-    over the Trace. From where that line is read already (« Voir dans le run »), the link leads to it
-    alone, marked (`IN_PLACE`).
+  - A count of the overview opens it on its filter. The address of a line (`entryLink`: its entry, and
+    its place there) opens its page over the Trace. From where that line is read already (« Voir dans
+    le run »), the link leads to it alone, marked (`IN_PLACE`).
 
 ### Model configurations
 

@@ -93,8 +93,9 @@ export function useSessions(transport?: ChatTransport, q = "") {
  * One conversation by id, whatever the list's filter (`null`: none): the same cache entry as the
  * chat page's history, so the shell's title, spaces and info read what the thread holds.
  */
-export function useSessionDetail(id: string | null) {
-  return useSessionDetailQuery(useChatTransport(), id);
+export function useSessionDetail(id: string | null, transport?: ChatTransport) {
+  const contextTransport = useChatTransport();
+  return useSessionDetailQuery(transport ?? contextTransport, id);
 }
 
 function useSessionDetailQuery(transport: ChatTransport | undefined | null, id: string | null) {

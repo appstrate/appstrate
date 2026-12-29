@@ -435,6 +435,11 @@ describe("calls that bear the same id", () => {
       expect(runs(...early)).toEqual([["2:0", "run_a"]]);
       expect(runs(...early, cut)).toEqual([["2:0", "run_a"]]);
       expect(runs(...early, names("3", "run_a"))).toEqual([["2:0", "run_a"]]);
+      // Its response names another run: its own call was lost.
+      expect(runs(launched("1", "run_a"), start("2"), names("3", "run_b"))).toEqual([
+        ["2:0", undefined],
+      ]);
+      expect(runs(...early, names("3", "run_b"))).toEqual([["2:0", undefined]]);
       // Answered before the launch, it is not the one: that one is not stored yet.
       expect(runs(search("1"), answers("2", "call_1", "found"), launched("3", "run_a"))).toEqual([
         ["1:0", undefined],

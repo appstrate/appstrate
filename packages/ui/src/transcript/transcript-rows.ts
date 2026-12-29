@@ -312,7 +312,7 @@ const LAUNCHED: readonly ((
   (call, runId) => namedRun(call) === runId,
   (call, _, at) => !call.launches && call.from < at && at < call.until,
   // Recorded before the call's message, and nothing else tells: one answered already launched nothing.
-  (call, _, at, alone) => alone && at < call.until,
+  (call, _, at, alone) => alone && !namedRun(call) && at < call.until,
 ];
 
 /** The items of a transcript, in order: the stored entries, then the messages in progress. */

@@ -18,11 +18,11 @@ export const ShownRunTabContext = createContext<RunPanelTab | null>(null);
 export interface RunPageState {
   /** The `conversationKey` of its exchange, before the run is read. */
   exchange?: string;
-  /** To a call of its Trace: its line there, not its page. */
+  /** To a line of its Trace: the line there, not its page. */
   inPlace?: true;
 }
 
-/** From where the call is read already: what matters is what stands around it. */
+/** From where the line is read already: what matters is what stands around it. */
 export const IN_PLACE: RunPageState = { inPlace: true };
 
 /**
@@ -52,9 +52,9 @@ export function useTraceLink(): (run: RunPageTarget, line: TranscriptItem) => st
   const runPage = useRunPageLink();
   return useCallback(
     (run, line) => {
-      const { kind, id, entryId } = line;
+      const { id, entryId } = line;
       const page = entryId && runPage(run, "overview");
-      return page ? entryLink(page, { kind, id, entryId }) : undefined;
+      return page ? entryLink(page, { id, entryId }) : undefined;
     },
     [runPage],
   );

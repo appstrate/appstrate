@@ -22,24 +22,24 @@ import { RUN_TRACE_HASH } from "./addresses";
 /** The search parameter naming an entry: the Trace opens on its line. */
 export const ENTRY_PARAM = "entry";
 
-/** Qualifies {@link ENTRY_PARAM}: which of the entry's actions, by its place among its parts. */
-export const ACTION_PARAM = "action";
+/** Qualifies {@link ENTRY_PARAM}: which of the entry's lines, by its place among its parts. */
+export const PLACE_PARAM = "action";
 
 /** The search parameter a run's overview opens the Trace on (`?traceFilter=errors`). */
 export const TRACE_FILTER_PARAM = "traceFilter";
 
-/** What a run's Trace opens on: a filter, or the line of an entry, of one of its actions. */
+/** What a run's Trace opens on: a filter, or a line of an entry, its first one without a place. */
 export interface TraceOpening {
   filter?: TranscriptFilter | undefined;
   entryId?: string | null;
-  action?: string | null;
+  place?: string | null;
 }
 
 /** What an address opens the Trace on. A line it names is never hidden by a filter it also carries. */
 export function traceOpening(search: string): TraceOpening {
   const params = new URLSearchParams(search);
   const entryId = params.get(ENTRY_PARAM);
-  if (entryId !== null) return { entryId, action: params.get(ACTION_PARAM) };
+  if (entryId !== null) return { entryId, place: params.get(PLACE_PARAM) };
   const filter = params.get(TRACE_FILTER_PARAM);
   return {
     filter: (TRANSCRIPT_FILTERS as readonly string[]).includes(filter ?? "")
@@ -94,39 +94,39 @@ export function transcriptExport(
   return { filename: `run-${runId}-transcript.json`, content: { runId, entries } };
 }
 
-/** The line of entry `entryId` among `items`, the one of its action at `action` when it holds it. */
+/** The line of entry `entryId` among `items`: the one at `place` when it holds it, else its first. */
 export function lineOf(
   items: readonly TranscriptItem[],
   entryId: string | null,
-  action: string | null,
+  place: string | null,
 ): TranscriptItem | undefined {
   if (entryId === null) return undefined;
   const held = items.filter(
     (item) =>
       item.entryId === entryId || (item.kind === "tool" && item.responseEntryId === entryId),
   );
-  return held.find((item) => action !== null && item.id === partItemId(entryId, action)) ?? held[0];
+  return held.find((item) => place !== null && item.id === partItemId(entryId, place)) ?? held[0];
 }
 
-/** The line whose page an address opens, for {@link lineAt}: its action's, else its entry's. */
+/** The line whose page an address opens, for {@link lineAt}: by its place, else its entry alone. */
 export function addressedLine(search: string): string | undefined {
-  const { entryId = null, action = null } = traceOpening(search);
+  const { entryId = null, place = null } = traceOpening(search);
   if (entryId === null) return undefined;
-  return action === null ? entryId : partItemId(entryId, action);
+  return place === null ? entryId : partItemId(entryId, place);
 }
 
 /** Line `id` of `items`; an address that names an entry alone means the first line it holds. */
 export const lineAt = (items: readonly TranscriptItem[], id: string): TranscriptItem | undefined =>
   items.find((item) => item.id === id) ?? lineOf(items, id, null);
 
-/** The Trace of the run page at `path`, open on an entry's line, or on that of one of its actions. */
+/** The Trace of the run page at `path`, open on a line: its entry, and its place there if any. */
 export function entryLink(
   path: string,
-  { kind, id, entryId }: Pick<TranscriptItem, "kind" | "id"> & { entryId: string },
+  { id, entryId }: Pick<TranscriptItem, "id"> & { entryId: string },
 ): string {
   const params = new URLSearchParams({
     [ENTRY_PARAM]: entryId,
-    ...(kind === "tool" && { [ACTION_PARAM]: id.slice(partItemId(entryId, "").length) }),
+    ...(id !== entryId && { [PLACE_PARAM]: id.slice(partItemId(entryId, "").length) }),
   });
   return `${path}?${params}${RUN_TRACE_HASH}`;
 }

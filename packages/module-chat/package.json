@@ -12,6 +12,7 @@
     "./ui": "./src/ui/index.tsx",
     "./conversation-skeleton": "./src/ui/conversation-skeleton.tsx",
     "./unread": "./src/ui/use-sessions.ts",
+    "./chat-commands": "./src/ui/use-chat-commands.ts",
     "./conversation-stats": "./src/ui/conversation-stats.ts",
     "./conversation-trace": "./src/ui/conversation-trace.ts",
     "./session-groups": "./src/ui/session-groups.ts",

@@ -395,6 +395,30 @@ describe("the line an address names", () => {
     expect(marked(page)).toEqual(["3:0"]);
   });
 
+  it("is that of a text after a reasoning of its entry, whose link leads back to it", async () => {
+    const parts = [
+      { type: "reasoning", content: "Je pèse" },
+      { type: "text", content: "Je tranche" },
+    ];
+    const transcript = [{ ...said("", "1"), parts }];
+    const page = await trace("", {}, transcript);
+    await pressLine(page, "1:1");
+    const [link] = page
+      .propsOf(CopyButton)
+      .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
+    const { search } = new URL(link!);
+    expect(search).toBe("?entry=1&action=1");
+    for (const [address, id] of [
+      [search, "1:1"],
+      ["?entry=1", "1:0"],
+    ] as const) {
+      const opened = await trace(address, {}, transcript);
+      expect(detailed(opened)).toBe(true);
+      await opened.press("Retour : Trace");
+      expect(marked(opened)).toEqual([id]);
+    }
+  });
+
   it("waits on its page for the transcript, says that it could not be read, and reads it again", async () => {
     let answer = () => {};
     let answers = false;
@@ -480,7 +504,7 @@ describe("the detail of a line", () => {
     expect(page.propsOf(CopyButton).map(({ value }) => value)).toContainEqual(
       expect.stringContaining('"id": "10"'),
     );
-    expect(link()).toMatch(/\/runs\/run_1\?entry=10#trace$/);
+    expect(link()).toMatch(/\/runs\/run_1\?entry=10&action=0#trace$/);
     await page.press("Retour : Trace");
     await pressLine(page, "9");
     expect(page.propsOf(JsonView).map(({ value }) => value)).toContainEqual(
@@ -526,7 +550,7 @@ describe("the detail of a line", () => {
     expect(await facts("success")).not.toContain("en cours");
   });
 
-  it("copies the address of an answer given to the run before, by its entry alone", async () => {
+  it("copies the address of an answer given to the run before", async () => {
     const answer = {
       ...said("", "3"),
       role: "tool",
@@ -539,7 +563,7 @@ describe("the detail of a line", () => {
     const [copied] = page
       .propsOf(CopyButton)
       .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
-    expect(copied).toMatch(/\/runs\/run_1\?entry=3#trace$/);
+    expect(copied).toMatch(/\/runs\/run_1\?entry=3&action=0#trace$/);
   });
 
   it("goes through the lines a search kept alone, and nowhere from the only one", async () => {

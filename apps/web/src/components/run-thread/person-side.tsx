@@ -81,7 +81,9 @@ export function PersonSide({
         </UserBubble>
       )}
       {reply && given.note && <Note>{given.note}</Note>}
-      {sent && <SentMessage parts={sent} onOpenFile={onOpenFile} />}
+      {sent && run.message_session_id !== null && (
+        <SentMessage sessionId={run.message_session_id} parts={sent} onOpenFile={onOpenFile} />
+      )}
       {said?.text && <UserBubble>{said.text}</UserBubble>}
       {said?.gone === "expired" && (
         <UserBubble>

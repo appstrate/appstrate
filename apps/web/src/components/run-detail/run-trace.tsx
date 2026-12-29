@@ -37,7 +37,7 @@ export function RunTrace({
   run,
   transcript,
   title,
-  opening: { filter, entryId = null, action = null },
+  opening: { filter, entryId = null, place = null },
   over,
   onOpenLine,
   onOpenRun,
@@ -77,7 +77,7 @@ export function RunTrace({
         groups={groups}
         opensOn={{ id: run.id, start: running ? "end" : "top" }}
         filter={filter}
-        focus={lineOf(items, entryId, action)}
+        focus={lineOf(items, entryId, place)}
         over={over && (lineAt(items, over)?.id ?? over)}
         leadLine={count > 0 ? INPUT_LINE : undefined}
         // The message received holds the input too: a search or a filter finds it there.

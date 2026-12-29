@@ -38,5 +38,10 @@ export function ComposerDirectiveChip({ directiveType, directiveId, label }: Dir
 
 /** A user message's text, its directives as chips. */
 export function DirectiveText({ text }: { text: string }) {
-  return <ReferencedText segments={directiveSegments(text)} agentIcon={KnownAgentIcon} />;
+  return (
+    <ReferencedText
+      segments={directiveSegments(text)}
+      renderAgentIcon={({ id, label }) => <KnownAgentIcon id={id} label={label} />}
+    />
+  );
 }

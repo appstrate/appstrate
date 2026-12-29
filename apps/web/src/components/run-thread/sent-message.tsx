@@ -14,9 +14,12 @@ import { SentFile } from "./message-files";
 
 /** A message of the chat, off its transcript's `user` entry: what the chat draws of it. */
 export function SentMessage({
+  sessionId,
   parts,
   onOpenFile,
 }: {
+  /** Its conversation. */
+  sessionId: string;
   parts: readonly UserPart[];
   onOpenFile: OpenFile | undefined;
 }) {
@@ -48,7 +51,9 @@ export function SentMessage({
               <ReferencedText
                 key={index}
                 segments={directiveSegments(part.content)}
-                agentIcon={PromptedAgentIcon}
+                renderAgentIcon={({ id, label }) => (
+                  <PromptedAgentIcon promptName={id} sessionId={sessionId} label={label} />
+                )}
               />
             ) : (
               <GivenAnswer key={index} questions={part.questions} outcome={part.reply} />
@@ -60,6 +65,15 @@ export function SentMessage({
   );
 }
 
-function PromptedAgentIcon({ id, label }: { id: string; label: string }) {
-  return <AgentIcon agent={usePromptedAgent(id)} label={label} className="size-full" />;
+function PromptedAgentIcon({
+  promptName,
+  sessionId,
+  label,
+}: {
+  promptName: string;
+  sessionId: string;
+  label: string;
+}) {
+  const agent = usePromptedAgent(promptName, sessionId);
+  return <AgentIcon agent={agent} label={label} className="size-full" />;
 }
