@@ -264,7 +264,11 @@ describe("a question answered", () => {
   });
 
   it("says a skipped one, with nothing to copy", () => {
-    const { card, said, phase } = render([...asks, ...answered({ skipped: true })]);
+    const { card, said, phase } = render([
+      ...asks,
+      ...answered({ skipped: true }),
+      ...inTurn("trn_a", turnEndEntry("6")),
+    ]);
     expect(phase).toBe("answered");
     expect(card).not.toContain("transcript.question.skipped");
     expect(filledIn(card)).toEqual({ checked: 0, words: [""] });
@@ -276,7 +280,12 @@ describe("a question answered", () => {
   it("answered by a message, is that message and nothing more", () => {
     const entries = [
       ...asks,
-      ...inTurn("trn_a", answerEntry("4", "c1", { in_message: true }), userEntry("5", "en PDF")),
+      ...inTurn(
+        "trn_a",
+        answerEntry("4", "c1", { in_message: true }),
+        userEntry("5", "en PDF"),
+        turnEndEntry("6"),
+      ),
     ];
     const { card, said, html } = render(entries);
     expect(html).not.toContain("transcript.question.inMessage");

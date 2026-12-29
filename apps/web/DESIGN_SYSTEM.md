@@ -1296,6 +1296,9 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   an action that made several are under it, a line each. In « Appels » a click on a row always opens
   it (`?call=`), whatever made the call, and « Voir dans le run » leads to the run's Trace, open on
   the action (`?entry=&action=`). In the Journal, the chat and the Trace, the action's line opens it.
+  A provider may give several actions of a run one id: the integration and the tool of a call tell
+  them apart (`actionsOfCall`), and one sentence says so when they do not. Nothing is guessed: the
+  call then shows no action and leads to the run, and the action shows none of those calls.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one stretched link
   (`absolute inset-0`), never a link around a button.
 
@@ -1688,11 +1691,13 @@ its form, out of use. The agent's line reads « en attente de réponse », then 
 
 Under one's own message stand « Copier », « Modifier le message », « Relancer » and, with several
 versions, the switch « 1 / 2 » (`MessageVersions`), the same under an answer
-(`own-message-actions.tsx`); none of the last three while a message runs. An edit takes the bubble's
-place, over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis
-reste fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a
-tool acted, an agent was launched or a file was published after the message. A version shown keeps the
-message where it was on screen and the focus on the switch. On screen it is a « version », never a branch.
+(`own-message-actions.tsx`); none of the last three while a message runs, nor under what was asked of
+a run the conversation replies to, which is no message of its own. An edit takes the bubble's place,
+over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis reste
+fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a tool
+acted, an agent was launched or a file was published after the message. A version shown keeps the
+message where it was on screen and the focus on the switch. On screen it is a « version », never a
+branch.
 
 An external tool, one the caller of the run executes, never joins an activity: its call, and the
 result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),

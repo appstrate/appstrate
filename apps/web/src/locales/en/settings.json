@@ -926,6 +926,8 @@
   "integration.usage.call.viewInRun": "View in the run",
   "integration.usage.call.actionUnknown": "The arguments and the response are not recorded with this call.",
   "integration.usage.call.actionUnavailable": "The arguments and the response cannot be read: the run no longer exists or you do not have access to it.",
+  "integration.usage.call.severalActions": "Several actions of this run bear this id: which one sent this call cannot be told.",
+  "integration.usage.call.callsUntold": "Several actions of this run bear the same id: which calls this one sent to the service cannot be told.",
   "integration.usage.result.succeeded": "Succeeded",
   "integration.usage.result.cancelled": "Interrupted",
   "integration.usage.result.toolError": "Tool error",

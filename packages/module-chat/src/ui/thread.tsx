@@ -116,6 +116,7 @@ import {
   chatSourceOf,
   replyItems,
   resumedBy,
+  turnEndOf,
   type AssistantThreadMessage,
 } from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
@@ -752,6 +753,8 @@ export function UserMessage() {
   const said = source?.role === "user" ? source : undefined;
   const turnId = said?.turnId ?? null;
   const given = said && answerIn(said.parts);
+  // No `turn_end` closes a run the conversation replies to: what was asked of it stays as it is.
+  const closed = useAuiState((s) => turnEndOf(s.thread.messages[s.message.index + 1]) !== null);
   const refused = said?.refused;
   const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
@@ -824,7 +827,7 @@ export function UserMessage() {
           <OwnMessageActions
             turnId={turnId}
             // The agent has it as soon as it is given: what it went on from is read, never changed.
-            final={!!given?.agent}
+            final={!closed || !!given?.agent}
             copy={copy}
             editLabel={t(given ? "question.change" : "version.edit")}
             editRef={editButton.attach}

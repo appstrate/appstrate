@@ -8,11 +8,7 @@
 import { runLaunchedStepDataSchema, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { platformToolName } from "@appstrate/core/integration";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
-import {
-  transcriptItems,
-  type ToolCallItem,
-  type TranscriptItem,
-} from "@appstrate/ui/transcript/rows";
+import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
 
 /**
  * One assistant message with usage, in order. `contextTokens` is the prompt the provider saw
@@ -95,15 +91,18 @@ export interface RunLaunches {
 
 /**
  * What the run launched, off the platform's record of each launch: the platform's own `start_run`
- * puts a run below it, the Appstrate MCP server's tools do not.
+ * puts a run below it, the Appstrate MCP server's tools do not. `items`: those of `entries`.
  */
-export function runLaunches(entries: readonly PublicTranscriptEntry[]): RunLaunches {
+export function runLaunches(
+  entries: readonly PublicTranscriptEntry[],
+  items: readonly TranscriptItem[],
+): RunLaunches {
   const launched = entries.flatMap((entry) => {
     if (entry.kind !== "step" || entry.type !== "run_launched") return [];
     return runLaunchedStepDataSchema.safeParse(entry.data).data?.runId ?? [];
   });
   const subRuns = new Set(
-    transcriptItems(entries, [], { running: false }).flatMap((item) =>
+    items.flatMap((item) =>
       item.kind === "tool" && item.name === NATIVE_LAUNCH ? (item.launched?.runId ?? []) : [],
     ),
   );

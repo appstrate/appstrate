@@ -53,7 +53,7 @@ export function useRunView(run: EnrichedRun, { memories }: { memories: boolean }
       externalResults: items.flatMap((item) =>
         item.kind === "client_result" && !item.answer ? [item] : [],
       ),
-      launches: runLaunches(entries),
+      launches: runLaunches(entries, items),
       modelFallback: findModelFallback(entries),
       errorReason: findRunErrorReason(entries),
     }),

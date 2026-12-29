@@ -62,7 +62,14 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
-import { isRunCall, isTerminalRunStatus, runCallLabel, runCallOf } from "./run-call.ts";
+import {
+  isRunCall,
+  isRunLaunchCall,
+  isTerminalRunStatus,
+  namedRunId,
+  runCallLabel,
+  runCallOf,
+} from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -89,6 +96,8 @@ export interface MessageItem {
 interface OfMessage {
   /** The key its message streamed under: what is drawn of it keeps its id once it is stored. */
   message?: string | undefined;
+  /** How many texts of its message come before it. */
+  texts?: number;
 }
 
 export interface ReasoningItem extends OfMessage {
@@ -266,33 +275,56 @@ function opensOnAnswer(step: StepEntry): boolean {
   return step.type === "reprompt" && asRecordOrNull(step.data)?.reason === QUESTION_ANSWERED_REASON;
 }
 
+/** A call, or a response whose call the transcript does not hold. */
+interface HeldCall {
+  /** By its tool's name, whichever server gives it; a response alone may have. */
+  launches: boolean;
+  at: number;
+  /**
+   * Between which entries a launch may be its own: from its message on, or earlier when it launches,
+   * for the record may be stored first; until its answer, or the next message bearing its id.
+   */
+  from: number;
+  until: number;
+  answered?: { part: ToolResponsePart; entryId: string };
+  launched?: RunLaunchedStepData;
+}
+
+const namedRun = ({ answered }: HeldCall) => answered && namedRunId(answered.part.response);
+
+/**
+ * What tells the call that launched `runId`, recorded at entry `at`, the surest first: a call that
+ * only reads that run names it too.
+ */
+const LAUNCHED: readonly ((call: HeldCall, runId: string, at: number) => boolean)[] = [
+  (call, runId) => call.launches && namedRun(call) === runId,
+  (call, _, at) => call.launches && call.from < at && at < call.until && !namedRun(call),
+  (call, runId) => namedRun(call) === runId,
+  (call, _, at) => !call.launches && call.from < at && at < call.until,
+];
+
 /** The items of a transcript, in order: the stored entries, then the messages in progress. */
 export function transcriptItems(
   entries: readonly PublicTranscriptEntry[],
   live: readonly LiveTranscriptMessage[],
   progress: TranscriptProgress,
 ): TranscriptItem[] {
-  // By item id: a provider may give several calls one id. A response that finds no call is its own.
-  const responses = new Map<string, { part: ToolResponsePart; entryId: string }>();
-  const launches = new Map<string, RunLaunchedStepData>();
-  /** By call id, the unanswered calls of the last message bearing it: a later message ends the others. */
-  const waiting = new Map<string, { entryId: string; itemIds: string[] }>();
-  /** By call id: a launch can be recorded before the message that made its call is stored. */
-  const early = new Map<string, RunLaunchedStepData[]>();
+  const held = new Map<string, HeldCall>();
+  /** By call id: a provider may give several calls one. */
+  const bearers = new Map<string, HeldCall[]>();
+  const hold = (callId: string, itemId: string, call: HeldCall) => {
+    held.set(itemId, call);
+    const calls = bearers.get(callId);
+    if (calls) calls.push(call);
+    else bearers.set(callId, [call]);
+  };
+  let launches: { data: RunLaunchedStepData; at: number }[] = [];
   const ends = new Map<unknown, TerminalRunStatus>();
-  for (const entry of entries) {
+  entries.forEach((entry, at) => {
     if (entry.kind === "step") {
       const launch =
         entry.type === "run_launched" ? runLaunchedStepDataSchema.safeParse(entry.data) : null;
-      if (launch?.success) {
-        // A call launches its run before it is answered.
-        const callId = launch.data.tool_call_id;
-        const itemId = waiting.get(callId)?.itemIds.find((id) => !launches.has(id));
-        const held = early.get(callId);
-        if (itemId) launches.set(itemId, launch.data);
-        else if (held) held.push(launch.data);
-        else early.set(callId, [launch.data]);
-      }
+      if (launch?.success) launches.push({ data: launch.data, at });
       for (const { id, status } of endedRuns(entry) ?? []) {
         if (typeof status === "string" && isTerminalRunStatus(status)) ends.set(id, status);
       }
@@ -300,20 +332,33 @@ export function transcriptItems(
       entry.parts.forEach((part, index) => {
         // A named one answers a call of the run before.
         if (part.name !== undefined) return;
-        const itemId = waiting.get(part.id)?.itemIds.shift() ?? partItemId(entry.id, index);
-        responses.set(itemId, { part, entryId: entry.id });
+        const answer = { answered: { part, entryId: entry.id }, until: at };
+        const call = bearers.get(part.id)?.find(({ until }) => until === Infinity);
+        if (call) Object.assign(call, answer);
+        else
+          hold(part.id, partItemId(entry.id, index), { launches: true, at, from: -1, ...answer });
       });
     } else if (entry.role === "assistant") {
       entry.parts.forEach((part, index) => {
         if (part.type !== "tool_call") return;
-        const itemId = partItemId(entry.id, index);
-        const calls = waiting.get(part.id);
-        if (calls?.entryId === entry.id) calls.itemIds.push(itemId);
-        else waiting.set(part.id, { entryId: entry.id, itemIds: [itemId] });
-        const launch = early.get(part.id)?.shift();
-        if (launch) launches.set(itemId, launch);
+        const launches = isRunLaunchCall(part.name.split("__").pop()!, part.arguments);
+        let from = launches ? -1 : at;
+        for (const call of bearers.get(part.id) ?? []) {
+          if (call.at === at) continue;
+          call.until = Math.min(call.until, at);
+          if (launches && !call.launches) from = call.at;
+        }
+        hold(part.id, partItemId(entry.id, index), { launches, at, from, until: Infinity });
       });
     }
+  });
+  for (const isIts of LAUNCHED) {
+    launches = launches.filter(({ data, at }) => {
+      const calls = bearers.get(data.tool_call_id);
+      const call = calls?.find((held) => !held.launched && isIts(held, data.runId, at));
+      if (call) call.launched = data;
+      return !call;
+    });
   }
 
   const items: TranscriptItem[] = [];
@@ -326,8 +371,7 @@ export function transcriptItems(
     index: number,
   ): ToolCallItem => {
     const id = partItemId(entryId, index);
-    const answered = responses.get(id);
-    const launched = launches.get(id);
+    const { answered, launched } = held.get(id) ?? {};
     const runEnded = launched && ends.get(launched.runId);
     const presentation = answered?.part.presentation ?? call.presentation;
     return {
@@ -377,6 +421,7 @@ export function transcriptItems(
       }
       case "assistant": {
         let text: { item: MessageItem; parts: UserPart[] } | null = null;
+        let texts = 0;
         entry.parts.forEach((part, index) => {
           if (part.type !== "text") text = null;
           switch (part.type) {
@@ -396,6 +441,7 @@ export function transcriptItems(
                 live: false,
               };
               text = { item, parts };
+              texts += 1;
               items.push(item);
               return;
             }
@@ -406,6 +452,7 @@ export function transcriptItems(
                 id: partItemId(entry.id, index),
                 entryId: entry.id,
                 message: entry.message,
+                texts,
                 content: part.content,
                 redacted: part.redacted === true,
                 live: false,
@@ -418,6 +465,7 @@ export function transcriptItems(
               items.push({
                 ...item,
                 message: entry.message,
+                texts,
                 ...(cut ? { state: "interrupted" } : {}),
               });
               return;
@@ -440,7 +488,7 @@ export function transcriptItems(
               ...(answer ? { answer } : {}),
               response: part,
             });
-          } else if (responses.has(partItemId(entry.id, index))) {
+          } else if (held.has(partItemId(entry.id, index))) {
             const unheld = { id: part.id, name: part.id, arguments: undefined };
             items.push(toolItem(unheld, entry.id, index));
           }
@@ -451,11 +499,15 @@ export function transcriptItems(
 
   for (const message of live) {
     let preparing: PreparingCallsItem | undefined;
+    let texts = 0;
+    let inText = false;
     for (const part of [...message.parts].sort((a, b) => a.index - b.index)) {
       const id = `live:${message.message}:${part.index}`;
       switch (part.type) {
         case "text":
-          if (!part.content) break;
+          if (!part.content) continue;
+          // Several in a row are one text once stored.
+          if (!inText) texts += 1;
           items.push({
             kind: "message",
             id,
@@ -471,6 +523,7 @@ export function transcriptItems(
             id,
             entryId: null,
             message: message.message,
+            texts,
             content: part.content,
             redacted: false,
             live: true,
@@ -484,12 +537,14 @@ export function transcriptItems(
             id,
             entryId: null,
             message: message.message,
+            texts,
             count: 0,
           };
           preparing.count += 1;
           break;
         }
       }
+      inText = part.type === "text";
     }
     // Last, whatever the message says between its calls: it is what the model is on.
     if (preparing) items.push(preparing);
@@ -538,12 +593,28 @@ function neverAsked(item: TranscriptItem): boolean {
 export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   const runsByEntry = new Map<string, RunsBlock>();
-  /** How many activities each message starts. */
-  const started = new Map<string | null, number>();
+  /** The activity in hand; what is not drawn counts too: it was, or will be. */
+  let activity: string | null = null;
+  /** How many start after each text of each message. */
+  const started = new Map<string, number>();
   for (const item of items) {
-    if (saidByItsStep(item) || isRoutineStep(item) || neverAsked(item)) continue;
+    if (isRoutineStep(item)) continue;
+    const run = item.kind === "tool" && isRunCall(item);
+    const ofActivity =
+      item.kind === "reasoning" ||
+      item.kind === "preparing" ||
+      (item.kind === "tool" && !item.client && !item.question && !run);
+    if (!ofActivity) {
+      activity = null;
+    } else if (activity === null) {
+      const after = `activity:${item.message ?? item.entryId}:${item.texts ?? 0}`;
+      const nth = started.get(after) ?? 0;
+      started.set(after, nth + 1);
+      activity = `${after}:${nth}`;
+    }
+    if (saidByItsStep(item) || neverAsked(item)) continue;
     const last = blocks[blocks.length - 1];
-    if (item.kind === "tool" && isRunCall(item)) {
+    if (item.kind === "tool" && run) {
       const together = runsByEntry.get(item.entryId);
       if (together) {
         together.items.push(item);
@@ -552,18 +623,9 @@ export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBl
         runsByEntry.set(item.entryId, block);
         blocks.push(block);
       }
-    } else if (
-      item.kind === "reasoning" ||
-      (item.kind === "tool" && !item.client && !item.question) ||
-      item.kind === "preparing"
-    ) {
+    } else if (ofActivity && activity !== null) {
       if (last?.kind === "activity") last.items.push(item);
-      else {
-        const message = item.message ?? item.entryId;
-        const nth = started.get(message) ?? 0;
-        started.set(message, nth + 1);
-        blocks.push({ kind: "activity", id: `activity:${message}:${nth}`, items: [item] });
-      }
+      else blocks.push({ kind: "activity", id: activity, items: [item] });
     } else {
       blocks.push(item);
     }

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
+import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { OpenRunScope } from "@appstrate/ui/transcript/run-work";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
@@ -21,14 +22,17 @@ import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transc
 export function RunTranscriptScope({
   run,
   entries,
+  items,
   children,
 }: {
   run: LaunchingRun;
   entries: readonly PublicTranscriptEntry[];
+  /** Those of `entries`. */
+  items: readonly TranscriptItem[];
   children: ReactNode;
 }) {
   const words = useTranscriptWords("runs");
-  const launched = useLaunchedRuns(run, entries);
+  const launched = useLaunchedRuns(run, entries, items);
   const host = useNestedRunHost(run.spaceId, useLaunchedRunFacts(launched));
   return (
     <TranscriptTextContext value={words}>

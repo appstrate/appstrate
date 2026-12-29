@@ -6,6 +6,7 @@ import { createContext, useMemo } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun, RelatedRun } from "@appstrate/shared-types";
 import type { RunFacts } from "@appstrate/ui/transcript/nested-run-host";
+import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { summarizeSubRuns } from "../components/run-cost";
 import { isInFlight } from "../lib/run-timeline";
 import { runAncestors } from "../lib/run-tree";
@@ -78,8 +79,9 @@ const NO_RUNS: never[] = [];
 export function useLaunchedRuns(
   run: LaunchingRun,
   entries: readonly PublicTranscriptEntry[],
+  items: readonly TranscriptItem[],
 ): readonly TreeRun[] {
-  const launches = useMemo(() => runLaunches(entries), [entries]);
+  const launches = useMemo(() => runLaunches(entries, items), [entries, items]);
   const inTree = useTreeOf(run, expectsBelow(run, launches)).data ?? NO_RUNS;
   const throughMcp = useMcpRuns(run.id, launches.mcpRuns).data?.runs ?? NO_RUNS;
   return useMemo(() => [...inTree, ...throughMcp], [inTree, throughMcp]);

@@ -73,6 +73,7 @@ export function LinePage({
   nav,
   item,
   run,
+  items,
   facts,
   actions,
   turn,
@@ -84,6 +85,8 @@ export function LinePage({
   item: TranscriptItem;
   /** The run it is a line of; its space is null while it is not known. */
   run: { id: string; spaceId: string | null };
+  /** All of that run's. */
+  items: readonly TranscriptItem[];
   /** What places it, before its duration; one still to be known is left out. */
   facts: readonly (string | null | undefined)[];
   actions?: ReactNode;
@@ -136,7 +139,7 @@ export function LinePage({
           </div>
         )}
         {action ? (
-          <RunActionDetail run={run} action={action} />
+          <RunActionDetail run={run} action={action} items={items} />
         ) : (
           entry && <JsonView value={entry} />
         )}
@@ -217,6 +220,7 @@ export function RunLinePage({
       nav={nav}
       item={item}
       run={run}
+      items={items}
       facts={[title]}
       actions={
         href &&

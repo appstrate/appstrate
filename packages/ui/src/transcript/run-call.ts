@@ -53,6 +53,12 @@ function runResource(response: unknown): Record<string, unknown> | null {
   return typeof unwrapped.id === "string" && unwrapped.id.startsWith("run_") ? unwrapped : null;
 }
 
+/** The run `response` names. */
+export function namedRunId(response: unknown): string | undefined {
+  const id = runResource(response)?.id;
+  return typeof id === "string" ? id : undefined;
+}
+
 export function isTerminalRunStatus(
   status: string | null | undefined,
 ): status is TerminalRunStatus {

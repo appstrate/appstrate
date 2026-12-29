@@ -6,7 +6,7 @@ import { describe, it, expect } from "bun:test";
 import { act } from "react";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { installPlainDocument } from "../../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../../test/fake-storage.ts";
 
@@ -242,11 +242,18 @@ describe("an action's calls", () => {
       (candidate): candidate is ToolCallItem =>
         candidate.kind === "tool" && candidate.callId === "call_1",
     )!;
-  const draw = (action: ToolCallItem, grants: string[], calls?: unknown[]) => {
+  const draw = (
+    action: ToolCallItem,
+    grants: string[],
+    calls?: unknown[],
+    items: readonly TranscriptItem[] = [action],
+  ) => {
     const queryClient = memberSpaceClient(
       [testSpace("spc_a", ["integrations:configure"])].concat(testSpace("spc_b", grants)),
     );
-    const node = <RunActionDetail run={{ id: "run_1", spaceId: "spc_b" }} action={action} />;
+    const node = (
+      <RunActionDetail run={{ id: "run_1", spaceId: "spc_b" }} action={action} items={items} />
+    );
     renderInSpace(node, { spanning: false, queryClient });
     const reads = queryClient
       .getQueryCache()
@@ -273,6 +280,31 @@ describe("an action's calls", () => {
     ]);
     expect(html).toContain("Compte ventes");
     expect(html.indexOf("Compte ventes")).toBeLessThan(html.indexOf("affaires"));
+  });
+
+  it("are its own alone when another action of the run bears its id", () => {
+    const bearing = (id: string, name: string): ToolCallItem => ({ ...item(), id, name });
+    const deals = bearing("6:0", "acme_crm__list_deals");
+    const person = bearing("8:0", "acme_crm__get_me");
+    const again = bearing("9:0", "acme_crm__list_deals");
+    const calls = [
+      { ...CALL, id: 1, tool_name: "get_me", connection_label: "Compte moi" },
+      { ...CALL, id: 2 },
+    ];
+    const page = (action: ToolCallItem, ...others: ToolCallItem[]) =>
+      draw(action, ["integrations:configure"], calls, [action, ...others]).html;
+    const untold = "on ne peut pas dire quels appels celle-ci a envoyés au service";
+    expect(page(deals, person)).toContain("Compte ventes");
+    expect(page(deals, person)).not.toContain("Compte moi");
+    expect(page(person, deals)).toContain("Compte moi");
+    expect(page(person, deals)).not.toContain("Compte ventes");
+    expect(page(person, deals)).not.toContain(untold);
+    // The same tool twice: neither call is told from the other's.
+    expect(page(deals, person, again)).toContain(untold);
+    expect(page(deals, person, again)).not.toContain("Compte ventes");
+    expect(page(deals, person, again)).toContain("affaires");
+    expect(page(person, deals, again)).toContain("Compte moi");
+    expect(page(person, deals, again)).not.toContain(untold);
   });
 
   it("are not asked for without the permission in that space, nor before the action ends", () => {

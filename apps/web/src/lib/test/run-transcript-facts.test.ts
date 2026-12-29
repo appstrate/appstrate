@@ -136,6 +136,8 @@ describe("transcriptOutputCall", () => {
 });
 
 describe("runLaunches", () => {
+  const launchesOf = (entries: PublicTranscriptEntry[]) =>
+    runLaunches(entries, transcriptItems(entries, [], { running: false }));
   const launch = (tool_call_id: string, runId: string): PublicTranscriptEntry => ({
     id: `launch-${runId}`,
     turn_id: "trn_1",
@@ -154,7 +156,7 @@ describe("runLaunches", () => {
 
   it("tells the sub-runs the platform's own tool launched from the runs an MCP tool did", () => {
     expect(
-      runLaunches([
+      launchesOf([
         call("c1", "appstrate_platform__start_run"),
         launch("c1", "run_sub"),
         call("c2", "appstrate__start_run"),
@@ -166,12 +168,12 @@ describe("runLaunches", () => {
   });
 
   it("counts a launch whose call is not in the transcript with the MCP ones, which are asked for", () => {
-    expect(runLaunches([launch("gone", "run_x")])).toEqual({ subRuns: 0, mcpRuns: ["run_x"] });
+    expect(launchesOf([launch("gone", "run_x")])).toEqual({ subRuns: 0, mcpRuns: ["run_x"] });
   });
 
   it("tells apart two launches made under one id, by the call each went to", () => {
     expect(
-      runLaunches([
+      launchesOf([
         call("call_1", "appstrate_platform__start_run"),
         launch("call_1", "run_sub"),
         { ...call("call_1", "appstrate__start_run"), id: "later" },
@@ -189,8 +191,8 @@ describe("runLaunches", () => {
       level: "info",
       data: {},
     };
-    expect(runLaunches([])).toEqual({ subRuns: 0, mcpRuns: [] });
-    expect(runLaunches([call("c1", "appstrate_platform__start_run"), ended])).toEqual({
+    expect(launchesOf([])).toEqual({ subRuns: 0, mcpRuns: [] });
+    expect(launchesOf([call("c1", "appstrate_platform__start_run"), ended])).toEqual({
       subRuns: 0,
       mcpRuns: [],
     });

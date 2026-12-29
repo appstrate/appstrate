@@ -64,7 +64,7 @@ export function RunTrace({
   });
 
   return (
-    <RunTranscriptScope run={run} entries={entries}>
+    <RunTranscriptScope run={run} entries={entries} items={items}>
       <TraceView
         groups={groups}
         opensOn={{ id: run.id, start: running ? "end" : "top" }}

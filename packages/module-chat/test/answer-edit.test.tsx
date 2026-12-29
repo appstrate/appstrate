@@ -123,6 +123,9 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
           }
         ).onSubmit({ preventDefault() {} }),
       ),
+    offered: (label: string) =>
+      all((node) => node.tagName === "BUTTON" && node.attributes.get("aria-label") === label)
+        .length,
     alerts: () => all((node) => node.attributes.get("role") === "alert").length,
     kept: () => c.page.runtime.thread.composer.getState().text,
   };
@@ -196,5 +199,34 @@ describe("an answer changed in its place", () => {
     if (typed) await c.type(1, typed);
     await c.show(own);
     expect(c.kept()).toBe(kept);
+  });
+});
+
+describe("the messages of a conversation that replies to runs", () => {
+  // No `turn_end` closes a run that is no message.
+  const runs = [
+    ...inTurn(
+      "run_1",
+      userEntry("1", "prépare"),
+      assistantEntry("2", [questionPart("c1", ...NAMES)]),
+    ),
+    ...inTurn("run_2", answerEntry("3", "c1", reply), assistantEntry("4", "voilà")),
+  ];
+  const said = inTurn(
+    "trn_1",
+    userEntry("5", "et ?"),
+    assistantEntry("6", "oui"),
+    turnEndEntry("7"),
+  );
+
+  it("can be changed and tried again, not what was asked of the runs", async () => {
+    const c = await open(runs);
+    const offered = () =>
+      ["version.edit", "question.change", "version.tryAgain"].map((label) => c.offered(label));
+    expect(offered()).toEqual([0, 0, 0]);
+    await c.receive(...said);
+    expect(offered()).toEqual([1, 0, 1]);
+    await c.press("version.tryAgain");
+    expect(c.sent).toMatchObject([{ replaces_turn_id: "trn_1" }]);
   });
 });

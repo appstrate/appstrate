@@ -17,10 +17,12 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { ApiError, isUnreadable } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
+import { actionsOfCall } from "../lib/integration-calls";
 import { isInFlight } from "../lib/run-timeline";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import type { IntegrationCall } from "./use-integration-usage";
 import { useRunPageLink } from "./use-run-page-href";
 import { useSpaceReadScope } from "./use-org-scope";
 import { useCurrentOrgId } from "./use-scope";
@@ -88,25 +90,20 @@ export function useRunItems(
   );
 }
 
-/** Where an agent's action stands for its reader; `unavailable`: its run, or it, is not theirs to read. */
+/**
+ * Where an agent's action stands for its reader; `unavailable`: its run, or it, is not theirs to
+ * read; `several`: nothing tells which of the run's it is.
+ */
 export type ActionReading =
   | { state: "reading" }
   | { state: "read"; item: ToolCallItem }
   | { state: "unavailable" }
+  | { state: "several" }
   | { state: "failed"; error: unknown };
 
 /** The action a call was made for, read in the call's own space; `undefined` when none is known. */
-export function useCallAction({
-  runId,
-  tool_call_id: toolCallId,
-  tool_name: toolName,
-  spaceId,
-}: {
-  runId: string | null;
-  tool_call_id: string | null;
-  tool_name: string | null;
-  spaceId: string;
-}): ActionReading | undefined {
+export function useCallAction(call: IntegrationCall): ActionReading | undefined {
+  const { runId, tool_call_id: toolCallId, spaceId } = call;
   const known = runId !== null && toolCallId !== null;
   const { header, enabled } = useSpaceReadScope("runs:read", spaceId);
   const read = $api.useQuery(
@@ -119,12 +116,9 @@ export function useCallAction({
   if (!enabled) return { state: "unavailable" };
   if (read.data) {
     // Whether the run still runs is not known here: an action without an answer says nothing of it.
-    const bearers = transcriptItems(read.data.data, [], { running: true }).filter(
-      (item): item is ToolCallItem => item.kind === "tool" && item.callId === toolCallId,
-    );
-    // Several actions of a run may bear one id: the call's tool tells them apart, else the latest.
-    const named = bearers.filter(({ name }) => toolName !== null && name.endsWith(`__${toolName}`));
-    const [item] = (named.length > 0 ? named : bearers).slice(-1);
+    const items = transcriptItems(read.data.data, [], { running: true });
+    const [item, ...others] = actionsOfCall(call, items);
+    if (others.length > 0) return { state: "several" };
     return item ? { state: "read", item } : { state: "unavailable" };
   }
   const error: unknown = read.error;

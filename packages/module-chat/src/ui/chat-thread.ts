@@ -165,18 +165,24 @@ const cameFirst = (
     new Set(),
   ) !== null;
 
-const holdsQuestion = (entry: PublicTranscriptEntry) =>
-  entry.kind === "message" &&
-  entry.role === "assistant" &&
-  entry.parts.some((part) => part.type === "tool_call" && part.question);
+const questionIds = (entry: PublicTranscriptEntry): string[] =>
+  entry.kind === "message" && entry.role === "assistant"
+    ? entry.parts.flatMap((part) => (part.type === "tool_call" && part.question ? part.id : []))
+    : [];
 
 /** The question `entries`, of one message, end on: one refused in the same message was never asked. */
 function askedCall(
   entries: readonly PublicTranscriptEntry[],
 ): { callId: string; questions: AskedQuestion[] } | undefined {
-  if (!entries.some(holdsQuestion)) return undefined;
+  const ids = new Set(entries.flatMap(questionIds));
+  if (ids.size === 0) return undefined;
+  // Read again on every streamed piece: only what tells whether a question got its response.
+  const about = entries.filter(
+    (entry) =>
+      entry.kind === "message" && entry.parts.some((part) => "id" in part && ids.has(part.id)),
+  );
   let asked: ReturnType<typeof askedCall>;
-  for (const item of transcriptItems(entries, [], { running: false })) {
+  for (const item of transcriptItems(about, [], { running: false })) {
     if (item.kind !== "tool" || !item.question || item.response) continue;
     asked = { callId: item.callId, questions: askedQuestions(item.arguments) };
   }

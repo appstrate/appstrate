@@ -298,7 +298,7 @@ export function ThreadPart({
               slots={slots}
               agentGlyph={KnownAgentIcon}
               around={(content) => (
-                <RunTranscriptScope run={run} entries={entries}>
+                <RunTranscriptScope run={run} entries={entries} items={work.items}>
                   {content}
                   <SubRunFilesRefusal
                     runId={row.id}

@@ -26,6 +26,7 @@ await i18n.loadNamespaces(["chat"]);
 const READS = ["integrations:read", "integrations:configure", "agents:read", "runs:read"];
 const RUN = "/o/acme/s/spc_a/agents/@acme/triage/runs/run_1";
 const GONE = "Les arguments et la réponse ne sont pas lisibles";
+const SEVERAL = "Plusieurs actions de ce run portent cet identifiant";
 const NOT_RECORDED = "Les arguments et la réponse ne sont pas enregistrés avec cet appel.";
 
 /** One assistant message asking for two actions, and the answer to each. */
@@ -168,22 +169,31 @@ describe("a call of a run", () => {
     expect(html).toContain("Voir dans le run");
   });
 
-  it("is told from the others of its id by its tool, else is the latest", () => {
+  it("is told from the others of its id by its integration and its tool, else is not guessed", () => {
     const asked = (id: string, name: string, stage: string): PublicTranscriptEntry => ({
       ...{ id, turn_id: "trn_1", kind: "message", role: "assistant" },
       parts: [{ type: "tool_call", id: "call_1", name, arguments: { stage } }],
     });
     const entries = [
-      asked("20", "crm__list_deals", "premier"),
-      asked("21", "crm__list_deals", "second"),
-      asked("22", "crm__get_me", "autre"),
+      asked("20", "acme_crm__list_deals", "premier"),
+      asked("21", "other_crm__list_deals", "second"),
+      asked("22", "acme_crm__get_me", "autre"),
     ];
     const { html } = open(CALL, { entries });
-    expect(html).toContain("second");
-    expect(html).not.toMatch(/premier|autre/);
-    expect(html).toContain(`href="${RUN}?entry=21&amp;action=0#trace"`);
-    // The plain request of an action names no tool.
-    expect(open({ ...CALL, tool_name: null }, { entries }).html).toContain("autre");
+    expect(html).toContain("premier");
+    expect(html).not.toMatch(/second|autre/);
+    expect(html).toContain(`href="${RUN}?entry=20&amp;action=0#trace"`);
+    for (const { html } of [
+      open(CALL, { entries: [...entries, asked("23", "acme_crm__list_deals", "dernier")] }),
+      // The plain request of an action names no tool.
+      open({ ...CALL, tool_name: null }, { entries }),
+      open({ ...CALL, tool_name: "gone" }, { entries }),
+    ]) {
+      expect(html).toContain(SEVERAL);
+      expect(html).toContain("Compte ventes");
+      expect(html).not.toMatch(/premier|second|autre|dernier/);
+      expect(html).toContain(`href="${RUN}"`);
+    }
   });
 
   it("leads to an inline run's page, which no agent names", () => {

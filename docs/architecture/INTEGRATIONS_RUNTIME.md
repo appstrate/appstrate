@@ -1174,7 +1174,7 @@ One tool call is one row, in a run or outside it, however many times its client 
 
 A call its caller stopped (a cancelled run, a client gone) is `cancelled`. Exchanges are tied to their call through its async context, so calls in flight together on one session never mix.
 
-In a run whose loop the platform hosts, the row of a `tools/call` or an `api_call` also names the action it was made for: `tool_call_id`, the model's tool call id as the run's transcript carries it, the same on every call of one `api_upload`. The arguments and the response stay in the transcript, read with the run's own rights (`GET /api/runs/{id}/transcript?tool_call_id=`); it is NULL on any other row, a sidecar's report and a remote runner's call included. It has no foreign key: it outlives the connection, space, run and key it names.
+In a run whose loop the platform hosts, the row of a `tools/call` or an `api_call` also names the action it was made for: `tool_call_id`, the model's tool call id as the run's transcript carries it, the same on every call of one `api_upload`. A provider may give several actions of a run the same id: the row's integration and tool then tell them apart, and the dashboard says so when they do not. The arguments and the response stay in the transcript, read with the run's own rights (`GET /api/runs/{id}/transcript?tool_call_id=`); it is NULL on any other row, a sidecar's report and a remote runner's call included. It has no foreign key: it outlives the connection, space, run and key it names.
 
 Two reads, same rows, newest first and keyset-paginated (`services/connection-calls.ts`):
 

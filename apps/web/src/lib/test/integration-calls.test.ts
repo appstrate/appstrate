@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { beforeEach, describe, expect, it } from "bun:test";
+import { allocateMcpToolName } from "@appstrate/core/naming";
 import { DISPATCHED_FAILURE_CODES } from "@appstrate/core/sidecar-types";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { resultLabel } from "../integration-calls.ts";
+import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
+import { CALL } from "../../test/integration-call-fixture.ts";
+import { actionsOfCall, resultLabel } from "../integration-calls.ts";
 
 await i18nReady;
 beforeEach(async () => void (await i18n.changeLanguage("fr")));
@@ -49,5 +52,47 @@ describe("resultLabel", () => {
   it("tells a stopped call from a success, and an unknown failure without its code", () => {
     expect(said("cancelled")).toBe("Interrompu");
     expect(said("some_new_code")).toBe("Échec");
+  });
+});
+
+describe("actionsOfCall", () => {
+  const action = (id: string, name: string, callId = "call_1"): ToolCallItem => ({
+    ...{ kind: "tool", id, entryId: id, responseEntryId: null, callId, name },
+    ...{ arguments: {}, lookup: false, state: "success" },
+  });
+  const of = (call: Partial<typeof CALL>, ...names: string[]) =>
+    actionsOfCall(
+      { ...CALL, ...call },
+      names.map((name, index) => action(String(index), name)),
+    ).map(({ name }) => name);
+
+  it("is the one bearing the id, whatever its name", () => {
+    expect(of({}, "crm__other")).toEqual(["crm__other"]);
+    const items = [action("1", "acme_crm__list_deals", "call_0"), action("2", "x__y")];
+    expect(actionsOfCall(CALL, items).map(({ id }) => id)).toEqual(["2"]);
+    expect(actionsOfCall({ ...CALL, tool_call_id: null }, items)).toEqual([]);
+  });
+
+  it("is told by the integration and the tool, as the run names them", () => {
+    expect(of({}, "acme_crm__list_deals", "acme_crm__get_me", "publish_file")).toEqual([
+      "acme_crm__list_deals",
+    ]);
+    expect(of({}, "acme_crm_pro__list_deals", "acme_crm_2__list_deals")).toEqual([
+      "acme_crm_2__list_deals",
+    ]);
+    // A name the model could not be given: rewritten, or cut and hashed.
+    expect(of({ tool_name: "deals.list" }, "acme_crm__deals_list", "acme_crm__deals")).toEqual([
+      "acme_crm__deals_list",
+    ]);
+    const long = "list_every_deal_of_the_pipeline_with_its_owner_and_stage";
+    const cut = allocateMcpToolName("acme_crm", long, () => false);
+    expect(of({ tool_name: long }, cut, "acme_crm__list_every_deal")).toEqual([cut]);
+  });
+
+  it("are all those nothing tells apart", () => {
+    const twice = ["acme_crm__list_deals", "acme_crm__list_deals"];
+    expect(of({}, ...twice, "acme_crm__get_me")).toEqual(twice);
+    expect(of({ tool_name: null }, "acme_crm__api_call", "x__y")).toEqual(["acme_crm__api_call"]);
+    expect(of({ tool_name: "gone" }, ...twice)).toEqual(twice);
   });
 });
