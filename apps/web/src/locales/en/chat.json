@@ -25,6 +25,7 @@
   "agentsBand.seeAll_other": "See all {{count}} agents",
   "thread.awaitingAgents_one": "The assistant will resume when the agent finishes.",
   "thread.awaitingAgents_other": "The assistant will resume as soon as one of the {{count}} agents finishes.",
+  "thread.resumed": "Resumed · {{cause}}",
   "turn.writing": "Writing…",
   "turn.notice.cancelled": "Response stopped.",
   "turn.notice.stepLimit": "Partial answer: step limit reached.",

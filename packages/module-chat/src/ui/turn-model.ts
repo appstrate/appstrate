@@ -5,7 +5,7 @@
  * after a reload. A reply no turn closed names no model: `null`, never a guess.
  */
 
-import { agentsAloneAnswer, turnEndOf } from "./chat-thread.ts";
+import { agentsAloneAnswer, chatSourceOf, turnEndOf } from "./chat-thread.ts";
 import { turnFailed } from "./turn-end.ts";
 
 /**
@@ -25,6 +25,20 @@ export function turnConnectionLabel(message: unknown): string | null {
 /** The sentence the badge reads out: a failed turn names its model but answered nothing. */
 export function turnModelSentenceKey(message: unknown): "model.answeredBy" | "model.failedWith" {
   return turnFailed(turnEndOf(message)) ? "model.failedWith" : "model.answeredBy";
+}
+
+/**
+ * Whether `next`, the reply that goes on from `message`, signs for both: the same model answered,
+ * through the same connection. One still running names none yet and counts as the same.
+ */
+export function signsForBoth(message: unknown, next: unknown): boolean {
+  const source = chatSourceOf(next);
+  if (source?.role !== "assistant") return false;
+  return (
+    source.running ||
+    (turnModelLabel(message) === turnModelLabel(next) &&
+      turnConnectionLabel(message) === turnConnectionLabel(next))
+  );
 }
 
 /** The org-model id a turn names; `null` when it carries none. */

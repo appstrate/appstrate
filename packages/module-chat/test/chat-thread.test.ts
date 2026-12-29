@@ -7,7 +7,7 @@ import {
   convertChatMessage,
   createChatThread,
   replyItems,
-  startedUnwritten,
+  resumedBy,
   turnEndOf,
   type AssistantThreadMessage,
   type ChatThreadMessage,
@@ -74,7 +74,7 @@ describe("createChatThread", () => {
     expect(messages.map(({ role }) => role)).toEqual(["user", "assistant", "assistant"]);
     expect([1, 2].map((at) => reply(messages, at).running)).toEqual([false, true]);
     expect(reply(messages, 2).entries.map(({ id }) => id)).toEqual(["4"]);
-    expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
+    expect(messages.map((message) => resumedBy(message)?.id)).toEqual([undefined, undefined, "4"]);
   });
 
   it("draws a turn an answered change opened the same way", () => {
@@ -83,7 +83,7 @@ describe("createChatThread", () => {
       stepEntry("4", "reprompt", { reason: "proposal_answered" }),
     ];
     const messages = threadOf(opened, { running: true });
-    expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
+    expect(messages.map((message) => resumedBy(message)?.id)).toEqual([undefined, undefined, "4"]);
     expect(reply(messages, 2).running).toBe(true);
   });
 

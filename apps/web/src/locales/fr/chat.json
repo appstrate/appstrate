@@ -25,6 +25,7 @@
   "agentsBand.seeAll_other": "Voir les {{count}} agents",
   "thread.awaitingAgents_one": "L’assistant reprendra quand l’agent aura terminé.",
   "thread.awaitingAgents_other": "L’assistant reprendra dès qu’un des {{count}} agents aura terminé.",
+  "thread.resumed": "Reprise · {{cause}}",
   "turn.writing": "Rédaction en cours…",
   "turn.notice.cancelled": "Réponse arrêtée.",
   "turn.notice.stepLimit": "Réponse partielle : limite d’étapes atteinte.",

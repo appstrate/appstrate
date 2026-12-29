@@ -1599,9 +1599,14 @@ Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-foote
 from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`, the turn's
 only status region: the loader when it stands there, else nothing to see; assistive tech hears the
 step in progress there, wherever the loader is. Settled, the row holds the model that answered and
-« Copier ». So the end of a turn moves nothing. A reply keeps its row when a turn its ended agents
-start follows it. While the conversation waits for them, « L’assistant reprendra quand l’agent aura
-terminé. » stands where that turn's row will.
+« Copier ». So the end of a turn moves nothing.
+
+When the assistant goes on by itself, on ended agents or on the answer to a change it proposed, the
+two replies read as one. The row of the first stays, at its height, and says why (« Reprise ·
+Rédacteur · succès », « Reprise · Réponse à la modification ») in place of the model: the
+last reply signs for all, unless another model answered it. While the conversation waits for its
+agents, « L’assistant reprendra quand l’agent aura terminé. » stands where the row to come will. A
+run's Journal has no such line: each run there has its own line and signs for itself.
 
 Opened, a group without a call is the text of each of its reasonings (`ReasoningText`) under its
 line, with no second line repeating the label; from its first call on it is a rail of steps of the

@@ -700,26 +700,59 @@ describe("a run the reply continued", () => {
   });
 });
 
-describe("replies in a row", () => {
+describe("a reply the assistant goes on from by itself", () => {
   const OPUS = { model_label: "Opus", connection_label: "Team key" };
-  const reply = (id: string) => [
+  const HAIKU = { model_label: "Haiku", connection_label: "Team key" };
+  const naming = testHost({
+    t: (key, options) => (options?.cause ? `${key}:${options.cause}` : key),
+  });
+  const reply = (id: string, end: Record<string, unknown> = OPUS) => [
     assistantEntry(`e_${id}`, `Réponse ${id}.`),
-    turnEndEntry(`e_end_${id}`, OPUS),
+    turnEndEntry(`e_end_${id}`, end),
   ];
-  const wake = stepEntry("e_wake", "reprompt", { reason: "runs_ended" });
+  const wake = (data: Record<string, unknown>) => stepEntry("e_wake", "reprompt", data);
+  const answered = wake({ reason: "proposal_answered" });
+  const RESUMED = "thread.resumed:transcript.step.reprompt.proposal_answered";
+  const draw = (entries: PublicTranscriptEntry[], running = false) =>
+    render(entries, { running, chatHost: naming });
+  /** Down the thread: why it goes on, the model that signs, that it works. */
+  const said = (html: string) =>
+    [...html.matchAll(/thread\.resumed:[^<]*|(?:Opus|Haiku) · Team key(?=<)|turn-status/g)].map(
+      ([text]) => text,
+    );
 
-  it("keep their row each, from the first frame of the next one", () => {
+  it("says why in its row, from the first frame of the next one, which signs for both", () => {
     const [one, started, two] = [
-      render(reply("a")),
-      render([...reply("a"), wake], { running: true }),
-      render([...reply("a"), wake, ...reply("b")]),
+      draw(reply("a")),
+      draw([...reply("a"), answered], true),
+      draw([...reply("a"), answered, ...reply("b")]),
     ];
-    const named = (html: string) => count(html, 'class="sr-only">model.answeredBy');
+    expect([one, started, two].map(said)).toEqual([
+      ["Opus · Team key"],
+      [RESUMED, "turn-status"],
+      [RESUMED, "Opus · Team key"],
+    ]);
+    // A row each all along, at one height: nothing moves. The user's own message is copied too.
     expect([one, started, two].map(rows)).toEqual([1, 2, 2]);
-    expect([one, started, two].map(named)).toEqual([1, 1, 2]);
-    expect(statusRegions(started)).toBe(1);
-    // The user's own message and both replies.
     expect(count(two, 'aria-label="common:btn.copy"')).toBe(3);
+  });
+
+  it("names the agents whose end it goes on from", () => {
+    const runs = [{ id: "run_1", name: "Rédacteur", status: "success" }];
+    const html = draw([...reply("a"), wake({ reason: "runs_ended", runs }), ...reply("b")]);
+    expect(said(html)[0]).toBe("thread.resumed:Rédacteur · common:status.success");
+  });
+
+  it("keeps its model when another one, or none, signs what follows", () => {
+    const signed = (end: Record<string, unknown>) =>
+      said(draw([...reply("a"), answered, ...reply("b", end)]));
+    expect(signed(HAIKU)).toEqual([RESUMED, "Opus · Team key", "Haiku · Team key"]);
+    expect(signed({})).toEqual([RESUMED, "Opus · Team key"]);
+  });
+
+  it("changes nothing when the person wrote between the two", () => {
+    const html = draw([...reply("a"), userEntry("e_u", "merci"), ...reply("b")]);
+    expect(said(html)).toEqual(["Opus · Team key", "Opus · Team key"]);
   });
 });
 

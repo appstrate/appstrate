@@ -499,19 +499,17 @@ const OPENED_BY_PLATFORM: ReadonlySet<unknown> = new Set([
 ]);
 
 /**
- * Whether the reply behind `message` answers no user message above it: ended runs or the answer to a
- * proposed change of settings started it (`chat-messages/wake.ts` of the API).
+ * The step opening the reply behind `message` when no user message above it did: ended runs or the
+ * answer to a proposed change of settings started it (`chat-messages/wake.ts` of the API).
  */
-export function startedUnwritten(message: unknown): boolean {
+export function resumedBy(message: unknown): StepEntry | undefined {
   const source = chatSourceOf(message);
-  return (
-    source?.role === "assistant" &&
-    source.entries.some(
-      (entry) =>
-        entry.kind === "step" &&
-        entry.type === "reprompt" &&
-        OPENED_BY_PLATFORM.has(asRecordOrNull(entry.data)?.reason),
-    )
+  if (source?.role !== "assistant") return undefined;
+  return source.entries.find(
+    (entry): entry is StepEntry =>
+      entry.kind === "step" &&
+      entry.type === "reprompt" &&
+      OPENED_BY_PLATFORM.has(asRecordOrNull(entry.data)?.reason),
   );
 }
 

@@ -24,6 +24,7 @@ import {
   CopyIcon,
   ListPlusIcon,
   PencilIcon,
+  RepeatIcon,
   SendHorizontalIcon,
   SquareIcon,
   UploadIcon,
@@ -36,9 +37,9 @@ import { ChatReply } from "./chat-reply.tsx";
 import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
-import { ActivityLabel, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { ActivityLabel, ActivityLead, ActivityLine } from "@appstrate/ui/transcript/activity-line";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
-import { transcriptBlocks } from "@appstrate/ui/transcript/rows";
+import { stepText, transcriptBlocks, type StepEntry } from "@appstrate/ui/transcript/rows";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
   AgentTurn,
@@ -69,7 +70,12 @@ import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
 import { ConversationContextProvider, useConversationContext } from "./use-conversation-context.ts";
-import { turnConnectionLabel, turnModelLabel, turnModelSentenceKey } from "./turn-model.ts";
+import {
+  signsForBoth,
+  turnConnectionLabel,
+  turnModelLabel,
+  turnModelSentenceKey,
+} from "./turn-model.ts";
 import { turnStartOf } from "./turn-status.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
@@ -98,7 +104,13 @@ import {
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
 import { AnswerEdit } from "./answer-edit.tsx";
-import { answerIn, chatSourceOf, replyItems, type AssistantThreadMessage } from "./chat-thread.ts";
+import {
+  answerIn,
+  chatSourceOf,
+  replyItems,
+  resumedBy,
+  type AssistantThreadMessage,
+} from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -843,16 +855,41 @@ function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
   return <WorkingStatus startedAt={startedAt} blocks={blocks} />;
 }
 
-/** That the turn works when its lines do not say it, then what signed it and its copy: one row, the same height all along. */
+/** Between two replies with no word of the person: why the assistant went on by itself. */
+function ResumeLine({ step }: { step: StepEntry }) {
+  const { t } = useChatHost();
+  return (
+    <span
+      className="text-muted-foreground flex min-w-0 items-center gap-2 text-sm"
+      data-testid="chat-resumed"
+    >
+      <ActivityLead>
+        <RepeatIcon aria-hidden />
+      </ActivityLead>
+      <ActivityLabel>{t("thread.resumed", { cause: stepText(step, t).label })}</ActivityLabel>
+    </span>
+  );
+}
+
+/**
+ * That the turn works when its lines do not say it, then what signed it and its copy: one row, the
+ * same height all along. When the assistant goes on by itself the row says so, in place of the
+ * model: the two replies read as one, which the last one signs.
+ */
 function ReplyFooter() {
   const source = useAuiState((s) => chatSourceOf(s.message));
+  const resumed = useAuiState((s) => resumedBy(s.thread.messages[s.message.index + 1]));
+  const signedBelow = useAuiState((s) =>
+    signsForBoth(s.message, s.thread.messages[s.message.index + 1]),
+  );
   return (
     <TurnFooter>
       {source?.role === "assistant" && source.running ? (
         <ReplyStatus reply={source} />
       ) : (
         <>
-          <ReplyModel />
+          {resumed && <ResumeLine step={resumed} />}
+          {resumed && signedBelow ? null : <ReplyModel />}
           <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
             <CopyMessageButton />
           </ActionBarPrimitive.Root>
