@@ -8,15 +8,19 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { JSONSchemaObject, SchemaWrapper } from "../src/form.ts";
+import type { JSONSchema7, JSONSchemaObject, SchemaWrapper } from "../src/form.ts";
 import {
   assertFieldsUnlocked,
+  missingRequiredFields,
+  openFileFields,
   partitionInputFields,
+  rawTextField,
   resolveEffectiveInput,
   resolvedInputDefaults,
-  takesWords,
+  textField,
   withoutLockedFields,
   type AgentInputSettings,
+  type AgentLaunchInput,
   type InputOverlayOrigin,
 } from "../src/input-resolution.ts";
 
@@ -252,20 +256,184 @@ describe("launch contract", () => {
       });
     });
   });
+});
 
-  describe("takesWords", () => {
-    it("is a declared field the space leaves open, a file aside", () => {
-      const file = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
-      const schema: JSONSchemaObject = {
-        type: "object",
-        properties: { request: { type: "string" }, count: { type: "number" }, document: file },
-      };
-      const takes = (field: string, locked: string[] = []) =>
-        takesWords({ schema }, { locked_fields: locked }, field);
-      expect([takes("request"), takes("count")]).toEqual([true, true]);
-      expect([takes("document"), takes("other")]).toEqual([false, false]);
-      expect(takes("request", ["request"])).toBe(false);
-      expect(takesWords({}, { locked_fields: [] }, "request")).toBe(false);
+describe("a message to an agent", () => {
+  const TEXT: JSONSchema7 = { type: "string" };
+  const FILE: JSONSchema7 = { type: "string", format: "uri", contentMediaType: "application/pdf" };
+  const FILES: JSONSchema7 = { type: "array", items: FILE };
+
+  /** The input as the agent's detail serves it; `hidden`: locked fields whose value is not shown. */
+  function served(
+    properties: Record<string, JSONSchema7>,
+    {
+      values = {},
+      hidden = [],
+      locked = [],
+      ...wrapper
+    }: Partial<Omit<SchemaWrapper, "schema">> & {
+      required?: string[];
+      values?: Record<string, unknown>;
+      hidden?: string[];
+      locked?: string[];
+    } = {},
+  ): AgentLaunchInput {
+    const { required, ...rest } = wrapper;
+    const given = [...Object.keys(values), ...hidden];
+    return {
+      schema: { type: "object", properties, ...(required ? { required } : {}) },
+      ...rest,
+      locked_fields: [...locked, ...hidden],
+      in_force: { values, sources: Object.fromEntries(given.map((field) => [field, "space"])) },
+    };
+  }
+
+  describe("textField and rawTextField", () => {
+    it.each<[string, JSONSchema7, { text: boolean; raw: boolean }]>([
+      ["a string", TEXT, { text: true, raw: true }],
+      ["a number", { type: "number" }, { text: true, raw: true }],
+      ["of any type", {}, { text: true, raw: true }],
+      ["a string or null", { type: ["string", "null"] }, { text: true, raw: true }],
+      ["an object or a string", { type: ["object", "string"] }, { text: true, raw: true }],
+      ["an object", { type: "object" }, { text: true, raw: false }],
+      ["a list", { type: "array" }, { text: true, raw: false }],
+      ["null", { type: "null" }, { text: true, raw: false }],
+      [
+        "an object, a list or null",
+        { type: ["object", "array", "null"] },
+        { text: true, raw: false },
+      ],
+      ["a file", FILE, { text: false, raw: false }],
+      ["a list of files", FILES, { text: false, raw: false }],
+    ])("a message field that is %s", (_, property, { text, raw }) => {
+      const input = served({ request: property }, { message_field: "request" });
+      expect(textField(input)).toBe(text ? "request" : undefined);
+      expect(rawTextField(input)).toBe(raw ? "request" : undefined);
+    });
+
+    it.each<[string, Partial<SchemaWrapper> & { locked_fields: string[] }]>([
+      ["names no field, whatever its fields are called", served({ message: TEXT })],
+      ["names a field it does not declare", served({ other: TEXT }, { message_field: "message" })],
+      [
+        "has its field locked",
+        served({ message: TEXT }, { message_field: "message", locked: ["message"] }),
+      ],
+      ["has no schema", { message_field: "message", locked_fields: [] }],
+    ])("none for an input that %s", (_, input) => {
+      expect([textField(input), rawTextField(input)]).toEqual([undefined, undefined]);
+    });
+  });
+
+  describe("missingRequiredFields", () => {
+    const required = ["topic"];
+    const withDefault = { topic: { ...TEXT, default: "news" } };
+    const OPEN = { open: ["topic"], locked: [] };
+    const LOCKED = { open: [], locked: ["topic"] };
+    const NONE = { open: [], locked: [] };
+
+    it.each<[string, AgentLaunchInput, Record<string, unknown> | undefined, object]>([
+      ["with no value", served({ topic: TEXT }, { required }), undefined, OPEN],
+      ["that is optional", served({ topic: TEXT }), undefined, NONE],
+      ["with an author's default", served(withDefault, { required }), undefined, NONE],
+      [
+        "with an empty author's default",
+        served({ topic: { ...TEXT, default: "" } }, { required }),
+        undefined,
+        OPEN,
+      ],
+      [
+        "a level fills",
+        served({ topic: TEXT }, { required, values: { topic: "a" } }),
+        undefined,
+        NONE,
+      ],
+      [
+        "a level empties",
+        served(withDefault, { required, values: { topic: "" } }),
+        undefined,
+        OPEN,
+      ],
+      [
+        "a level sets to null",
+        served(withDefault, { required, values: { topic: null } }),
+        undefined,
+        OPEN,
+      ],
+      [
+        "locked with a value",
+        served({ topic: TEXT }, { required, values: { topic: "a" }, locked: ["topic"] }),
+        undefined,
+        NONE,
+      ],
+      [
+        "locked, its value not shown",
+        served({ topic: TEXT }, { required, hidden: ["topic"] }),
+        undefined,
+        NONE,
+      ],
+      [
+        "locked with no value",
+        served({ topic: TEXT }, { required, locked: ["topic"] }),
+        undefined,
+        LOCKED,
+      ],
+      [
+        "locked empty",
+        served({ topic: TEXT }, { required, values: { topic: "" }, locked: ["topic"] }),
+        undefined,
+        LOCKED,
+      ],
+      ["typed", served({ topic: TEXT }, { required }), { topic: "a" }, NONE],
+      [
+        "typed over an empty value",
+        served({ topic: TEXT }, { required, values: { topic: "" } }),
+        { topic: "a" },
+        NONE,
+      ],
+      ["typed empty over a default", served(withDefault, { required }), { topic: "" }, OPEN],
+      ["cleared over a default", served(withDefault, { required }), { topic: undefined }, OPEN],
+      ["typed false", served({ topic: { type: "boolean" } }, { required }), { topic: false }, NONE],
+      ["typed 0", served({ topic: { type: "number" } }, { required }), { topic: 0 }, NONE],
+      ["that is a file", served({ topic: FILE }, { required }), undefined, NONE],
+      ["that is a list of files", served({ topic: FILES }, { required }), undefined, NONE],
+    ])("a required field %s", (_, input, typed, missing) => {
+      expect(missingRequiredFields(input, typed)).toEqual(missing as never);
+    });
+
+    it("counts the message field like any other, and names each field that lacks a value", () => {
+      const input = served(
+        { message: TEXT, topic: TEXT, tone: TEXT, note: TEXT },
+        { message_field: "message", required: ["message", "topic", "tone"], locked: ["tone"] },
+      );
+      expect(missingRequiredFields(input)).toEqual({
+        open: ["message", "topic"],
+        locked: ["tone"],
+      });
+      expect(missingRequiredFields(input, { message: "Hi" })).toEqual({
+        open: ["topic"],
+        locked: ["tone"],
+      });
+    });
+  });
+
+  describe("openFileFields", () => {
+    it.each<[string, AgentLaunchInput, string[]]>([
+      ["no file field", served({ message: TEXT, link: { ...TEXT, format: "uri" } }), []],
+      ["one", served({ message: TEXT, doc: FILE }), ["doc"]],
+      ["a list of files", served({ docs: FILES }), ["docs"]],
+      [
+        "several, in presentation order",
+        served({ doc: FILE, message: TEXT, logo: FILES }, { property_order: ["logo", "message"] }),
+        ["logo", "doc"],
+      ],
+      ["one of two locked", served({ doc: FILE, logo: FILE }, { locked: ["doc"] }), ["logo"]],
+      [
+        "one a level fills, which a file replaces",
+        served({ doc: FILE }, { values: { doc: "appfile://file_house" } }),
+        ["doc"],
+      ],
+    ])("%s", (_, input, fields) => {
+      expect(openFileFields(input)).toEqual(fields);
     });
   });
 });

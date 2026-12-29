@@ -186,10 +186,11 @@ of each run, never here.
   the new last run by a click on the button, which names it, never by Enter (`moved`,
   `components/run-thread/thread-drafts.ts`).
   Whether there is a box is the API's answer, `can_message` of that run's own read (`canMessage`,
-  `apps/api/src/services/run-message.ts`): who may go on and with what, never when, which the box judges
-  by the state of the run. Neither what a launch answers nor a row of a list carries it. The run just
-  launched is given the answer of the one it continues, until it is read (`useOpenNextRun`). Under a row,
-  the box holds its place, out of use, when the row makes it likely.
+  `apps/api/src/services/run-message.ts`): who may go on by a message. It never says when, which the box
+  judges by the state of the run, nor what else the agent requires, which its input says
+  (`missingRequiredFields`, `@appstrate/core/input-resolution`). Neither what a launch answers nor a row of
+  a list carries it. The run just launched is given the answer of the one it continues, until it is read
+  (`useOpenNextRun`). Under a row, the box holds its place, out of use, when the row makes it likely.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.

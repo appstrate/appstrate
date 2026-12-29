@@ -1,25 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What an agent's declared input asks of a call that sends it a message, and takes of its files. */
+/** Which files of a message the assistant hands over to an agent with it. */
 
-import {
-  fileFieldLimits,
-  fileMatchesAccept,
-  fileRefusal,
-  isFileField,
-  type SchemaWrapper,
-} from "@appstrate/core/form";
+import { fileFieldLimits, fileMatchesAccept, fileRefusal, isFileField } from "@appstrate/core/form";
 import { formatBytes } from "@appstrate/core/format";
-import { resolvedInputDefaults, takesWords } from "@appstrate/core/input-resolution";
+import { openFileFields, type AgentLaunchInput } from "@appstrate/core/input-resolution";
 import { normalizeMime } from "@appstrate/core/mime";
 import type { UserEntryBody } from "./user-entry.ts";
-
-/** An agent's input as `GET /api/packages/agents/{scope}/{name}` serves it to a launcher. */
-export type AgentInput = SchemaWrapper & {
-  locked_fields: string[];
-  /** `sources` names every field a level gives, `values` only those the reader is shown. */
-  in_force: { values: Record<string, unknown>; sources: Record<string, unknown> };
-};
 
 type FilePart = Extract<UserEntryBody["parts"][number], { type: "file" }>;
 
@@ -29,28 +16,6 @@ export interface FileNotSent {
   reason: string;
 }
 
-/** The field a text sent to the agent goes to: the one it names, if that one takes words. */
-export function textField(input: AgentInput): string | undefined {
-  const field = input.message_field;
-  return field !== undefined && takesWords(input, input, field) ? field : undefined;
-}
-
-/**
- * The fields besides `messageField` a launch would refuse to miss: required, and given a value by neither
- * the agent nor the space, `""` and `null` being none. A file field is not: the launch does not require
- * one. Nor is a field whose value the reader is not shown.
- */
-export function otherRequiredFields(input: AgentInput, messageField: string): string[] {
-  const { schema, locked_fields, in_force } = input;
-  const given = resolvedInputDefaults(input, { values: in_force.values, locked_fields });
-  return (schema.required ?? []).filter((field) => {
-    const property = schema.properties?.[field];
-    if (field === messageField || (property && isFileField(property))) return false;
-    if (field in in_force.sources && !(field in in_force.values)) return false;
-    return (given[field] ?? "") === "";
-  });
-}
-
 /**
  * Put `files` in the agent's file field. It takes them when it is the agent's only one, the space
  * leaves it open, and their type, size and number suit it; the launch checks none of the three on
@@ -58,7 +23,7 @@ export function otherRequiredFields(input: AgentInput, messageField: string): st
  * of too many to send is not for the platform to choose.
  */
 export function placeFiles(
-  input: AgentInput,
+  input: AgentLaunchInput,
   files: readonly FilePart[],
 ): { values: Record<string, string | string[]>; notSent: FileNotSent[] } {
   const notSent: FileNotSent[] = [];
@@ -75,7 +40,7 @@ export function placeFiles(
     const names = [key, ...others.map(([other]) => other)].map((name) => `\`${name}\``);
     return leaveOut(files, `the agent has several file fields (${names.join(", ")})`);
   }
-  if (input.locked_fields.includes(key) || input.in_force.values[key] !== undefined) {
+  if (!openFileFields(input).includes(key) || input.in_force.values[key] !== undefined) {
     return leaveOut(files, `the space sets the agent's file field \`${key}\``);
   }
 

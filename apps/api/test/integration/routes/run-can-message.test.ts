@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `can_message` of a run's read: who may go on with its exchange by a text alone, and with what. Each
+ * `can_message` of a run's read: who may go on with its exchange by a message, and with what. Each
  * case is held against what the launch it speaks of answers.
  */
 
@@ -52,6 +52,7 @@ const manifestWith = (properties: Record<string, unknown> = {}) => ({
   ...inlineAgentManifest(),
   name: AGENT,
   version: "1.0.0",
+  _meta: { "dev.appstrate/interaction": { message_field: "message" } },
   input: {
     schema: {
       type: "object",
@@ -80,8 +81,8 @@ interface Arranged {
   headers?: Record<string, string>;
   /** What an in-process caller states of itself. */
   env?: object;
-  /** What the person writes, when the field takes no other text. */
-  message?: string;
+  /** What the person gives the launch, beside or in place of the message "Go on". */
+  gives?: Record<string, unknown>;
 }
 type Case = [
   name: string,
@@ -121,6 +122,10 @@ const taking =
     }
     return turn();
   };
+const givenTopic = (arrange: () => Promise<Arranged>) => async () => ({
+  ...(await arrange()),
+  gives: { topic: "news" },
+});
 /** A run of a member who holds `permissions`, read by them. */
 const byMemberHolding = (permissions: string[], overrides?: TurnOverrides) => async () => {
   await publish();
@@ -189,19 +194,39 @@ const MAY: Case[] = [
     taking(NEEDS_TOPIC, { space: { values: { topic: "news" }, locked: ["topic"] } }),
     201,
   ],
+  ["whose agent needs another value", taking(NEEDS_TOPIC), "validation_failed"],
+  ["whose agent needs another value, given with the message", givenTopic(taking(NEEDS_TOPIC)), 201],
+  [
+    "whose other field the space leaves empty",
+    givenTopic(taking(NEEDS_TOPIC, { space: { values: { topic: "" }, locked: [] } })),
+    201,
+  ],
+  [
+    "whose other field the organization sets to null",
+    givenTopic(taking(NEEDS_TOPIC, { organization: { topic: null } })),
+    201,
+  ],
+  [
+    "whose other field has an empty author's default",
+    givenTopic(taking({ topic: { type: "string", default: "" } })),
+    201,
+  ],
   ["whose agent has a required file", taking({ report: FILE }), 201],
   ["whose message field may be null", taking({ message: { type: ["string", "null"] } }), 201],
   ["whose message field has no type", taking({ message: {} }), 201],
   [
     "whose message field takes a text that is a number",
-    async () => ({ ...(await taking({ message: { type: "number" } })()), message: "42" }),
+    async () => ({
+      ...(await taking({ message: { type: "number" } })()),
+      gives: { message: "42" },
+    }),
     201,
   ],
   [
     "whose message field takes a text that is a boolean",
     async () => ({
       ...(await taking({ message: { type: ["boolean", "null"] } })()),
-      message: "true",
+      gives: { message: "true" },
     }),
     201,
   ],
@@ -448,7 +473,6 @@ const REFUSED: Case[] = [
     taking({}, { space: { values: { message: "Hello" }, locked: ["message"] } }),
     "locked_input_field",
   ],
-  ["whose agent needs another value", taking(NEEDS_TOPIC), "validation_failed"],
   [
     "whose other field the space locks and does not give",
     taking(NEEDS_TOPIC, { space: { values: {}, locked: ["topic"] } }),
@@ -457,21 +481,6 @@ const REFUSED: Case[] = [
   [
     "whose other field the space locks empty",
     taking(NEEDS_TOPIC, { space: { values: { topic: "" }, locked: ["topic"] } }),
-    "validation_failed",
-  ],
-  [
-    "whose other field the space leaves empty",
-    taking(NEEDS_TOPIC, { space: { values: { topic: "" }, locked: [] } }),
-    "validation_failed",
-  ],
-  [
-    "whose other field the organization sets to null",
-    taking(NEEDS_TOPIC, { organization: { topic: null } }),
-    "validation_failed",
-  ],
-  [
-    "whose other field has an empty author's default",
-    taking({ topic: { type: "string", default: "" } }),
     "validation_failed",
   ],
 ];
@@ -498,14 +507,14 @@ async function readUnnamed({ id, ...by }: Arranged) {
 }
 
 /** What the launch `can_message` speaks of answers. */
-async function launch({ id, headers = authHeaders(ctx), env, message = "Go on" }: Arranged) {
+async function launch({ id, headers = authHeaders(ctx), env, gives }: Arranged) {
   const [run] = await db.select().from(runs).where(eq(runs.id, id));
   const response = await app.request(
     `/api/agents/${AGENT}/run?version=${run!.versionRef}`,
     {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ input: { message }, previous_response_id: id }),
+      body: JSON.stringify({ input: { message: "Go on", ...gives }, previous_response_id: id }),
     },
     env,
   );
@@ -616,6 +625,26 @@ describe("a run's can_message", () => {
     } finally {
       session.mockRestore();
     }
+  });
+
+  it("is true where the Responses API, which takes a text alone, still refuses it", async () => {
+    const { id } = await taking(NEEDS_TOPIC)();
+    expect((await read(pathOf(id))).can_message).toBe(true);
+    const before = await db.$count(runs);
+    const response = await app.request("/api/responses", {
+      method: "POST",
+      headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: `${AGENT}@1.0.0`,
+        input: "Go on",
+        previous_response_id: id,
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: { code: "validation_failed", message: expect.stringContaining("input.topic") },
+    });
+    expect(await db.$count(runs)).toBe(before);
   });
 
   it("is on the answer of a cancellation", async () => {
