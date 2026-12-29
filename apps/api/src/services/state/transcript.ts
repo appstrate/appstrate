@@ -85,6 +85,18 @@ export function eventRejectedStep(eventType: string, message: string): Transcrip
   return warningStep("event_rejected", message, { event_type: eventType });
 }
 
+/**
+ * The step that stands where `count` consecutive events of the run are missing, transcript entries or
+ * not: they were numbered by the run's loop and never stored.
+ */
+export function eventsLostStep(count: number): TranscriptStep {
+  return warningStep(
+    "events_lost",
+    `${count} event(s) of this run could not be recorded: its transcript may be incomplete.`,
+    { count },
+  );
+}
+
 /** {@link fitTranscriptEntry}, logged when the entry was over the limit. */
 function fitEntry(entry: TranscriptEntryBody, owner: TranscriptOwner): TranscriptEntryBody {
   const fitted = fitTranscriptEntry(entry);

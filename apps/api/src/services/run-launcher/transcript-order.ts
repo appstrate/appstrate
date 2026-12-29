@@ -15,11 +15,7 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { TRANSCRIPT_ENTRY_EVENT, transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import {
-  emitThrough,
-  reportDropped,
-  type InProcessEventSink,
-} from "../run-loop/in-process-sink.ts";
+import { emitThrough, type InProcessEventSink } from "../run-loop/in-process-sink.ts";
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 
@@ -45,9 +41,7 @@ export function orderedRunSink(
     if (!held) return;
     const steps = held;
     held = null;
-    await Promise.all(
-      steps.map((step) => opened.handle(step).catch(reportDropped(runId, step.type))),
-    );
+    await Promise.allSettled(steps.map((step) => opened.handle(step)));
   };
 
   const handle = (event: RunEvent): Promise<EventReceipt | void> => {

@@ -17,6 +17,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { CHAT_TOOL_STEP_BUDGET } from "@appstrate/core/chat-turn-metadata";
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
 import { runMessageLoop } from "../../../../src/services/chat-messages/loop.ts";
@@ -142,7 +143,7 @@ async function runStubbedTurn(abortSettles: boolean) {
       sink: {
         append: async (entry) => {
           entries.push(entry);
-          return entries.length + 1;
+          return { entryId: String(entries.length + 1) };
         },
         end: async (ending) => {
           entries.push(ending.step);
@@ -232,7 +233,7 @@ describe("message loop teardown", () => {
           await messageLoopInput({
             modelBinding: BINDING,
             sink: {
-              append: async () => 2,
+              append: async () => ({ entryId: "2" }),
               end: async (ending) => void steps.push(ending.step),
               live: NOT_STREAMED,
             },
@@ -261,11 +262,11 @@ describe("message loop teardown", () => {
       // stored by then or the next turn reads a history without it.
       const transport = mcpTransport();
       const order: string[] = [];
-      const store = async (entry: TranscriptEntryBody): Promise<number> => {
+      const store = async (entry: TranscriptEntryBody): Promise<EventReceipt> => {
         const name = entry.kind === "step" ? entry.type : entry.role;
         await Bun.sleep(50);
         order.push(`stored:${name}`);
-        return order.length + 1;
+        return { entryId: String(order.length + 1) };
       };
       const listeners: Array<(event: unknown) => void> = [];
       let prompts = 0;

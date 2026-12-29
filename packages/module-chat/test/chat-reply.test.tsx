@@ -166,6 +166,14 @@ describe("a settled reply", () => {
     expect(html).toContain("attention");
   });
 
+  it("counts the events of the turn that were lost", () => {
+    const html = render([
+      stepEntry("e_s1", "warning", { code: "events_lost", message: "m", count: 2 }, "warn"),
+      turnEndEntry("e_end"),
+    ]);
+    expect(html).toContain("transcript.step.warning.events_lost:2");
+  });
+
   it("says a stopped turn was stopped", () => {
     const html = render([
       assistantEntry("e_a", "début"),

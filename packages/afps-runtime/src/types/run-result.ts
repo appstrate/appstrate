@@ -73,6 +73,12 @@ export interface TerminalRunResult extends RunResult {
    * have reported no usage. Believed of the in-process loop alone, as {@link handedOver}.
    */
   cutAtDeadline?: true;
+  /**
+   * The sequence of the last event the emitter handed out, stored or not. Past the last one the
+   * platform stored, the events between were lost and the run's transcript says so. Stated by the
+   * sink that numbers the events; absent from an emitter that does not know it.
+   */
+  lastSequence?: number;
 }
 
 /**

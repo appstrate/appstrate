@@ -925,6 +925,9 @@ describe("filters, search, counts, text", () => {
     expect(warning({ code: "model_fallback", message: "m" })).toBe(
       "transcript.step.warning.model_fallback",
     );
+    expect(warning({ code: "events_lost", message: "m", count: 3 })).toBe(
+      "transcript.step.warning.events_lost:3",
+    );
     expect(warning({ code: "another_warning", message: "m" })).toBe("m");
   });
 

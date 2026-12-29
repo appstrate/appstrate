@@ -58,6 +58,7 @@ import {
   persistRunEvent,
   runToolCallCount,
   runUsageSnapshot,
+  storesEntry,
   writeRunnerLedgerRow,
 } from "./run-launcher/appstrate-event-sink.ts";
 import { awaitRunProxyMetering } from "./llm-proxy/metering.ts";
@@ -69,8 +70,10 @@ import {
   runAgentIdentity,
 } from "./state/runs.ts";
 import {
+  appendTranscriptEntries,
   appendTranscriptEntry,
   eventRejectedStep,
+  eventsLostStep,
   readLastOutputStep,
   warningStep,
 } from "./state/transcript.ts";
@@ -109,7 +112,19 @@ interface IngestRunEventInput {
   run: RunSinkContext;
   envelope: CloudEventEnvelope;
   webhookId: string;
+  /**
+   * The emitter hands its events over strictly one at a time: a sequence missing before this one
+   * never comes, so it is claimed over instead of waited for.
+   */
+  inOrder?: boolean;
+  /**
+   * Run in the transaction storing the event's transcript entry, before it; not for an entry that is
+   * refused. The run's row is held then, and the transcript's advisory lock is not yet.
+   */
+  beforeEntry?: BeforeEntry;
 }
+
+export type BeforeEntry = (tx: Tx) => Promise<void>;
 
 interface FinalizeRunInput {
   run: RunSinkContext;
@@ -231,14 +246,14 @@ async function refreshSequence(run: RunSinkContext): Promise<boolean> {
  *
  *   1. Reject if the `webhook-id` has already been processed for this run
  *      (Redis dedup; idempotent 200 to the caller).
- *   2. If `envelope.sequence === last_event_sequence + 1`, fast-path: CAS
+ *   2. If `envelope.sequence === last_event_sequence + 1`, or `inOrder`, fast-path: CAS
  *      the counter, dispatch to {@link persistRunEvent}, and return.
  *   3. Otherwise, append to a per-run Redis sorted set keyed by sequence.
  *      The next contiguous-prefix flush (triggered by the next arrival or a
  *      terminal event) drains the buffer in sequence order.
  */
 export async function ingestRunEvent(input: IngestRunEventInput): Promise<IngestOutcome> {
-  const { run, envelope, webhookId } = input;
+  const { run, webhookId } = input;
 
   // 1. Replay check — SET … EX … NX atomically rejects a duplicate webhook-id.
   const replayKey = `${REPLAY_KEY_PREFIX}${run.id}:${webhookId}`;
@@ -250,7 +265,7 @@ export async function ingestRunEvent(input: IngestRunEventInput): Promise<Ingest
   if (!claimed) return { status: "replay" };
 
   try {
-    return await ingestInner(run, envelope);
+    return await ingestInner(input);
   } catch (err) {
     // Release the replay key so the runner's retry (same webhook-id, fresh
     // attempt over the wire) is not silently absorbed by the replay check.
@@ -262,16 +277,17 @@ export async function ingestRunEvent(input: IngestRunEventInput): Promise<Ingest
   }
 }
 
-async function ingestInner(
-  run: RunSinkContext,
-  envelope: CloudEventEnvelope,
-): Promise<IngestOutcome> {
+async function ingestInner(input: IngestRunEventInput): Promise<IngestOutcome> {
+  const { run, envelope, inOrder, beforeEntry } = input;
   const event = runEventFromEnvelope(envelope, run.id);
   const sequence = envelope.sequence;
 
-  // 2. Fast path: contiguous sequence.
-  if (sequence === run.lastEventSequence + 1) {
-    const outcome = await persistEventAndAdvance(run, event, sequence);
+  // Already-seen sequence → idempotent ack, no-op.
+  if (sequence <= run.lastEventSequence) return { status: "replay" };
+
+  // 2. Fast path: contiguous sequence, or one nothing will come before.
+  if (inOrder || sequence === run.lastEventSequence + 1) {
+    const outcome = await persistEventAndAdvance(run, event, sequence, beforeEntry);
     if (outcome === "sink_closed") {
       // The middleware's `assertSinkOpen` snapshot passed but finalize won
       // the race before the CAS committed. Surface the same 410 wire code
@@ -280,13 +296,12 @@ async function ingestInner(
       // 410 means "stop sending", not "resend".
       throw gone("run_sink_closed", `run ${run.id} sink was closed while the event was in flight`);
     }
+    // Another path moved the run on, short of this event: judged again on the refreshed snapshot.
+    if (outcome === "lost_race" && run.lastEventSequence < sequence) return ingestInner(input);
     await drainBufferedEvents(run);
     const receipt = outcome === "lost_race" ? undefined : outcome.claimed;
     return { status: "persisted", sequence, ...(receipt ? { receipt } : {}) };
   }
-
-  // Already-seen sequence → idempotent ack, no-op.
-  if (sequence <= run.lastEventSequence) return { status: "replay" };
 
   // 3. Out of order — buffer.
   await bufferEvent(run.id, sequence, event);
@@ -329,8 +344,9 @@ async function ingestInner(
  *      CAS-update the run row (status, result, cost, sink_closed_at), then
  *      build the terminal params of the broadcast.
  *      Idempotent: zero rows affected = already finalized.
- *   7. Record an output validation failure as a step, then emit `onRunStatusChange` (modules
- *      react asynchronously).
+ *      The same transaction records, as steps, the events the emitter handed out and the platform
+ *      never stored, and an output validation failure.
+ *   7. Emit `onRunStatusChange` (modules react asynchronously).
  *
  * Idempotent by CAS on `sink_closed_at IS NULL`: concurrent finalize retries
  * from HttpSink end up applying once.
@@ -608,6 +624,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   // does NO storage I/O — the outbox worker performs the physical deletes — so
   // it adds no latency to the terminal broadcast below.)
   let closedAt: number | undefined;
+  let lost = 0;
   const closed = await db.transaction(async (tx) => {
     // Cost and its provenance are read together, AFTER the barriers above so
     // both see the run's terminal runner row and proxy rows, and under the run
@@ -654,34 +671,34 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
             : validatedUsage,
       })
       .where(and(eq(runs.id, run.id), sql`sink_closed_at IS NULL`))
-      .returning({ id: runs.id });
+      .returning({ lastEventSequence: runs.lastEventSequence });
     // Only the CAS winner enqueues — a losing retry would re-enqueue keys the
     // winner already queued (deduped by the outbox, but pointless work).
     if (closed.length > 0) {
-      if (message) {
-        closedAt = await appendTranscriptEntry(
-          scope,
-          { runId: run.id, messageSessionId: run.messageSessionId },
-          input.closing ?? cutMessageEnd(run, status),
-          tx,
-        );
-      } else {
+      if (!message) {
         await enqueueStorageDeletion(tx, runWorkspaceDeletionJobs(run.id, "run_workspace_deleted"));
         // The run's read state (`run_reads`) and its bell entry commit WITH the
         // terminal status: the status change is what tells a client the run is
         // over, and a run-detail page marks the run read on that signal.
         await recordRunFinished(scope, run.id, tx, asked?.questions);
       }
-      // The run's last transcript entry commits with its terminal status: a run's transcript
+      // Events its emitter handed out after the last one stored: nothing else shows them missing.
+      lost = Math.max(0, (result.lastSequence ?? 0) - closed[0]!.lastEventSequence);
+      // The run's last transcript entries commit with its terminal status: a run's transcript
       // stream ends on that status (`services/transcript-stream.ts`) and reads nothing after it.
-      if (outputValidationErrors && errorMessage) {
-        await appendTranscriptEntry(
-          scope,
-          { runId: run.id, messageSessionId: run.messageSessionId },
-          warningStep("output_validation", errorMessage, { errors: outputValidationErrors }),
-          tx,
-        );
-      }
+      const positions = await appendTranscriptEntries(
+        scope,
+        { runId: run.id, messageSessionId: run.messageSessionId },
+        [
+          ...(lost > 0 ? [eventsLostStep(lost)] : []),
+          ...(message ? [input.closing ?? cutMessageEnd(run, status)] : []),
+          ...(outputValidationErrors && errorMessage
+            ? [warningStep("output_validation", errorMessage, { errors: outputValidationErrors })]
+            : []),
+        ],
+        tx,
+      );
+      closedAt = positions.at(-1);
     }
     return closed;
   });
@@ -702,6 +719,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     logger.debug("finalizeRun idempotent — sink already closed", { runId: run.id });
     return false;
   }
+  if (lost > 0) logEventsLost(run.id, lost, "end");
 
   // A message is read in its conversation: its answer marks it unread, and frees it for the next.
   if (message && closedAt !== undefined) {
@@ -930,7 +948,7 @@ async function persistEventAndAdvance(
   run: RunSinkContext,
   event: RunEvent,
   sequence: number,
-  opts: { allowGap?: boolean } = {},
+  beforeEntry?: BeforeEntry,
 ): Promise<AdvanceOutcome> {
   // Claim the sequence atomically BEFORE dispatching. The CAS is the
   // single point of serialisation across concurrent ingestion paths
@@ -942,14 +960,10 @@ async function persistEventAndAdvance(
   // means whoever loses the CAS observes zero affected rows and skips
   // dispatch entirely.
   //
-  // `allowGap`: relax the predecessor check to `lastEventSequence <
-  // sequence`. Used by the terminal drain in finalize when a fast-path
-  // POST never arrived for some intermediate sequence — the strict
-  // `= sequence - 1` CAS would otherwise reject every buffered event
-  // past the missing one and they would be silently lost.
-  const predicate = opts.allowGap
-    ? sql`${runs.lastEventSequence} < ${sequence}`
-    : eq(runs.lastEventSequence, sequence - 1);
+  // The CAS is on the exact snapshot, whether the event follows it or jumps
+  // over sequences that never came: those between the two are then lost, and
+  // their number is exact whatever races this claim.
+  const missing = sequence - run.lastEventSequence - 1;
 
   // Wrap the CAS + dispatch in a single transaction so a transient
   // INSERT failure inside `persistRunEvent` rolls the sequence advance
@@ -964,7 +978,11 @@ async function persistEventAndAdvance(
   // launcher, its model credential), whose deletion waits for the run to clear the reference.
   const claim = (
     write: (tx: Tx) => Promise<EventReceipt | undefined>,
-    { usage = null, toolCalls = 0 }: { usage?: TokenUsage | null; toolCalls?: number } = {},
+    {
+      before,
+      usage = null,
+      toolCalls = 0,
+    }: { before?: BeforeEntry; usage?: TokenUsage | null; toolCalls?: number } = {},
   ) =>
     db.transaction(async (tx): Promise<Exclude<AdvanceOutcome, string> | null> => {
       const rows = await tx
@@ -990,10 +1008,20 @@ async function persistEventAndAdvance(
           ...(usage ? { tokenUsage: usage } : {}),
           ...(toolCalls ? { toolCallCount: sql`${runs.toolCallCount} + ${toolCalls}` } : {}),
         })
-        .where(and(eq(runs.id, run.id), isNull(runs.sinkClosedAt), predicate))
+        .where(
+          and(
+            eq(runs.id, run.id),
+            isNull(runs.sinkClosedAt),
+            eq(runs.lastEventSequence, run.lastEventSequence),
+          ),
+        )
         .returning({ id: runs.id });
       if (rows.length === 0) return null;
 
+      await before?.(tx);
+      if (missing > 0) {
+        await appendTranscriptEntry(scope, { runId: run.id }, eventsLostStep(missing), tx);
+      }
       return { claimed: await write(tx) };
     });
 
@@ -1009,7 +1037,11 @@ async function persistEventAndAdvance(
           inferenceRoute: run.inferenceRoute,
           modelCost: run.modelCost,
         }),
-      { usage: runUsageSnapshot(event), toolCalls: runToolCallCount(event) },
+      {
+        ...(beforeEntry && storesEntry(event) ? { before: beforeEntry } : {}),
+        usage: runUsageSnapshot(event),
+        toolCalls: runToolCallCount(event),
+      },
     );
   } catch (err) {
     // A row-value failure (22xxx/23514) replays identically and would wedge the stream:
@@ -1056,6 +1088,7 @@ async function persistEventAndAdvance(
     return "lost_race";
   }
 
+  if (missing > 0) logEventsLost(run.id, missing, sequence);
   run.lastEventSequence = sequence;
 
   // Emit `run.started` for remote-origin runs at the moment the DB
@@ -1078,6 +1111,15 @@ async function persistEventAndAdvance(
   }
 
   return claimed;
+}
+
+/** `before`: the sequence stored after the gap, or the run's end. */
+function logEventsLost(runId: string, count: number, before: number | "end"): void {
+  logger.warn("run events lost: never stored, the run went on without them", {
+    runId,
+    count,
+    before,
+  });
 }
 
 async function bufferEvent(runId: string, sequence: number, event: RunEvent): Promise<void> {
@@ -1135,7 +1177,7 @@ async function drainBufferedEvents(
       continue;
     }
 
-    if (head.sequence === next) {
+    if (head.sequence === next || opts.allowGaps) {
       const outcome = await persistEventAndAdvance(run, head.event, head.sequence);
       if (outcome === "sink_closed") {
         // Finalize won mid-drain: the run is terminal, nothing more can be
@@ -1144,26 +1186,10 @@ async function drainBufferedEvents(
         logger.debug("drain stopped — sink closed mid-drain", { runId: run.id });
         return;
       }
+      // The winner of the race stopped short of this event: judged again on the refreshed snapshot.
+      if (outcome === "lost_race" && run.lastEventSequence < head.sequence) continue;
       // `claimed` persisted the event; `lost_race` means another drainer
-      // claimed this exact sequence (its event is persisted) — in both
-      // cases the buffered copy is spent.
-      if (!(await dropBufferedEvent(buffer, run.id, head.sequence))) return;
-      continue;
-    }
-
-    if (opts.allowGaps && head.sequence > next) {
-      logger.warn("remote run flushed with sequence gap", {
-        runId: run.id,
-        expectedSequence: next,
-        actualSequence: head.sequence,
-      });
-      const outcome = await persistEventAndAdvance(run, head.event, head.sequence, {
-        allowGap: true,
-      });
-      if (outcome === "sink_closed") {
-        logger.debug("gap drain stopped — sink closed mid-drain", { runId: run.id });
-        return;
-      }
+      // went past this sequence — in both cases the buffered copy is spent.
       if (!(await dropBufferedEvent(buffer, run.id, head.sequence))) return;
       continue;
     }

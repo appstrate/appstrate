@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 
+/** The entry's id, or nothing when the platform cannot tell it. */
+export type Receipt = EventReceipt | void;
+
 export interface EntryAppender {
-  (entry: TranscriptEntryBody | Promise<TranscriptEntryBody>, endedRunId?: string): Promise<number>;
+  (
+    entry: TranscriptEntryBody | Promise<TranscriptEntryBody>,
+    endedRunId?: string,
+  ): Promise<Receipt>;
   /** Resolves once every entry handed so far has been stored (or failed). */
   settled(): Promise<unknown>;
 }
@@ -15,13 +22,13 @@ export interface EntryAppender {
  * after it, never before. `endedRunId` goes to `store` with the entry.
  */
 export function createEntryAppender(
-  store: (entry: TranscriptEntryBody, endedRunId?: string) => Promise<number>,
+  store: (entry: TranscriptEntryBody, endedRunId?: string) => Promise<Receipt>,
 ): EntryAppender {
   let chain: Promise<unknown> = Promise.resolve();
   const append = (
     entry: TranscriptEntryBody | Promise<TranscriptEntryBody>,
     endedRunId?: string,
-  ): Promise<number> => {
+  ): Promise<Receipt> => {
     const stored = chain.then(async () => store(await entry, endedRunId));
     chain = stored.catch(() => {});
     return stored;

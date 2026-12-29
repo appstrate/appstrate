@@ -48,7 +48,7 @@ import { seedPackage, seedPackageVersion } from "../../helpers/seed.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import { failTranscriptInsert, clearTranscriptFault } from "../../helpers/transcript-fault.ts";
-import { runTranscriptRows } from "../../helpers/transcript.ts";
+import { runTranscriptRows, warningSteps } from "../../helpers/transcript.ts";
 import {
   finalizeRun,
   getRunSinkContext,
@@ -426,8 +426,8 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
   // `persistEventAndAdvance(seq=56)` but the strict CAS predicate
   // `lastEventSequence = seq - 1` rejected it (`last` was still 32),
   // the buffer entry was removed regardless, and the row was silently
-  // lost. The fix relaxes the CAS to `lastEventSequence < seq` in
-  // allowGap mode so the jump is honoured.
+  // lost. The CAS is on the snapshot the drain judged the head against, so
+  // the jump is honoured and what it jumps over is counted.
   it("finalize drains buffered events past a sequence gap (gap_fill regression)", async () => {
     const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
 
@@ -468,6 +468,95 @@ describe("POST /api/runs/:id/events — ingestion without Redis-specific couplin
       .map(stepMessage)
       .filter((message) => typeof message === "string" && message.startsWith("gap-"));
     expect(gapLogs.length).toBe(10);
+    // The sequence that never came is told, at its place.
+    expect(logs[0]!.entry).toMatchObject({ data: { code: "events_lost", count: 1 } });
+    expect(await warningSteps(runId, "events_lost")).toHaveLength(1);
+  });
+
+  const lostCounts = async (runId: string) =>
+    (await warningSteps(runId, "events_lost")).map(({ data }) => data.count);
+  const post = (runId: string, sequence: number) =>
+    postEvent(
+      runId,
+      buildEnvelope(runId, TRANSCRIPT_ENTRY_EVENT, logStepData(`event-${sequence}`), sequence),
+    );
+  const ended = {
+    status: "success",
+    durationMs: 100,
+    usage: { input_tokens: 10, output_tokens: 5 },
+  };
+
+  it("tells the last events its runner handed out and never delivered, once", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await post(runId, 1);
+
+    expect((await postFinalize(runId, { ...ended, lastSequence: 3 })).status).toBe(200);
+    expect((await postFinalize(runId, { ...ended, lastSequence: 9 })).status).toBe(410);
+
+    expect((await runTranscriptRows(runId)).map((row) => row.entry)).toMatchObject([
+      { data: { message: "event-1" } },
+      { type: "warning", level: "warn", data: { code: "events_lost", count: 2 } },
+    ]);
+    const [row] = await db.select().from(runs).where(eq(runs.id, runId));
+    expect(row).toMatchObject({ status: "success", error: null });
+  });
+
+  for (const [what, stated] of [
+    ["states no last sequence", {}],
+    ["states one the platform cannot read", { lastSequence: "3" }],
+    ["states the last one stored", { lastSequence: 3 }],
+  ] as const) {
+    it(`tells no loss when every event came, out of order, and its runner ${what}`, async () => {
+      const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+      for (const sequence of [3, 2, 1]) await post(runId, sequence);
+      // Drained live, before the end.
+      expect((await runTranscriptRows(runId)).map(stepMessage)).toEqual([
+        "event-1",
+        "event-2",
+        "event-3",
+      ]);
+      expect((await postFinalize(runId, { ...ended, ...stated })).status).toBe(200);
+      expect(await runTranscriptRows(runId)).toHaveLength(3);
+    });
+  }
+
+  it("counts every missing event once, whatever races the end of the run", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    for (const sequence of [3, 6]) await post(runId, sequence);
+
+    const body = { ...ended, lastSequence: 8 };
+    await Promise.all([
+      post(runId, 1),
+      postFinalize(runId, body),
+      post(runId, 5),
+      postFinalize(runId, body),
+      post(runId, 2),
+    ]);
+
+    const lost = (await lostCounts(runId)).reduce<number>((sum, count) => sum + Number(count), 0);
+    const stored = (await runTranscriptRows(runId))
+      .map(stepMessage)
+      .filter((message) => String(message).startsWith("event-"));
+    expect(new Set(stored).size).toBe(stored.length);
+    expect(stored).toContain("event-6");
+    expect(lost + stored.length).toBe(8);
+  });
+
+  it("judges a buffered event again when another claim stopped short of it", async () => {
+    const runId = await seedRunWithSink(ctx, "@test/ingest-agent");
+    await post(runId, 5);
+    const stale = (await getRunSinkContext(runId))!;
+    for (const sequence of [1, 2]) await post(runId, sequence);
+
+    await finalizeRun({ run: stale, result: { ...emptyRunResult(), ...ended, status: "success" } });
+
+    expect((await runTranscriptRows(runId)).map(stepMessage)).toEqual([
+      "event-1",
+      "event-2",
+      expect.stringContaining("2 event(s)"),
+      "event-5",
+    ]);
+    expect(await lostCounts(runId)).toEqual([2]);
   });
 
   // Regression for the dead buffer head. `buffer.remove` runs OUTSIDE the
@@ -2925,7 +3014,7 @@ describe("Postgres-poisoned values (#1501)", () => {
     expect(row).toMatchObject({ status: "success", lastEventSequence: 3 });
     expect(row.sinkClosedAt).not.toBeNull();
     const logs = await readLogs(runId);
-    expect(timeline(logs)).toEqual(["one", "<dropped>"]);
+    expect(timeline(logs)).toEqual(["one", expect.stringContaining("1 event(s)"), "<dropped>"]);
     expectPlaceholder(logs, 3, "22P05");
   });
 

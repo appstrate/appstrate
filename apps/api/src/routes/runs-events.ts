@@ -106,6 +106,9 @@ export const RunResultSchema = z
     // `runs.cost` is correct even when `process.exit()` aborts the
     // metric POST. Degrades to undefined on a bad value.
     cost: z.number().nonnegative().optional().catch(undefined),
+    // The sequence of the last event the runner handed out: what it is past the
+    // last stored one was lost. Degrades to undefined, which claims no loss.
+    lastSequence: z.number().int().nonnegative().optional().catch(undefined),
   })
   .passthrough()
   .superRefine((body, ctx) => {
@@ -210,6 +213,7 @@ export function createRunsEventsRouter(mcpRatePerMin = RUN_ROUTE_RATE_PER_MIN) {
       ...(d.durationMs !== undefined ? { durationMs: d.durationMs } : {}),
       ...(usage ? { usage } : {}),
       ...(d.cost !== undefined ? { cost: d.cost } : {}),
+      ...(d.lastSequence !== undefined ? { lastSequence: d.lastSequence } : {}),
     };
 
     await finalizeRun({ run, result });

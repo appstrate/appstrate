@@ -8,7 +8,7 @@
  * sink once.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
@@ -18,11 +18,13 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { getTestApp } from "../../helpers/app.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { runTranscript, runTranscriptRows } from "../../helpers/transcript.ts";
+import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage } from "../../helpers/seed.ts";
 import { gone } from "@appstrate/core/api-errors";
 import { SINK_EVENT_BACKOFF, SINK_EVENT_MAX_ATTEMPTS } from "@appstrate/afps-runtime/sinks";
 import { openInProcessEventSink } from "../../../src/services/run-loop/in-process-sink.ts";
+import { logger } from "../../../src/lib/logger.ts";
 import { ingestRunEvent } from "../../../src/services/run-event-ingestion.ts";
 
 getTestApp();
@@ -280,7 +282,7 @@ describe("in-process event sink", () => {
       },
     });
 
-    await expect(sink.handle(progress(runId, "lost"))).rejects.toThrow("database down");
+    await expect(sink.handle(progress(runId, "refused"))).rejects.toThrow("database down");
     expect(calls).toBe(SINK_EVENT_MAX_ATTEMPTS);
     expect(sleeps).toBe(SINK_EVENT_MAX_ATTEMPTS - 1);
   });
@@ -302,5 +304,79 @@ describe("in-process event sink", () => {
     await expect(sink.handle(progress(runId, "closed"))).rejects.toMatchObject({ status: 410 });
     expect(calls).toBe(1);
     expect(sleeps).toBe(0);
+  });
+
+  describe("an event refused for good", () => {
+    beforeEach(() => failTranscriptInsert("SECRET", "40001"));
+    afterEach(clearTranscriptFault);
+    const openAtOnce = (runId: string) =>
+      openInProcessEventSink(runId, { sleep: () => Promise.resolve() });
+    const told = async (runId: string) =>
+      (await runTranscript(runId)).map(
+        (entry) => entry.kind === "step" && (entry.data.count ?? entry.data.message),
+      );
+
+    it("holds none of the next ones, before which the transcript counts what is missing", async () => {
+      const runId = await seedOpenRun(ctx);
+      const sink = await openAtOnce(runId);
+      for (const message of ["one", "SECRET", "SECRET", "two", "three"]) {
+        sink.emit(progress(runId, message));
+      }
+      await sink.drain();
+
+      // The run is still open.
+      expect(await told(runId)).toEqual(["one", 2, "two", "three"]);
+      expect((await readRun(runId)).lastEventSequence).toBe(5);
+
+      await sink.finalize(succeeded());
+      expect(await told(runId)).toEqual(["one", 2, "two", "three"]);
+      expect((await readRun(runId)).status).toBe("success");
+    });
+
+    it("is told as the run ends when nothing comes after it, the status unchanged", async () => {
+      const runId = await seedOpenRun(ctx);
+      const sink = await openAtOnce(runId);
+      sink.emit(progress(runId, "one"));
+      sink.emit(progress(runId, "SECRET"));
+
+      await sink.finalize(succeeded());
+
+      expect(await told(runId)).toEqual(["one", 1]);
+      expect((await readRun(runId)).status).toBe("success");
+    });
+
+    it("is logged once, without its content, whether its emitter waits for it or not", async () => {
+      const runId = await seedOpenRun(ctx);
+      const sink = await openAtOnce(runId);
+      const errors = spyOn(logger, "error");
+      try {
+        await expect(sink.handle(progress(runId, "SECRET"))).rejects.toThrow();
+        sink.emit(progress(runId, "SECRET"));
+        await sink.drain();
+        expect(errors.mock.calls.map(([, fields]) => fields)).toEqual(
+          [1, 2].map((sequence) => ({
+            runId,
+            eventType: "appstrate.transcript.entry",
+            sequence,
+            error: "injected transcript fault",
+          })),
+        );
+      } finally {
+        errors.mockRestore();
+      }
+    });
+  });
+
+  it("logs no error for an event its closed run refuses", async () => {
+    const runId = await seedOpenRun(ctx);
+    const sink = await openInProcessEventSink(runId);
+    await sink.finalize(succeeded());
+    const errors = spyOn(logger, "error");
+    try {
+      await expect(sink.handle(progress(runId, "too late"))).rejects.toMatchObject({ status: 410 });
+      expect(errors.mock.calls).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });

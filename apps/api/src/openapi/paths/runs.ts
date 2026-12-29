@@ -2201,7 +2201,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Terminal RunResult — close the sink (HMAC, idempotent)",
       description:
-        'Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay after the sink is closed returns `200 { ok: true }` without re-broadcasting.\n\nThe runner declares the outcome; the platform infers none of it. `status` is required, and `usage` is required when `status` is `success` — either missing is a 400. Two rules can still turn a reported `success` into `failed`: an output that violates the agent\'s declared output schema, and a `usage` with zero `input_tokens` and zero `output_tokens`, which means the LLM was never reached (the run is failed with a "could not reach the LLM API" error). On any other status, a missing `usage` keeps the last cumulative usage the run reported through `appstrate.metric` events.',
+        'Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay after the sink is closed returns `200 { ok: true }` without re-broadcasting.\n\nEvents the runner handed out and the platform never stored are told in the run\'s transcript, by a `warning` step whose `data` is `{ code: "events_lost", count }`: one where stored events surround the missing ones, and one at the end when `lastSequence` is past the last event stored. The status does not change.\n\nThe runner declares the outcome; the platform infers none of it. `status` is required, and `usage` is required when `status` is `success` — either missing is a 400. Two rules can still turn a reported `success` into `failed`: an output that violates the agent\'s declared output schema, and a `usage` with zero `input_tokens` and zero `output_tokens`, which means the LLM was never reached (the run is failed with a "could not reach the LLM API" error). On any other status, a missing `usage` keeps the last cumulative usage the run reported through `appstrate.metric` events.',
       parameters: [
         { name: "id", in: "path", required: true, schema: { type: "string" } },
         { name: "webhook-id", in: "header", required: true, schema: { type: "string" } },
@@ -2216,7 +2216,7 @@ const canonicalRunsPaths = {
             schema: {
               type: "object",
               description:
-                "AFPS runtime `TerminalRunResult` — `output`, the required terminal `status`, optional `error`/`durationMs`, and authoritative `usage`/`cost`. Unknown top-level keys are ignored.",
+                "AFPS runtime `TerminalRunResult` — `output`, the required terminal `status`, optional `error`/`durationMs`/`lastSequence`, and authoritative `usage`/`cost`. Unknown top-level keys are ignored.",
               required: ["status"],
               properties: {
                 output: {},
@@ -2257,6 +2257,12 @@ const canonicalRunsPaths = {
                   type: "number",
                   minimum: 0,
                   description: "Authoritative terminal run cost in USD, written to the `runs` row.",
+                },
+                lastSequence: {
+                  type: "integer",
+                  minimum: 0,
+                  description:
+                    "The `sequence` of the last event the runner handed out, delivered or not. Without it, events lost at the end of the run go unnoticed. A malformed value is ignored.",
                 },
               },
             },

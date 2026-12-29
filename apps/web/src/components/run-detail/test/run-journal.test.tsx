@@ -83,6 +83,20 @@ describe("a run's transcript", () => {
     expect(none.skeletons()).toBe(0);
   });
 
+  it("says how many of its events were lost, where they are missing", async () => {
+    const lost = (id: string, count: number) => ({
+      id,
+      turn_id: "trn_1",
+      kind: "step",
+      type: "warning",
+      level: "warn",
+      data: { code: "events_lost", message: "m", count },
+    });
+    expect((await opened([lost("0", 1), ...entries, lost("2", 3)])).said()).toMatch(
+      /1 événement n’a pas pu être enregistré : la trace est peut-être incomplète\..*Fini\..*3 événements n’ont pas pu être enregistrés : la trace est peut-être incomplète\./s,
+    );
+  });
+
   it("keeps saying a part while a retry reads again, its retry off until it has read", async () => {
     let page = 0;
     const page1 = { object: "list", data: entries, total: 9, hasMore: true };

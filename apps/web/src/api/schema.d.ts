@@ -7430,6 +7430,8 @@ export interface paths {
          * Terminal RunResult — close the sink (HMAC, idempotent)
          * @description Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay after the sink is closed returns `200 { ok: true }` without re-broadcasting.
          *
+         *     Events the runner handed out and the platform never stored are told in the run's transcript, by a `warning` step whose `data` is `{ code: "events_lost", count }`: one where stored events surround the missing ones, and one at the end when `lastSequence` is past the last event stored. The status does not change.
+         *
          *     The runner declares the outcome; the platform infers none of it. `status` is required, and `usage` is required when `status` is `success` — either missing is a 400. Two rules can still turn a reported `success` into `failed`: an output that violates the agent's declared output schema, and a `usage` with zero `input_tokens` and zero `output_tokens`, which means the LLM was never reached (the run is failed with a "could not reach the LLM API" error). On any other status, a missing `usage` keeps the last cumulative usage the run reported through `appstrate.metric` events.
          */
         post: operations["finalizeRemoteRun"];
@@ -41643,6 +41645,8 @@ export interface operations {
                     usage?: components["schemas"]["TokenUsage"];
                     /** @description Authoritative terminal run cost in USD, written to the `runs` row. */
                     cost?: number;
+                    /** @description The `sequence` of the last event the runner handed out, delivered or not. Without it, events lost at the end of the run go unnoticed. A malformed value is ignored. */
+                    lastSequence?: number;
                 };
             };
         };

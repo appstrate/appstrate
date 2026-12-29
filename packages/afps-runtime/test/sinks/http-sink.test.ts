@@ -184,7 +184,22 @@ describe("HttpSink", () => {
     const req = server.received[0]!;
     expect(req.url).toBe("/events/finalize");
     expect(req.headers[RUNNER_PROTOCOL_HEADER.toLowerCase()]).toBe(RUNNER_PROTOCOL_VERSION);
-    expect(JSON.parse(req.body)).toEqual(SAMPLE_RESULT);
+    expect(JSON.parse(req.body)).toEqual({ ...SAMPLE_RESULT, lastSequence: 0 });
+  });
+
+  it("states the last sequence it handed out, whether that event was delivered or not", async () => {
+    const sink = new HttpSink({
+      url: server.url,
+      finalizeUrl: server.finalizeUrl,
+      runSecret: RUN_SECRET,
+    });
+    await sink.handle(SAMPLE_EVENT);
+    server.setTransientFailures(1, 400);
+    await expect(sink.handle(SAMPLE_EVENT)).rejects.toThrow();
+
+    await sink.finalize(SAMPLE_RESULT);
+
+    expect(JSON.parse(server.received.at(-1)!.body).lastSequence).toBe(2);
   });
 
   it("retries transient 5xx errors with exponential backoff", async () => {

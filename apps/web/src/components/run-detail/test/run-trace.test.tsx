@@ -211,6 +211,20 @@ describe("a run's Trace", () => {
     expect((await trace()).said()).not.toContain("Poursuit");
   });
 
+  it("says how many of its events were lost", async () => {
+    const lost = {
+      id: "1",
+      turn_id: "trn_1",
+      kind: "step",
+      type: "warning",
+      level: "warn",
+      data: { code: "events_lost", message: "m", count: 2 },
+    };
+    expect((await trace("", {}, [lost])).said()).toContain(
+      "2 événements n’ont pas pu être enregistrés : la trace est peut-être incomplète.",
+    );
+  });
+
   it("says that a run kept no transcript, or has written nothing yet", async () => {
     expect((await trace("", {}, [])).said()).toBe("Aucun transcript n’est conservé pour ce run.");
     expect((await trace("", { status: "running" }, [])).said()).toBe(

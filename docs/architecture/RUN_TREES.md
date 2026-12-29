@@ -52,8 +52,8 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   both are null for it. What the tool returns: `docs/site/features/tools.mdx`, "Run context".
 - **`tool_call_count`.** The run's own `tool_call` parts. `createRun` writes 0 and
   `persistEventAndAdvance` adds those of each assistant message in the write that claims its
-  sequence, so a replay counts once and a rejected entry nothing. NULL is a run created before the
-  column: it stays NULL, and makes the sum above it `null`.
+  sequence, so a replay counts once and a rejected entry nothing. A chat message's are counted
+  too. NULL is a run created before the column: it stays NULL, and makes the sum above it `null`.
 - **The frame.** `run_update` carries `rootRunId`, so a list knows which root a sub-run's change
   concerns. Deleting a root nulls its members' `root_run_id`: they become roots, and each sends its
   frame.

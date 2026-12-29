@@ -18,6 +18,7 @@
  */
 
 import { describe, it, expect, afterAll, afterEach, mock, spyOn } from "bun:test";
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
   CHAT_FINAL_STEP_SYSTEM_PROMPT,
@@ -627,11 +628,11 @@ async function runTurn(
   const entries: TranscriptEntryBody[] = [];
   /** What the sink stored, with the position it answered. */
   const stored: TranscriptEntry[] = [];
-  const store = (entry: TranscriptEntryBody): number => {
+  const store = (entry: TranscriptEntryBody): EventReceipt => {
     entries.push(entry);
-    const id = Number(prompt.id) + entries.length;
-    stored.push({ ...entry, id: String(id), turn_id: "trn_1" } as TranscriptEntry);
-    return id;
+    const entryId = String(Number(prompt.id) + entries.length);
+    stored.push({ ...entry, id: entryId, turn_id: "trn_1" } as TranscriptEntry);
+    return { entryId };
   };
   const outcome = await runMessageLoop({
     modelBinding: binding,
@@ -1198,11 +1199,11 @@ describe("runMessageLoop against a stub provider", () => {
         sink: (base) => ({
           ...base,
           append: async (entry) => {
-            const id = await base.append(entry);
+            const receipt = await base.append(entry);
             if (entry.kind === "step" && entry.type === "error") {
               await Bun.sleep(Math.max(0, deadlineAt - Date.now()) + 100);
             }
-            return id;
+            return receipt;
           },
         }),
       });
@@ -3235,9 +3236,9 @@ describe("runMessageLoop against a stub provider", () => {
       sink: (base) => ({
         ...base,
         append: async (...entry) => {
-          const position = await base.append(...entry);
+          const receipt = await base.append(...entry);
           await stored();
-          return position;
+          return receipt;
         },
       }),
     });

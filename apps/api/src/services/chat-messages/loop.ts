@@ -60,7 +60,7 @@ import {
   type MessageToolsAccess,
   type OpenedMessageTools,
 } from "./open-tools.ts";
-import { createEntryAppender } from "./entry-appender.ts";
+import { createEntryAppender, type Receipt } from "./entry-appender.ts";
 import { chatToolResponse } from "./tool-response.ts";
 import { presentedCalls } from "./call-presentation.ts";
 import { conversationHost, userModelText, type ConversationHostOptions } from "./history.ts";
@@ -89,10 +89,10 @@ export interface MessageEnding extends Pick<LoopEnding, "finishReason" | "asked"
 /** Where a message's entries go: stored in order, what is being written streamed. */
 export interface MessageSink {
   /**
-   * Store one entry of the turn after every one handed before it; resolves with its position.
+   * Store one entry of the turn after every one handed before it; rejects for one that is not stored.
    * `endedRunId`: the run whose end the entry tells, the response of a call that returned it ended.
    */
-  append(entry: TranscriptEntryBody, endedRunId?: string): Promise<number>;
+  append(entry: TranscriptEntryBody, endedRunId?: string): Promise<Receipt>;
   /** What the loop has used so far, after each model request. */
   metric?(event: RunEvent): void;
   /** Ends the message's run; every entry handed before is stored. */
@@ -385,7 +385,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
   };
 
   /** Stores one entry of the loop, as the conversation shows it. */
-  const store = async (entry: TranscriptEntryBody): Promise<number | undefined> => {
+  const store = async (entry: TranscriptEntryBody): Promise<Receipt> => {
     if (entry.kind === "message" && entry.role === "assistant") {
       const text = entry.parts.flatMap((part) =>
         part.type === "text" && part.content ? [part.content] : [],
@@ -416,7 +416,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
         });
         return append(entry);
       case "turn_end":
-        return void (await endMessage(entry.data));
+        return endMessage(entry.data);
       default:
         return append(entry);
     }
@@ -452,8 +452,7 @@ export async function runMessageLoop(input: MessageLoopInput): Promise<MessageOu
       // Neither is kept: the instructions weigh more than what is said, the timings are logged.
       if (entry.kind === "message" && entry.role === "system") return;
       if (entry.kind === "step" && entry.type === "runtime_ready") return loopReady(entry.data);
-      const id = await store(entry);
-      return id === undefined ? undefined : { entryId: String(id) };
+      return store(entry);
     },
     // The message ended with its `turn_end`, what it used included.
     async finalize() {},

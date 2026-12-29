@@ -712,6 +712,7 @@ const ALERT_REASON_KEYS: Record<string, string> = {
 const WARNING_KEYS: Record<string, string> = {
   appstrate_tools_not_given: "transcript.step.warning.appstrate_tools_not_given",
   appstrate_tools_unavailable: "transcript.step.warning.appstrate_tools_unavailable",
+  events_lost: "transcript.step.warning.events_lost",
   model_fallback: "transcript.step.warning.model_fallback",
 };
 
@@ -781,7 +782,9 @@ export function stepText(
     }
     case "warning": {
       const key = WARNING_KEYS[stringOf(data.code) ?? ""];
-      detail = key ? t(key) : (stringOf(data.message) ?? stringOf(data.code));
+      detail = key
+        ? t(key, typeof data.count === "number" ? { count: data.count } : undefined)
+        : (stringOf(data.message) ?? stringOf(data.code));
       break;
     }
     case "compaction":

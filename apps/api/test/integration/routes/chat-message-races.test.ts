@@ -336,15 +336,31 @@ describe("messages that race, stop or lose their process", () => {
     }
   });
 
-  it("writes nothing more once its run was closed elsewhere", async () => {
-    const { entered, open } = script.held();
+  it("stops and writes nothing more once its run was closed elsewhere", async () => {
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const { requests } = script(async (_request, signal) => {
+      // Whatever it asks after the closing is answered by its stop alone.
+      if (requests.length > 1) {
+        await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal)));
+      }
+      entered.resolve();
+      await gate.promise;
+      return { name: "note", arguments: { content: "Trop tard." } };
+    });
     const runId = await chat.accepted(id, "bonjour");
-    await entered;
+    await entered.promise;
     await synthesiseFinalize(runId, { status: "failed", error: { message: "Lost" } });
     const closed = await kinds();
     expect(closed).toEqual(["user", "turn_end"]);
-    open();
-    await waitUntil("its seat", async () => piChatConcurrencyStats().active === 0);
+    const errors = spyOn(logger, "error");
+    try {
+      gate.resolve();
+      await waitUntil("its seat", async () => piChatConcurrencyStats().active === 0);
+      expect(errors.mock.calls).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
     expect(await kinds()).toEqual(closed);
     expect(await runEnded(runId)).toMatchObject({ status: "failed" });
   });
