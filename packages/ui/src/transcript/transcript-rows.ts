@@ -18,7 +18,7 @@
  *   footer, never a line;
  * - a `run_launched` step gives the call that launched the run its run, and a step telling runs ended
  *   gives that call how its run ended. It is a line, that run's, only once its transcript settled
- *   with neither that call nor its response: both were lost;
+ *   with no call that can carry the run;
  * - a call that wrote a step of its own is no line, the step says it: the platform's `log` (its
  *   words), `publish_file` (the file's name), `output`. One that failed wrote none, and is drawn;
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
@@ -416,7 +416,7 @@ export function transcriptItems(
     if (entry.kind === "step") {
       const alone = held.get(partItemId(entry.id, 0))?.launched;
       if (alone) {
-        // Which tool launched it was lost with the call.
+        // No call carries the run: which tool launched it is unknown.
         const lost = { id: alone.tool_call_id, name: "start_run", arguments: undefined };
         items.push({ ...toolItem(lost, entry.id, 0), state: "success" });
       } else if (

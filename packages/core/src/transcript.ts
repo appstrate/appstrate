@@ -271,8 +271,8 @@ export type TranscriptStepLevel = (typeof TRANSCRIPT_STEP_LEVELS)[number];
  * The `data` of a `run_launched` step: the run a tool call launched, recorded by the platform in
  * the launcher's transcript (a conversation's or a run's) when the run is created, so a reader
  * knows the call's run before the call returns. It gives the call its run, and a reader draws a line
- * for it only when both the call and its response were lost. Once the call's response names the run,
- * the response is what a reader reads.
+ * for it only when no call can carry the run once the transcript settled. Once the call's response
+ * names the run, the response is what a reader reads.
  */
 export const runLaunchedStepDataSchema = z.object({
   /** The `id` of the `tool_call` that launched the run. */
