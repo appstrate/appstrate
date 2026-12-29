@@ -222,7 +222,7 @@ The **Trace** tab reads one run from end to end, for whoever wants to know exact
 
 - It starts with what the run was launched with: the run it [continues](/features/continuing-runs), with its id and a link to it, then its input, folded, field by field.
 - Every entry has its own line: the system instructions, the message the agent received, its texts, its reasoning, each tool call and each step of the platform. The system instructions and the message received are the exact text sent to the model, ready to copy. Long texts are folded, except the message received; a click opens one, **Unfold all** opens them all.
-- A click on a tool call opens its page: its arguments and its response, to copy. The arrows at the top lead to the previous and the next call, among those your filter or search kept. Back in the list, the last call you read is marked.
+- A click on a tool call, here or in the Journal, opens its page: its arguments and its response, to copy. The arrows at the top lead to the previous and the next call of the run, or to those your filter or search kept. Back in the list, the last call you read is marked.
 - You can filter by kind and search. The search also reads the arguments and the responses of the tools: a call found there says **in the content** on its line. A response too long to be stored whole is searched as far as it was kept.
 - You can copy the transcript or export it as JSON. **Details** at the end of any other line opens its raw entry, to copy.
 - `?entry=<id>` links to one entry, and `?entry=<id>&action=<tool call id>` to one tool call: the Trace opens on that line, with the text unfolded or the page of the call open.
