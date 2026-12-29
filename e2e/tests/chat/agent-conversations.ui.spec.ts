@@ -211,12 +211,13 @@ test("the second message of a run opened alone moves nothing of what is above it
     await page.goto(addressesOf(org).studio(runRest(agent, first)));
     const opening = parts(page).first();
     await expect(box(page)).toBeVisible();
-    /** Where the first message, its answer and its run's number stand. */
+    await expect(opening.getByText("Réponse un", { exact: true })).toBeVisible();
+    /** Where the first message, its answer and its run's number stand, at one instant: the last becomes a link. */
     const places = () =>
-      Promise.all(
-        ["Demande un", "Réponse un", /^Run #\d+$/].map(async (text) => {
-          const { y } = (await opening.getByText(text, { exact: true }).boundingBox())!;
-          return y;
+      opening.evaluate((part) =>
+        [/^Demande un$/, /^Réponse un$/, /^Run #\d+$/].map((text) => {
+          const leaves = [...part.querySelectorAll("*")].filter((el) => !el.childElementCount);
+          return leaves.find((el) => text.test(el.textContent!))!.getBoundingClientRect().y;
         }),
       );
     const stood = await places();
@@ -227,6 +228,32 @@ test("the second message of a run opened alone moves nothing of what is above it
     await expect(parts(page).last()).toHaveAttribute("aria-current", "true");
     expect(await places()).toEqual(stood);
   });
+});
+
+test("the number of a run stays in place as the run ends, under that of the run above", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  await withModel(
+    apiClient,
+    async () => {
+      const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+      const first = await runOnce(apiClient, agent, { message: "Demande un" });
+      await page.goto(addressesOf(org).studio(runRest(agent, first)));
+      await say(page, "Demande deux lentement");
+      const [above, sent] = [parts(page).first(), parts(page).last()];
+      await expect(parts(page)).toHaveCount(2);
+      const left = async (of: Locator) =>
+        (await of.getByText(/^Run #\d+$/, { exact: true }).boundingBox())!.x;
+      await expect(sent.getByText("en cours", { exact: true })).toBeAttached();
+      const stood = await left(sent);
+      expect(Math.abs(stood - (await left(above)))).toBeLessThanOrEqual(1);
+      await expect(sent.getByText("succès", { exact: true })).toBeAttached();
+      expect(await left(sent)).toBe(stood);
+    },
+    10,
+  );
 });
 
 test("a conversation taken off the list stays with its agent, and a reply brings it back", async ({

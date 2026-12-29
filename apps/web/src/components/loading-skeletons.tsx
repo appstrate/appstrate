@@ -340,7 +340,7 @@ function MemoryTabBlocks() {
  * band that may come over it (`run-thread/running-sub-runs.tsx`), whether it is there or not.
  */
 export function ThreadColumn({ children }: { children: ReactNode }) {
-  return <div className={cn("pt-4 pb-14", THREAD_COLUMN_CLASS)}>{children}</div>;
+  return <div className={cn("pt-6 pb-14", THREAD_COLUMN_CLASS)}>{children}</div>;
 }
 
 const ANSWER = { activity: "w-28", lines: ["w-full", "w-11/12", "w-3/5"] };

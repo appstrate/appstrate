@@ -66,7 +66,7 @@ const WRITER = ["runs:read", "agents:read", "agents:run"];
 const TASK: Partial<EnrichedRun> = { message_field: null, input: { sujet: "Les baleines" } };
 const detailOf = (id: string) => runKeys.detail("org_1", "spc_a", id);
 /** The end of the row of a run that ended. */
-const ofRun = (number: number) => `succèsRun #${number}4,2 s`;
+const ofRun = (number: number) => `4,2 ssuccèsRun #${number}`;
 /** What a launch answers of the run it created: nothing of what the run's own read adds. */
 const launched = ({ can_message: _may, ...run }: EnrichedRun) => ({
   ...structuredClone(run),
@@ -251,7 +251,7 @@ describe("the parts of a thread", () => {
     const read = () => page.reads.filter((each) => each !== "exchange");
     expect(read()).toEqual(["run run_3", "transcript run_3", "files run_3"]);
     expect(page.questions()).toEqual(["Question 3"]);
-    expect(page.said().match(/succèsRun #\d4,2 s/g)).toHaveLength(5);
+    expect(page.said().match(/4,2 ssuccèsRun #\d/g)).toHaveLength(5);
     const drawn = page.parts();
     page.reads.length = 0;
     await page.comeNear("run_2");
@@ -293,7 +293,7 @@ describe("the parts of a thread", () => {
       drawn.push(page.said());
     }
     expect(drawn[0]).toMatch(
-      /Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.TracesuccèsRun #2/,
+      /Question 1.*1 action.*Fini\..*Question 2.*1 action.*Fini\.Trace4,2 ssuccèsRun #2/,
     );
     expect(drawn[1]).toBe(drawn[0]);
   });
@@ -349,7 +349,7 @@ describe("the parts of a thread", () => {
     expect([rows().length, working()]).toEqual([2, 1]);
     const [first, second] = rows();
     expect(first!.textContent).toBe(ofRun(1));
-    expect(second!.textContent).toMatch(/en coursRun #2/);
+    expect(second!.textContent).toEndWith("en coursRun #2");
     await page.comeNear("run_1");
     await page.settle();
     expect(first!.textContent).toContain("Répondu par Opus · Connexion : Équipe");
@@ -682,7 +682,7 @@ describe("an exchange with branches", () => {
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2");
     expect(page.said()).toMatch(
-      /Question 1.*Question 2.*1 \/ 2.*Question 3.*Réponse 3TracesuccèsRun #3/,
+      /Question 1.*Question 2.*1 \/ 2.*Question 3.*Réponse 3Trace4,2 ssuccèsRun #3/,
     );
     expect(page.parts()[0]).toBe(first);
     expect(page.reads.filter((read) => read === "transcript run_1")).toHaveLength(1);
@@ -1086,7 +1086,7 @@ describe("the page of a chat message's run", () => {
       ],
     };
     const page = await open([given, reprompt("question_answered"), REPLY]);
-    expect(page.said()).toMatch(/^Word.*Message de l’agentVoilà\.TracesuccèsRun #1/);
+    expect(page.said()).toMatch(/^Word.*Message de l’agentVoilà\.Trace4,2 ssuccèsRun #1/);
   });
 
   it("answered by a message, says that message", async () => {
@@ -1237,7 +1237,9 @@ describe("a question", () => {
       transcripts: { run_1: ASKS, run_2: [answered({ in_message: true }), said("Bien.", "2")] },
     });
     expect(cards(page)).toEqual([{ ...CARD, taken: [] }]);
-    expect(page.said()).toMatch(/Run #1[^Q]*Question 2Message de l’agentBien\.TracesuccèsRun #2/);
+    expect(page.said()).toMatch(
+      /Run #1[^Q]*Question 2Message de l’agentBien\.Trace4,2 ssuccèsRun #2/,
+    );
   });
 
   it("answered twice, has the versions under the answer", async () => {
@@ -1246,11 +1248,15 @@ describe("a question", () => {
       transcripts: { ...transcripts, run_3: [answered({ skipped: true }), said("Réponse 3", "2")] },
     });
     expect(cards(page)).toEqual([CARD]);
-    expect(page.said()).toMatch(/Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3TracesuccèsRun #3/);
+    expect(page.said()).toMatch(
+      /Passé, sans réponse\.Par Alice2 \/ 2.*Réponse 3Trace4,2 ssuccèsRun #3/,
+    );
     await page.press("Version précédente");
     await page.settle();
     expect(page.address()).toBe("REPLACE run_2");
-    expect(page.said()).toMatch(/Quel format \?PDFPar Alice1 \/ 2.*Réponse 2TracesuccèsRun #2/);
+    expect(page.said()).toMatch(
+      /Quel format \?PDFPar Alice1 \/ 2.*Réponse 2Trace4,2 ssuccèsRun #2/,
+    );
   });
 
   it("of an inline run, does not have its prompt said again with the answer", async () => {

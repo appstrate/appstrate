@@ -969,8 +969,9 @@ picks a model uses this component.
   one alone in its exchange included, so that nothing moves from one to the other, nor when another
   comes. What only one of them would show goes to its Trace.
   - Which run a part is stands at the right end of the row under its reply, as soon as the exchange is
-    read: the status as its icon (`RunStatusMark`), « Run #42 », then its duration once it ended. The
-    room of the duration is kept while the run works, so the number stays in place. The name of another
+    read: its duration once it ended, the status as its icon (`RunStatusMark`), then « Run #42 ». The
+    number is at the edge in every state, so it stays in place as the run ends, and the numbers line
+    up from one run to the next. The name of another
     run is the link that selects it; the selected one's is in `text-primary` and leads nowhere. On a
     phone the model is cut first, never the number. The part's own accessible name is « Run #42 ».
   - A part opens on the person's side, `UserTurn`: files, then `UserBubble`, then its row
@@ -1614,7 +1615,7 @@ What one shows of a thread, the other shows, but for this list:
 | Difference                                                                                | Where          | Why                                                                                               |
 | ----------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
 | « sous-run » / « sous-agent »                                                             | Journal / chat | Each page's own word                                                                              |
-| « Run #58 », its status and duration, at the right end of the row under a reply           | Journal        | A thread there is made of runs                                                                    |
+| « Run #58 », after its duration and status, at the right end of the row under a reply     | Journal        | A thread there is made of runs                                                                    |
 | The thread opened on the run of the address, its number in `text-primary`                 | Journal        | Its address is that of one run, the chat's that of the conversation                               |
 | An agent's answer in a frame                                                              | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                     | Chat           | A run does not end before its sub-runs                                                            |
@@ -1636,7 +1637,7 @@ A conversation with an agent is one thread in two places: the chat page draws it
 | Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                |
 | Sidebar                       | The list of conversations                                | The Studio's                                                            |
 | Opens on                      | Its end, on the branch of the last run its person sent   | The run of the address                                                  |
-| « Run #58 », status, duration | No                                                       | At the right end of the row under each reply                            |
+| Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                            |
 | « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                              |
 | The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat », for its person, once the conversation is named |
 

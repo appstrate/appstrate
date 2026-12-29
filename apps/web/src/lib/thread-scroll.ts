@@ -6,7 +6,7 @@ import { focusVersionStep, type VersionStep } from "@appstrate/ui/transcript/ver
 const AT_END_SLACK = 40;
 
 /** What stays free over a run the thread opens on, in px: as over its first one, whose column starts there. */
-const OVER_RUN = 16;
+const OVER_RUN = 24;
 
 /**
  * Where the reader stands: at the end, or with an element at a height of what they see. Until it is

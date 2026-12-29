@@ -100,7 +100,7 @@ const standing = (page: Page, id: string) =>
 async function expectOpenedOn(page: Page, id: string, above: Locator) {
   await expect(above).toBeAttached();
   await expect
-    .poll(async () => Math.abs((await standing(page, id)).offset - 16))
+    .poll(async () => Math.abs((await standing(page, id)).offset - 24))
     .toBeLessThanOrEqual(1);
 }
 
@@ -137,19 +137,22 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
     part(page, "variante").getByRole("link", { name: "Run #53", exact: true }),
   ).toHaveAttribute("href", studio(runPage("variante")));
   // A part opens on what the person said, and ends on which run it is, across from who answered.
-  const [whole, asked, trace, status, name] = await Promise.all(
+  const [whole, asked, trace, duration, status, name] = await Promise.all(
     [
       part(page, "variante"),
       part(page, "variante").getByText("Plus formel", { exact: true }),
       part(page, "variante").getByRole("link", { name: "Trace · Run #53", exact: true }),
+      part(page, "variante").getByText(/^1\smin\s0\ss$/),
       part(page, "variante").getByText("succès", { exact: true }).locator(".."),
       named(page, "variante", "Run #53"),
     ].map(async (of) => (await of.boundingBox())!),
   );
   expect(asked!.y - whole!.y).toBeLessThan(20);
   expect(whole!.y + whole!.height - (name!.y + name!.height)).toBeLessThan(20);
-  expect(trace!.x + trace!.width).toBeLessThan(status!.x);
+  expect(trace!.x + trace!.width).toBeLessThan(duration!.x);
+  expect(duration!.x + duration!.width).toBeLessThan(status!.x);
   expect(status!.x + status!.width).toBeLessThan(name!.x);
+  expect(name!.x + name!.width).toBeCloseTo(whole!.x + whole!.width, 0);
   // The page's own run is named and marked, not linked.
   await expect(part(page, "dernier")).toHaveAttribute("aria-current", "true");
   await expect(part(page, "dernier")).toHaveAccessibleName("Run #55");

@@ -379,7 +379,7 @@ describe("a thread opened on a run", () => {
     scroll.open("a", null, "run");
     expect(scrollTop).toBe(0);
     scroll.open("c", null, "run");
-    expect(scrollTop).toBe(684);
+    expect(scrollTop).toBe(676);
     // It goes on, or waits for the reader: there is something to follow.
     scrollTo(300);
     scroll.open("b", null, "end");
@@ -427,14 +427,14 @@ describe("a thread opened on a run among others", () => {
     // Its exchange is read, then the runs near the screen, in any order.
     heights = { a: 300, b: 300, c: 300 };
     resized();
-    expect([scrollTop, card.scrollHeight]).toEqual([584, 1084]);
+    expect([scrollTop, card.scrollHeight]).toEqual([576, 1076]);
     grow("b", 1000);
-    expect([scrollTop, card.scrollHeight]).toEqual([1284, 1784]);
+    expect([scrollTop, card.scrollHeight]).toEqual([1276, 1776]);
     grow("c", 450);
     grow("a", 700);
-    expect([scrollTop, card.scrollHeight]).toEqual([1684, 2184]);
+    expect([scrollTop, card.scrollHeight]).toEqual([1676, 2176]);
     grow("c", 900);
-    expect([scrollTop, card.scrollHeight]).toEqual([1684, 2600]);
+    expect([scrollTop, card.scrollHeight]).toEqual([1676, 2600]);
   });
 
   it("shows all that is above the first one, and that one alone once others come over it", () => {
@@ -443,17 +443,17 @@ describe("a thread opened on a run among others", () => {
     expect([scrollTop, card.scrollHeight]).toEqual([0, 500]);
     heights = { a: 1000, b: 100 };
     resized();
-    expect(scrollTop).toBe(984);
+    expect(scrollTop).toBe(976);
   });
 
   it("gives what comes at its end the room under it, whoever scrolled there included", () => {
     const scroll = attached({ a: 1000, b: 100 });
     scroll.open("b", null, "run");
     scrollTo(900);
-    scrollTo(984);
+    scrollTo(976);
     heights.c = 300;
     resized();
-    expect([scrollTop, card.scrollHeight]).toEqual([984, 1484]);
+    expect([scrollTop, card.scrollHeight]).toEqual([976, 1476]);
     scroll.follow(true);
     expect([scrollTop, card.scrollHeight]).toEqual([900, 1400]);
   });

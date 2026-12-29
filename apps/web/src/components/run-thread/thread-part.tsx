@@ -347,7 +347,7 @@ const pageLink = (run: MessageRun, { onPick }: PartPanel) => ({
   },
 });
 
-/** Which run it is, at the end of the row: what it is at, its number, how long it took. */
+/** Which run it is, at the end of the row: how long it took, what it is at, its number at the edge. */
 function PartRun({
   run,
   name,
@@ -364,6 +364,15 @@ function PartRun({
   const { t } = useTranslation("chat");
   return (
     <div className="text-muted-foreground ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+      {/* The row's left has the clock until then. */}
+      {isTerminalRunStatus(run.status) && (
+        <RunDuration
+          status={run.status}
+          startedAt={run.started_at}
+          duration={run.duration}
+          className="after:ml-1.5 after:content-['·']"
+        />
+      )}
       <RunStatusMark status={shownRunStatus(run)} />
       {!current && panel.href ? (
         <Link
@@ -376,16 +385,6 @@ function PartRun({
       ) : (
         name && <span className={cn(current && "text-primary")}>{name}</span>
       )}
-      {/* Its room is kept while the run works: the number stays in place as it ends. */}
-      <RunDuration
-        status={run.status}
-        startedAt={run.started_at}
-        duration={run.duration}
-        className={cn(
-          "before:mr-1.5 before:content-['·']",
-          !isTerminalRunStatus(run.status) && "invisible",
-        )}
-      />
     </div>
   );
 }
