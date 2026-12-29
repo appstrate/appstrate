@@ -23,7 +23,6 @@ import {
   CheckIcon,
   CopyIcon,
   ListPlusIcon,
-  ListTreeIcon,
   PencilIcon,
   RepeatIcon,
   SendHorizontalIcon,
@@ -53,6 +52,7 @@ import {
 } from "@appstrate/ui/transcript/turn";
 import {
   ACTION_BAR_CLASS,
+  TraceButton,
   TurnFooter,
   TurnModel,
   WorkingStatus,
@@ -850,29 +850,6 @@ function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
   return <WorkingStatus startedAt={startedAt} blocks={blocks} />;
 }
 
-/** Opens the panel's Trace on the reply `id`. */
-function TraceButton({ id }: { id: string }) {
-  const { t } = useChatHost();
-  const trace = useReplyTrace();
-  if (!trace) return null;
-  const current = trace.shown === id;
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className={cn(
-        "text-muted-foreground desktop-pointer:h-7 h-11 gap-1.5 px-2 text-xs font-normal",
-        current && "bg-accent text-foreground",
-      )}
-      aria-current={current || undefined}
-      onClick={() => trace.open(id)}
-    >
-      <ListTreeIcon />
-      {t("context.tabs.trace")}
-    </Button>
-  );
-}
-
 /** Between two replies with no word of the person: why the assistant went on by itself. */
 function ResumeLine({ step }: { step: StepEntry }) {
   const { t } = useChatHost();
@@ -900,7 +877,7 @@ function ReplyFooter() {
   const signedBelow = useAuiState((s) =>
     signsForBoth(s.message, s.thread.messages[s.message.index + 1]),
   );
-  const traced = useReplyTrace()?.shown;
+  const trace = useReplyTrace();
   return (
     <TurnFooter>
       {source?.role === "assistant" && source.running ? (
@@ -909,11 +886,14 @@ function ReplyFooter() {
         <>
           {resumed && <ResumeLine step={resumed} />}
           {resumed && signedBelow ? null : <ReplyModel />}
-          <ActionBarPrimitive.Root
-            className={cn(ACTION_BAR_CLASS, traced === source?.id && "desktop-pointer:opacity-100")}
-          >
+          <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
             <CopyMessageButton />
-            {source?.role === "assistant" && !source.refused && <TraceButton id={source.id} />}
+            {trace && source?.role === "assistant" && !source.refused && (
+              <TraceButton
+                current={trace.shown === source.id}
+                onClick={() => trace.open(source.id)}
+              />
+            )}
           </ActionBarPrimitive.Root>
         </>
       )}

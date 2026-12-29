@@ -4,13 +4,11 @@ import { useContext, useRef, useState, type MouseEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { ListTree } from "lucide-react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { askedQuestions } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
-import { Button } from "@appstrate/ui/components/button";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { MessageText } from "@appstrate/ui/transcript/message-block";
@@ -26,6 +24,7 @@ import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scr
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
 import {
   ACTION_BAR_CLASS,
+  TraceButton,
   TurnFooter,
   TurnModel,
   WorkingStatus,
@@ -47,7 +46,6 @@ import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
 import { shownRunNumber } from "../../lib/run-title";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { threadLineId, threadPartId, threadVersionsId } from "../../lib/thread-scroll";
-import { CONTROL_ACTIVE } from "../../lib/toolbar-button";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
 import { useExternalToolFacts } from "../run-detail/use-external-tool-facts";
@@ -334,7 +332,7 @@ export function ThreadPart({
               starting={starting}
             />
           ) : (
-            outcome && <PartSignature run={outcome} items={work.items} />
+            outcome && <PartSignature run={outcome} items={work.items} panel={panel} />
           )}
         </TurnFooter>
       </AgentTurn>
@@ -342,15 +340,20 @@ export function ThreadPart({
   );
 }
 
-/**
- * Where a run starts in the thread, and which: what it is at, then the way to its Trace. The page's
- * own (`current`) leads nowhere, and is as tall as any other.
- */
+/** What a link to a run's page carries, its name's as its Trace's. */
+const pageLink = (run: MessageRun, { onPick }: PartPanel) => ({
+  state: { runNumber: shownRunNumber(run) },
+  onClick: (event: MouseEvent) => {
+    if (!isModifiedPress(event)) onPick();
+  },
+});
+
+/** Where a run starts in the thread, and which: what it is at. The page's own (`current`) leads nowhere. */
 function PartRunLine({
   run,
   current,
   marked,
-  panel: { href, traceHref, onPick, tab, page },
+  panel,
 }: {
   run: MessageRun;
   current: boolean;
@@ -361,39 +364,12 @@ function PartRunLine({
   const { t } = useTranslation(["agents", "chat"]);
   const number = shownRunNumber(run);
   const name = number === null ? t("chat:run.openPage") : t("run.breadcrumb", { number });
-  const inTrace = tab === "trace" && (!page || page.kind === "line");
-  const link = {
-    state: { runNumber: number },
-    onClick: (event: MouseEvent) => {
-      if (!isModifiedPress(event)) onPick();
-    },
-  };
   return (
-    <ThreadLine
-      id={threadLineId(run.id)}
-      end={
-        traceHref && (
-          <Button
-            variant="outline"
-            size="sm"
-            className={cn(
-              "desktop-pointer:h-7 h-11 shrink-0 gap-1.5 px-2.5 text-xs max-sm:w-11 max-sm:px-0",
-              inTrace && CONTROL_ACTIVE,
-            )}
-            aria-label={number === null ? undefined : `${t("run.tabTrace")} · ${name}`}
-            aria-current={inTrace || undefined}
-            render={<Link {...link} to={traceHref} />}
-          >
-            <ListTree />
-            <span className="max-sm:sr-only">{t("run.tabTrace")}</span>
-          </Button>
-        )
-      }
-    >
-      {!current && href ? (
+    <ThreadLine id={threadLineId(run.id)}>
+      {!current && panel.href ? (
         <Link
-          {...link}
-          to={href}
+          {...pageLink(run, panel)}
+          to={panel.href}
           className="text-foreground ring-offset-background focus-visible:ring-ring rounded-sm text-sm font-semibold hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
           {name}
@@ -416,9 +392,19 @@ function PartRunLine({
 const messageText = (item: MessageItem) =>
   item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
 
-/** The model that answered, and a copy of what the agent said. */
-function PartSignature({ run, items }: { run: EnrichedRun; items: readonly TranscriptItem[] }) {
-  const { t } = useTranslation("chat");
+/** The model that answered, a copy of what the agent said, and the way to the run's Trace. */
+function PartSignature({
+  run,
+  items,
+  panel,
+}: {
+  run: EnrichedRun;
+  items: readonly TranscriptItem[];
+  panel: PartPanel;
+}) {
+  const { t } = useTranslation(["chat", "agents"]);
+  const { traceHref, tab, page } = panel;
+  const number = shownRunNumber(run);
   const { model_label: model, model_connection_label: connection } = run;
   const said = items
     .flatMap((item) => (item.kind === "message" ? [messageText(item)] : []))
@@ -430,11 +416,20 @@ function PartSignature({ run, items }: { run: EnrichedRun; items: readonly Trans
   return (
     <>
       {model && <TurnModel model={model} connection={connection} sentence={sentence} />}
-      {said && (
-        <div className={ACTION_BAR_CLASS}>
-          <CopyButton value={said} />
-        </div>
-      )}
+      <div className={ACTION_BAR_CLASS}>
+        {said && <CopyButton value={said} />}
+        {traceHref && (
+          <TraceButton
+            current={tab === "trace" && (!page || page.kind === "line")}
+            aria-label={
+              number === null
+                ? undefined
+                : `${t("context.tabs.trace")} · ${t("agents:run.breadcrumb", { number })}`
+            }
+            render={<Link {...pageLink(run, panel)} to={traceHref} />}
+          />
+        )}
+      </div>
     </>
   );
 }

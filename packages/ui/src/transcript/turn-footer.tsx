@@ -7,6 +7,9 @@
  */
 
 import * as React from "react";
+import { ListTree } from "lucide-react";
+import { cn } from "../cn.ts";
+import { Button } from "../components/button.tsx";
 import { ActivityLabel, ActivityLead } from "./activity-line.tsx";
 import { stepInHand, userPartText, workPlace, type TranscriptBlock } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
@@ -15,12 +18,41 @@ import { Spark, TurnClock } from "./turn-loader.tsx";
 /** As tall as the button it may hold: 44 px on touch, a compact one under a mouse. */
 export const ACTION_ROW_CLASS = "mt-1 flex h-11 items-center gap-2 desktop-pointer:h-7";
 
-/** Always visible on touch; under a mouse, on hover of the turn or when one of its buttons is focused. */
+/**
+ * Always visible on touch; under a mouse, on hover of the turn, or while one of its buttons is focused
+ * or leads to what is open ({@link TraceButton}).
+ */
 export const ACTION_BAR_CLASS =
-  "flex items-center gap-1 transition-opacity desktop-pointer:opacity-0 desktop-pointer:group-hover:opacity-100 desktop-pointer:focus-within:opacity-100";
+  "flex items-center gap-1 transition-opacity desktop-pointer:opacity-0 desktop-pointer:group-hover:opacity-100 desktop-pointer:focus-within:opacity-100 desktop-pointer:has-[[aria-current=true]]:opacity-100";
 
 export function TurnFooter({ children }: { children?: React.ReactNode }) {
   return <div className={ACTION_ROW_CLASS}>{children}</div>;
+}
+
+/** Opens the Trace of a turn that ended, beside its copy; `current` while it is open there. */
+export function TraceButton({
+  current,
+  ...props
+}: { current: boolean } & Pick<
+  React.ComponentProps<typeof Button>,
+  "aria-label" | "onClick" | "render"
+>) {
+  const { t } = useTranscriptText();
+  return (
+    <Button
+      {...props}
+      variant="ghost"
+      size="sm"
+      className={cn(
+        "text-muted-foreground desktop-pointer:h-7 h-11 gap-1.5 px-2 text-xs font-normal",
+        current && "bg-accent text-foreground",
+      )}
+      aria-current={current || undefined}
+    >
+      <ListTree />
+      {t("context.tabs.trace")}
+    </Button>
+  );
 }
 
 /** A text that has not grown for this long hides work: the model writes what is not drawn yet. */
