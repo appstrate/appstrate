@@ -13,6 +13,7 @@ import {
   type PresentationSubject,
   type ToolPresentation,
 } from "@appstrate/core/mcp-presentation";
+import { formatErrorChain, formatErrorStack } from "@appstrate/core/errors";
 import { asRecord } from "@appstrate/core/safe-json";
 import { unwrapMcpResult } from "@appstrate/core/mcp-result";
 import { logger } from "../../lib/logger.ts";
@@ -172,7 +173,8 @@ export function presentTools(
         logger.error("mcp: tool handler threw", {
           tool: tool.descriptor.name,
           requestId,
-          error: err instanceof Error ? (err.stack ?? err.message) : String(err),
+          error: formatErrorChain(err),
+          stack: formatErrorStack(err),
         });
         result = thrownResult(requestId);
       }

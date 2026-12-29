@@ -1,8 +1,9 @@
 // Copyright 2025-2026 Appstrate
 // SPDX-License-Identifier: Apache-2.0
 
-import pino from "pino";
+import pino, { type LoggerOptions } from "pino";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { FAILED_QUERY, formatErrorChain, formatErrorStack } from "./errors.ts";
 
 /** A log function that accepts a message and optional structured data. */
 export type LogFn = (msg: string, data?: Record<string, unknown>) => void;
@@ -42,14 +43,71 @@ export function runWithTraceContext<T>(ctx: TraceContext, fn: () => T): T {
   return traceStorage.run(ctx, fn);
 }
 
+/** `\nparams: ` as a JSON string holds it. */
+const QUERY_PARAMETERS = "\\nparams: ";
+
 /**
- * Create a Pino-based structured JSON logger.
+ * A JSON log line without the parameters of the failed queries it quotes: they are the values a
+ * write carried, a person's text among them. Whatever the field, and however its caller rendered
+ * the error, the string is cut where Drizzle's message lists them. What follows goes too, since
+ * nothing marks where a value ends: a caller that wants the cause and the frames of a failed query
+ * logs `formatErrorChain` and `formatErrorStack` (`./errors.ts`).
+ */
+function withoutQueryParameters(line: string): string {
+  let kept = "";
+  let from = 0;
+  for (;;) {
+    const query = line.indexOf(FAILED_QUERY, from);
+    if (query === -1) return kept + line.slice(from);
+    const end = closingQuote(line, query);
+    const parameters = line.indexOf(QUERY_PARAMETERS, query);
+    kept +=
+      parameters === -1 || parameters > end
+        ? line.slice(from, end)
+        : // JSON quoted in a string escapes its own backslashes: half of one must not stay.
+          line.slice(from, parameters).replace(/\\+$/, "");
+    from = end;
+  }
+}
+
+/** The index of the quote that closes the JSON string `at` is in. */
+function closingQuote(line: string, at: number): number {
+  for (let i = at; i < line.length; i++) {
+    if (line[i] === "\\") i++;
+    else if (line[i] === '"') return i;
+  }
+  return line.length;
+}
+
+/**
+ * An error a failed query caused, as its message and stack: logged as an object, its properties and
+ * those of the driver's error under it list the parameters again. Any other value as it is.
+ */
+function loggedValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(loggedValue);
+  if (!(value instanceof Error)) return value;
+  const message = formatErrorChain(value);
+  return message.includes(FAILED_QUERY)
+    ? { type: value.constructor.name, message, stack: formatErrorStack(value) }
+    : value;
+}
+
+/**
+ * Create a Pino-based structured JSON logger. No line holds the parameters of a failed query.
  * @param level - Pino log level (e.g. "debug", "info", "warn", "error")
+ * @param destination - Where the lines go. Default: stdout.
  * @returns A Logger instance with debug/info/warn/error methods
  */
-export function createLogger(level: string): Logger {
-  const pinoLogger = pino({
+export function createLogger(level: string, destination?: { write(line: string): void }): Logger {
+  const options: LoggerOptions = {
     level,
+    hooks: { streamWrite: withoutQueryParameters },
+    formatters: {
+      log: (data) =>
+        Object.fromEntries(Object.entries(data).map(([key, value]) => [key, loggedValue(value)])),
+    },
+    // pino's own would take what `loggedValue` made for an error, and relabel it.
+    serializers: { err: (err) => (err instanceof Error ? pino.stdSerializers.err(err) : err) },
     // OpenTelemetry log correlation: emit `trace_id`, `span_id`,
     // `trace_flags` on every line that's emitted inside a
     // `runWithTraceContext` scope. The mixin runs once per log call;
@@ -63,7 +121,8 @@ export function createLogger(level: string): Logger {
       if (ctx.traceFlags) out.trace_flags = ctx.traceFlags;
       return out;
     },
-  });
+  };
+  const pinoLogger = pino(options, destination);
 
   function wrap(lvl: "debug" | "info" | "warn" | "error"): LogFn {
     return (msg, data) => {

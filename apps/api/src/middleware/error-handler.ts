@@ -10,7 +10,7 @@ import type { Context } from "hono";
 import type { AppEnv } from "../types/index.ts";
 import { ApiError, internalError } from "../lib/errors.ts";
 import { VIEW_AS_ACTIVE_HEADER } from "@appstrate/core/permissions";
-import { formatErrorChain } from "@appstrate/core/errors";
+import { formatErrorChain, formatErrorStack } from "@appstrate/core/errors";
 import type { Logger } from "@appstrate/core/logger";
 import { logger } from "../lib/logger.ts";
 import { isResponsesPath, isRetryable, toResponseError } from "../services/responses/error.ts";
@@ -47,7 +47,7 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
         code: err.code,
         status: err.status,
         error: formatErrorChain(err),
-        stack: err.stack,
+        stack: formatErrorStack(err),
       });
     }
   } else {
@@ -58,7 +58,7 @@ export function errorHandler(err: Error, c: Context<AppEnv>, log: Logger = logge
       // any trace of a threaded chain. Identical output when there is no
       // cause, so no existing log line changes shape.
       error: formatErrorChain(err),
-      stack: err.stack,
+      stack: formatErrorStack(err),
     });
     apiError = internalError();
   }

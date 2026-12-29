@@ -60,6 +60,7 @@ import {
 } from "@appstrate/runner-pi";
 import { withBufferedBody, type runCallGate } from "@appstrate/runner-pi/large-result";
 import type { Actor } from "../../../lib/actor.ts";
+import { withoutQuery } from "../../../lib/db-helpers.ts";
 import { ApiError } from "../../../lib/errors.ts";
 import { instanceUpstreamProxy } from "../../../lib/instance-egress.ts";
 import { trackAudit } from "../../audit.ts";
@@ -453,7 +454,8 @@ async function callApi(
       throw new Error(`${err.code}: ${err.message}`, { cause: err });
     }
     if (err instanceof ApiError) throw new Error(err.message, { cause: err });
-    throw err;
+    // The model reads this message.
+    throw withoutQuery(err);
   }
   const upstream: UpstreamMeta = {
     status: result.receivedStatus,

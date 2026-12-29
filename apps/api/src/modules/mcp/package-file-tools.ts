@@ -4,11 +4,11 @@
 
 import type { AppstrateToolDefinition, CallToolResult, Tool } from "@appstrate/mcp-transport";
 import { parseFileUri, fileUri } from "@appstrate/core/file-uri";
-import { getErrorMessage } from "@appstrate/core/errors";
 import { MCP_SERVER_RUNTIME_CAPABILITIES, MCP_SERVER_RUNTIMES } from "@appstrate/core/mcp-server";
 import { AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
 import { PACKAGE_ZIP_MAX_COMPRESSED_BYTES } from "@appstrate/core/zip";
 import type { Actor } from "@appstrate/connect";
+import { writeFailure } from "../../lib/db-helpers.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import {
   resolveFileAcrossSpaces,
@@ -208,7 +208,7 @@ function buildValidatePackageFileTool(ctx: PackageFileToolContext): AppstrateToo
       });
     } catch (err) {
       if (err instanceof ToolRefusal) return refusalResult(err.refusal);
-      return jsonResult({ valid: false, importable: false, error: getErrorMessage(err) }, true);
+      return jsonResult({ valid: false, importable: false, error: writeFailure(err) }, true);
     }
   };
   return { descriptor, handler };
@@ -271,7 +271,7 @@ function buildImportPackageFileTool(ctx: PackageFileToolContext): AppstrateToolD
       return response;
     } catch (err) {
       if (err instanceof ToolRefusal) return refusalResult(err.refusal);
-      return jsonResult({ error: getErrorMessage(err) }, true);
+      return jsonResult({ error: writeFailure(err) }, true);
     }
   };
   return { descriptor, handler };
