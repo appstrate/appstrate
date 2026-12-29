@@ -52,8 +52,8 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
   both are null for it. What the tool returns: `docs/site/features/tools.mdx`, "Run context".
 - **`tool_call_count`.** The run's own `tool_call` parts. `createRun` writes 0 and
   `persistEventAndAdvance` adds those of each assistant message in the write that claims its
-  sequence, so a replay counts once and a rejected entry nothing. NULL is a run created before the
-  column: it stays NULL, and makes the sum above it `null`.
+  sequence, so a replay counts once and a rejected entry nothing. A chat message's are counted
+  too. NULL is a run created before the column: it stays NULL, and makes the sum above it `null`.
 - **The frame.** `run_update` carries `rootRunId`, so a list knows which root a sub-run's change
   concerns. Deleting a root nulls its members' `root_run_id`: they become roots, and each sends its
   frame.
@@ -300,7 +300,7 @@ dropped, one the call sets is a 400. A run holds no tool that lists models, so t
 A parent launched with an API key (`runs.api_key_id`) holds what a request with that key would hold
 now (`findLiveApiKey`, `effectivePermissions`): its creator's role in the space under the key's
 scopes, for an end-user the key names (`Appstrate-User`) too, who must still belong to the space and
-never holds `runs:read-all` (`apiKeyCeiling`). A
+holds only what an end-user can hold (`apiKeyCeiling`). A
 key revoked or expired since holds nothing. The scopes of an OAuth or MCP token are not stored on a
 run, so a child of a run launched with one is judged on its actor's role alone.
 
@@ -555,7 +555,15 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   user. The bearer says which (`IssuingRun.asksQuestions`).
 - **The loop serves it**, not the run MCP server: `PiRunner` takes it as `question`, offers it last
   under its bare name, and ends the run on the call as on a client tool's. The other calls of the
-  step answer first. The run is `input_required` and owes no `output`.
+  step answer first. The run is `input_required` and owes no `output`. It is `failed` when its question
+  could not be stored, for nobody could answer it.
+- **Which call asks is recorded, never inferred.** The loop hands over the call it accepted, with the
+  entry that holds it. `finalizeRun` checks that this entry is stored, and records a `question_asked`
+  step (`entry_id`, `tool_call_id`) in the transaction that ends the run. Every reader takes the
+  question from that step: the doors that answer, the chat, the Journal and the Traces (`questionAsked`,
+  `@appstrate/core/transcript`), and `appstrate run`. A question call without it was never asked, whether or not its
+  refusal was stored. The step names the entry too, since a provider may give calls of two messages one
+  id.
 - **What launched the run** with `start_run` reads the questions in its result, never an error, with
   the one sentence that says how to answer (`START_RUN_HOW_TO_ANSWER`,
   `@appstrate/core/start-run-client`). A child's end notice and its `run-result` say the same, and an

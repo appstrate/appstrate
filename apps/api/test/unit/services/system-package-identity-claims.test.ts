@@ -223,15 +223,9 @@ const CASES: Record<string, Case> = {
     accountId: "user@gmail.com",
     source_doc: "accounts.google.com/.well-known/openid-configuration",
   },
-  // The five Google integrations below carry no `userinfo_endpoint`: they
+  // The three Google integrations below carry no `userinfo_endpoint`: they
   // request the `openid`+`email` scopes, so the claims arrive in the
   // `id_token` the token response already contains and no extra call is made.
-  "@appstrate/google-calendar": {
-    authKey: "primary",
-    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
-    accountId: "user@gmail.com",
-    source_doc: "accounts.google.com/.well-known/openid-configuration (id_token claims)",
-  },
   "@appstrate/google-contacts": {
     authKey: "primary",
     source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
@@ -245,12 +239,6 @@ const CASES: Record<string, Case> = {
     source_doc: "accounts.google.com/.well-known/openid-configuration (id_token claims)",
   },
   "@appstrate/google-forms": {
-    authKey: "primary",
-    source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
-    accountId: "user@gmail.com",
-    source_doc: "accounts.google.com/.well-known/openid-configuration (id_token claims)",
-  },
-  "@appstrate/google-sheets": {
     authKey: "primary",
     source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
     accountId: "user@gmail.com",

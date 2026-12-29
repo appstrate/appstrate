@@ -58,20 +58,11 @@ export const AUTH_PROBES: Record<string, AuthProbe> = {
     rejectsInvalid: false,
   },
   "@appstrate/stripe": { url: "https://api.stripe.com/v1/account", expectStatus: [200] },
-  // calendar.readonly scope — read-only list of the user's calendars.
-  "@appstrate/google-calendar": {
-    url: "https://www.googleapis.com/calendar/v3/users/me/calendarList",
-    expectStatus: [200],
-  },
   "@appstrate/brevo": { url: "https://api.brevo.com/v3/account", expectStatus: [200] },
   "@appstrate/fathom": {
     url: "https://api.fathom.ai/external/v1/meetings",
     expectStatus: [200],
     sameResponseWithoutCredential: true,
-  },
-  "@appstrate/firecrawl": {
-    url: "https://api.firecrawl.dev/v1/team/credit-usage",
-    expectStatus: [200],
   },
   "@appstrate/shortcut": { url: "https://api.app.shortcut.com/api/v3/member", expectStatus: [200] },
   // Basic auth over `account_sid:auth_token` — two credential fields, so

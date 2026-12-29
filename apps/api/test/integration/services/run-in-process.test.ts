@@ -13,7 +13,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, DrizzleQueryError, eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import {
   auditEvents,
@@ -61,6 +61,7 @@ import {
 } from "../../../src/services/orchestrator/docker-run-resources.ts";
 import type { LoadedPackage } from "../../../src/types/index.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
+import type { SharedSandbox } from "../../../src/services/run-loop/shared-sandbox.ts";
 import type { WorkspacePort } from "@appstrate/runner-pi";
 import { abortRun, listHostedRuns } from "../../../src/services/run-tracker.ts";
 import { acquireRunSeat, runGateStats } from "../../../src/services/run-loop/run-gate.ts";
@@ -80,6 +81,7 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { logger } from "../../../src/lib/logger.ts";
+import * as ingestion from "../../../src/services/run-event-ingestion.ts";
 import {
   seedPackage,
   seedAgent,
@@ -385,6 +387,7 @@ function launch(
     timeoutBootGraceMs?: number;
     deps?: InProcessRunDeps;
     launchSteps?: ExecuteAgentInBackgroundInput["launchSteps"];
+    sharedSandbox?: ExecuteAgentInBackgroundInput["sharedSandbox"];
     deadlineAt?: number;
   } = {},
 ) {
@@ -652,6 +655,113 @@ describe("in-process run", () => {
     expect(entries.indexOf(ready[0]!)).toBeLessThan(firstAssistant);
   });
 
+  /** How each place that may throw is made to. */
+  const throwing: Record<
+    string,
+    (error: Error) => { plan?: Partial<AppstrateRunPlan> } & Parameters<typeof launch>[2]
+  > = {
+    "before the runner starts": (error) => ({
+      deps: {
+        createRunner: () => {
+          throw error;
+        },
+      },
+    }),
+    "in the runner's loop": (error) => ({
+      deps: {
+        createRunner: (options) =>
+          new PiRunner({ ...options, createAgentSession: () => Promise.reject(error) }),
+      },
+    }),
+    "before the executor": (error) => ({
+      plan: {
+        integrations: [
+          {
+            integrationId: "@acme/shell",
+            namespace: "shell",
+            sourceKind: "local",
+            manifest: { name: "@acme/shell", version: "1.0.0" },
+            spawnEnv: {},
+          },
+        ],
+      },
+      sharedSandbox: { join: () => Promise.reject(error) } as unknown as SharedSandbox,
+    }),
+  };
+  for (const [where, throws] of Object.entries(throwing)) {
+    it(`says why a query failed, never what it held, ${where}`, async () => {
+      const failed = new DrizzleQueryError(
+        'insert into "run_transcript"',
+        ["a sentence of the reader"],
+        new Error("connection reset"),
+      );
+      const errors = spyOn(logger, "error");
+      try {
+        for (const [error, message] of [
+          [failed, "connection reset"],
+          [new Error("no such image"), "no such image"],
+        ] as const) {
+          const runId = await seedPendingRun();
+          const { plan, ...extra } = throws(error);
+          await launch(runId, buildPlan(plan), extra);
+          expect(await statusOf(runId)).toEqual({ status: "failed", error: message });
+          const told = JSON.stringify([errors.mock.calls, await runTranscript(runId)]);
+          expect(told).toContain(message);
+          expect(told).not.toContain("a sentence of the reader");
+          expect(told).not.toContain("run_transcript");
+        }
+      } finally {
+        errors.mockRestore();
+      }
+    });
+  }
+
+  it("tries its end again when the database refused it, and leaves the shared sandbox after it", async () => {
+    const runId = await seedPendingRun();
+    const { plan } = throwing["before the executor"]!(new Error());
+    const steps: string[] = [];
+    const { synthesiseFinalize } = ingestion;
+    const finalize = spyOn(ingestion, "synthesiseFinalize")
+      .mockImplementation(async (...end) => {
+        const closed = await synthesiseFinalize(...end);
+        steps.push("ended");
+        return closed;
+      })
+      .mockImplementationOnce(() => Promise.reject(new Error("connection reset")));
+    try {
+      await launch(runId, buildPlan(plan), {
+        sharedSandbox: {
+          join: async () => () => void steps.push("left"),
+        } as unknown as SharedSandbox,
+      });
+      expect(finalize).toHaveBeenCalledTimes(2);
+    } finally {
+      finalize.mockRestore();
+    }
+    expect(steps).toEqual(["ended", "left"]);
+    // Its own error, of an instance without a sandbox backend, not the database's.
+    expect(await statusOf(runId)).toEqual({
+      status: "failed",
+      error: expect.stringContaining("SANDBOX_ADAPTER"),
+    });
+    expectReleased(runId);
+  });
+
+  it("leaves the terminal to who stopped it when it throws once stopped", async () => {
+    const runId = await seedPendingRun();
+    const { plan } = throwing["before the executor"]!(new Error());
+    await launch(runId, buildPlan(plan), {
+      sharedSandbox: {
+        join: () => {
+          abortRun(runId);
+          return Promise.reject(new Error("no such image"));
+        },
+      } as unknown as SharedSandbox,
+    });
+    expect((await statusOf(runId))?.status).toBe("pending");
+    expectReleased(runId);
+  });
+
   it("writes exactly one runner usage row on the subscription route, with the token in memory", async () => {
     const runId = await seedPendingRun({ inferenceRoute: "sidecar" });
     await launch(runId, subscriptionPlan());
@@ -670,6 +780,24 @@ describe("in-process run", () => {
     await launch(runId, buildPlan({ timeout: 1 }), { timeoutBootGraceMs: 2_000 });
     expect((await statusOf(runId))?.status).toBe("timeout");
     expectReleased(runId);
+  });
+
+  it("ends timeout all the same when the database first refuses that end", async () => {
+    const runId = await seedPendingRun();
+    const { synthesiseFinalize } = ingestion;
+    const finalize = spyOn(ingestion, "synthesiseFinalize")
+      .mockImplementation(synthesiseFinalize)
+      .mockImplementationOnce(() => Promise.reject(new Error("connection reset")));
+    try {
+      await launch(runId, buildPlan(), { deadlineAt: Date.now() });
+      expect(finalize).toHaveBeenCalledTimes(2);
+    } finally {
+      finalize.mockRestore();
+    }
+    expect(await statusOf(runId)).toEqual({
+      status: "timeout",
+      error: expect.stringContaining("timed out before it started"),
+    });
   });
 
   it("stops on cancel while running, leaving the terminal to the canceller", async () => {

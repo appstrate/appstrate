@@ -32,8 +32,8 @@ describe("claimResume", () => {
 
   it("scopes claims per package when the cards come from different tool calls", () => {
     const t0 = 3_000_000;
-    expect(claimResume({ packageId: "@test/claim-c", toolCallId: "call-c" }, t0)).toBe(true);
-    expect(claimResume({ packageId: "@test/claim-d", toolCallId: "call-d" }, t0)).toBe(true);
+    expect(claimResume({ packageId: "@test/claim-c", callItemId: "call-c" }, t0)).toBe(true);
+    expect(claimResume({ packageId: "@test/claim-d", callItemId: "call-d" }, t0)).toBe(true);
   });
 
   // Issue #1207: a run-kickoff 409 lists every integration still to connect and
@@ -42,14 +42,14 @@ describe("claimResume", () => {
   // resume — i.e. from opening a second concurrent turn.
   it("blocks a sibling card of the same tool call, even on another package", () => {
     const t0 = 5_000_000;
-    expect(claimResume({ packageId: "@test/gmail", toolCallId: "call-1" }, t0)).toBe(true);
-    expect(claimResume({ packageId: "@test/clickup", toolCallId: "call-1" }, t0 + 900)).toBe(false);
+    expect(claimResume({ packageId: "@test/gmail", callItemId: "call-1" }, t0)).toBe(true);
+    expect(claimResume({ packageId: "@test/clickup", callItemId: "call-1" }, t0 + 900)).toBe(false);
   });
 
   it("still blocks two cards on the same package from different tool calls", () => {
     const t0 = 6_000_000;
-    expect(claimResume({ packageId: "@test/retry", toolCallId: "call-a" }, t0)).toBe(true);
-    expect(claimResume({ packageId: "@test/retry", toolCallId: "call-b" }, t0 + 10)).toBe(false);
+    expect(claimResume({ packageId: "@test/retry", callItemId: "call-a" }, t0)).toBe(true);
+    expect(claimResume({ packageId: "@test/retry", callItemId: "call-b" }, t0 + 10)).toBe(false);
   });
 
   it("never blocks a card that can identify itself on neither axis", () => {

@@ -35,6 +35,7 @@ import {
   REPROMPT_PLATFORM_KEY,
   type AgentAnswerPart,
   type PlatformPart,
+  type Question,
   type TranscriptEntry,
   type TranscriptEntryBody,
 } from "@appstrate/core/transcript";
@@ -53,7 +54,7 @@ import { readAssistantState, type AssistantState } from "../assistant/settings.t
 import { readChatAttachment, resolveChatAttachment } from "../files.ts";
 import { listOrgModels } from "../org-models.ts";
 import { readOpening } from "../run-opening.ts";
-import { exchangeWords, openingResponse, type Question } from "../run-question.ts";
+import { exchangeWords, openingResponse } from "../run-question.ts";
 import { finalizeCutRun } from "../run-loop/platform-stop.ts";
 import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listPinnedSlots, scopeFromActor } from "../state/package-persistence.ts";

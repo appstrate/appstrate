@@ -646,6 +646,8 @@ leaves the rows and stays in T once.
 
 - **Recording.** Every call acting in a resolved space, every `read_resource` naming one, and every
   gallery attachment records its space **before** the act. Organization-level calls record nothing.
+  A conversation that replies to a run starts with the spaces of the whole exchange
+  ([CHAT.md](CHAT.md#replying-to-a-run)).
   A space outside the turn's spaces is refused and recorded nowhere.
 - **Cross-space search** records the spaces that supplied at least one rendered entry
   (`structuredContent.searched_spaces`, named by `granted_in` of the listed agents, skills and tools

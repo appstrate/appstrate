@@ -2,6 +2,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { ApiError } from "../../api/errors";
+import { PageRequest } from "../../test/page-request";
 import { chatTransport } from "./chat-transport";
 
 const realFetch = globalThis.fetch;
@@ -10,16 +11,6 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   globalThis.Request = RealRequest;
 });
-
-/** A browser resolves `/api/…` against the page; the test runner has no page. */
-class PageRequest extends RealRequest {
-  constructor(input: RequestInfo | URL, init?: RequestInit) {
-    super(
-      typeof input === "string" && input.startsWith("/") ? `http://localhost${input}` : input,
-      init,
-    );
-  }
-}
 
 const HEADERS = { "X-Org-Id": "org_1", "X-Space-Id": "spc_a", "X-Chat-Locale": "fr" };
 

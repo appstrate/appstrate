@@ -66,6 +66,7 @@ export function ConversationLine({
       item={item}
       // The assistant answers in its person's space, known before the run is read.
       run={{ id: reply.runId, spaceId: run?.spaceId ?? own.spaceId }}
+      items={reply.items}
       facts={[
         t("context.trace.reply", { number: reply.number }),
         run?.started_at && formatDateField(run.started_at),
@@ -74,7 +75,7 @@ export function ConversationLine({
       actions={
         call && (
           <ShowInThreadAction
-            onShowInThread={() => onShowInThread({ kind: "call", id: call.callId })}
+            onShowInThread={() => onShowInThread({ kind: "call", id: call.id })}
           />
         )
       }

@@ -14,7 +14,6 @@ import type { AppstrateModule } from "@appstrate/core/module";
 import { terminalRunStatusValues } from "@appstrate/core/run-status";
 import { toPublicTranscriptEntry, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
-import { stopPeriodicJobs } from "../../../src/lib/periodic-job.ts";
 import {
   _resetShutdownGateForTesting,
   beginShutdownDrain,
@@ -35,11 +34,7 @@ import {
   _resetRunCapacityReadyForTesting,
   markRunCapacityReady,
 } from "../../../src/services/orchestrator/agent-runtime-readiness.ts";
-import {
-  appendTranscriptEntry,
-  listServedEntries,
-  NOTHING_WITHHELD,
-} from "../../../src/services/state/transcript.ts";
+import { listServedEntries, NOTHING_WITHHELD } from "../../../src/services/state/transcript.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { memberContext, type TestContext } from "../../helpers/auth.ts";
 import {
@@ -55,6 +50,7 @@ import {
 import { PERIOD } from "../../helpers/conversation-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import {
+  appendAsking,
   askedCall,
   END,
   said,
@@ -210,7 +206,7 @@ describe("the messages the platform opens", () => {
     it("tell the questions of a run that asked, and the chat's own way to answer", async () => {
       const { requests } = script(() => "Vu.");
       const runId = await ended({ status: "input_required" });
-      await appendTranscriptEntry({ orgId: ctx.orgId }, { runId }, askedCall("call_ask", PERIOD));
+      await appendAsking({ orgId: ctx.orgId }, runId, [askedCall("call_ask", PERIOD)]);
       await wake();
       const prompt = lastUserText(requests[0]!);
       expect(prompt).toContain(PERIOD.question);
@@ -858,7 +854,6 @@ describe("the messages the platform opens", () => {
     it("are opened by that process as soon as it launches runs, however recent the end", async () => {
       const { requests } = script(() => "Vu.");
       const runId = await ended();
-      await stopPeriodicJobs(1_000);
       _resetRunCapacityReadyForTesting();
       try {
         startWakes();

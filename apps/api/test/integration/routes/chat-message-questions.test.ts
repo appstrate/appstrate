@@ -11,7 +11,13 @@ import { assistantProposals, chatSessions, runs } from "@appstrate/db/schema";
 import { platformToolName } from "@appstrate/core/integration";
 import { VIEW_AS_HEADER } from "@appstrate/core/permissions";
 import type { QuestionOutcome } from "@appstrate/core/question";
+import { QUESTION_LOST } from "@appstrate/core/run-status";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { completionFrame } from "../../../../../e2e/helpers/completion-stream.ts";
+import {
+  createChatThread,
+  questionsWaiting,
+} from "../../../../../packages/module-chat/src/ui/chat-thread.ts";
 import { finalizeOrphanedRuns } from "../../../src/lib/boot.ts";
 import { refuseProposal } from "../../../src/services/assistant/proposals.ts";
 import { authorNow } from "../../../src/services/chat-messages/author.ts";
@@ -63,6 +69,22 @@ const ask = (...questions: Record<string, unknown>[]) => ({
   name: "ask_user",
   arguments: { questions },
 });
+
+/** {@link ask}, by a provider that gives every call the id `call_0`. */
+const askAsCall0 = (...questions: Record<string, unknown>[]) => {
+  const { name, arguments: args } = ask(...questions);
+  const call = { index: 0, id: "call_0", type: "function" };
+  const frames = [
+    completionFrame({
+      role: "assistant",
+      tool_calls: [{ ...call, function: { name, arguments: JSON.stringify(args) } }],
+    }),
+    completionFrame({}, "tool_calls"),
+  ];
+  return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
+    headers: { "content-type": "text/event-stream" },
+  });
+};
 
 /** The responses among `entries`, as they are served. */
 const responsesIn = (entries: readonly PublicTranscriptEntry[]) =>
@@ -116,7 +138,7 @@ describe("a question of the assistant", () => {
   it("ends its message, which is over, with its call open", async () => {
     const { run, callId, requests } = await asked(COUNTRY);
     expect(requests).toHaveLength(1);
-    const [user, call, end, ...others] = await entriesOf(run.id);
+    const [user, call, named, end, ...others] = await entriesOf(run.id);
     expect(others).toEqual([]);
     expect(user).toMatchObject({ role: "user" });
     expect(call).toMatchObject({
@@ -130,6 +152,11 @@ describe("a question of the assistant", () => {
           arguments: { questions: [COUNTRY] },
         },
       ],
+    });
+    expect(named).toMatchObject({
+      type: "question_asked",
+      level: "info",
+      data: { entry_id: call!.id, tool_call_id: callId },
     });
     expect(end).toMatchObject({ type: "turn_end", data: { finish_reason: "stop" } });
     expect(run).toMatchObject({ status: "input_required", clientTools: null });
@@ -148,6 +175,117 @@ describe("a question of the assistant", () => {
     expect(answered.status).toBe(404);
     const read = await getTestApp().request(`/api/responses/${run.id}`, { headers });
     expect(read.status).toBe(404);
+  });
+
+  it("fails its message when it could not be stored, and the next one is answered", async () => {
+    let first = true;
+    script(() => {
+      if (!first) return "Bien.";
+      first = false;
+      return ask(COUNTRY);
+    });
+    await failTranscriptInsert("Canada", "40001");
+    const run = await chat.say(id, "prépare la facture");
+    await clearTranscriptFault();
+    expect(run.status).toBe("failed");
+    expect(run.error).toBe(QUESTION_LOST);
+    expect(await entriesOf(run.id)).toMatchObject([
+      { role: "user" },
+      { type: "warning", data: { code: "events_lost", count: 1 } },
+      { type: "turn_end", data: { finish_reason: "error", model_id: expect.any(String) } },
+    ]);
+
+    const next = await chat.say(id, "reprends");
+    expect(next).toMatchObject({ status: "success", previousRunId: run.id });
+    expect((await entriesOf(next.id))[0]).toMatchObject({ role: "user" });
+  }, 20_000);
+
+  describe("with an entry of its message lost", () => {
+    /** The message whose steps answer `answers`, no entry that contains `marker` being stored. */
+    async function losing(marker: string, ...answers: Parameters<typeof script>[0][]) {
+      let step = 0;
+      script((...request) => answers[step++]?.(...request) ?? "Bien.");
+      await failTranscriptInsert(marker, "40001");
+      const run = await chat.say(id, "prépare la facture");
+      await clearTranscriptFault();
+      const entries = await entriesOf(run.id);
+      const lost = entries.flatMap((entry) =>
+        entry.kind === "step" && entry.data.code === "events_lost" ? [entry.data.count] : [],
+      );
+      const waiting = () =>
+        questionsWaiting(createChatThread()({ entries, live: [], pending: [], running: false }));
+      return { run, entries, lost, waiting };
+    }
+    const reply = (runId: string, label: string) => ({
+      answer: { runId, answers: [{ choices: [label] }] },
+    });
+    const REFUSAL = "tool_call_response";
+
+    it("is not the one refused in a message that went on without it", async () => {
+      const { run, entries, lost, waiting } = await losing(REFUSAL, () =>
+        ask(COUNTRY, COUNTRY, COUNTRY, COUNTRY, COUNTRY),
+      );
+      expect(run.status).toBe("success");
+      expect(lost).toEqual([1]);
+      expect(responsesIn(entries)).toEqual([]);
+      const refused = await chat.post(id, reply(run.id, "Canada"));
+      expect(refused.status).toBe(400);
+      expect(await refused.text()).toContain("no such question");
+      expect(waiting()).toBe(0);
+    }, 30_000);
+
+    it("is not the one refused before it, when it is lost as well", async () => {
+      const { run, lost, waiting } = await losing(
+        REFUSAL,
+        () => ask(),
+        () => ask({ question: `Que veut dire ${REFUSAL} ?` }),
+      );
+      expect(run).toMatchObject({ status: "failed", error: QUESTION_LOST });
+      expect(lost).toEqual([2]);
+      expect(waiting()).toBe(0);
+    }, 30_000);
+
+    it("is the first of its message alone, whose second one was refused", async () => {
+      const { run, lost, waiting } = await losing(REFUSAL, () => [ask(COUNTRY), ask(TEAMS, TEAMS)]);
+      expect(run.status).toBe("input_required");
+      expect(lost).toEqual([1]);
+      expect(waiting()).toBe(1);
+      const next = await chat.open(id, reply(run.id, "France"));
+      expect(next).toMatchObject({ status: "success", previousRunId: run.id });
+    }, 30_000);
+
+    it("is the valid one of two calls of one id, though the refusal of the other is lost", async () => {
+      const { run, entries, lost, waiting } = await losing(
+        REFUSAL,
+        () => askAsCall0(),
+        () => askAsCall0(COUNTRY),
+      );
+      expect(run.status).toBe("input_required");
+      expect(lost).toEqual([1]);
+      const [, valid, ...more] = entries.filter(
+        (entry) => entry.kind === "message" && entry.role === "assistant",
+      );
+      expect(more).toEqual([]);
+      expect(entries.at(-2)).toMatchObject({
+        type: "question_asked",
+        data: { entry_id: valid!.id, tool_call_id: "call_0" },
+      });
+      expect(waiting()).toBe(1);
+      const next = await chat.open(id, reply(run.id, "Canada"));
+      expect(next).toMatchObject({ status: "success", previousRunId: run.id });
+    }, 30_000);
+
+    it("is not the refused one of two calls of one id, when it is lost", async () => {
+      const { run, entries, lost, waiting } = await losing(
+        "Canada",
+        () => askAsCall0(),
+        () => askAsCall0(COUNTRY),
+      );
+      expect(run).toMatchObject({ status: "failed", error: QUESTION_LOST });
+      expect(lost).toEqual([1]);
+      expect(responsesIn(entries)).toMatchObject([{ id: "call_0", is_error: true }]);
+      expect(waiting()).toBe(0);
+    }, 30_000);
   });
 
   it("is not abandoned by a cancel of its message, which is over", async () => {
@@ -564,6 +702,7 @@ describe("a question of the assistant", () => {
         "user",
         "assistant",
         "tool",
+        "question_asked",
         "turn_end",
       ]);
       expect(stored[2]).toMatchObject({ parts: [{ is_error: false }] });

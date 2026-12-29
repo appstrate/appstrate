@@ -27,6 +27,7 @@ import { notFound } from "../../lib/errors.ts";
 import { openingPosition } from "../run-opening.ts";
 import {
   appendTranscriptEntries,
+  appendTranscriptEntry,
   listConversationEntries,
   RunClosedError,
 } from "../state/transcript.ts";
@@ -330,6 +331,21 @@ export async function tellEnds(
   if (runIds.length > 0) await db.transaction((tx) => markEndsTold(tx, conversation, runIds));
 }
 
+/** {@link markEndsTold}, the conversation locked first: the append would lock it after the run. */
+export async function tellEndWithEntry(
+  tx: Tx,
+  conversation: ConversationRef,
+  runId: string,
+): Promise<void> {
+  const { orgId, sessionId } = conversation;
+  await tx
+    .select({ id: chatSessions.id })
+    .from(chatSessions)
+    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)))
+    .for("key share");
+  await markEndsTold(tx, conversation, [runId]);
+}
+
 /**
  * Whether a person opened the message whose first words are `entry`: their own message, or what they
  * answered on the card of a question.
@@ -351,7 +367,11 @@ export async function storeOpening(
 ): Promise<number> {
   const position = stored
     ? await openingPosition(message)
-    : await storeMessageEntry(message, entry, []);
+    : await appendTranscriptEntry(
+        { orgId: message.orgId },
+        { runId: message.runId, whileOpen: true },
+        entry,
+      );
   if (position === undefined) throw new RunClosedError(message.runId);
   if (openedByPerson(entry)) {
     const title = titleFromText(words);
@@ -359,44 +379,6 @@ export async function storeOpening(
   }
   notifySessionUpdate(message.sessionId, message.orgId, message.userId);
   return position;
-}
-
-/**
- * Store one entry of a message going on, with the runs whose end it tells. Returns its position; a
- * message that ended meanwhile takes none (`RunClosedError`).
- */
-export async function storeMessageEntry(
-  message: ConversationRef & { runId: string },
-  entry: TranscriptEntryBody,
-  endedRunIds: readonly string[],
-): Promise<number> {
-  const scope = { orgId: message.orgId };
-  const owner = { runId: message.runId, whileOpen: true } as const;
-  if (endedRunIds.length === 0) {
-    return (await appendTranscriptEntries(scope, owner, [entry]))[0]!;
-  }
-  return db.transaction(async (tx) => {
-    await lockForEnds(tx, message);
-    await markEndsTold(tx, message, endedRunIds);
-    return (await appendTranscriptEntries(scope, owner, [entry], tx))[0]!;
-  });
-}
-
-/** The locks an entry of a message takes, taken before the rows of the runs it tells the end of. */
-async function lockForEnds(
-  tx: Tx,
-  { orgId, sessionId, runId }: ConversationRef & { runId: string },
-): Promise<void> {
-  await tx
-    .select({ id: runs.id })
-    .from(runs)
-    .where(and(eq(runs.id, runId), eq(runs.orgId, orgId)))
-    .for("key share");
-  await tx
-    .select({ id: chatSessions.id })
-    .from(chatSessions)
-    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)))
-    .for("key share");
 }
 
 /**

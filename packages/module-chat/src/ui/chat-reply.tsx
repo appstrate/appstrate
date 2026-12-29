@@ -94,14 +94,14 @@ function useNestedRunHost(runs: ReadonlyMap<string, RunFacts>): NestedRunHost | 
 function ChatToolLine(props: ToolCallLineProps) {
   const { t, openThreadItem } = useChatHost();
   const { item } = props;
-  const anchor = useRevealAnchor(item.callId);
+  const anchor = useRevealAnchor(item.id);
   const presentation = item.presentation;
   return (
     <div {...anchor} className={`rounded-sm ${REVEAL_RING_CLASS}`}>
       <ToolCallLine
         {...props}
         agentGlyph={KnownAgentGlyph}
-        onOpen={() => openThreadItem({ kind: "call", id: item.callId })}
+        onOpen={() => openThreadItem({ kind: "call", id: item.id })}
         trailing={
           <>
             {presentation?.call === "search" ? (
@@ -118,10 +118,10 @@ function ChatToolLine(props: ToolCallLineProps) {
   );
 }
 
-/** The calls an activity block holds. */
-function callIdsOf(block: TranscriptBlock): string[] {
+/** The item ids of the calls an activity block holds. */
+function callItemIdsOf(block: TranscriptBlock): string[] {
   return block.kind === "activity"
-    ? block.items.flatMap((item) => (item.kind === "tool" ? [item.callId] : []))
+    ? block.items.flatMap((item) => (item.kind === "tool" ? [item.id] : []))
     : [];
 }
 
@@ -143,7 +143,7 @@ export function ChatReply() {
     // What the reader set, by block or item id: the rest follows the transcript's own rule.
     const state: Record<string, boolean> = { ...readerOpen };
     for (const block of blocks) {
-      if (callIdsOf(block).some((id) => opened.has(id))) state[block.id] = true;
+      if (callItemIdsOf(block).some((id) => opened.has(id))) state[block.id] = true;
     }
     return state;
   }, [blocks, readerOpen, opened]);
@@ -152,7 +152,7 @@ export function ChatReply() {
       setReaderOpen((prev) => ({ ...prev, [id]: next }));
       if (!next) {
         const block = blocks.find((candidate) => candidate.id === id);
-        if (block) forgetRevealedToolCalls(callIdsOf(block));
+        if (block) forgetRevealedToolCalls(callItemIdsOf(block));
       }
     },
     [blocks],

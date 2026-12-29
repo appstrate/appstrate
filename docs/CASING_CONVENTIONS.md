@@ -259,7 +259,7 @@ Two vocabularies of side stay distinct on purpose: `provided_by: organization|me
 `transcript_entries.entry`, a `json` column, holds a `TranscriptEntry` (`packages/core/src/transcript.ts`):
 
 - `kind`, `role`, `parts[]` (`type`, `content`, `mime_type`, `arguments`, `is_error`, `duration_ms`, `acted_space_ids`, …), `finish_reason`, `usage` (`input_tokens`, …), `time_to_first_token_ms`, `latency_ms`, `context_window`;
-- a step's `type`, `level`, `data` (`file_id` on `file_published`, `tool_call_id` on `run_launched`, …);
+- a step's `type`, `level`, `data` (`file_id` on `file_published`, `tool_call_id` on `run_launched`, `entry_id` on `question_asked`, …);
 - the 4b names stay camelCase: `spaceId` (a `file` part, a `run_launched` step), `packageId` (`integration_resumed`, a `run_launched` step) and `runId` (a `run_launched` step);
 - a `tool_call`'s `presentation` is the MCP wire object (`toolPresentationSchema`), its icon's `mimeType` MCP vocabulary;
 - `signature` and `effort` never leave the server (`toPublicTranscriptEntry`).
@@ -297,7 +297,7 @@ When adding a JSONB column, decide up front which of the three it is. If a route
 
 **Rule**: the event envelope is camelCase — the `RunEvent` envelope (`@afps-spec/types`, re-exported by `packages/afps-runtime/src/types/index.ts`): `type`, `runId`, `timestamp`. A runner reports its transcript as `appstrate.transcript.entry` events whose `entry` is a transcript entry, snake_case as stored (4g, `transcript_entries.entry`); `appstrate.metric` carries the usage snapshot.
 
-The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this vocabulary, which is why the finalize body (`POST /api/runs/{id}/events/finalize`, `TerminalRunResult`) declares `durationMs` in the OpenAPI spec.
+The runner→platform ingestion routes (`/api/runs/{id}/events*`) carry this vocabulary, which is why the finalize body (`POST /api/runs/{id}/events/finalize`, `TerminalRunResult`) declares `durationMs` and `lastSequence` in the OpenAPI spec.
 
 **Why**: CloudEvents spec uses camelCase for context attributes; consistent producer/consumer across the runtime, the sidecar and the platform.
 

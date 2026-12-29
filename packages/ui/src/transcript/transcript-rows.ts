@@ -16,15 +16,17 @@
  *   what the agent did itself (its words, a file it published, its output) are a line each;
  * - per-turn token counts are not items: the `turn_end` step closing a chat turn is the chat's
  *   footer, never a line;
- * - a `run_launched` step is no line either: it gives the call that launched the run its run, and
- *   a step telling runs ended gives that call how its run ended;
+ * - a `run_launched` step gives the call that launched the run its run, and a step telling runs ended
+ *   gives that call how its run ended. It is a line, that run's, only once its transcript settled
+ *   with no call that can carry the run;
  * - a call that wrote a step of its own is no line, the step says it: the platform's `log` (its
  *   words), `publish_file` (the file's name), `output`. One that failed wrote none, and is drawn;
  * - a call of an external tool (one the caller of the run executes, not the platform) is a block of
  *   its own, never a step of an activity; so is the result of one that opened the run
  *   ({@link ClientResultItem}): what this run was given, never a call it made;
  * - a question the agent asks is a block of its own too, and the step opening the run its answer
- *   starts is no line: the answer says it.
+ *   starts is no line: the answer says it. Of a run that is over, the one asked is the call its
+ *   `question_asked` step names, no line either; any other was never asked, and is nothing.
  *
  * A run's Trace draws the items themselves, each a block of its own.
  */
@@ -39,6 +41,7 @@ import {
 import {
   PROPOSAL_ANSWERED_REASON,
   QUESTION_ANSWERED_REASON,
+  questionAsked,
   RUNS_ENDED_REASON,
   runLaunchedStepDataSchema,
   type PublicTranscriptEntry,
@@ -61,7 +64,14 @@ import {
   type ToolResponsePart,
 } from "./tool-presentation.ts";
 import { reasoningSaysMore, reasoningTitle } from "./reasoning-title.ts";
-import { isRunCall, isTerminalRunStatus, runCallLabel, runCallOf } from "./run-call.ts";
+import {
+  isRunCall,
+  isRunLaunchCall,
+  isTerminalRunStatus,
+  namedRunId,
+  runCallLabel,
+  runCallOf,
+} from "./run-call.ts";
 import type { TranscriptTranslate } from "./transcript-text.ts";
 
 type MessageEntry = Extract<PublicTranscriptEntry, { kind: "message" }>;
@@ -84,7 +94,15 @@ export interface MessageItem {
   toAssistant?: true;
 }
 
-export interface ReasoningItem {
+/** An item an activity may start on. */
+interface OfMessage {
+  /** The key its message streamed under: what is drawn of it keeps its id once it is stored. */
+  message?: string | undefined;
+  /** How many texts of its message come before it. */
+  texts?: number;
+}
+
+export interface ReasoningItem extends OfMessage {
   kind: "reasoning";
   id: string;
   entryId: string | null;
@@ -100,16 +118,17 @@ export interface ReasoningItem {
  */
 export type ToolCallState = "running" | "success" | "error" | "interrupted" | "handed_over";
 
-/** The id of the line of call `callId`. */
-export const toolItemId = (callId: string): string => `tool:${callId}`;
+/** The id of what part `index` of entry `entryId` holds. */
+const partItemId = (entryId: string, index: number): string => `${entryId}:${index}`;
 
-export interface ToolCallItem {
+export interface ToolCallItem extends OfMessage {
   kind: "tool";
-  /** {@link toolItemId}. */
+  /** Its place in the transcript ({@link partItemId}). */
   id: string;
   entryId: string;
   /** The tool message holding its response. */
   responseEntryId: string | null;
+  /** The provider's id, which another call may bear too. */
   callId: string;
   name: string;
   arguments: unknown;
@@ -143,9 +162,8 @@ export interface ClientResultItem {
 }
 
 /** The calls the model is writing in one message: none has started. */
-export interface PreparingCallsItem {
+export interface PreparingCallsItem extends OfMessage {
   kind: "preparing";
-  /** The first call's own item id: an activity it starts keeps its id once the calls are stored. */
   id: string;
   entryId: null;
   count: number;
@@ -196,17 +214,24 @@ interface TranscriptProgress {
   running: boolean;
   /** Its run's end hands over the external calls it left unanswered (`handsOverCalls`, `run-call.ts`). */
   handsOver?: boolean;
+  /** Its run is over, its last entries still to be read: they may say which question was asked. */
+  unread?: boolean;
 }
 
 function callState(
   call: Pick<ToolCallItem, "client" | "question">,
+  /** Whether its run ended on the question it asks; `undefined`: nothing tells yet. */
+  asked: boolean | undefined,
   response: ToolResponsePart | undefined,
-  { running, handsOver }: TranscriptProgress,
+  { running, handsOver, unread }: TranscriptProgress,
 ): ToolCallState {
   if (!response) {
+    if (call.question) {
+      if (asked) return running ? "running" : "handed_over";
+      return asked === undefined && (running || unread) ? "running" : "interrupted";
+    }
     if (running) return "running";
-    // However the run ended since, its question was put.
-    return call.question || (call.client && handsOver) ? "handed_over" : "interrupted";
+    return call.client && handsOver ? "handed_over" : "interrupted";
   }
   if (response.is_error) return "error";
   let failed = responseFailed.get(response);
@@ -262,33 +287,119 @@ function opensOnAnswer(step: StepEntry): boolean {
   return step.type === "reprompt" && asRecordOrNull(step.data)?.reason === QUESTION_ANSWERED_REASON;
 }
 
+/** A call, or a response whose call the transcript does not hold. */
+interface HeldCall {
+  /** By its tool's name, whichever server gives it; a response alone may have. */
+  launches: boolean;
+  at: number;
+  /**
+   * Between which entries a launch may be its own, even before its message, for the record may be
+   * stored first: after the last call of its id, or the last that launches nothing when it launches,
+   * or the end of that last call for a response alone; until its answer, or the next message bearing
+   * its id. The question asked awaits no answer here.
+   */
+  from: number;
+  until: number;
+  answered?: { part: ToolResponsePart; entryId: string };
+  launched?: RunLaunchedStepData;
+}
+
+const namedRun = ({ answered }: HeldCall) => answered && namedRunId(answered.part.response);
+
+const mayHold = (call: HeldCall, at: number) =>
+  !namedRun(call) && call.from < at && at < call.until;
+
+/**
+ * What tells the call that launched `runId`, recorded at entry `at`, the surest first. A call that
+ * only reads that run names it too: one whose name launches comes before.
+ */
+const LAUNCHED: readonly ((call: HeldCall, runId: string, at: number) => boolean)[] = [
+  (call, runId) => call.launches && namedRun(call) === runId,
+  (call, _, at) => call.launches && mayHold(call, at),
+  (call, runId) => namedRun(call) === runId,
+  (call, _, at) => call.at < at && mayHold(call, at),
+  (call, _, at) => mayHold(call, at),
+];
+
 /** The items of a transcript, in order: the stored entries, then the messages in progress. */
 export function transcriptItems(
   entries: readonly PublicTranscriptEntry[],
   live: readonly LiveTranscriptMessage[],
   progress: TranscriptProgress,
 ): TranscriptItem[] {
-  const responses = new Map<string, { part: ToolResponsePart; entryId: string }>();
-  const calls = new Set<string>();
-  const launches = new Map<string, RunLaunchedStepData>();
+  const question = questionAsked(entries);
+  // The loop goes on from a question it refused, never from the one it asks: without the step, only
+  // the last message may hold it.
+  let mayAsk: string | undefined;
+  if (live.length === 0) {
+    for (const entry of entries) {
+      if (entry.kind === "message" && entry.role === "assistant") mayAsk = entry.id;
+    }
+  }
+  const isAsked = (call: Pick<ToolCallPart, "id" | "question">, entryId: string) => {
+    if (!call.question) return false;
+    if (question) return entryId === question.entryId && call.id === question.callId;
+    return entryId === mayAsk ? undefined : false;
+  };
+  const held = new Map<string, HeldCall>();
+  /** By call id: a provider may give several calls one. */
+  const bearers = new Map<string, HeldCall[]>();
+  const hold = (callId: string, itemId: string, call: HeldCall) => {
+    held.set(itemId, call);
+    const calls = bearers.get(callId);
+    if (calls) calls.push(call);
+    else bearers.set(callId, [call]);
+  };
+  let launches: { data: RunLaunchedStepData; at: number }[] = [];
   const ends = new Map<unknown, TerminalRunStatus>();
-  for (const entry of entries) {
+  entries.forEach((entry, at) => {
     if (entry.kind === "step") {
       const launch =
         entry.type === "run_launched" ? runLaunchedStepDataSchema.safeParse(entry.data) : null;
-      if (launch?.success) launches.set(launch.data.tool_call_id, launch.data);
+      if (launch?.success) launches.push({ data: launch.data, at });
       for (const { id, status } of endedRuns(entry) ?? []) {
         if (typeof status === "string" && isTerminalRunStatus(status)) ends.set(id, status);
       }
-      continue;
-    }
-    if (entry.role === "tool") {
-      // A named one answers a call of the run before, whose id a call of this run may bear too.
-      for (const part of entry.parts) {
-        if (part.name === undefined) responses.set(part.id, { part, entryId: entry.id });
-      }
+    } else if (entry.role === "tool") {
+      entry.parts.forEach((part, index) => {
+        // A named one answers a call of the run before.
+        if (part.name !== undefined) return;
+        const answer = { answered: { part, entryId: entry.id }, until: at };
+        const before = bearers.get(part.id) ?? [];
+        const call = before.find(({ until }) => until === Infinity);
+        const from = Math.max(-1, ...before.map(({ until }) => until));
+        if (call) Object.assign(call, answer);
+        else hold(part.id, partItemId(entry.id, index), { launches: true, at, from, ...answer });
+      });
     } else if (entry.role === "assistant") {
-      for (const part of entry.parts) if (part.type === "tool_call") calls.add(part.id);
+      entry.parts.forEach((part, index) => {
+        if (part.type !== "tool_call") return;
+        const launches = isRunLaunchCall(part.name.split("__").pop()!, part.arguments);
+        let from = -1;
+        for (const call of bearers.get(part.id) ?? []) {
+          if (call.at === at) continue;
+          call.until = Math.min(call.until, at);
+          if (!launches || !call.launches) from = call.at;
+        }
+        const until = isAsked(part, entry.id) ? at : Infinity;
+        hold(part.id, partItemId(entry.id, index), { launches, at, from, until });
+      });
+    }
+  });
+  for (const isIts of LAUNCHED) {
+    launches = launches.filter(({ data, at }) => {
+      const call = bearers
+        .get(data.tool_call_id)
+        ?.find((held) => !held.launched && isIts(held, data.runId, at));
+      if (call) call.launched = data;
+      return !call;
+    });
+  }
+  // While it runs, the call of a launch may only be stored after it.
+  if (!progress.running) {
+    for (const { data, at } of launches) {
+      const alone = { launches: true, at, from: at, until: at, launched: data };
+      held.set(partItemId(entries[at]!.id, 0), alone);
     }
   }
 
@@ -299,14 +410,15 @@ export function transcriptItems(
       "id" | "name" | "arguments" | "presentation" | "lookup" | "client" | "question"
     >,
     entryId: string,
+    index: number,
   ): ToolCallItem => {
-    const answered = responses.get(call.id);
-    const launched = launches.get(call.id);
+    const id = partItemId(entryId, index);
+    const { answered, launched } = held.get(id) ?? {};
     const runEnded = launched && ends.get(launched.runId);
     const presentation = answered?.part.presentation ?? call.presentation;
     return {
       kind: "tool",
-      id: toolItemId(call.id),
+      id,
       entryId,
       responseEntryId: answered?.entryId ?? null,
       callId: call.id,
@@ -319,13 +431,23 @@ export function transcriptItems(
       ...(answered ? { response: answered.part } : {}),
       ...(launched ? { launched } : {}),
       ...(runEnded ? { runEnded } : {}),
-      state: callState(call, answered?.part, progress),
+      state: callState(call, isAsked(call, entryId), answered?.part, progress),
     };
   };
 
   for (const entry of entries) {
     if (entry.kind === "step") {
-      if (entry.type !== "turn_end" && entry.type !== "run_launched" && !opensOnAnswer(entry)) {
+      const alone = held.get(partItemId(entry.id, 0))?.launched;
+      if (alone) {
+        // No call carries the run: which tool launched it is unknown.
+        const lost = { id: alone.tool_call_id, name: "start_run", arguments: undefined };
+        items.push({ ...toolItem(lost, entry.id, 0), state: "success" });
+      } else if (
+        entry.type !== "turn_end" &&
+        entry.type !== "run_launched" &&
+        entry.type !== "question_asked" &&
+        !opensOnAnswer(entry)
+      ) {
         items.push({ kind: "step", id: entry.id, entryId: entry.id, step: entry });
       }
       continue;
@@ -351,6 +473,7 @@ export function transcriptItems(
       }
       case "assistant": {
         let text: { item: MessageItem; parts: UserPart[] } | null = null;
+        let texts = 0;
         entry.parts.forEach((part, index) => {
           if (part.type !== "text") text = null;
           switch (part.type) {
@@ -363,13 +486,14 @@ export function transcriptItems(
               const parts: UserPart[] = [part];
               const item: MessageItem = {
                 kind: "message",
-                id: `${entry.id}:${index}`,
+                id: partItemId(entry.id, index),
                 entryId: entry.id,
                 role: "assistant",
                 parts,
                 live: false,
               };
               text = { item, parts };
+              texts += 1;
               items.push(item);
               return;
             }
@@ -377,18 +501,27 @@ export function transcriptItems(
               if (!part.content && !part.redacted) return;
               items.push({
                 kind: "reasoning",
-                id: `${entry.id}:${index}`,
+                id: partItemId(entry.id, index),
                 entryId: entry.id,
+                message: entry.message,
+                texts,
                 content: part.content,
                 redacted: part.redacted === true,
                 live: false,
               });
               return;
             case "tool_call": {
-              const item = toolItem(part, entry.id);
-              // An error cut its message short: the call was never made, nothing will answer it.
-              const cut = entry.finish_reason === "error" && !item.response;
-              items.push(cut ? { ...item, state: "interrupted" } : item);
+              const item = toolItem(part, entry.id, index);
+              // An error or a stop cut its message short: the call was never made, nothing will
+              // answer it.
+              const ended = entry.finish_reason;
+              const cut = (ended === "error" || ended === "cancelled") && !item.response;
+              items.push({
+                ...item,
+                message: entry.message,
+                texts,
+                ...(cut ? { state: "interrupted" } : {}),
+              });
               return;
             }
           }
@@ -397,34 +530,38 @@ export function transcriptItems(
       }
       case "tool":
         // A response is drawn with its call; one whose call is not held stands alone.
-        for (const part of entry.parts) {
+        entry.parts.forEach((part, index) => {
           if (part.name !== undefined) {
             const answer = questionOutcome(part.response);
             items.push({
               kind: "client_result",
-              id: `client_result:${part.id}`,
+              id: partItemId(entry.id, index),
               entryId: entry.id,
               callId: part.id,
               name: part.name,
               ...(answer ? { answer } : {}),
               response: part,
             });
-            continue;
+          } else if (held.has(partItemId(entry.id, index))) {
+            const unheld = { id: part.id, name: part.id, arguments: undefined };
+            items.push(toolItem(unheld, entry.id, index));
           }
-          if (calls.has(part.id)) continue;
-          items.push(toolItem({ id: part.id, name: part.id, arguments: undefined }, entry.id));
-        }
+        });
         break;
     }
   }
 
   for (const message of live) {
     let preparing: PreparingCallsItem | undefined;
+    let texts = 0;
+    let inText = false;
     for (const part of [...message.parts].sort((a, b) => a.index - b.index)) {
       const id = `live:${message.message}:${part.index}`;
       switch (part.type) {
         case "text":
-          if (!part.content) break;
+          if (!part.content) continue;
+          // Several in a row are one text once stored.
+          if (!inText) texts += 1;
           items.push({
             kind: "message",
             id,
@@ -439,6 +576,8 @@ export function transcriptItems(
             kind: "reasoning",
             id,
             entryId: null,
+            message: message.message,
+            texts,
             content: part.content,
             redacted: false,
             live: true,
@@ -446,18 +585,20 @@ export function transcriptItems(
           break;
         case "tool_call": {
           // Never counted: a `log` call, which its step says, and a question, which is its card.
-          if (part.id && calls.has(part.id)) break;
           if (part.name === LOG_CALL || part.name === QUESTION_CALL) break;
           preparing ??= {
             kind: "preparing",
-            id: part.id ? toolItemId(part.id) : id,
+            id,
             entryId: null,
+            message: message.message,
+            texts,
             count: 0,
           };
           preparing.count += 1;
           break;
         }
       }
+      inText = part.type === "text";
     }
     // Last, whatever the message says between its calls: it is what the model is on.
     if (preparing) items.push(preparing);
@@ -497,14 +638,42 @@ function isRoutineStep(item: TranscriptItem): boolean {
   );
 }
 
+/**
+ * A question refused (its own message answers it: a person's answer opens the next one), cut, or of a
+ * run that did not end on it.
+ */
+function neverAsked(item: TranscriptItem): boolean {
+  return (
+    item.kind === "tool" && !!item.question && (!!item.response || item.state === "interrupted")
+  );
+}
+
 /** What a thread draws of `items` (the module's rule). */
 export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBlock[] {
   const blocks: TranscriptBlock[] = [];
   const runsByEntry = new Map<string, RunsBlock>();
+  /** The activity in hand; what is not drawn counts too: it was, or will be. */
+  let activity: string | null = null;
+  /** How many start after each text of each message. */
+  const started = new Map<string, number>();
   for (const item of items) {
-    if (saidByItsStep(item) || isRoutineStep(item)) continue;
+    if (isRoutineStep(item)) continue;
+    const run = item.kind === "tool" && isRunCall(item);
+    const ofActivity =
+      item.kind === "reasoning" ||
+      item.kind === "preparing" ||
+      (item.kind === "tool" && !item.client && !item.question && !run);
+    if (!ofActivity) {
+      activity = null;
+    } else if (activity === null) {
+      const after = `activity:${item.message ?? item.entryId}:${item.texts ?? 0}`;
+      const nth = started.get(after) ?? 0;
+      started.set(after, nth + 1);
+      activity = `${after}:${nth}`;
+    }
+    if (saidByItsStep(item) || neverAsked(item)) continue;
     const last = blocks[blocks.length - 1];
-    if (item.kind === "tool" && isRunCall(item)) {
+    if (item.kind === "tool" && run) {
       const together = runsByEntry.get(item.entryId);
       if (together) {
         together.items.push(item);
@@ -513,13 +682,9 @@ export function transcriptBlocks(items: readonly TranscriptItem[]): TranscriptBl
         runsByEntry.set(item.entryId, block);
         blocks.push(block);
       }
-    } else if (
-      item.kind === "reasoning" ||
-      (item.kind === "tool" && !item.client && !item.question) ||
-      item.kind === "preparing"
-    ) {
+    } else if (ofActivity && activity !== null) {
       if (last?.kind === "activity") last.items.push(item);
-      else blocks.push({ kind: "activity", id: `activity:${item.id}`, items: [item] });
+      else blocks.push({ kind: "activity", id: activity, items: [item] });
     } else {
       blocks.push(item);
     }
@@ -562,7 +727,7 @@ export type WorkPlace = "line" | "text" | "none" | "row";
 export function workPlace(blocks: readonly TranscriptBlock[]): WorkPlace {
   const { block, call } = blockInHand(blocks);
   if (block?.kind === "activity") return "line";
-  if (call || (block?.kind === "tool" && block.question && block.state !== "error")) return "none";
+  if (call || (block?.kind === "tool" && block.question)) return "none";
   return block?.kind === "message" && block.role === "assistant" ? "text" : "row";
 }
 
@@ -716,6 +881,7 @@ const ALERT_REASON_KEYS: Record<string, string> = {
 const WARNING_KEYS: Record<string, string> = {
   appstrate_tools_not_given: "transcript.step.warning.appstrate_tools_not_given",
   appstrate_tools_unavailable: "transcript.step.warning.appstrate_tools_unavailable",
+  events_lost: "transcript.step.warning.events_lost",
   model_fallback: "transcript.step.warning.model_fallback",
 };
 
@@ -785,7 +951,9 @@ export function stepText(
     }
     case "warning": {
       const key = WARNING_KEYS[stringOf(data.code) ?? ""];
-      detail = key ? t(key) : (stringOf(data.message) ?? stringOf(data.code));
+      detail = key
+        ? t(key, typeof data.count === "number" ? { count: data.count } : undefined)
+        : (stringOf(data.message) ?? stringOf(data.code));
       break;
     }
     case "compaction":

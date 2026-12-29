@@ -219,6 +219,11 @@ both derive from the one histogram.
 - **Sandbox start** — `appstrate.run.container_spawn`.
 - **Scheduler backlog** — `appstrate.scheduler.queue_depth`.
 - **LLM proxy latency** — `appstrate.llm.latency`.
+- **Lost run events** — no metric. An event a hosted loop could not store is logged once at `error`
+  (`in-process sink lost an event`), and each gap in a run's sequence once at `warn`
+  (`run events lost`, with its `count`). The transcript carries the count (`events_lost`),
+  also when the platform closes the run (a cancel, a timeout, the watchdog) in the process that
+  hosts it. Nothing counts what another replica's loop, or one whose process died, had not stored.
 - **DB health latency** — already surfaced by `GET /health` (`checks.database.latency_ms`).
 
 ## Limitations / follow-ups

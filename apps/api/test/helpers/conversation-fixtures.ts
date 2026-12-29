@@ -6,7 +6,7 @@ import type { InferSelectModel } from "drizzle-orm";
 import type { runs } from "@appstrate/db/schema";
 import type { AskedQuestion } from "@appstrate/core/question";
 import type { TestContext } from "./auth.ts";
-import { askedCall } from "./message-fixtures.ts";
+import { appendAsking, askedCall } from "./message-fixtures.ts";
 import { seedRun } from "./seed.ts";
 import { appendTranscriptEntry } from "../../src/services/state/transcript.ts";
 
@@ -65,10 +65,6 @@ export async function seedAskingTurn(
   questions: readonly AskedQuestion[] = [PERIOD],
 ): Promise<RunRow> {
   const run = await seedTurn(ctx, packageId, { status: "input_required", ...overrides });
-  await appendTranscriptEntry(
-    { orgId: run.orgId },
-    { runId: run.id },
-    askedCall("call_ask", ...questions),
-  );
+  await appendAsking({ orgId: run.orgId }, run.id, [askedCall("call_ask", ...questions)]);
   return run;
 }

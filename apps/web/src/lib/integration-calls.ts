@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The words of an integration's recorded calls: who made one, on what, and how it ended. */
+/**
+ * An integration's recorded calls: the words for who made one, on what and how it ended, and the
+ * agent's action it was made for.
+ */
 
+import { allocateMcpToolName, normaliseMcpToolNamespace } from "@appstrate/core/naming";
+import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
 import type { IntegrationCall, IntegrationUsage } from "../hooks/use-integration-usage";
 import type { CallOrigin } from "./usage-view";
 
@@ -62,4 +67,34 @@ export function resultLabel({
   if (tool_error) return "integration.usage.result.toolError";
   if (/^\d{3}$/.test(outcome)) return httpFailure(outcome);
   return PROXY_FAILURES[outcome] ?? "integration.usage.result.failed";
+}
+
+/** Whether `action` is of the integration and the tool `call` names; a plain request names no tool. */
+function mayHaveMade(
+  { name }: ToolCallItem,
+  { integration_package_id, tool_name }: MadeCall,
+): boolean {
+  // Two integrations of one name are told apart by a number, which nothing here gives either.
+  const base = normaliseMcpToolNamespace(integration_package_id);
+  const prefix = new RegExp(`^${base}(_\\d+)?__`).exec(name)?.[0];
+  if (!prefix) return false;
+  if (tool_name === null) return true;
+  const plain = allocateMcpToolName(prefix.slice(0, -2), tool_name, () => false);
+  const renamed = allocateMcpToolName(prefix.slice(0, -2), tool_name, (taken) => taken === plain);
+  return name === plain || name === renamed;
+}
+
+type MadeCall = Pick<IntegrationCall, "tool_call_id" | "integration_package_id" | "tool_name">;
+
+/**
+ * The actions among `items`, a run's, that may have made `call`: a provider may give several one
+ * id, and the journal then keeps its integration and its tool alone to tell them apart.
+ */
+export function actionsOfCall(call: MadeCall, items: readonly TranscriptItem[]): ToolCallItem[] {
+  const bearers = items.filter(
+    (item): item is ToolCallItem => item.kind === "tool" && item.callId === call.tool_call_id,
+  );
+  if (bearers.length < 2) return bearers;
+  const told = bearers.filter((action) => mayHaveMade(action, call));
+  return told.length > 0 ? told : bearers;
 }

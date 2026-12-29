@@ -35,11 +35,12 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { ChatReply } from "./chat-reply.tsx";
-import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
-import { ActivityLabel, ActivityLead, ActivityLine } from "@appstrate/ui/transcript/activity-line";
+import { ActivityLabel, ActivityLead } from "@appstrate/ui/transcript/activity-line";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
+import { ConnectedLine } from "@appstrate/ui/transcript/connected-line";
+import { connectedSentence } from "@appstrate/ui/transcript/sentence-with-name";
 import { stepText, transcriptBlocks, type StepEntry } from "@appstrate/ui/transcript/rows";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
@@ -57,22 +58,14 @@ import {
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
 import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
-import { IntegrationIcon } from "@appstrate/ui/components/integration-icon";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
 import {
   resolvedUploadsSnapshot,
   stagedImagePreviewUrl,
   subscribeResolvedUploads,
 } from "./upload.ts";
-import {
-  actsIn,
-  useChatHost,
-  useChatTransport,
-  useReplyTrace,
-  type ChatTranslate,
-} from "./runtime-context.ts";
+import { actsIn, useChatHost, useChatTransport, useReplyTrace } from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
-import { sentenceWithName } from "./sentence-with-name.tsx";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
@@ -116,6 +109,7 @@ import {
   chatSourceOf,
   replyItems,
   resumedBy,
+  turnEndOf,
   type AssistantThreadMessage,
 } from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
@@ -473,7 +467,7 @@ function QueuedLabel({ item: { text, append } }: { item: QueuedMessage }) {
       title={resume ? undefined : `${readableDirectives(text)} ${files}`.trim()}
     >
       {resume ? (
-        sentenceWithName(t, "connect.resumed", resumedName(resume, t))
+        connectedSentence(t, resume)
       ) : (
         <>
           <DirectiveText text={text} /> {files}
@@ -728,9 +722,6 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
   );
 }
 
-const resumedName = (resume: AppstrateResumeMetadata, t: ChatTranslate) =>
-  resume.name || resume.packageId?.split("/").pop() || t("connect.integrationName");
-
 // ─── User message ────────────────────────────────────────────────────────────
 
 /** Module-level: assistant-ui memoizes each part on these members' identity. */
@@ -752,6 +743,8 @@ export function UserMessage() {
   const said = source?.role === "user" ? source : undefined;
   const turnId = said?.turnId ?? null;
   const given = said && answerIn(said.parts);
+  // No `turn_end` closes a run the conversation replies to: what was asked of it stays as it is.
+  const closed = useAuiState((s) => turnEndOf(s.thread.messages[s.message.index + 1]) !== null);
   const refused = said?.refused;
   const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
@@ -762,12 +755,7 @@ export function UserMessage() {
       // The user's act, so on the user's side; an activity line like the connect line it answers,
       // not a surface of its own.
       <MessagePrimitive.Root className={cn("flex justify-end", THREAD_WIDTH_CLASS)}>
-        <ActivityLine lead={<IntegrationIcon src={resume.icon} className="size-4" />}>
-          <ActivityLabel className="text-foreground">
-            {sentenceWithName(t, "connect.resumed", resumedName(resume, t))}
-          </ActivityLabel>
-          <CheckIcon aria-hidden className="text-primary size-3.5 shrink-0" />
-        </ActivityLine>
+        <ConnectedLine resume={resume} />
       </MessagePrimitive.Root>
     );
   }
@@ -824,7 +812,7 @@ export function UserMessage() {
           <OwnMessageActions
             turnId={turnId}
             // The agent has it as soon as it is given: what it went on from is read, never changed.
-            final={!!given?.agent}
+            final={!closed || !!given?.agent}
             copy={copy}
             editLabel={t(given ? "question.change" : "version.edit")}
             editRef={editButton.attach}

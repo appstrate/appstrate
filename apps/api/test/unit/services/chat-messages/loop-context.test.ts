@@ -11,6 +11,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { TranscriptEntry, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { loadPiCodingAgentSdk } from "@appstrate/runner-pi";
 import type { ReadAttachment } from "@appstrate/runner-pi/attachment-inputs";
@@ -156,11 +157,11 @@ async function turn(
   const promptEntry = prompt ?? userEntry(String(history.length + 1), "bonjour");
   const entries: TranscriptEntryBody[] = [];
   const stored: TranscriptEntry[] = [...history, promptEntry];
-  const store = (entry: TranscriptEntryBody): number => {
+  const store = (entry: TranscriptEntryBody): EventReceipt => {
     entries.push(entry);
-    const position = stored.length + 1;
-    stored.push({ ...entry, id: String(position) } as TranscriptEntry);
-    return position;
+    const entryId = String(stored.length + 1);
+    stored.push({ ...entry, id: entryId } as TranscriptEntry);
+    return { entryId };
   };
   const outcome = await runMessageLoop(
     await messageLoopInput({

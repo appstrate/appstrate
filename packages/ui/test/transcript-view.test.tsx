@@ -137,13 +137,13 @@ describe("TranscriptBlocks", () => {
   });
 
   it("opens the block holding the linked item, and marks its line, open", () => {
-    const html = render({ focusItemId: "tool:c1" });
+    const html = render({ focusItemId: "2:0" });
     expect(html.split('aria-current="true"')).toHaveLength(2);
-    expect(html).toContain('data-item-id="tool:c1" aria-current="true"');
+    expect(html).toContain('data-item-id="2:0" aria-current="true"');
     // What the call answered.
     expect(html).toContain("boom");
     expect(render()).not.toContain("boom");
-    expect(render({ focusItemId: "tool:c1", open: { "tool:c1": false } })).not.toContain("boom");
+    expect(render({ focusItemId: "2:0", open: { "2:0": false } })).not.toContain("boom");
   });
 
   it("names a line by its item, whatever entries it stands for", () => {
@@ -288,7 +288,7 @@ describe("TranscriptBlocks", () => {
     for (const line of lines) expect(line.split("<button")).toHaveLength(2);
     expect(html).not.toContain("aria-expanded");
     // A text read whole has no line to end.
-    expect(html.match(/end [^<]*/g)).toEqual(["end 1", "end tool:c1", "end 4", "end 5", "end 6"]);
+    expect(html.match(/end [^<]*/g)).toEqual(["end 1", "end 2:0", "end 4", "end 5", "end 6"]);
   });
 
   it("opens nothing of what is still being written", () => {

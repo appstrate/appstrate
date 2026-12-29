@@ -94,10 +94,9 @@ process.env.LOG_LEVEL = "error"; // Suppress logs during tests
 // Round-trip semantics are unchanged, so auth coverage is preserved. NEVER set
 // in production.
 process.env.AUTH_FAST_TEST_HASH = "1";
-// Shrink the out-of-order event buffer flush window (prod default 5s). Tests
-// that wait on a non-terminal event flush would otherwise pay up to 5s each;
-// 50ms keeps ordering semantics intact while removing the dead wait.
-process.env.REMOTE_RUN_BUFFER_FLUSH_MS = process.env.REMOTE_RUN_BUFFER_FLUSH_MS ?? "50";
+// The default applies: no test waits for it (it compares the events' own times), and a shorter one
+// would give a gap up between two posts of a slow machine.
+delete process.env.REMOTE_RUN_BUFFER_FLUSH_MS;
 // Shrink the run-wait fallback DB poll cadence (prod default 2s). Long-poll
 // tests that flip a run mid-wait would otherwise pay up to 2s per wakeup when
 // the NOTIFY path doesn't deliver; 50ms keeps the hold-then-release semantics
@@ -374,8 +373,8 @@ const { organizationCreated } = await import("../../apps/api/src/services/org-cr
 setPostBootstrapOrgHook(organizationCreated);
 
 // ─── Global auto-reset for process-wide singletons ────────────
-// Both resets below cover state that is process-wide, and many test files share
-// one process, so leaving either to individual files means every file has to
+// The resets below cover state that is process-wide, and many test files share
+// one process, so leaving one to individual files means every file has to
 // remember it.
 //
 // `setPermissionDenialHandler` writes a module-level singleton inside
@@ -388,7 +387,14 @@ setPostBootstrapOrgHook(organizationCreated);
 // and its built-in rule caps `/sign-in*` and `/sign-up*` at 3 per 10 s per
 // address — one address, shared by every test. Dropping the buckets after each
 // test is what lets a file sign a user in without budgeting for its neighbours.
-const { afterEach, afterAll } = await import("bun:test");
+//
+// The modules start their periodic jobs in `init` (phase 3, and each file that
+// loads modules again). A pass reads and writes the database whenever its timer
+// falls, in the middle of a test that counts queries: a test that wants a job
+// starts it itself.
+const { stopPeriodicJobs } = await import("../../apps/api/src/lib/periodic-job.ts");
+const { beforeEach, afterEach, afterAll } = await import("bun:test");
+beforeEach(() => stopPeriodicJobs(5_000));
 afterEach(async () => {
   setPermissionDenialHandler(null);
   await resetBetterAuthRateLimitBuckets();

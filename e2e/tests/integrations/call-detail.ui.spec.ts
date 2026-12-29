@@ -98,7 +98,7 @@ test("a call opens in a panel, then as its line in the run's Trace", async ({
 
   await row.click();
   await panel.getByRole("link", { name: "Voir dans le run" }).click();
-  const action = new RegExp(`/runs/${RUN_ID}\\?entry=12&action=${ACTION_ID}#trace$`);
+  const action = new RegExp(`/runs/${RUN_ID}\\?entry=12%3A0#trace$`);
   await expect(page).toHaveURL(action);
   // Its line, marked among the others: what the call holds was read where the link is.
   const line = page.locator("[data-item-id][aria-current]");

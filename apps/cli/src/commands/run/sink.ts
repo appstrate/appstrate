@@ -52,7 +52,11 @@ import type { RunEvent } from "@appstrate/afps-runtime/types";
 import type { RunResult } from "@appstrate/afps-runtime/runner";
 import { readRunMetric, readTranscriptEntryEvent } from "@appstrate/afps-runtime/events";
 import { formatBytes } from "@appstrate/core/format";
-import { withoutProviderState, type TranscriptEntryBody } from "@appstrate/core/transcript";
+import {
+  questionAskedStepDataSchema,
+  withoutProviderState,
+  type TranscriptEntryBody,
+} from "@appstrate/core/transcript";
 import { isTruncationMarker } from "@appstrate/core/bounded-content";
 import { askedQuestions, type AskedQuestion } from "@appstrate/core/question";
 import {
@@ -291,6 +295,9 @@ function renderStep(
     case "child_run_alert":
       // Of runs launched with `start_run`; the CLI's loop launches none.
       return null;
+    case "question_asked":
+      // The question prints at finalize.
+      return null;
     case "turn_end":
       // A conversation's turn boundary: a run's end prints at finalize.
       return null;
@@ -322,12 +329,19 @@ function createJsonlSink(opts: SinkOptions, writeStdout: Writer): EventSink {
 
 function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Writer): EventSink {
   const verbosity: Verbosity = opts.verbosity ?? "normal";
-  // The calls still unanswered, by id: a response names its call by id only, and the question a
-  // run ends on gets none.
+  // The calls still unanswered, by id: a response names its call by id only.
   const pendingCalls = new Map<string, ToolCallPart>();
+  // By id, the last call that asks a question: a run ends on the one it asked, so none after it bears
+  // its id.
+  const questionCalls = new Map<string, ToolCallPart>();
+  let asked: ToolCallPart | undefined;
 
   const renderEntry = (entry: TranscriptEntryBody): void => {
     if (entry.kind === "step") {
+      if (entry.type === "question_asked") {
+        const named = questionAskedStepDataSchema.safeParse(entry.data).data;
+        asked = named && questionCalls.get(named.tool_call_id);
+      }
       const line = renderStep(entry, verbosity);
       if (line) (line.stream === "stderr" ? writeStderr : writeStdout)(line.text);
       return;
@@ -369,6 +383,7 @@ function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Wr
               break;
             case "tool_call":
               pendingCalls.set(part.id, part);
+              if (part.question) questionCalls.set(part.id, part);
               if (verbosity !== "quiet") renderToolCall(part, verbosity, writeStdout);
               break;
           }
@@ -404,7 +419,6 @@ function createHumanSink(opts: SinkOptions, writeStdout: Writer, writeStderr: Wr
     },
     async finalize(result: RunResult): Promise<void> {
       if (result.status === "input_required") {
-        const asked = [...pendingCalls.values()].findLast((call) => call.question);
         writeStdout(renderAsked(askedQuestions(asked?.arguments)));
       } else if (result.error) {
         writeStdout(red(`\n[run failed] ${result.error.message}\n`));

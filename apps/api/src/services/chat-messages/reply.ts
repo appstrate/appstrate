@@ -21,6 +21,7 @@ import { isDashboardSession } from "../../middleware/require-dashboard-session.t
 import type { AppEnv } from "../../types/index.ts";
 import { answerRefusal, askingColumns } from "../run-answer.ts";
 import { isChatMessage } from "./is-chat-message.ts";
+import { pathTo } from "./path.ts";
 
 /** What a reply to `runId` starts from, or the refusal of one. */
 async function judgeReply(
@@ -56,7 +57,7 @@ async function judgeReply(
     );
   }
   const [spaceIds, { spaces: reached }] = await Promise.all([
-    spacesOfRun(orgId, runId),
+    spacesOfExchange(orgId, runId),
     reachedSpaces(c, orgId),
   ]);
   // Its author would not open the conversation.
@@ -71,16 +72,17 @@ async function judgeReply(
 }
 
 /**
- * The spaces a run acted in: its own, those its calls named, and those of the runs and of the
- * integration calls below it. A run records none by itself; what it only found in a search is not
- * known.
+ * The spaces each run of the exchange `runId` ends acted in: its own, those its calls named, and
+ * those of the runs and of the integration calls below it. A run records none by itself; what it
+ * only found in a search is not known.
  */
-async function spacesOfRun(orgId: string, runId: string): Promise<string[]> {
+async function spacesOfExchange(orgId: string, runId: string): Promise<string[]> {
   const rows = toRows<{ id: string }>(
     await db.execute(sql`
-      WITH tree AS (
+      WITH exchange AS ${pathTo(orgId, runId)}, tree AS (
         SELECT id, space_id FROM runs
-        WHERE org_id = ${orgId} AND (id = ${runId} OR root_run_id = ${runId})
+        WHERE org_id = ${orgId} AND (id = ANY(ARRAY(SELECT id FROM exchange))
+          OR root_run_id = ANY(ARRAY(SELECT id FROM exchange)))
       )
       SELECT s.id FROM spaces s WHERE s.org_id = ${orgId} AND s.id IN (
         SELECT space_id FROM tree

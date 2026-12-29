@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { type PgColumn } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { organizations, runs } from "@appstrate/db/schema";
 import { findCause } from "@appstrate/core/error-cause";
+import { getErrorMessage } from "@appstrate/core/errors";
 import { notFound } from "./errors.ts";
 import { logger } from "./logger.ts";
 import type { SpaceScope } from "./scope.ts";
@@ -44,6 +45,12 @@ export async function olderThanTimestampCursor(
   if (!cursor) return undefined;
   return sql`(${timestamp}, ${id}) < (${cursor.timestamp}::timestamptz, ${cursorId})`;
 }
+
+/** A failed query's cause: its own message and stack quote its parameters, an entry's text too. */
+export const withoutQuery = (err: unknown): unknown =>
+  err instanceof DrizzleQueryError ? (err.cause ?? "query failed") : err;
+
+export const failureMessage = (err: unknown): string => getErrorMessage(withoutQuery(err));
 
 /**
  * A Drizzle executor — the root `db`, or a transaction handle a caller already

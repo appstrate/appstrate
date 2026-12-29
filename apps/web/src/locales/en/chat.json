@@ -541,6 +541,8 @@
   "transcript.step.warning": "Warning",
   "transcript.step.warning.appstrate_tools_not_given": "This agent did not get its tools to act in Appstrate. It has them only when it belongs to “$t(settings:spaces.personal.title)”, runs there and you launch it yourself from the dashboard or the chat, or from another of your runs that has these tools.",
   "transcript.step.warning.appstrate_tools_unavailable": "The tools this agent acts in Appstrate with could not be opened: the run went on without them. Launch it again; if it happens again, ask an administrator to check that this instance’s MCP server is on.",
+  "transcript.step.warning.events_lost_one": "{{count}} event could not be recorded: the trace may be incomplete.",
+  "transcript.step.warning.events_lost_other": "{{count}} events could not be recorded: the trace may be incomplete.",
   "transcript.step.warning.model_fallback": "The chosen model is no longer available: another model answers in its place.",
   "transcript.step.error": "Error",
   "transcript.step.retry": "Retry",

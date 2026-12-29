@@ -31,6 +31,7 @@ import {
   askingRunResponse,
   assistantEntry,
   inTurn,
+  questionAskedEntry,
   questionPart,
   stepEntry,
   threadOf,
@@ -52,12 +53,16 @@ const MONTHS = {
 };
 const NAME = { question: "Quel nom ?" };
 
-const asked = (...questions: Parameters<typeof questionPart>[1][]) =>
+const calls = (...questions: Parameters<typeof questionPart>[1][]) =>
   inTurn(
     "trn_q",
     userEntry("1", "prépare"),
     assistantEntry("2", [questionPart("c1", ...questions)]),
   );
+const asked = (...questions: Parameters<typeof questionPart>[1][]) => [
+  ...calls(...questions),
+  ...inTurn("trn_q", questionAskedEntry("2.5", "2", "c1")),
+];
 const asks = [...asked(FORMAT), ...inTurn("trn_q", turnEndEntry("3"))];
 const answered = (outcome: QuestionOutcome, turn = "trn_a") =>
   inTurn(
@@ -205,7 +210,7 @@ describe("a question that waits", () => {
   });
 
   it("is drawn with nothing to press while its message runs", () => {
-    const { card, phase } = render(asked(FORMAT), { running: true });
+    const { card, phase } = render(calls(FORMAT), { running: true });
     expect(phase).toBe("waiting");
     expectOutOfUse(card);
   });
@@ -264,7 +269,11 @@ describe("a question answered", () => {
   });
 
   it("says a skipped one, with nothing to copy", () => {
-    const { card, said, phase } = render([...asks, ...answered({ skipped: true })]);
+    const { card, said, phase } = render([
+      ...asks,
+      ...answered({ skipped: true }),
+      ...inTurn("trn_a", turnEndEntry("6")),
+    ]);
     expect(phase).toBe("answered");
     expect(card).not.toContain("transcript.question.skipped");
     expect(filledIn(card)).toEqual({ checked: 0, words: [""] });
@@ -276,7 +285,12 @@ describe("a question answered", () => {
   it("answered by a message, is that message and nothing more", () => {
     const entries = [
       ...asks,
-      ...inTurn("trn_a", answerEntry("4", "c1", { in_message: true }), userEntry("5", "en PDF")),
+      ...inTurn(
+        "trn_a",
+        answerEntry("4", "c1", { in_message: true }),
+        userEntry("5", "en PDF"),
+        turnEndEntry("6"),
+      ),
     ];
     const { card, said, html } = render(entries);
     expect(html).not.toContain("transcript.question.inMessage");
@@ -291,7 +305,12 @@ describe("a question answered", () => {
     const again = [
       ...asks,
       ...answered({ answers: [{ choices: ["PDF"] }] }),
-      ...inTurn("trn_a", assistantEntry("6", [questionPart("c1", NAME)]), turnEndEntry("7")),
+      ...inTurn(
+        "trn_a",
+        assistantEntry("6", [questionPart("c1", NAME)]),
+        questionAskedEntry("6.5", "6", "c1"),
+        turnEndEntry("7"),
+      ),
     ];
     const phases = [...render(again).html.matchAll(/data-phase="(\w+)"/g)].map(
       ([, phase]) => phase,
@@ -310,11 +329,8 @@ describe("a question answered", () => {
 });
 
 describe("a question nobody can answer any more", () => {
-  it.each([
-    ["stopped", inTurn("trn_q", turnEndEntry("3", { finish_reason: "cancelled" }))],
-    ["failed", inTurn("trn_q", turnEndEntry("3", { finish_reason: "error" }))],
-  ])("%s, is drawn closed", (_, end) => {
-    const { card, phase } = render([...asked(FORMAT), ...end]);
+  it("left behind by the message that followed, is drawn closed", () => {
+    const { card, phase } = render([...asks, ...inTurn("trn_b", userEntry("4", "sinon ?"))]);
     expect(phase).toBe("closed");
     expect(card).toContain("common:apiError.chat_question_closed");
     expectOutOfUse(card);
@@ -337,9 +353,17 @@ describe("a question nobody can answer any more", () => {
     expectOutOfUse(card);
   });
 
+  it.each(["cancelled", "error", "stop"])(
+    "is not drawn when its message ended without asking it: %s",
+    (finish_reason) => {
+      const end = inTurn("trn_q", turnEndEntry("3", { finish_reason }));
+      expect(render([...calls(FORMAT), ...end]).card).toBe("");
+    },
+  );
+
   it("is not drawn when its call was refused in the same message", () => {
     const entries = [
-      ...asked(FORMAT),
+      ...calls(FORMAT),
       ...inTurn(
         "trn_q",
         toolEntry("3", [toolResponsePart("c1", "bad arguments", { is_error: true })]),

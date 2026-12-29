@@ -230,8 +230,9 @@ export interface AppstrateModule {
    * Aggregated by the platform at boot and merged into:
    *   1. `orgPermissions(role)` / `presetPermissions(preset)` — adds module
    *      entries to the per-role / per-preset set written to `c.get("permissions")`.
-   *   2. `API_KEY_ALLOWED_SCOPES` — module entries become grantable
-   *      through API keys (filtered against creator's role at issuance).
+   *   2. `getApiKeyAllowedScopes()` — module entries become grantable
+   *      through API keys (filtered against creator's role at issuance) and
+   *      requestable by the OAuth clients that act for a member.
    *   3. `requirePermission(resource, action)` — runtime check is purely
    *      Set membership, so module entries gate routes the same way core
    *      permissions do.
@@ -381,15 +382,16 @@ interface ModulePermissionContributionBase<R extends Extract<ModuleResource, str
   /** Actions to grant, narrowed to those the augmentation declares for `R`. */
   actions: readonly Extract<ModuleResources[R], string>[];
   /**
-   * When `true`, every `<resource>:<action>` here joins the API-key allowlist.
-   * Defaults to `false` — session-only unless opted in.
+   * When `true`, every `<resource>:<action>` here joins the API-key allowlist, which is also what
+   * an OAuth client acting for a member may request. Defaults to `false` — session-only unless
+   * opted in.
    */
   apiKeyGrantable?: boolean;
   /**
-   * When `true`, every `<resource>:<action>` here may be carried by an end-user
-   * OAuth2/OIDC token; the OIDC strategy filters end-user JWT scopes against
-   * this allowlist. Defaults to `false`. Opt in for per-end-user data only,
-   * never for admin/destructive surfaces. Ignored when no end-user pipeline is loaded.
+   * When `true`, every `<resource>:<action>` here may be carried for an end-user: by its
+   * OAuth2/OIDC token, and by an API key acting for it (`Appstrate-User`). It gives nothing to a
+   * client that registered itself. Defaults to `false`.
+   * Opt in for per-end-user data only, never for admin/destructive surfaces.
    */
   endUserGrantable?: boolean;
 }
@@ -1449,7 +1451,7 @@ export interface ReachedSpaces {
 /** Where a conversation replying to a run starts. */
 export interface ReplyOrigin {
   headRunId: string;
-  /** What the run read: its own space, and those it acted in. The conversation starts with them. */
+  /** Where that run, and those it goes on from, acted. The conversation starts with them. */
   spaceIds: string[];
 }
 

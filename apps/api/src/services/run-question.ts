@@ -3,7 +3,9 @@
 /**
  * What an agent asks the person its run acts for (`ask_user`), in a chat message or in any other run
  * this platform hosts. The call ends its run, `input_required`, with no response; the run that
- * continues it opens on the response.
+ * continues it opens on the response. The `question_asked` step its end records names that call: any
+ * other question call was not asked, though its refusal may be missing from the transcript. A question
+ * that could not be stored fails its run.
  */
 
 import { z } from "zod";
@@ -13,13 +15,12 @@ import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import {
   ASK_USER_TOOL_NAME,
   QUESTION_REPLY_FORMS,
-  askedQuestions,
   type AskedQuestion,
   type QuestionAnswer,
   type QuestionOutcome,
   type QuestionReply,
 } from "@appstrate/core/question";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
+import { questionAsked, type Question, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import type { OrgScope } from "../lib/scope.ts";
 import { invalidRequest } from "../lib/errors.ts";
@@ -98,11 +99,6 @@ export function holdsAskUser(tools: ToolHoldings): boolean {
   return held instanceof Set && held.has(ASK_USER_TOOL_NAME);
 }
 
-export interface Question {
-  callId: string;
-  questions: AskedQuestion[];
-}
-
 type ToolCallPart = Extract<
   Extract<TranscriptEntryBody, { role: "assistant" }>["parts"][number],
   { type: "tool_call" }
@@ -117,6 +113,8 @@ export function pendingCalls(
   for (const entry of entries) {
     if (entry.kind !== "message") continue;
     if (entry.role === "assistant") {
+      // The loop runs no call of a message that failed or was stopped: nobody is waited for.
+      if (entry.finish_reason === "error" || entry.finish_reason === "cancelled") continue;
       for (const part of entry.parts) {
         if (part.type === "tool_call" && counts(part)) pending.set(part.id, part);
       }
@@ -127,18 +125,12 @@ export function pendingCalls(
   return pending;
 }
 
-/** The first question among the entries of one run that nothing answers. */
-export function openQuestion(entries: readonly TranscriptEntryBody[]): Question | undefined {
-  const [call] = pendingCalls(entries, ({ question }) => question).values();
-  return call && { callId: call.id, questions: askedQuestions(call.arguments) };
-}
-
-/** The question a run's last message asks, however the run ended. */
+/** The question a run ended on, waited for or abandoned since. */
 export const questionOf = async (
   scope: OrgScope,
   runId: string,
   executor: DbOrTx = db,
-): Promise<Question | undefined> => openQuestion(await listLastCalls(scope, runId, executor));
+): Promise<Question | undefined> => questionAsked(await listLastCalls(scope, runId, executor));
 
 export const badAnswer = (detail: string, param = "answer") => invalidRequest(detail, param);
 
@@ -211,7 +203,7 @@ function outcomeText(questions: readonly AskedQuestion[], outcome: QuestionOutco
 
 /** What the run that continues the one that asked opens on: `answer`, or the message that follows. */
 export function openingResponse(
-  { callId, questions }: Question,
+  { callId, questions }: Pick<Question, "callId" | "questions">,
   answer: QuestionOutcome = { in_message: true },
 ): TranscriptEntryBody {
   if (!("in_message" in answer)) checkReply(questions, answer);

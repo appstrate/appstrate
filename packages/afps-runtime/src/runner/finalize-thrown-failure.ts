@@ -27,7 +27,7 @@
  * - **stamp** applies any extra terminal fields after usage — Pi stamps
  *   `cost`.
  *
- * The abort-rethrow MUST stay first, and the drain MUST be best-effort
+ * The abort-rethrow MUST stay first, and the sink writes MUST be best-effort
  * (a dead drain cannot be allowed to mask the failure), so this helper
  * owns both invariants for the runner.
  */
@@ -128,7 +128,7 @@ export async function finalizeThrownFailure(opts: FinalizeThrownFailureOptions):
       ).entry,
       now,
     ),
-  );
+  ).catch(() => {});
 
   // 3. Best-effort wait for the in-flight sink writes, so they land before
   //    `finalize`; every event is already captured. A failed wait must NOT

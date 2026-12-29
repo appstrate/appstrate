@@ -18,7 +18,6 @@ import {
   INPUT_LINE,
   inputCount,
   lineAt,
-  lineOf,
   transcriptExport,
   type TraceOpening,
 } from "../../lib/run-trace";
@@ -37,7 +36,7 @@ export function RunTrace({
   run,
   transcript,
   title,
-  opening: { filter, entryId = null, callId = null },
+  opening: { filter, line },
   over,
   onOpenLine,
   onOpenRun,
@@ -57,9 +56,9 @@ export function RunTrace({
   onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const { entries, live, status } = transcript;
+  const { entries, status } = transcript;
   const running = isInFlight(run);
-  const items = useRunItems(run, entries, live);
+  const items = useRunItems(run, transcript);
   const groups = useMemo(
     (): TraceGroup[] => [{ id: run.id, items, running }],
     [run.id, items, running],
@@ -72,12 +71,12 @@ export function RunTrace({
   const openInput = () => onOpenLine(INPUT_LINE, undefined);
 
   return (
-    <RunTranscriptScope run={run} entries={entries}>
+    <RunTranscriptScope run={run} entries={entries} items={items}>
       <TraceView
         groups={groups}
         opensOn={{ id: run.id, start: running ? "end" : "top" }}
         filter={filter}
-        focus={lineOf(items, entryId, callId)}
+        focus={line === undefined ? undefined : lineAt(items, line)}
         over={over && (lineAt(items, over)?.id ?? over)}
         leadLine={count > 0 ? INPUT_LINE : undefined}
         // The message received holds the input too: a search or a filter finds it there.

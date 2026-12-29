@@ -1043,7 +1043,7 @@ enforced binding changes that binding.
 
 ### A call for a run
 
-Launching runs is not enough: `agents:run` registers a remote run (`POST /api/runs/remote`) and does not open the proxy, since a run can bind a connection a colleague shared and the proxy hands back raw responses made with it. An `operator` or a `runner`, presets that hold `agents:run` without `credential-proxy:call`, therefore registers a remote run and has its `api_call`s refused `403`.
+Launching runs is not enough: `agents:run` registers a remote run (`POST /api/runs/remote`) and does not open the proxy, since a run can bind a connection a colleague shared and the proxy hands back raw responses made with it. An `operator` or a `runner`, presets that hold `agents:run` without `credential-proxy:call`, therefore registers a remote run and has its `api_call`s refused `403`. So does an end-user, by their own OAuth token or by an API key acting for them (`Appstrate-User`), who holds `call-own` at most (`END_USER_ALLOWED_SCOPES`).
 
 `X-Run-Id` must name the calling actor's own run, in this space, still in flight, and executed by the caller (`run_origin = 'remote'`, `requireCallerRun`): an unknown id or one of another space is a `404`, another actor's run or a run the platform executes a `403`, a finished run a `400`. The run is re-checked on every call and on the `401` refresh.
 
@@ -1176,7 +1176,7 @@ One tool call is one row, in a run or outside it, however many times its client 
 
 A call its caller stopped (a cancelled run, a client gone) is `cancelled`. Exchanges are tied to their call through its async context, so calls in flight together on one session never mix.
 
-In a run whose loop the platform hosts, the row of a `tools/call` or an `api_call` also names the action it was made for: `tool_call_id`, the model's tool call id as the run's transcript carries it, the same on every call of one `api_upload`. The arguments and the response stay in the transcript, read with the run's own rights (`GET /api/runs/{id}/transcript?tool_call_id=`); it is NULL on any other row, a sidecar's report and a remote runner's call included. It has no foreign key: it outlives the connection, space, run and key it names.
+In a run whose loop the platform hosts, the row of a `tools/call` or an `api_call` also names the action it was made for: `tool_call_id`, the model's tool call id as the run's transcript carries it, the same on every call of one `api_upload`. A provider may give several actions of a run the same id: the row's integration and tool then tell them apart, and the dashboard says so when they do not. The arguments and the response stay in the transcript, read with the run's own rights (`GET /api/runs/{id}/transcript?tool_call_id=`); it is NULL on any other row, a sidecar's report and a remote runner's call included. It has no foreign key: it outlives the connection, space, run and key it names.
 
 Two reads, same rows, newest first and keyset-paginated (`services/connection-calls.ts`):
 

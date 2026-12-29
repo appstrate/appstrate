@@ -17,10 +17,12 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api, client } from "../api/client";
 import { ApiError, isUnreadable } from "../api/errors";
 import { invalidateOrgDetail, invalidatePaths, runKeys, runTreeKeys } from "../lib/query-keys";
+import { actionsOfCall } from "../lib/integration-calls";
 import { isInFlight } from "../lib/run-timeline";
 import { scopeHeader } from "../lib/scoping-headers";
 import { useViewAsHeader } from "../stores/view-as-store";
 import { endPreviewIfRefused } from "../lib/view-as-refusal";
+import type { IntegrationCall } from "./use-integration-usage";
 import { useRunPageLink } from "./use-run-page-href";
 import { useSpaceReadScope } from "./use-org-scope";
 import { useCurrentOrgId } from "./use-scope";
@@ -77,50 +79,51 @@ export function useRunTranscriptIn(
 /** The lines of `run`'s transcript, what is being written (`live`) after what is recorded. */
 export function useRunItems(
   run: Parameters<typeof handsOverCalls>[0] & Pick<EnrichedRun, "status">,
-  entries: TranscriptReading["entries"],
-  live: TranscriptReading["live"],
+  transcript: Pick<TranscriptReading, "entries" | "live" | "complete">,
+  live = transcript.live,
 ) {
+  const { entries, complete } = transcript;
   const running = isInFlight(run);
   const handsOver = handsOverCalls(run);
   return useMemo(
-    () => transcriptItems(entries, live, { running, handsOver }),
-    [entries, live, running, handsOver],
+    () => transcriptItems(entries, live, { running, handsOver, unread: !complete }),
+    [entries, live, running, handsOver, complete],
   );
 }
 
-/** Where an agent's action stands for its reader; `unavailable`: its run, or it, is not theirs to read. */
+/**
+ * Where an agent's action stands for its reader; `unavailable`: its run, or it, is not theirs to
+ * read; `several`: nothing tells which of the run's it is.
+ */
 export type ActionReading =
   | { state: "reading" }
   | { state: "read"; item: ToolCallItem }
   | { state: "unavailable" }
+  | { state: "several" }
   | { state: "failed"; error: unknown };
 
 /** The action a call was made for, read in the call's own space; `undefined` when none is known. */
-export function useCallAction({
-  runId,
-  tool_call_id: toolCallId,
-  spaceId,
-}: {
-  runId: string | null;
-  tool_call_id: string | null;
-  spaceId: string;
-}): ActionReading | undefined {
+export function useCallAction(call: IntegrationCall): ActionReading | undefined {
+  const { runId, tool_call_id: toolCallId, spaceId } = call;
   const known = runId !== null && toolCallId !== null;
   const { header, enabled } = useSpaceReadScope("runs:read", spaceId);
+  const params = { path: { id: runId ?? "" }, query: { tool_call_id: toolCallId ?? "" }, header };
   const read = $api.useQuery(
     "get",
     "/api/runs/{id}/transcript",
-    { params: { path: { id: runId ?? "" }, query: { tool_call_id: toolCallId ?? "" }, header } },
+    // By call: what was read for another one of its id may be older than its own action.
+    { params, call: call.id },
     { enabled: known && enabled },
   );
   if (!known) return undefined;
   if (!enabled) return { state: "unavailable" };
   if (read.data) {
     // Whether the run still runs is not known here: an action without an answer says nothing of it.
-    const item = transcriptItems(read.data.data, [], { running: true }).find(
-      (candidate) => candidate.kind === "tool" && candidate.callId === toolCallId,
-    );
-    return item?.kind === "tool" ? { state: "read", item } : { state: "unavailable" };
+    const items = transcriptItems(read.data.data, [], { running: true });
+    const [item, ...others] = actionsOfCall(call, items);
+    // On a page not read, another may bear its id.
+    if (others.length > 0 || read.data.hasMore) return { state: "several" };
+    return item ? { state: "read", item } : { state: "unavailable" };
   }
   const error: unknown = read.error;
   if (!error) return { state: "reading" };

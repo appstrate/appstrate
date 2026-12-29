@@ -143,7 +143,7 @@ export class HttpSink implements EventSink {
   async finalize(result: TerminalRunResult): Promise<void> {
     const id = this.generateId();
     const nowMs = this.now();
-    const body = JSON.stringify(result);
+    const body = JSON.stringify({ ...result, lastSequence: this.sequence - 1 });
     await this.sendSigned(this.finalizeUrl, "application/json", id, nowMs, body);
   }
 

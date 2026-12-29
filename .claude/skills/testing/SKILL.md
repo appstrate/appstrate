@@ -77,7 +77,8 @@ The root `bunfig.toml` drives core tests; each module has its own, pointing at t
 
 1. refuses a Bun that does not satisfy the root `engines.bun` (the version CI pins);
 2. gets the services with a migrated database and sets the environment;
-3. discovers built-in modules (`apps/api/src/modules/*/`) **and** workspace modules (`packages/module-*/src/`), and wires each one's files.
+3. discovers built-in modules (`apps/api/src/modules/*/`) **and** workspace modules (`packages/module-*/src/`), and wires each one's files;
+4. stops the periodic jobs (`lib/periodic-job.ts`) before every test: a test that wants one starts it.
 
 The wired files, all optional but the entry:
 
@@ -120,7 +121,7 @@ Instead of `mock.module()` (banned, see root `AGENTS.md`), use dependency inject
 | `redis.ts`            | `flushRedis()`, `closeRedis()`                                                                                                                    |
 | `sse.ts`              | SSE stream parsing                                                                                                                                |
 | `oauth-server.ts`     | Mock OAuth2 provider                                                                                                                              |
-| `transcript-fault.ts` | `failTranscriptInsert()` / `clearTranscriptFault()` — trigger that fails `transcript_entries` INSERTs with a chosen SQLSTATE                      |
+| `transcript-fault.ts` | `failTranscriptInsert()` / `clearTranscriptFault()` — trigger that fails `transcript_entries` INSERTs with a chosen SQLSTATE, each or `once`      |
 | `transcript.ts`       | `runTranscript()` / `runTranscriptRows()` — a run's stored transcript in append order; `warningSteps()` — its `warning` steps of one code         |
 | `chat.ts`             | `seedChat()`, `useChatScript()` (`script(answer)`, `script.held()` until `open()`), `chatOf(ctx)` — a conversation sent and read over the API     |
 | `message-fixtures.ts` | `seedConversation()`, `seedMessage()`, `seedLaunchedRun()`, `messageClaim()`, `said()` — a conversation's rows, without a model                   |

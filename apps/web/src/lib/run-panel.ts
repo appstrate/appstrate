@@ -5,7 +5,7 @@
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import type { StoredPanelFile } from "../components/side-panel/file-page";
 import { shownPage, turnedTo, type StackedPage } from "../components/side-panel/stacked-page";
-import { ACTION_PARAM, ENTRY_PARAM, TRACE_FILTER_PARAM } from "./run-trace";
+import { ENTRY_PARAM, TRACE_FILTER_PARAM } from "./run-trace";
 import { searchOf } from "./url-search";
 
 const RUN_PANEL_TABS = ["overview", "results", "trace"] as const;
@@ -44,7 +44,7 @@ export function tabAddress(
   filter?: TranscriptFilter,
 ): PanelAddress {
   const params = new URLSearchParams(search);
-  for (const param of [TRACE_FILTER_PARAM, ENTRY_PARAM, ACTION_PARAM]) params.delete(param);
+  for (const param of [TRACE_FILTER_PARAM, ENTRY_PARAM]) params.delete(param);
   if (filter) params.set(TRACE_FILTER_PARAM, filter);
   return { search: searchOf(params), hash: tabHash(tab) };
 }

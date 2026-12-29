@@ -41,7 +41,7 @@ import { z } from "zod";
 import { boundContent, boundText, isCutText } from "./bounded-content.ts";
 import { isAttachmentUri } from "./file-uri.ts";
 import { toolPresentationSchema } from "./mcp-presentation.ts";
-import { answeredAgentShape } from "./question.ts";
+import { answeredAgentShape, askedQuestions, type AskedQuestion } from "./question.ts";
 import { tokenUsageSchema } from "./token-usage.ts";
 
 /** `reason` of the `reprompt` step opening a chat turn that runs the conversation launched woke. */
@@ -107,8 +107,8 @@ const toolCallPartSchema = z.strictObject({
    */
   client: z.literal(true).optional(),
   /**
-   * The call asks a question (`@appstrate/core/question`). Of a run that ended, such a call with no
-   * response waits for its answer, which opens the next run; a refused one has its error.
+   * The call is made to ask a question (`@appstrate/core/question`). The one its run ended on, whose
+   * answer opens the next run, is named by a `question_asked` step; no other was asked.
    */
   question: z.literal(true).optional(),
 });
@@ -240,7 +240,8 @@ export type TranscriptFinishReason = (typeof TRANSCRIPT_FINISH_REASONS)[number];
 /**
  * Step types. The list only grows: a new type is an addition, which a reader that does not know
  * it skips (the schemas are strict). `run_launched` is the platform's: a tool call of this transcript
- * launched a run ({@link runLaunchedStepDataSchema}). `child_run_ended`: runs this run launched
+ * launched a run ({@link runLaunchedStepDataSchema}). So is `question_asked`: the call the run ended
+ * on asks a question ({@link questionAskedStepDataSchema}). `child_run_ended`: runs this run launched
  * ended, and the model was told (`message`, `runs`, `living`: how many descendants still run).
  * `child_run_alert`: one of them still runs, and the model was told that it is `silent` or close to
  * its own `deadline` (`message`, `reason`, `run`). Both carry `steered: true` when the message was
@@ -259,6 +260,7 @@ export const TRANSCRIPT_STEP_TYPES = [
   "runtime_ready",
   "turn_end",
   "run_launched",
+  "question_asked",
   "child_run_ended",
   "child_run_alert",
 ] as const;
@@ -270,8 +272,9 @@ export type TranscriptStepLevel = (typeof TRANSCRIPT_STEP_LEVELS)[number];
 /**
  * The `data` of a `run_launched` step: the run a tool call launched, recorded by the platform in
  * the launcher's transcript (a conversation's or a run's) when the run is created, so a reader
- * knows the call's run before the call returns. A reader draws no line for it: it gives the call
- * its run. Once the call's response names the run, the response is what a reader reads.
+ * knows the call's run before the call returns. It gives the call its run, and a reader draws a line
+ * for it only when no call can carry the run once the transcript settled. Once the call's response
+ * names the run, the response is what a reader reads.
  */
 export const runLaunchedStepDataSchema = z.object({
   /** The `id` of the `tool_call` that launched the run. */
@@ -283,6 +286,18 @@ export const runLaunchedStepDataSchema = z.object({
   packageId: z.string().min(1),
 });
 export type RunLaunchedStepData = z.infer<typeof runLaunchedStepDataSchema>;
+
+/**
+ * The `data` of a `question_asked` step: the call that asks the question a run ended
+ * `input_required` on, recorded by the platform in the transaction that ends the run. A run has one
+ * at most, and a question call without one was never asked: refused, cut, or lost.
+ */
+export const questionAskedStepDataSchema = z.object({
+  /** The entry that holds the call: a provider may give calls of several messages one id. */
+  entry_id: z.string().min(1),
+  tool_call_id: z.string().min(1),
+});
+export type QuestionAskedStepData = z.infer<typeof questionAskedStepDataSchema>;
 
 const stepShape = {
   kind: z.literal("step"),
@@ -424,6 +439,41 @@ export type PublicTranscriptEntry = z.infer<typeof publicTranscriptEntrySchema>;
 export function toPublicTranscriptEntry(entry: TranscriptEntry): PublicTranscriptEntry {
   // Every other key is copied, `id` and `turn_id` included.
   return withoutPlatformWords(withoutProviderState(entry)) as PublicTranscriptEntry;
+}
+
+/** A question put to the person: the call that asks it, with the entry that holds it, and what it asks. */
+export interface Question {
+  entryId: string;
+  callId: string;
+  questions: AskedQuestion[];
+}
+
+type ReadEntry = TranscriptEntry | PublicTranscriptEntry;
+
+/** The question the call `asked` names puts; `undefined` when `entries` do not hold that call. */
+export function questionAt(
+  entries: readonly ReadEntry[],
+  asked: QuestionAskedStepData,
+): Question | undefined {
+  const entry = entries.find(({ id }) => id === asked.entry_id);
+  if (entry?.kind !== "message" || entry.role !== "assistant") return undefined;
+  for (const part of entry.parts) {
+    if (part.type === "tool_call" && part.question && part.id === asked.tool_call_id) {
+      const questions = askedQuestions(part.arguments);
+      return { entryId: entry.id, callId: part.id, questions };
+    }
+  }
+  return undefined;
+}
+
+/** The question the run `entries` are of ended on, which its `question_asked` step names. */
+export function questionAsked(entries: readonly ReadEntry[]): Question | undefined {
+  for (const entry of entries) {
+    if (entry.kind !== "step" || entry.type !== "question_asked") continue;
+    const asked = questionAskedStepDataSchema.safeParse(entry.data).data;
+    return asked && questionAt(entries, asked);
+  }
+  return undefined;
 }
 
 /** `entry` without what the platform told the model in it. */

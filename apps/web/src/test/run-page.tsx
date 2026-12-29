@@ -7,6 +7,7 @@ import { act, Suspense } from "react";
 import { Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { ChatAgentCommand } from "@appstrate/shared-types/chat/commands";
 import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
@@ -19,6 +20,7 @@ import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
 import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { mountNode, nameOf } from "./mount-node.tsx";
+import { PageRequest } from "./page-request.ts";
 import { continuing, makeRun } from "./run-fixture.ts";
 import { testSpace } from "./space-context.ts";
 
@@ -76,12 +78,16 @@ interface Shown {
   rest?: string;
   /** By run; a function answers instead, whole (a failure, an answer that waits, one page of several). */
   transcripts?: Record<string, unknown[] | (() => unknown)>;
-  /** Those of a run (`runId`) answer its reads alone; each answers its own by `id`. */
+  /** Those of a run (`runId`) answer its reads alone. */
   files?: { id?: string; runId?: string | null }[];
   /** The runs below those of the exchange, in one tree. */
   tree?: EnrichedRun[];
   /** The agents of every space the reader reaches. */
   agents?: { id: string; icon?: string; color?: string }[];
+  /** The agents the chat offers, in every space it acts in (`null`) or in the one it is limited to. */
+  commands?: (spaceId: string | null) => ChatAgentCommand[];
+  /** The space the chat conversation is limited to; none by default. */
+  limitedTo?: string;
   /** What the reader may do in the other space, when it is not `permissions`. */
   elsewhere?: string[];
   /** The runs of the exchange cannot be read. */
@@ -128,12 +134,15 @@ export function runPage(container: () => HTMLElement) {
   let put: ReturnType<typeof spyOn>;
   let stream: Shown["stream"];
   let onRead: Shown["onRead"];
+  /** What the chat's own routes answer. */
+  let ofChat: (url: URL) => unknown = () => undefined;
   let leave = () => {};
   const streams: string[] = [];
   const slugs = orgSlugStore.getState();
   const auth = authStore.getState();
   const real = {
     fetch: globalThis.fetch,
+    Request: globalThis.Request,
     IntersectionObserver: globalThis.IntersectionObserver,
   };
   beforeAll(() => {
@@ -141,6 +150,7 @@ export function runPage(container: () => HTMLElement) {
     authStore.setState({ user: { id: "usr_me", email: "me@acme.test", emailVerified: true } });
     Object.assign(globalThis, {
       IntersectionObserver: FakeIntersectionObserver,
+      Request: PageRequest,
     });
   });
   afterAll(() => {
@@ -150,12 +160,15 @@ export function runPage(container: () => HTMLElement) {
   });
   beforeEach(() => {
     streams.length = 0;
-    globalThis.fetch = ((url: string) => {
-      const { pathname, searchParams } = new URL(url, "http://localhost");
+    globalThis.fetch = ((input: string | Request) => {
+      const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
+      const { pathname, searchParams } = url;
       if (pathname.endsWith("/realtime/transcript")) {
         streams.push(searchParams.get("runId")!);
         if (stream) return Promise.resolve(stream());
       }
+      const answer = ofChat(url);
+      if (answer) return Promise.resolve(Response.json(answer));
       return new Promise(() => {});
     }) as unknown as typeof fetch;
     put = spyOn(client, "PUT").mockImplementation((async () => {
@@ -179,6 +192,24 @@ export function runPage(container: () => HTMLElement) {
     const { permissions = MEMBER, space = "spc_a", rest = "", files = [] } = shown;
     const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
     const reads: string[] = [];
+    ofChat = ({ pathname, searchParams }) => {
+      if (pathname === "/api/orgs/org_1/chat/commands") {
+        const spaceId = searchParams.get("spaceId");
+        reads.push(`commands ${spaceId}`);
+        return { skills: [], agents: shown.commands?.(spaceId) ?? [] };
+      }
+      const id = /^\/api\/orgs\/org_1\/chat\/sessions\/(\w+)$/.exec(pathname)?.[1];
+      if (!id) return undefined;
+      reads.push(`conversation ${id}`);
+      return {
+        id,
+        spaceId: shown.limitedTo ?? null,
+        restricted: shown.limitedTo !== undefined,
+        space_ids: [],
+        skill_discovery: true,
+        pins: [],
+      };
+    };
     const get = spyOn(client, "GET").mockImplementation((async (
       path: string,
       { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
@@ -223,11 +254,7 @@ export function runPage(container: () => HTMLElement) {
           reads.push(`files ${params.query?.runId}`);
           return list(files.filter(({ runId }) => !runId || runId === params.query?.runId));
         }
-        if (path.endsWith("/files/{id}")) {
-          const found = files.find((file) => file.id === id);
-          if (!found) throw new ApiError("not_found", "gone", 404);
-          return found;
-        }
+        if (path === "/api/files/{id}") return files.find((file) => file.id === id);
         if (path === "/api/packages/agents/{scope}/{name}") {
           return {
             id: "@acme/reporter",

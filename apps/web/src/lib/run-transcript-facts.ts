@@ -5,11 +5,7 @@
  * structured output it recorded, the runs it launched. Pure.
  */
 
-import {
-  runLaunchedStepDataSchema,
-  type PublicTranscriptEntry,
-  type RunLaunchedStepData,
-} from "@appstrate/core/transcript";
+import { runLaunchedStepDataSchema, type PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { platformToolName } from "@appstrate/core/integration";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import type { ToolCallItem, TranscriptItem } from "@appstrate/ui/transcript/rows";
@@ -95,23 +91,20 @@ export interface RunLaunches {
 
 /**
  * What the run launched, off the platform's record of each launch: the platform's own `start_run`
- * puts a run below it, the Appstrate MCP server's tools do not.
+ * puts a run below it, the Appstrate MCP server's tools do not. `items`: those of `entries`.
  */
-export function runLaunches(entries: readonly PublicTranscriptEntry[]): RunLaunches {
-  const nativeCalls = new Set<string>();
-  const launches: RunLaunchedStepData[] = [];
-  for (const entry of entries) {
-    if (entry.kind === "message") {
-      for (const part of entry.parts) {
-        if (part.type === "tool_call" && part.name === NATIVE_LAUNCH) nativeCalls.add(part.id);
-      }
-    } else if (entry.type === "run_launched") {
-      const launch = runLaunchedStepDataSchema.safeParse(entry.data);
-      if (launch.success) launches.push(launch.data);
-    }
-  }
-  const mcpRuns = launches
-    .filter((launch) => !nativeCalls.has(launch.tool_call_id))
-    .map((launch) => launch.runId);
-  return { subRuns: launches.length - mcpRuns.length, mcpRuns };
+export function runLaunches(
+  entries: readonly PublicTranscriptEntry[],
+  items: readonly TranscriptItem[],
+): RunLaunches {
+  const launched = entries.flatMap((entry) => {
+    if (entry.kind !== "step" || entry.type !== "run_launched") return [];
+    return runLaunchedStepDataSchema.safeParse(entry.data).data?.runId ?? [];
+  });
+  const subRuns = new Set(
+    items.flatMap((item) =>
+      item.kind === "tool" && item.name === NATIVE_LAUNCH ? (item.launched?.runId ?? []) : [],
+    ),
+  );
+  return { subRuns: subRuns.size, mcpRuns: launched.filter((runId) => !subRuns.has(runId)) };
 }

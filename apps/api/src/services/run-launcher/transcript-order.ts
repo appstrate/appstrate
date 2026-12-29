@@ -10,20 +10,16 @@
  *    (`TranscriptLiveHost.storeMessage`).
  */
 
-import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
+import type { EventReceipt, EventSink } from "@appstrate/afps-runtime/interfaces";
 import type { RunEvent } from "@appstrate/afps-runtime/types";
 import { TRANSCRIPT_ENTRY_EVENT, transcriptEntryEvent } from "@appstrate/afps-runtime/events";
 import type { TerminalRunResult } from "@appstrate/afps-runtime/runner";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import {
-  emitThrough,
-  reportDropped,
-  type InProcessEventSink,
-} from "../run-loop/in-process-sink.ts";
+import { emitThrough, type InProcessEventSink } from "../run-loop/in-process-sink.ts";
 import type { TranscriptLiveHost } from "../transcript-live.ts";
 import type { TranscriptStep } from "../state/transcript.ts";
 
-export interface OrderedRunSink extends InProcessEventSink {
+export interface OrderedRunSink extends EventSink, Pick<InProcessEventSink, "drain" | "emit"> {
   /** Stores the steps still held (no launch message was ever recorded). Idempotent. */
   flushHeld(): Promise<void>;
 }
@@ -45,9 +41,7 @@ export function orderedRunSink(
     if (!held) return;
     const steps = held;
     held = null;
-    await Promise.all(
-      steps.map((step) => opened.handle(step).catch(reportDropped(runId, step.type))),
-    );
+    await Promise.allSettled(steps.map((step) => opened.handle(step)));
   };
 
   const handle = (event: RunEvent): Promise<EventReceipt | void> => {

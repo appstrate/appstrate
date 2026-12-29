@@ -31,6 +31,7 @@ import { synthesiseFinalize } from "../../../src/services/run-event-ingestion.ts
 import { finalizeCutRun } from "../../../src/services/run-loop/platform-stop.ts";
 import { getInFlightCount } from "../../../src/services/run-tracker.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
+import * as transcriptLive from "../../../src/services/transcript-live.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { orgOnlyHeaders, type TestContext } from "../../helpers/auth.ts";
@@ -191,6 +192,23 @@ describe("messages that race, stop or lose their process", () => {
     });
   });
 
+  it("closes at once a message whose loop could not start, and takes the next one", async () => {
+    const { requests } = script(() => "Me revoilà.");
+    const live = spyOn(transcriptLive, "openTranscriptLive").mockRejectedValueOnce(
+      new Error("no channel"),
+    );
+    // The database refuses its end once: it is written all the same.
+    await failTranscriptInsert("turn_end", "40001", { once: true });
+    try {
+      expect(await chat.say(id, "bonjour")).toMatchObject({ status: "failed" });
+    } finally {
+      live.mockRestore();
+    }
+    expect(await kinds()).toEqual(["user", "turn_end"]);
+    expect(requests).toHaveLength(0);
+    expect((await chat.say(id, "es-tu là ?")).status).toBe("success");
+  });
+
   describe("a process that dies", () => {
     /** A message whose process died as soon as it had claimed the conversation. */
     async function claimed(headRunId: string): Promise<string> {
@@ -337,15 +355,32 @@ describe("messages that race, stop or lose their process", () => {
     }
   });
 
-  it("writes nothing more once its run was closed elsewhere", async () => {
-    const { entered, open } = script.held();
+  it("stops and writes nothing more once its run was closed elsewhere", async () => {
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    script(async () => {
+      entered.resolve();
+      await gate.promise;
+      return { name: "note", arguments: { content: "Trop tard." } };
+    });
     const runId = await chat.accepted(id, "bonjour");
-    await entered;
+    await entered.promise;
     await synthesiseFinalize(runId, { status: "failed", error: { message: "Lost" } });
     const closed = await kinds();
     expect(closed).toEqual(["user", "turn_end"]);
-    open();
-    await waitUntil("its seat", async () => piChatConcurrencyStats().active === 0);
+    const [errors, warnings] = [spyOn(logger, "error"), spyOn(logger, "warn")];
+    try {
+      gate.resolve();
+      await waitUntil("its seat", async () => piChatConcurrencyStats().active === 0);
+      expect(errors.mock.calls).toEqual([]);
+      // It was stopped: its next request, refused for a closed run, would end it on a model error.
+      expect(warnings.mock.calls.map(([said]) => said)).not.toContain(
+        "chat turn failed on a model error",
+      );
+    } finally {
+      errors.mockRestore();
+      warnings.mockRestore();
+    }
     expect(await kinds()).toEqual(closed);
     expect(await runEnded(runId)).toMatchObject({ status: "failed" });
   });

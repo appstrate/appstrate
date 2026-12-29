@@ -6,9 +6,11 @@ import { and, eq } from "drizzle-orm";
 import { prefixedId } from "@appstrate/db/ids";
 import { chatSessions, chatSessionSpaces } from "@appstrate/db/schema";
 import { ASK_USER_TOOL_NAME, type AskedQuestion } from "@appstrate/core/question";
+import { transcriptStep } from "@appstrate/afps-runtime/events";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { MessageClaim } from "../../src/services/chat-messages/claim.ts";
 import type { Assistant } from "../../src/services/assistant/assistant.ts";
+import type { OrgScope } from "../../src/lib/scope.ts";
 import { appendTranscriptEntries } from "../../src/services/state/transcript.ts";
 import type { TestContext } from "./auth.ts";
 import { db } from "./db.ts";
@@ -45,6 +47,27 @@ export const askedCall = (id: string, ...questions: AskedQuestion[]): Transcript
     { type: "tool_call", id, name: ASK_USER_TOOL_NAME, arguments: { questions }, question: true },
   ],
 });
+/**
+ * Stores the `entries` of a run that ends on the question of their last message: the step that names
+ * the call comes right after them, before the entry that closes the message, if any.
+ */
+export async function appendAsking(
+  scope: OrgScope,
+  runId: string,
+  entries: readonly TranscriptEntryBody[],
+): Promise<void> {
+  const closing = entries.findLastIndex(({ kind }) => kind === "message") + 1;
+  const last = entries[closing - 1];
+  const call =
+    last?.kind === "message" && last.role === "assistant"
+      ? last.parts.find((part) => part.type === "tool_call" && part.question)
+      : undefined;
+  if (call?.type !== "tool_call") throw new Error("The last message asks nothing");
+  const ids = await appendTranscriptEntries(scope, { runId }, entries.slice(0, closing));
+  const data = { entry_id: String(ids.at(-1)), tool_call_id: call.id };
+  const step = transcriptStep("question_asked", "info", data);
+  await appendTranscriptEntries(scope, { runId }, [step, ...entries.slice(closing)]);
+}
 /** What closes an answer. */
 export const END: TranscriptEntryBody = {
   kind: "step",
@@ -81,7 +104,13 @@ export async function seedMessage(
   packageId: string | null,
   chatSessionId: string,
   {
-    entries = [said("user", "What did I earn?"), said("assistant", "Plenty.")],
+    status = "success",
+    entries = [
+      said("user", "What did I earn?"),
+      status === "input_required"
+        ? askedCall("call_ask", { question: "Which month?" })
+        : said("assistant", "Plenty."),
+    ],
     ...overrides
   }: RunOverrides & { entries?: TranscriptEntryBody[] } = {},
 ) {
@@ -90,7 +119,7 @@ export async function seedMessage(
     orgId: ctx.orgId,
     spaceId: ctx.defaultSpaceId,
     userId: ctx.user.id,
-    status: "success",
+    status,
     versionRef: "1.0.0",
     messageSessionId: chatSessionId,
     ofAssistant: true,
@@ -99,7 +128,10 @@ export async function seedMessage(
     ...overrides,
   });
   if (entries.length > 0) {
-    await appendTranscriptEntries({ orgId: run.orgId }, { runId: run.id }, entries);
+    const scope = { orgId: run.orgId };
+    await (run.status === "input_required"
+      ? appendAsking(scope, run.id, entries)
+      : appendTranscriptEntries(scope, { runId: run.id }, entries));
   }
   await db
     .update(chatSessions)

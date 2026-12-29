@@ -15,10 +15,13 @@
  * `ModelRuntime`, the resource loader, the projected history.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
+import { DrizzleQueryError } from "drizzle-orm";
 import { CHAT_TOOL_STEP_BUDGET } from "@appstrate/core/chat-turn-metadata";
+import type { EventReceipt } from "@appstrate/afps-runtime/interfaces";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { createPiProxyModelBinding } from "@appstrate/runner-pi/model-binding";
+import { logger } from "../../../../src/lib/logger.ts";
 import { runMessageLoop } from "../../../../src/services/chat-messages/loop.ts";
 import {
   messageLoopInput,
@@ -142,7 +145,7 @@ async function runStubbedTurn(abortSettles: boolean) {
       sink: {
         append: async (entry) => {
           entries.push(entry);
-          return entries.length + 1;
+          return { entryId: String(entries.length + 1) };
         },
         end: async (ending) => {
           entries.push(ending.step);
@@ -232,7 +235,7 @@ describe("message loop teardown", () => {
           await messageLoopInput({
             modelBinding: BINDING,
             sink: {
-              append: async () => 2,
+              append: async () => ({ entryId: "2" }),
               end: async (ending) => void steps.push(ending.step),
               live: NOT_STREAMED,
             },
@@ -254,6 +257,47 @@ describe("message loop teardown", () => {
   }
 
   it(
+    "says why a query failed, never what it held, and is not classified by it",
+    async () => {
+      const steps: TranscriptEntryBody[] = [];
+      const errors = spyOn(logger, "error");
+      try {
+        const outcome = await runMessageLoop(
+          await messageLoopInput({
+            modelBinding: BINDING,
+            sink: {
+              append: async (entry) => {
+                steps.push(entry);
+                return { entryId: "2" };
+              },
+              end: async (ending) => void steps.push(ending.step),
+              live: NOT_STREAMED,
+            },
+            tools: mcpTransport(),
+            abortSignal: new AbortController().signal,
+            createSession: () =>
+              Promise.reject(
+                new DrizzleQueryError(
+                  "select 1",
+                  ["429 rate limit exceeded"],
+                  new Error("connection reset"),
+                ),
+              ),
+            windDownGraceMs: WIND_DOWN_GRACE_MS,
+          }),
+        );
+        expect(outcome.finishReason).toBe("error");
+        const told = JSON.stringify([steps, errors.mock.calls]);
+        expect(told).toContain("connection reset");
+        expect(told).not.toMatch(/429|rate.?limit/);
+      } finally {
+        errors.mockRestore();
+      }
+    },
+    TURN_TIMEOUT_MS,
+  );
+
+  it(
     "stores every entry handed before the turn ends, when its closing throws",
     async () => {
       // The step cap fires, the reprompt step is handed to a slow store, the final step fails and
@@ -261,11 +305,11 @@ describe("message loop teardown", () => {
       // stored by then or the next turn reads a history without it.
       const transport = mcpTransport();
       const order: string[] = [];
-      const store = async (entry: TranscriptEntryBody): Promise<number> => {
+      const store = async (entry: TranscriptEntryBody): Promise<EventReceipt> => {
         const name = entry.kind === "step" ? entry.type : entry.role;
         await Bun.sleep(50);
         order.push(`stored:${name}`);
-        return order.length + 1;
+        return { entryId: String(order.length + 1) };
       };
       const listeners: Array<(event: unknown) => void> = [];
       let prompts = 0;

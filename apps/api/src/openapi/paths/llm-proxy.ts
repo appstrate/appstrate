@@ -81,8 +81,8 @@ const unauthorized = {
 
 /** How every API-caller endpoint authenticates and is limited. */
 const AUTH_AND_LIMITS =
-  "Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued " +
-  "JWT); cookie sessions are refused. 60 requests a minute by default " +
+  "Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a " +
+  "member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default " +
   "(`LLM_PROXY_LIMITS.rate_per_min`).";
 
 const baseResponses = {
@@ -389,7 +389,7 @@ export const llmProxyPaths = {
         "of audio, of video or without a `mimeType`.\n\n" +
         "Authentication: bearer only — API key with the `llm-proxy:call` " +
         "scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, " +
-        "dashboard access token), in `Authorization`. Cookie sessions are rejected.",
+        "dashboard access token), in `Authorization`. Cookie sessions and end-users' tokens are rejected.",
       security: [{ bearerApiKey: [] }, { bearerJwt: [] }],
       parameters: [...urlModelParameters, ...baseParameters],
       requestBody: {

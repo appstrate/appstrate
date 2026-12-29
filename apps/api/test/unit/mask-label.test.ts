@@ -52,7 +52,7 @@ describe("maskCredentialLabel — system integrations", () => {
   });
 
   it("fingerprints the key of a key-only integration, a webhook URL included", () => {
-    expect(label("firecrawl", { api_key: "fc-xxxxxxxxf10b" })).toBe("fc****f10b");
+    expect(label("brevo", { api_key: "xkeysib-xxxxxf10b" })).toBe("xk****f10b");
     expect(label("webhooks", { webhook_url: "https://hooks.acme.test/T0/B1/x9Zq" })).toBe(
       "ht****x9Zq",
     );

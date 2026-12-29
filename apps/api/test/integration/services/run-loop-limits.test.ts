@@ -12,6 +12,7 @@ import { completionFrame } from "../../../../../e2e/helpers/completion-stream.ts
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import {
+  openAnswer,
   runEnded,
   scriptedRuns,
   scriptModel,
@@ -88,17 +89,13 @@ describe("a launch's loop limits", () => {
     expect(await lastText(runId)).toContain("What I found so far.");
   });
 
-  /** Writes a sentence, then nothing more until the caller goes away. */
+  /** Writes a sentence, then nothing more. */
   const writeThenHang = () =>
-    scriptModel(async (_, signal) => {
+    scriptModel(async () => {
       const frame = completionFrame({ role: "assistant", content: "Half of the answer" });
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`));
-          signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
-        },
-      });
-      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      const { response, write } = openAnswer();
+      write(`data: ${JSON.stringify(frame)}\n\n`);
+      return response;
     });
 
   it("end it normally at its deadline, with what it wrote", async () => {

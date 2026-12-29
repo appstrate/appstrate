@@ -684,6 +684,7 @@
   "run.cancelledByUser": "Canceled by the user",
   "run.cancelledByParentRun": "Canceled by its parent run",
   "run.questionAbandoned": "Its question was abandoned",
+  "run.questionLost": "The run ended on a question that could not be recorded, so nobody can answer it.",
   "run.error.modelRefused": "The model provider refused the API key or the account (invalid key, revoked access, no credit left). Check the key of the model the agent uses.",
   "run.error.modelRateLimited": "The model provider is rate limiting requests. Run again in a moment.",
   "run.error.model": "The model provider answered with an error ({{status}}): {{message}}",

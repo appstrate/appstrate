@@ -150,7 +150,7 @@ describe("a run launched with external tools", () => {
   const results: ClientResultItem[] = [
     {
       kind: "client_result",
-      id: "client_result:c1",
+      id: "1:0",
       entryId: "1",
       callId: "c1",
       name: "find_slots",

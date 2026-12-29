@@ -33,13 +33,13 @@ export function useOAuthClients(level: "org" | "space") {
   );
 }
 
-/** Scope vocabulary from `GET /api/oauth/scopes`, so the frontend never hardcodes scope strings. */
-export function useOAuthScopes() {
+/** The scopes a client of `level` may ask for, so the frontend never hardcodes scope strings. */
+export function useOAuthScopes(level: "org" | "space") {
   const scope = useOrgOnlyScope();
   return $api.useQuery(
     "get",
     "/api/oauth/scopes",
-    { params: { header: scope.header } },
+    { params: { header: scope.header, query: { level } } },
     {
       enabled: scope.enabled,
       staleTime: Infinity, // scope list is static within a deploy

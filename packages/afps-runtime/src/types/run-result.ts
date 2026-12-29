@@ -3,6 +3,7 @@
 
 import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
 import type { TerminalRunStatus } from "@appstrate/core/run-status";
+import type { QuestionAskedStepData } from "@appstrate/core/transcript";
 
 /**
  * Aggregated state at the end of a run.
@@ -69,10 +70,20 @@ export interface TerminalRunResult extends RunResult {
    */
   handedOver?: true;
   /**
+   * The call whose question the run ended `input_required` on; `"lost"`: its entry was not stored,
+   * and nobody can answer it. Believed of the in-process loop alone, as {@link handedOver}.
+   */
+  asked?: QuestionAskedStepData | "lost";
+  /**
    * The run succeeded with what it had written when its time ran out: the answer cut there may
    * have reported no usage. Believed of the in-process loop alone, as {@link handedOver}.
    */
   cutAtDeadline?: true;
+  /**
+   * The last event the sink numbered, stored or not, stamped by the sink. Left out by who holds none:
+   * the platform closing a run whose sink another process opened, a result read back from its record.
+   */
+  lastSequence?: number;
 }
 
 /**

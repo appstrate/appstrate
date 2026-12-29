@@ -1263,7 +1263,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1298,7 +1298,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1333,7 +1333,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1368,7 +1368,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -1405,7 +1405,7 @@ export interface paths {
          *
          *     **Target.** Any HTTP endpoint covered by the auth's `authorized_uris`, whatever the integration's `source_kind`. MCP tools are not called here. A `remote` integration's tools go through `/api/credential-proxy/tools` and `/tools/call` (its MCP endpoint as target is `remote_mcp_endpoint_not_proxied`); a `local` integration's run only inside a run.
          *
-         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller.
+         *     **End users.** With an API key, `Appstrate-User` makes that end user the caller, as their own OAuth token does: only their own connections are reached, outside a run, whatever the key holds.
          *
          *     **Placeholders.** `{{credential_field}}` in the URL or a header is replaced by the connection's value: URL-encoded in a URL (inserted unchanged when it starts the URL), unchanged in a header. With `X-Substitute-Body: 1` the body is substituted too, escaped for its `Content-Type`:
          *
@@ -2699,7 +2699,7 @@ export interface paths {
          *
          *     The other fields pass through, except those billed outside the reported tokens, refused with `400`: `fallbacks`, `inference_geo`, Anthropic-defined (server) tools, a `service_tier` other than `standard_only`, and a `cache_control.ttl` other than `5m`. `anthropic-version` defaults to `2023-06-01`; `anthropic-beta` keeps only the betas the Pi SDK sends.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyAnthropicMessages"];
         delete?: never;
@@ -2723,7 +2723,7 @@ export interface paths {
          *
          *     The response is always `text/event-stream`; usage is read from the last `usageMetadata` for accounting. What Google bills outside these tokens is refused with a 400, under its camelCase or snake_case name: tools other than `functionDeclarations`, `cachedContent`, a `serviceTier` other than `standard`, any output but text (`responseModalities`, `responseFormat`, `speechConfig`, `imageConfig`), and media not priced like text: `fileData`, and an `inlineData` of audio, of video or without a `mimeType`.
          *
-         *     Authentication: bearer only — API key with the `llm-proxy:call` scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, dashboard access token), in `Authorization`. Cookie sessions are rejected.
+         *     Authentication: bearer only — API key with the `llm-proxy:call` scope (headless) or an OIDC-issued JWT (interactive CLI device-flow, dashboard access token), in `Authorization`. Cookie sessions and end-users' tokens are rejected.
          */
         post: operations["llmProxyGoogleStreamGenerateContent"];
         delete?: never;
@@ -2747,7 +2747,7 @@ export interface paths {
          *
          *     The same fields are refused, and `stream_options.include_usage` set on a streaming request, as on the OpenAI Chat Completions endpoint.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyMistralChatCompletions"];
         delete?: never;
@@ -2771,7 +2771,7 @@ export interface paths {
          *
          *     The other fields pass through, except those billed outside the reported tokens, refused with `400`: `models`, `route`, `provider`, `plugins`, `web_search_options`, `transforms`, `store`, a `service_tier` other than `auto` or `default`, and a `cache_control.ttl` other than `5m`. On a streaming request the proxy sets `stream_options.include_usage`.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyOpenaiChatCompletions"];
         delete?: never;
@@ -2795,7 +2795,7 @@ export interface paths {
          *
          *     The other fields pass through, except those billed outside the reported tokens, refused with `400`: `background`, `previous_response_id`, `conversation`, `prompt`, tools other than `function` and `custom`, a `service_tier` other than `auto` or `default`, and a `cache_control.ttl` other than `5m`. The proxy sets `store: false`.
          *
-         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or an OIDC-issued JWT); cookie sessions are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
+         *     Authentication: bearer only (an API key with the `llm-proxy:call` scope, or a member's OIDC-issued JWT); cookie sessions and end-users' tokens are refused. 60 requests a minute by default (`LLM_PROXY_LIMITS.rate_per_min`).
          */
         post: operations["llmProxyOpenaiResponses"];
         delete?: never;
@@ -3935,7 +3935,7 @@ export interface paths {
         };
         /**
          * List supported OAuth scopes
-         * @description The scopes this instance knows, those of its enabled modules included: the values a client's `scopes` may take. Requires `oauth-clients:read`.
+         * @description The values a client's `scopes` may take, those of the enabled modules included. An `org` client may ask for every permission an API key can hold, except `oauth-clients:*` and `spaces:write`; a `space` client only for what an end-user can hold, except `llm-proxy:call`. A scope never grants more than the person's own role. Requires `oauth-clients:read`.
          */
         get: operations["listOAuthScopes"];
         put?: never;
@@ -5046,7 +5046,7 @@ export interface paths {
          *
          *     `restricted: true` limits it to that space and needs `spaceId` (else a 400 naming the field).
          *
-         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation starts with the spaces the run acted in, its transcript opens on the run's own entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.
+         *     `reply_to_run_id` replies to a run of the caller's assistant (a run whose `can_reply` is true): the conversation goes on from that run and every run it continues. It starts with the spaces they acted in, its transcript opens on their entries, and its first message goes on from them. Replying twice opens two conversations; the run itself is unchanged.
          *
          *     Ignores `X-Space-Id`; admitted when the acting set is not empty. Only the dashboard's own session is served (403 `dashboard_session_required`).
          */
@@ -5200,7 +5200,9 @@ export interface paths {
         };
         /**
          * Get a chat session's transcript
-         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). A conversation that replies to a run (`reply_to_run_id`) opens on that run's own entries, under its id, its task message served as what was asked (the `request` of its input) and left out when nothing was. What the platform adds to a message for the model is not served. No part carries its provider's signature.
+         * @description One page of the conversation's transcript, in order, wrapped in the standard list envelope `{ object: "list", data, hasMore }`: each message of the current path, what the person said, then the assistant messages, tool messages and steps answering it, all carrying one `turn_id`: the id of the run that answers. The other versions of a message are not served (`getChatSession` names them). What the platform adds to a message for the model is not served. No part carries its provider's signature.
+         *
+         *     A conversation that replies to a run (`reply_to_run_id`) opens on the entries of that run and of every run it continues, the earliest first, each under its run's id. A run's task message is served as what was asked (the `message` of its input), and left out when nothing was; the runs' instructions are left out.
          *
          *     Long values are served cut, though the model still reads them whole: a tool result within 64 KiB, its longest texts ending in `…(truncated, N bytes)` and its other fields kept (one with too little text to cut is replaced by `{ __truncated: true, reason: "size", bytes, limit, preview }`); a call's arguments or a step's value at 64 KiB; a user text at 256 KiB. What the assistant wrote is served whole.
          *
@@ -7408,7 +7410,7 @@ export interface paths {
         put?: never;
         /**
          * Ingest one signed CloudEvent (HMAC)
-         * @description Receives a single AFPS `RunEvent` CloudEvent from the run's HttpSink. Authenticated via Standard Webhooks HMAC-SHA256 (`webhook-id`, `webhook-timestamp`, `webhook-signature` headers). Idempotent: duplicate `webhook-id` values inside the replay window return `200 { outcome: "replay" }` without reprocessing. Events with non-contiguous sequence numbers are buffered and drained in order on the next contiguous arrival or when a terminal event flushes the buffer.
+         * @description Receives a single AFPS `RunEvent` CloudEvent from the run's HttpSink. Authenticated via Standard Webhooks HMAC-SHA256 (`webhook-id`, `webhook-timestamp`, `webhook-signature` headers). Idempotent: duplicate `webhook-id` values inside the replay window return `200 { outcome: "replay" }` without reprocessing. Events with non-contiguous sequence numbers are buffered, and drained in order when the missing one arrives, when an event emitted `REMOTE_RUN_BUFFER_FLUSH_MS` (65 s by default) after the first one held gives it up, or when the run ends.
          */
         post: operations["ingestRunEvent"];
         delete?: never;
@@ -7428,7 +7430,9 @@ export interface paths {
         put?: never;
         /**
          * Terminal RunResult — close the sink (HMAC, idempotent)
-         * @description Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay after the sink is closed returns `200 { ok: true }` without re-broadcasting.
+         * @description Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay racing the first returns `200 { ok: true }` without re-broadcasting, and a later one `410`.
+         *
+         *     Events the runner handed out and the platform never stored are told in the run's transcript, by a `warning` step whose `data` is `{ code: "events_lost", count }`: one where stored events surround the missing ones, and one at the end when `lastSequence` is past the last event stored. The status does not change.
          *
          *     The runner declares the outcome; the platform infers none of it. `status` is required, and `usage` is required when `status` is `success` — either missing is a 400. Two rules can still turn a reported `success` into `failed`: an output that violates the agent's declared output schema, and a `usage` with zero `input_tokens` and zero `output_tokens`, which means the LLM was never reached (the run is failed with a "could not reach the LLM API" error). On any other status, a missing `usage` keeps the last cumulative usage the run reported through `appstrate.metric` events.
          */
@@ -11629,7 +11633,7 @@ export interface components {
             inline_prompt?: string | null;
             /** @description Absent from run lists. The text of the agent's last message, on a run that ended without calling `output`. `null` while the run is in flight, when `result` holds an output, and when the run's last turn carries no text. */
             final_message?: string | null;
-            /** @description Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message. Always false outside a dashboard session, during a role preview, and without the chat module. */
+            /** @description Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message; and neither it nor a run it continues acted in a space they no longer read. Always false outside a dashboard session, during a role preview, and without the chat module. */
             can_reply?: boolean;
             /**
              * @description Only where `can_reply` is. Whether the caller may go on with this run's exchange by a text alone: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and a value for `message_field` only. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.
@@ -12858,7 +12862,7 @@ export interface components {
             /** @constant */
             kind: "step";
             /** @enum {string} */
-            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched" | "child_run_ended" | "child_run_alert";
+            type: "compaction" | "warning" | "error" | "retry" | "deadline" | "reprompt" | "output" | "file_published" | "log" | "runtime_ready" | "turn_end" | "run_launched" | "question_asked" | "child_run_ended" | "child_run_alert";
             /** @enum {string} */
             level: "debug" | "info" | "warn" | "error";
             data: {
@@ -13357,7 +13361,7 @@ export interface components {
         SseOrgId: string;
         /** @description Comma-separated list of SSE channels to subscribe to (`run_update`, `run_metric`, `connection_update`, `chat_session_update`). Omit to receive every channel the caller may receive (default). Unknown names are ignored; if nothing is recognised the stream falls back to that same default. */
         SseChannels: string;
-        /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+        /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
         AppstrateUser: string;
         /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
         AppstrateVersion: string;
@@ -14659,7 +14663,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -17518,7 +17522,7 @@ export interface operations {
                 "X-Session-Id": string;
                 /** @description When `1`, the request body is decoded as UTF-8 and `{{field}}` placeholders are substituted, each value escaped for the body's `Content-Type`, which must then be JSON, form, XML, multipart or `text/plain`. Ignored on verbs that do not carry a body (GET, DELETE). */
                 "X-Substitute-Body"?: "0" | "1";
-                /** @description Acts as this end user (API key only). Outside a run the call reaches their own connections and, with `credential-proxy:call`, those shared into the space. */
+                /** @description Acts as this end user (API key only). The call reaches their own connections, never one shared into the space, and cannot name a run (`X-Run-Id`). */
                 "Appstrate-User"?: string;
                 /** @description When `1`, the request body is forwarded as a stream instead of being buffered. The size limits stay the same. Nothing is substituted in the body, and a 401 cannot be replayed (see `X-Auth-Refreshed`). Ignored on verbs without a body (GET, DELETE). */
                 "X-Stream-Request"?: "0" | "1";
@@ -17756,7 +17760,7 @@ export interface operations {
                 "X-Session-Id": string;
                 /** @description When `1`, the request body is decoded as UTF-8 and `{{field}}` placeholders are substituted, each value escaped for the body's `Content-Type`, which must then be JSON, form, XML, multipart or `text/plain`. Ignored on verbs that do not carry a body (GET, DELETE). */
                 "X-Substitute-Body"?: "0" | "1";
-                /** @description Acts as this end user (API key only). Outside a run the call reaches their own connections and, with `credential-proxy:call`, those shared into the space. */
+                /** @description Acts as this end user (API key only). The call reaches their own connections, never one shared into the space, and cannot name a run (`X-Run-Id`). */
                 "Appstrate-User"?: string;
                 /** @description When `1`, the request body is forwarded as a stream instead of being buffered. The size limits stay the same. Nothing is substituted in the body, and a 401 cannot be replayed (see `X-Auth-Refreshed`). Ignored on verbs without a body (GET, DELETE). */
                 "X-Stream-Request"?: "0" | "1";
@@ -17999,7 +18003,7 @@ export interface operations {
                 "X-Session-Id": string;
                 /** @description When `1`, the request body is decoded as UTF-8 and `{{field}}` placeholders are substituted, each value escaped for the body's `Content-Type`, which must then be JSON, form, XML, multipart or `text/plain`. Ignored on verbs that do not carry a body (GET, DELETE). */
                 "X-Substitute-Body"?: "0" | "1";
-                /** @description Acts as this end user (API key only). Outside a run the call reaches their own connections and, with `credential-proxy:call`, those shared into the space. */
+                /** @description Acts as this end user (API key only). The call reaches their own connections, never one shared into the space, and cannot name a run (`X-Run-Id`). */
                 "Appstrate-User"?: string;
                 /** @description When `1`, the request body is forwarded as a stream instead of being buffered. The size limits stay the same. Nothing is substituted in the body, and a 401 cannot be replayed (see `X-Auth-Refreshed`). Ignored on verbs without a body (GET, DELETE). */
                 "X-Stream-Request"?: "0" | "1";
@@ -18242,7 +18246,7 @@ export interface operations {
                 "X-Session-Id": string;
                 /** @description When `1`, the request body is decoded as UTF-8 and `{{field}}` placeholders are substituted, each value escaped for the body's `Content-Type`, which must then be JSON, form, XML, multipart or `text/plain`. Ignored on verbs that do not carry a body (GET, DELETE). */
                 "X-Substitute-Body"?: "0" | "1";
-                /** @description Acts as this end user (API key only). Outside a run the call reaches their own connections and, with `credential-proxy:call`, those shared into the space. */
+                /** @description Acts as this end user (API key only). The call reaches their own connections, never one shared into the space, and cannot name a run (`X-Run-Id`). */
                 "Appstrate-User"?: string;
                 /** @description When `1`, the request body is forwarded as a stream instead of being buffered. The size limits stay the same. Nothing is substituted in the body, and a 401 cannot be replayed (see `X-Auth-Refreshed`). Ignored on verbs without a body (GET, DELETE). */
                 "X-Stream-Request"?: "0" | "1";
@@ -18480,7 +18484,7 @@ export interface operations {
                 "X-Session-Id": string;
                 /** @description When `1`, the request body is decoded as UTF-8 and `{{field}}` placeholders are substituted, each value escaped for the body's `Content-Type`, which must then be JSON, form, XML, multipart or `text/plain`. Ignored on verbs that do not carry a body (GET, DELETE). */
                 "X-Substitute-Body"?: "0" | "1";
-                /** @description Acts as this end user (API key only). Outside a run the call reaches their own connections and, with `credential-proxy:call`, those shared into the space. */
+                /** @description Acts as this end user (API key only). The call reaches their own connections, never one shared into the space, and cannot name a run (`X-Run-Id`). */
                 "Appstrate-User"?: string;
                 /** @description When `1`, the request body is forwarded as a stream instead of being buffered. The size limits stay the same. Nothing is substituted in the body, and a 401 cannot be replayed (see `X-Auth-Refreshed`). Ignored on verbs without a body (GET, DELETE). */
                 "X-Stream-Request"?: "0" | "1";
@@ -20077,7 +20081,7 @@ export interface operations {
             query?: {
                 /** @description Only the CALLS of this integration (`@scope/name`): its plain HTTP calls and its `tools/call` exchanges, the rows `GET /api/integrations/{packageId}/usage` counts. Its other MCP exchanges (`tools/list`, `initialize`, …) are left out; without this filter every row is listed. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 integration_package_id?: string;
-                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too. */
+                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model, which may give it again, in the same run or in another: give `runId` too, and the rows of every action of that run bearing it are returned. */
                 tool_call_id?: string;
                 /** @description Only the calls made with this connection. */
                 connection_id?: string;
@@ -20177,7 +20181,7 @@ export interface operations {
                             tool_name: string | null;
                             /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
-                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
                             tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -26047,7 +26051,7 @@ export interface operations {
                             tool_name: string | null;
                             /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
-                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
                             tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -29715,7 +29719,7 @@ export interface operations {
                     redirectUris?: string[];
                     /** @description URIs allowed for post-logout redirects (OIDC RP-Initiated Logout). */
                     postLogoutRedirectUris?: string[];
-                    /** @description OAuth scopes granted to this client. Must be a subset of `/api/oauth/scopes` — minus the scopes no end-user token can carry (`runs:read-all`) when the client is space-level. Existing access tokens retain the scopes they were minted with; updating this field only affects subsequent authorizations. */
+                    /** @description OAuth scopes granted to this client. Must be a subset of `GET /api/oauth/scopes?level=` for the client's level. An access token already issued keeps its scopes until it expires, a refresh token holding a scope removed here is refused, and the next authorizations follow the new list, without a consent screen for a first-party client. */
                     scopes?: string[];
                     disabled?: boolean;
                     isFirstParty?: boolean;
@@ -29819,7 +29823,10 @@ export interface operations {
     };
     listOAuthScopes: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only what a client of this level may ask for. Without it, every scope. */
+                level?: "org" | "space";
+            };
             header?: {
                 /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
@@ -29847,7 +29854,7 @@ export interface operations {
                     };
                 };
             };
-            400: components["responses"]["ContextRequired"];
+            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["RateLimited"];
@@ -33382,7 +33389,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description `dashboard_session_required`: the credential is not the dashboard's own session. Otherwise no space the caller reaches grants the permission. */
             403: components["responses"]["Forbidden"];
-            /** @description `reply_to_run_id` names no run the caller may reply to: unknown, another person's, not one of their assistant's, itself a chat message, one that acted in a space they no longer read, or asked for during a role preview. */
+            /** @description `reply_to_run_id` names no run the caller may reply to: unknown, another person's, not one of their assistant's, itself a chat message, one that acted, or continues a run that acted, in a space they no longer read, or asked for during a role preview. */
             404: components["responses"]["NotFound"];
             /** @description `run_in_progress`: the run to reply to has not ended. `run_not_continuable`: it no longer has its transcript. RFC 9457 problem+json. */
             409: {
@@ -33975,7 +33982,7 @@ export interface operations {
             query?: {
                 /** @description Only the CALLS of this integration (`@scope/name`): its plain HTTP calls and its `tools/call` exchanges, the rows `GET /api/integrations/{packageId}/usage` counts. Its other MCP exchanges (`tools/list`, `initialize`, …) are left out; without this filter every row is listed. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 integration_package_id?: string;
-                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model and is unique only within its run: give `runId` too. */
+                /** @description Only the calls made for this action of a run (the rows' `tool_call_id`). The id comes from the model, which may give it again, in the same run or in another: give `runId` too, and the rows of every action of that run bearing it are returned. */
                 tool_call_id?: string;
                 /** @description Only the calls made with this connection. */
                 connection_id?: string;
@@ -34073,7 +34080,7 @@ export interface operations {
                             tool_name: string | null;
                             /** @description Whether the tool of a `tools/call` failed: true when its server answered with an `isError` result or a JSON-RPC error, false for a clean result. Null on any other call, and when no answer was read (`outcome` says why). */
                             tool_error: boolean | null;
-                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
+                            /** @description The action of the run `runId` the call was made for: the `id` its `tool_call` and `tool_call_response` parts carry in the run's transcript, which `GET /api/runs/{id}/transcript?tool_call_id=` reads. One action can make several calls, and a provider may give the same id to a later action of the run. Null when not known: a call outside a run, one a run's sidecar or a remote runner made. */
                             tool_call_id: string | null;
                             /** @description The `Request-Id` of the platform request that made the call; null for a call reported by a run's sidecar. */
                             request_id: string | null;
@@ -39477,7 +39484,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -39850,7 +39857,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -40020,7 +40027,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -40452,7 +40459,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
             };
             path?: never;
@@ -40500,7 +40507,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -40782,7 +40789,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -40884,7 +40891,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
             };
             path?: never;
@@ -41245,7 +41252,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -41388,7 +41395,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
                 /** @description API version override (format: YYYY-MM-DD). Defaults to the org's pinned version or the current platform version. */
                 "Appstrate-Version"?: components["parameters"]["AppstrateVersion"];
@@ -41648,6 +41655,8 @@ export interface operations {
                     usage?: components["schemas"]["TokenUsage"];
                     /** @description Authoritative terminal run cost in USD, written to the `runs` row. */
                     cost?: number;
+                    /** @description The `sequence` of the last event the runner handed out, delivered or not. Without it, events lost at the end of the run go unnoticed. A malformed value is ignored. */
+                    lastSequence?: number;
                 };
             };
         };
@@ -42078,7 +42087,7 @@ export interface operations {
                 "X-Org-Id"?: components["parameters"]["XOrgId"];
                 /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
                 "X-Space-Id"?: components["parameters"]["XSpaceId"];
-                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. */
+                /** @description End-user ID (eu_ prefix) to execute the request on behalf of. API key auth only — rejected with 400 on cookie auth. The request then holds only the permissions of the key that an end-user can hold: `agents:read`, `agents:run`, `runs:read`, `runs:cancel`, `files:read`, `integrations:read`, `integrations:connect`, `integrations:disconnect`, `skills:read`, `models:read`, `credential-proxy:call-own`, `llm-proxy:call`, and those of a module that allows it (`mcp:*`). */
                 "Appstrate-User"?: components["parameters"]["AppstrateUser"];
             };
             path: {

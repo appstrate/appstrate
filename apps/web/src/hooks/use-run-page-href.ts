@@ -5,7 +5,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { runRest } from "../lib/addresses";
 import { tabHash, type RunPanelTab } from "../lib/run-panel";
-import { entryLink } from "../lib/run-trace";
+import { lineLink } from "../lib/run-trace";
 import { useReachableSpaceLink } from "./use-can-reach";
 import { useChatPath, useStudioPath } from "./use-scope";
 
@@ -18,11 +18,11 @@ export const ShownRunTabContext = createContext<RunPanelTab | null>(null);
 export interface RunPageState {
   /** The `conversationKey` of its exchange, before the run is read. */
   exchange?: string;
-  /** To a call of its Trace: its line there, not its page. */
+  /** To a line of its Trace: the line there, not its page. */
   inPlace?: true;
 }
 
-/** From where the call is read already: what matters is what stands around it. */
+/** From where the line is read already: what matters is what stands around it. */
 export const IN_PLACE: RunPageState = { inPlace: true };
 
 /**
@@ -51,11 +51,9 @@ export function useRunPageHref(run: RunPageTarget): string | undefined {
 export function useTraceLink(): (run: RunPageTarget, line: TranscriptItem) => string | undefined {
   const runPage = useRunPageLink();
   return useCallback(
-    (run, line) => {
-      const { entryId } = line;
+    (run, { id, entryId }) => {
       const page = entryId && runPage(run, "overview");
-      if (!page) return undefined;
-      return entryLink(page, entryId, line.kind === "tool" ? line.callId : undefined);
+      return page ? lineLink(page, id) : undefined;
     },
     [runPage],
   );
