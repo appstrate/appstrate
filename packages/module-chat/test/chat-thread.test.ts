@@ -77,10 +77,10 @@ describe("createChatThread", () => {
     expect(messages.map(startedUnwritten)).toEqual([false, false, true]);
   });
 
-  it("draws a turn an accepted change opened the same way", () => {
+  it("draws a turn an answered change opened the same way", () => {
     const opened = [
       ...woken.slice(0, 3),
-      stepEntry("4", "reprompt", { reason: "proposal_accepted" }),
+      stepEntry("4", "reprompt", { reason: "proposal_answered" }),
     ];
     const messages = threadOf(opened, { running: true });
     expect(messages.map(startedUnwritten)).toEqual([false, false, true]);

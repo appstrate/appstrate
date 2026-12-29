@@ -1621,9 +1621,11 @@ structured value named by its key alone, « Supprimer » beside a memory the lat
 change the assistant proposes.
 
 The change card (`modules/chat/proposal-card.tsx`) reads its content from the server, never from the
-model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». An
-answer replaces the two buttons by a badge in place; a card read already answered is folded to its
-reason and « Voir le détail ».
+model's text: the reason, every setting before and after, then « Appliquer » and « Refuser ». Answered,
+the card stays as it was, on a later visit too: the same lines, the two buttons `disabled`, and a badge
+beside its title in a row that already had its height. The thread does not move, and the conversation
+goes on under the card. Only an answer that did not count adds a line, under the buttons (out of date,
+or given in another tab).
 
 A question of the assistant is a card in its reply (`question-card.tsx`): « L’assistant vous pose une
 question », one bordered list per question (real radios or checkboxes, the person's own words as its

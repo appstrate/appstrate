@@ -58,7 +58,7 @@ export interface OwedRun {
 }
 
 /**
- * How long an end, or an accepted card, waits for a message before its notice: past the longest one
+ * How long an end, or an answered card, waits for a message before its notice: past the longest one
  * can hold it.
  */
 export const MESSAGE_WAIT_MS = 3 * (CHAT_TURN_DEADLINE_MS + 60_000);
@@ -386,7 +386,7 @@ export async function runNotices(
 }
 
 /**
- * Post the notices of the runs a conversation is owed, and one for its accepted cards, with why no
+ * Post the notices of the runs a conversation is owed, and one for its answered cards, with why no
  * message could be opened on them, unless a message holds it or it waits for an answer. Behind the
  * lock of its row, which a starting message's claim contends on: nobody else tells what is read as
  * owed before this commits. Returns how many.

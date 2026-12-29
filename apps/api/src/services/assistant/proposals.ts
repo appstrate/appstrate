@@ -316,29 +316,6 @@ const cardNow = (row: ProposalRow, { firing }: ChangePlan) =>
     return rest;
   });
 
-/**
- * Whether accepting the card gives the assistant more on an integration, by the lines it stores: the
- * integration, a tool, writing with one, an account, or an integration switched on. A card that
- * holds a schedule does not count: its work is the schedule's.
- */
-export function givesMoreIntegration(card: StoredCard): boolean {
-  const lines = shownOf(card);
-  return (
-    !lines.some(({ kind }) => kind === "schedule") &&
-    lines.some((line) => {
-      if (line.kind !== "integration" || !line.after) return false;
-      const { before, after } = line;
-      if (!before || line.switches_on) return true;
-      const wrote = new Map(before.tools.map(({ name, writes }) => [name, writes]));
-      const accounts = new Set(before.accounts.map(({ id }) => id));
-      return (
-        after.tools.some(({ name, writes }) => !wrote.has(name) || (writes && !wrote.get(name))) ||
-        after.accounts.some(({ id }) => !accounts.has(id))
-      );
-    })
-  );
-}
-
 const readPins = ({ scope, packageId, userId }: Assistant, executor: DbOrTx = db) =>
   pinsBindingActor(executor, scope.spaceId, packageId, userId);
 

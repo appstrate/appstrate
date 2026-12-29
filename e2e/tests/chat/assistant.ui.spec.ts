@@ -255,9 +255,16 @@ test("a conversation offers to delete a memory just written and to apply a propo
     return below!.y - above!.y - above!.height;
   };
   expect(await gap()).toBe(24);
-  await page.getByRole("button", { name: "Appliquer", exact: true }).click();
+  const { height } = (await card.boundingBox())!;
+  const [apply, refuse] = ["Appliquer", "Refuser"].map((name) =>
+    card.getByRole("button", { name, exact: true }),
+  );
+  await apply!.click();
   await expect(page.getByText("Appliquée", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refuser", exact: true })).toHaveCount(0);
+  // Answered, it is the same card: its buttons stay, out of use, and nothing under it moves.
+  await expect(apply!).toBeDisabled();
+  await expect(refuse!).toBeDisabled();
+  expect((await card.boundingBox())!.height).toBe(height);
   await expect(card.getByRole("status")).toBeFocused();
 
   expect(writes).toEqual(["DELETE /memories/1", "POST /proposals/prp_1/accept"]);
@@ -273,13 +280,13 @@ test("accepting the card of an integration opens a message that calls its tool, 
   const integration = `@${orgSlug}/agenda`;
   const ASK = "Qu'ai-je demain ?";
   // What the platform tells the model in the message it opens.
-  const ACCEPTED = "The user accepted a change of your settings";
+  const ANSWERED = "The user answered a change of your settings";
   const PROPOSED = "Je regarderai dès que vous aurez accepté.";
   const ANSWER = "Un rendez-vous à 9 h.";
   let calls = 0;
   const reply: Parameters<typeof withLocalChatModel>[1]["reply"] = (body) => {
     const messages = JSON.stringify(body.messages);
-    if (messages.includes(ACCEPTED)) {
+    if (messages.includes(ANSWERED)) {
       const step = toolStep(body, "list_events");
       return step ?? (messages.includes("Dentiste") ? ANSWER : "Missing tool result");
     }
@@ -344,7 +351,7 @@ test("accepting the card of an integration opens a message that calls its tool, 
         expect(read.filter(({ role }) => role === "user")).toHaveLength(1);
         const [asked, opened] = endsOf(read).map((end) => end.turn_id);
         expect(read.filter(({ type }) => type === "reprompt")).toMatchObject([
-          { turn_id: opened, data: { reason: "proposal_accepted" } },
+          { turn_id: opened, data: { reason: "proposal_answered" } },
         ]);
         expect(read.find(({ role }) => role === "user")!.turn_id).toBe(asked);
         const called = read

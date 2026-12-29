@@ -654,9 +654,8 @@ const RUN_TOOLS: RunTool[] = [
       "schedules of the runs you make while the person is away. Call it when the person asks for " +
       "such a change, for work to be done regularly, or when the work needs an integration you lack. " +
       "The person gets a card with the old and new values and decides: nothing changes before they " +
-      "accept. When they accept a card that gives you more on an integration and holds no schedule, " +
-      "the conversation goes on by itself: a new message tells you so, and you hold the new tools. Any " +
-      "other answer comes with their next message. After the call, say in one sentence what you " +
+      "accept. Once they answer, the conversation goes on by itself: a new message tells you what " +
+      "they decided, and you have what they accepted. After the call, say in one sentence what you " +
       "will do once they accept, never that it is done.\n\n" +
       "Put what goes together in one call: a schedule that reads a mailbox is the integration and " +
       "the schedule. A tool you add that can change something needs " +

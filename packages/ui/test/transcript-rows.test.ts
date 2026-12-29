@@ -875,10 +875,10 @@ describe("filters, search, counts, text", () => {
     expect(stepText(reprompt as StepItem["step"], t).label).toBe("transcript.step.reprompt");
   });
 
-  it("says that an accepted change of settings opened the turn", () => {
-    const accepted = step("1", "reprompt", "info", { text: "…", reason: "proposal_accepted" });
-    expect(stepText(accepted as StepItem["step"], t)).toEqual({
-      label: "transcript.step.reprompt.proposal_accepted",
+  it("says that the answer to a proposed change of settings opened the turn", () => {
+    const answered = step("1", "reprompt", "info", { text: "…", reason: "proposal_answered" });
+    expect(stepText(answered as StepItem["step"], t)).toEqual({
+      label: "transcript.step.reprompt.proposal_answered",
     });
   });
 

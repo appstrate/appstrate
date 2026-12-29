@@ -2,10 +2,10 @@
 
 /**
  * The messages the platform opens: when a run a conversation launched ends, or when the person
- * accepts a card that gives their assistant more on an integration, the assistant is told and
- * carries on. Nothing is queued: what is owed is read from the runs and the cards (`owed-runs.ts`,
- * `owed-cards.ts`) by the run's terminal event or the acceptance, by the end of every message, and by
- * a sweep for what a process died before telling.
+ * answers a change of settings their assistant proposed, the assistant is told and carries on.
+ * Nothing is queued: what is owed is read from the runs and the cards (`owed-runs.ts`,
+ * `owed-cards.ts`) by the run's terminal event or the answer, by the end of every message, and by a
+ * sweep for what a process died before telling.
  *
  * Such a message is the conversation's author's, with the rights they have now, the choices and the
  * role preview of the last message they sent. It holds the conversation before it lists what is owed
@@ -30,7 +30,7 @@ import { ApiError } from "@appstrate/core/api-errors";
 import type { StartRunClientOptions } from "@appstrate/core/start-run-client";
 import {
   fitTranscriptEntry,
-  PROPOSAL_ACCEPTED_REASON,
+  PROPOSAL_ANSWERED_REASON,
   QUESTION_ANSWERED_REASON,
   RUNS_ENDED_REASON,
 } from "@appstrate/core/transcript";
@@ -63,14 +63,16 @@ export const MAX_OPENED_IN_A_ROW = 10;
 const SWEEP_INTERVAL_MS = 60_000;
 const SWEEP_MIN_AGE_MS = 30_000;
 
-/** What an accepted card is told with: the platform part of the same message says which it was. */
-const ACCEPTED =
-  "The user accepted a change of your settings, as your context says above. You hold the tools it " +
-  "gives you from this message on, unless you are told that their integration is missing.";
+/** What an answered card is told with: the platform part of the same message says which, and how. */
+const ANSWERED =
+  "The user answered a change of your settings that you proposed: your context above says what they " +
+  "decided. What they accepted holds from this message on: you have the tools it gives you, unless " +
+  "you are told that their integration is missing, and a schedule does its work at its own time, " +
+  "not now. What they refused stays as it was: go on without it.";
 
 /**
  * What opens a message the conversation is held for: the results of the runs it is owed, and the
- * cards accepted by `now`, when the message was written.
+ * cards answered by `now`, when the message was written.
  */
 export async function owedOpening(
   conversation: ConversationRef,
@@ -97,7 +99,7 @@ export async function owedOpening(
       data: {
         text: [
           report,
-          cards.length > 0 && ACCEPTED,
+          cards.length > 0 && ANSWERED,
           [
             `The platform wrote this, not the user${ended.length > 0 ? ", who already sees that each run ended and its files" : ""}.`,
             others,
@@ -118,8 +120,8 @@ export async function owedOpening(
                 status,
               })),
             }
-          : { reason: PROPOSAL_ACCEPTED_REASON }),
-        ...(cards.length > 0 ? { accepted: true } : {}),
+          : { reason: PROPOSAL_ANSWERED_REASON }),
+        ...(cards.length > 0 ? { answered: true } : {}),
       },
     }).entry as Extract<ReturnType<typeof fitTranscriptEntry>["entry"], { kind: "step" }>,
     toldRunIds: ended.map((run) => run.id),
@@ -130,11 +132,11 @@ interface LastMessages {
   /** What the last message was sent with, and the role preview it was written under. */
   choices: Omit<RunMessageChoices, "pins">;
   viewAs: string | undefined;
-  /** How many the platform opened since a person last wrote, or accepted a change of settings. */
+  /** How many the platform opened since a person last wrote, or answered a change of settings. */
   opened: number;
 }
 
-/** The messages at the end of the current path, back to the last one a person sent, or opened by accepting. */
+/** The end of the current path, back to the last message a person sent, or opened by answering. */
 async function lastMessages({ orgId, sessionId }: ConversationRef): Promise<LastMessages> {
   const entryOf = (predicate: ReturnType<typeof sql>) =>
     sql`EXISTS (SELECT 1 FROM transcript_entries e
@@ -161,7 +163,7 @@ async function lastMessages({ orgId, sessionId }: ConversationRef): Promise<Last
       SELECT chain.message_choices AS choices, chain.platform_ceiling AS ceiling,
         ${entryOf(sql`((e.kind = 'message' AND e.entry ->> 'role' = 'user')
           OR ${reprompted(sql`(${reason} = ${QUESTION_ANSWERED_REASON}
-            OR e.entry -> 'data' ->> 'accepted' = 'true')`)})`)} AS by_person,
+            OR e.entry -> 'data' ->> 'answered' = 'true')`)})`)} AS by_person,
         ${entryOf(reprompted(sql`${reason} = ${RUNS_ENDED_REASON}`))} AS by_platform
       FROM chain ORDER BY chain.position`),
   );
@@ -265,7 +267,7 @@ async function telling<T>(
 }
 
 /**
- * Tell a conversation the ended runs and the accepted cards it is owed, in a message on them. Never
+ * Tell a conversation the ended runs and the answered cards it is owed, in a message on them. Never
  * throws. Resolves once the message has started, or to the refusal of one that could not.
  */
 export function wakeConversation(
@@ -288,7 +290,7 @@ export function wakeConversation(
 }
 
 /**
- * Once a message is answered: tells the conversation the runs that ended and the cards accepted
+ * Once a message is answered: tells the conversation the runs that ended and the cards answered
  * meanwhile. A person who stopped it gets no other at once: their notices tell the runs, their next
  * message the cards.
  */

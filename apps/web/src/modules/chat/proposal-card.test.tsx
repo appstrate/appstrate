@@ -115,7 +115,12 @@ async function open(permissions = OWNER) {
       .elements()
       .find((node) => node.attributes.has("data-status"))
       ?.attributes.get("data-status");
-  return { ...drawn, status };
+  /** Each button, and whether it can be pressed. */
+  const usable = () =>
+    Object.fromEntries(
+      drawn.buttons().map((button) => [button.textContent, !button.attributes.has("disabled")]),
+    );
+  return { ...drawn, status, usable };
 }
 
 describe("the card of a proposed change", () => {
@@ -195,9 +200,11 @@ describe("the card of a proposed change", () => {
     expect(text).not.toContain("0.2");
   });
 
-  it("is applied by its button, then offers nothing more", async () => {
+  it("is applied by its button, then stays as it was, out of use", async () => {
     answer = proposal({ status: "applied" });
     const card = await open();
+    const before = card.text();
+    expect(card.usable()).toEqual({ Appliquer: true, Refuser: true });
     const page = ["get", "/api/orgs/{orgId}/assistant", { params: { path: { orgId: "org_1" } } }];
     card.queryClient.setQueryData(page, {});
     await card.press("Appliquer");
@@ -205,10 +212,9 @@ describe("the card of a proposed change", () => {
     expect(card.queryClient.getQueryState(page)!.isInvalidated).toBe(true);
     expect(post.mock.calls.map(([path]: unknown[]) => path)).toEqual([`${PROPOSAL}/accept`]);
     expect(card.status()).toBe("applied");
-    expect(card.names()).toEqual([]);
-    expect(card.text()).toContain("Appliquée");
-    // What was applied stays in view.
-    expect(card.text()).toContain("Désactiver la mémoire");
+    expect(card.usable()).toEqual({ Appliquer: false, Refuser: false });
+    // Its badge is all that was added.
+    expect(card.text().replace("Appliquée", "")).toBe(before);
   });
 
   it("is refused by its button", async () => {
@@ -217,6 +223,7 @@ describe("the card of a proposed change", () => {
     await card.press("Refuser");
     expect(post.mock.calls.map(([path]: unknown[]) => path)).toEqual([`${PROPOSAL}/refuse`]);
     expect(card.text()).toContain("Refusée");
+    expect(card.usable()).toEqual({ Appliquer: false, Refuser: false });
     expect(card.text()).not.toContain("autre onglet");
   });
 
@@ -226,7 +233,7 @@ describe("the card of a proposed change", () => {
     await card.press("Appliquer");
     expect(card.text()).toContain("Périmée");
     expect(card.text()).toContain("rien n’a été appliqué");
-    expect(card.names()).toEqual([]);
+    expect(card.usable()).toEqual({ Appliquer: false, Refuser: false });
   });
 
   it("says that another tab answered first, and shows that answer", async () => {
@@ -242,21 +249,29 @@ describe("the card of a proposed change", () => {
     const card = await open();
     await card.press("Appliquer");
     expect(card.status()).toBe("open");
-    expect(card.names()).toEqual(["Appliquer", "Refuser"]);
+    expect(card.usable()).toEqual({ Appliquer: true, Refuser: true });
   });
 
-  it("folds the changes of one answered before", async () => {
-    stored = proposal({ status: "applied" });
-    const card = await open();
-    expect(card.names()).toEqual(["Voir les détailsMasquer les détails"]);
-    expect(card.text()).not.toContain("Désactiver la mémoire");
+  it("shows one answered before whole, as the click left it", async () => {
+    stored = proposal({ status: "applied", required_permissions: ["schedules:write"] });
+    // Their role changed since: nothing is said of what it would allow now.
+    const card = await open(CHAT);
+    expect(card.text()).toBe(
+      "Modification proposéeAppliquéePour vos matinsDésactiver la mémoireAppliquerRefuser",
+    );
+    expect(card.usable()).toEqual({ Appliquer: false, Refuser: false });
   });
 
   it("lets a role that may not apply it refuse it, and says why", async () => {
     stored = proposal({ required_permissions: ["agents:run", "schedules:write"] });
     const card = await open([...CHAT, "agents:run"]);
-    expect(card.names()).toEqual(["Refuser"]);
-    expect(card.text()).toMatch(/Votre rôle|Indisponible/);
+    expect(card.usable()).toEqual({ Refuser: true });
+    const before = card.text();
+    expect(before).toMatch(/Votre rôle|Indisponible/);
+    answer = { ...stored, status: "refused" };
+    await card.press("Refuser");
+    expect(card.usable()).toEqual({ Refuser: false });
+    expect(card.text().replace("Refusée", "")).toBe(before);
   });
 
   it("reads nothing for a role that only rereads its conversations, and says so", async () => {

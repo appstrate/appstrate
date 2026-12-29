@@ -37,7 +37,7 @@ import {
   type QuestionOutcome,
 } from "@appstrate/core/question";
 import {
-  PROPOSAL_ACCEPTED_REASON,
+  PROPOSAL_ANSWERED_REASON,
   QUESTION_ANSWERED_REASON,
   RUNS_ENDED_REASON,
   runLaunchedStepDataSchema,
@@ -733,7 +733,7 @@ function endedRunsText(
  * How a step reads on its line: its label, and what it says as the run stored it (a log's line, a
  * warning's or an error's message, a published file's name), but the warnings of
  * {@link WARNING_KEYS}; an error leads with its category, a step telling runs ended reads as those
- * runs ({@link endedRunsText}), and one opening on an accepted change of settings says so.
+ * runs ({@link endedRunsText}), and one opening on the answer to a proposed change of settings says so.
  */
 export function stepText(
   step: StepEntry,
@@ -749,8 +749,8 @@ export function stepText(
   const label = t(
     deadlineCut
       ? "transcript.step.deadline_cut"
-      : step.type === "reprompt" && data.reason === PROPOSAL_ACCEPTED_REASON
-        ? "transcript.step.reprompt.proposal_accepted"
+      : step.type === "reprompt" && data.reason === PROPOSAL_ANSWERED_REASON
+        ? "transcript.step.reprompt.proposal_answered"
         : (STEP_LABEL_KEYS[step.type] ?? "transcript.step.other"),
   );
   let detail: string | undefined;
