@@ -118,7 +118,7 @@ export function buildReply(result: PgResult): string {
 
 // ─────────────────────────────── the server ───────────────────────────
 
-const SERVER_VERSION = "1.0.0";
+const SERVER_VERSION = "1.0.1";
 /** Newest first; [0] is answered to a client asking for anything else. */
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2024-11-05"];
 

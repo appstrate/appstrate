@@ -251,7 +251,10 @@ describe("the protocol", () => {
       method: "initialize",
       params: { protocolVersion: "2025-06-18" },
     });
-    expect(hello).toMatchObject({ id: 1, result: { protocolVersion: "2025-06-18" } });
+    expect(hello).toMatchObject({
+      id: 1,
+      result: { protocolVersion: "2025-06-18", serverInfo: { version: manifest.version } },
+    });
     const [unknown] = await ask({ id: 1, method: "initialize", params: { protocolVersion: "x" } });
     expect(unknown).toMatchObject({ result: { protocolVersion: "2025-11-25" } });
     expect(await ask({ id: 2, method: "ping" })).toEqual([{ jsonrpc: "2.0", id: 2, result: {} }]);
