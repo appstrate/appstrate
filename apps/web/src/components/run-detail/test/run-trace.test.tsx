@@ -370,7 +370,7 @@ describe("the line an address names", () => {
 
   it("is that of a call it names too", async () => {
     // Named by the entry of its response too.
-    for (const address of ["?entry=5&action=0", "?entry=6"]) {
+    for (const address of ["?entry=5%3A0", "?entry=6"]) {
       const page = await trace(address);
       expect(detailed(page)).toBe(true);
       expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
@@ -378,21 +378,10 @@ describe("the line an address names", () => {
       expect(detailed(page)).toBe(false);
       expect(marked(page)).toEqual(["5:0"]);
     }
-    const gone = await trace("?entry=5&action=7");
+    const gone = await trace("?entry=5%3A7");
     expect(gone.text()).toContain("Cette entrée n’est pas dans la Trace");
     await gone.press("Retour : Trace");
     expect(lines(gone)).toHaveLength(8);
-  });
-
-  it("is that of the second of two calls that bear one id, opened directly", async () => {
-    const page = await trace("?entry=3&action=0", {}, TWICE);
-    expect(page.propsOf(RunActionDetail)[0]!.action).toMatchObject({
-      arguments: { q: "second" },
-      response: { response: "deux" },
-    });
-    expect(positions(page)).toEqual(["Ligne 2 sur 2"]);
-    await page.press("Retour : Trace");
-    expect(marked(page)).toEqual(["3:0"]);
   });
 
   it("is that of a text after a reasoning of its entry, whose link leads back to it", async () => {
@@ -407,7 +396,7 @@ describe("the line an address names", () => {
       .propsOf(CopyButton)
       .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
     const { search } = new URL(link!);
-    expect(search).toBe("?entry=1&action=1");
+    expect(search).toBe("?entry=1%3A1");
     for (const [address, id] of [
       [search, "1:1"],
       ["?entry=1", "1:0"],
@@ -424,7 +413,7 @@ describe("the line an address names", () => {
     let answers = false;
     const page = inPanel(
       await view([message(1, null, { input: null })], {
-        rest: "?entry=5&action=0#trace",
+        rest: "?entry=5%3A0#trace",
         held: { run_1: new Promise<void>((resolve) => (answer = resolve)) },
         transcripts: {
           run_1: () => {
@@ -448,7 +437,7 @@ describe("the line an address names", () => {
   it("is alone when it is read already where the link is", async () => {
     const page = await trace();
     for (const [line, id] of [
-      ["?entry=5&action=0", "5:0"],
+      ["?entry=5%3A0", "5:0"],
       ["?entry=4", "4:0"],
     ] as const) {
       await page.go(`/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1${line}#trace`, {
@@ -460,7 +449,7 @@ describe("the line an address names", () => {
   });
 
   it("is that of a run it launched, opened", async () => {
-    const page = await trace("?entry=7&action=0");
+    const page = await trace("?entry=7%3A0");
     // Its page is that of the call: the run's work is under the line.
     expect(detailed(page)).toBe(true);
     await page.press("Retour : Trace");
@@ -470,7 +459,7 @@ describe("the line an address names", () => {
   });
 
   it("is hidden by no filter, and follows the address", async () => {
-    const page = await trace("?entry=5&action=0&traceFilter=errors");
+    const page = await trace("?entry=5%3A0&traceFilter=errors");
     await page.press("Retour : Trace");
     expect(marked(page)).toEqual(["5:0"]);
     const at = "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1";
@@ -495,7 +484,7 @@ describe("the detail of a line", () => {
     expect(detailed(page)).toBe(true);
     expect(page.text()).toContain("crm__findRun #1");
     expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
-    expect(link()).toMatch(/\/runs\/run_1\?entry=5&action=0#trace$/);
+    expect(link()).toMatch(/\/runs\/run_1\?entry=5%3A0#trace$/);
     await page.press("Retour : Trace");
     expect(detailed(page)).toBe(false);
     // The text is drawn as the model wrote it, the entry it is stored as copied from here.
@@ -504,7 +493,7 @@ describe("the detail of a line", () => {
     expect(page.propsOf(CopyButton).map(({ value }) => value)).toContainEqual(
       expect.stringContaining('"id": "10"'),
     );
-    expect(link()).toMatch(/\/runs\/run_1\?entry=10&action=0#trace$/);
+    expect(link()).toMatch(/\/runs\/run_1\?entry=10%3A0#trace$/);
     await page.press("Retour : Trace");
     await pressLine(page, "9");
     expect(page.propsOf(JsonView).map(({ value }) => value)).toContainEqual(
@@ -563,7 +552,7 @@ describe("the detail of a line", () => {
     const [copied] = page
       .propsOf(CopyButton)
       .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
-    expect(copied).toMatch(/\/runs\/run_1\?entry=3&action=0#trace$/);
+    expect(copied).toMatch(/\/runs\/run_1\?entry=3%3A0#trace$/);
   });
 
   it("goes through the lines a search kept alone, and nowhere from the only one", async () => {
@@ -658,19 +647,22 @@ describe("a Trace in a wide panel", () => {
   });
 
   it("is on the line its address names", async () => {
-    const page = await wide("?entry=5&action=0");
+    const page = await wide("?entry=5%3A0");
     expect(marked(page)).toEqual(["5:0"]);
     expect(read(page)).toContain(ANSWERED);
   });
 
   it("reads each of two calls that bear one id, one after the other", async () => {
-    const page = await wide("?entry=3&action=0", {}, TWICE);
-    const shown = () => page.propsOf(RunActionDetail).map(({ action }) => action.arguments);
-    expect([marked(page), shown()]).toEqual([["3:0"], [{ q: "second" }]]);
+    const page = await wide("?entry=3%3A0", {}, TWICE);
+    const shown = () =>
+      page
+        .propsOf(RunActionDetail)
+        .flatMap(({ action }) => [action.arguments, action.response?.response]);
+    expect([marked(page), shown()]).toEqual([["3:0"], [{ q: "second" }, "deux"]]);
     await page.press("Ligne précédente");
-    expect([marked(page), shown()]).toEqual([["1:0"], [{ q: "premier" }]]);
+    expect([marked(page), shown()]).toEqual([["1:0"], [{ q: "premier" }, "un"]]);
     await page.press("Ligne suivante");
-    expect([marked(page), shown()]).toEqual([["3:0"], [{ q: "second" }]]);
+    expect([marked(page), shown()]).toEqual([["3:0"], [{ q: "second" }, "deux"]]);
   });
 
   it("goes from the one a search keeps to the next, the one read staying until then", async () => {

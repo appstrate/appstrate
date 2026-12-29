@@ -34,7 +34,7 @@ describe("the tab of an address", () => {
     ["trace", undefined, "", "#trace"],
     ["trace", "errors", "&traceFilter=errors", "#trace"],
   ] as const)("goes to %p (filter %p) without what the Trace was on", (tab, filter, left, hash) => {
-    const from = { search: "?notification=n&entry=5&action=0&traceFilter=tools", hash: "#trace" };
+    const from = { search: "?notification=n&entry=5%3A0&traceFilter=tools", hash: "#trace" };
     expect(tabAddress(from, tab, filter)).toEqual({ search: `?notification=n${left}`, hash });
   });
 });

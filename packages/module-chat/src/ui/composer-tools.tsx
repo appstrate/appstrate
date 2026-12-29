@@ -28,6 +28,7 @@ import {
 } from "@appstrate/ui/components/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { MENU_TITLE_CLASS, MenuHeading } from "@appstrate/ui/components/sheet-menu";
+import { sentenceWithNode } from "@appstrate/ui/transcript/sentence-with-name";
 import { cn } from "@appstrate/ui/cn";
 import { useComposerAttach } from "./composer-attach.ts";
 import {
@@ -44,7 +45,6 @@ import { setInlineRunModelEnabled } from "./inline-run-model-store.ts";
 import { setContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useChatHost } from "./runtime-context.ts";
 import { RemovableChip } from "./removable-chip.tsx";
-import { sentenceWithNode } from "./sentence-with-name.tsx";
 import { SkillChips } from "./skill-chips.tsx";
 import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 

@@ -23,11 +23,6 @@ import {
  */
 export const SINK_EVENT_MAX_ATTEMPTS = 4;
 export const SINK_EVENT_BACKOFF = { baseMs: 500, capMs: 30_000, jitterRatio: 0.25 } as const;
-/** The longest a sink waits between its attempts at one event, theirs not included. */
-export const SINK_EVENT_RETRY_WAIT_MS = Array.from(
-  { length: SINK_EVENT_MAX_ATTEMPTS - 1 },
-  (_, retry) => computeBackoffDelayMs(retry + 1, { ...SINK_EVENT_BACKOFF, random: () => 1 }),
-).reduce((total, waitMs) => total + waitMs);
 
 export interface HttpSinkOptions {
   /** Receives one POST per event. */

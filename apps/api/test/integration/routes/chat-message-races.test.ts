@@ -357,11 +357,7 @@ describe("messages that race, stop or lose their process", () => {
   it("stops and writes nothing more once its run was closed elsewhere", async () => {
     const entered = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<void>();
-    const { requests } = script(async (_request, signal) => {
-      // Whatever it asks after the closing is answered by its stop alone.
-      if (requests.length > 1) {
-        await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal)));
-      }
+    script(async () => {
       entered.resolve();
       await gate.promise;
       return { name: "note", arguments: { content: "Trop tard." } };
@@ -371,13 +367,18 @@ describe("messages that race, stop or lose their process", () => {
     await synthesiseFinalize(runId, { status: "failed", error: { message: "Lost" } });
     const closed = await kinds();
     expect(closed).toEqual(["user", "turn_end"]);
-    const errors = spyOn(logger, "error");
+    const [errors, warnings] = [spyOn(logger, "error"), spyOn(logger, "warn")];
     try {
       gate.resolve();
       await waitUntil("its seat", async () => piChatConcurrencyStats().active === 0);
       expect(errors.mock.calls).toEqual([]);
+      // It was stopped: its next request, refused for a closed run, would end it on a model error.
+      expect(warnings.mock.calls.map(([said]) => said)).not.toContain(
+        "chat turn failed on a model error",
+      );
     } finally {
       errors.mockRestore();
+      warnings.mockRestore();
     }
     expect(await kinds()).toEqual(closed);
     expect(await runEnded(runId)).toMatchObject({ status: "failed" });

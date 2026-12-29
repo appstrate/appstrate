@@ -1055,9 +1055,9 @@ picks a model uses this component.
   - The chat's is the same component (`TraceView`, `run-detail/trace-view.tsx`), a heading over each
     reply (§13 « Context panel »).
   - A search reads what the pages hold too, and says « dans le contenu » on a line found by it.
-  - A count of the overview opens it on its filter. The address of a line (`entryLink`: its entry, and
-    its place there) opens its page over the Trace. From where that line is read already (« Voir dans
-    le run »), the link leads to it alone, marked (`IN_PLACE`).
+  - A count of the overview opens it on its filter. The address of a line (`lineLink`: its id,
+    `?entry=42:3`; an entry's alone names its first line) opens its page over the Trace. From where
+    that line is read already (« Voir dans le run »), the link leads to it alone, marked (`IN_PLACE`).
 
 ### Model configurations
 
@@ -1311,10 +1311,11 @@ z-10`. Whatever is raised and is not a control (a name, a held cell) hands its c
   page of their side panel: the call's facts, then the action's arguments and response; the calls of
   an action that made several are under it, a line each. In « Appels » a click on a row always opens
   it (`?call=`), whatever made the call, and « Voir dans le run » leads to the run's Trace, open on
-  the action (`?entry=&action=`). In the Journal, the chat and the Trace, the action's line opens it.
-  A provider may give several actions of a run one id: the integration and the tool of a call tell
-  them apart (`actionsOfCall`), and one sentence says so when they do not. Nothing is guessed: the
-  call then shows no action and leads to the run, and the action shows none of those calls.
+  the action (`?entry=`). In the Journal, the chat and the Trace, the action's line opens it.
+  A call is of the only action that bears its id, whatever that one's name. A provider may give
+  several one id: the integration and the tool of the call tell them apart (`actionsOfCall`). When
+  they do not, one sentence says so: the call shows no action and leads to the run, and the action
+  shows none of those calls.
 - Cards are `bg-card` with a `border` on the canvas; a clickable card is one stretched link
   (`absolute inset-0`), never a link around a button.
 

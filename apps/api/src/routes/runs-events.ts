@@ -106,7 +106,6 @@ export const RunResultSchema = z
     // `runs.cost` is correct even when `process.exit()` aborts the
     // metric POST. Degrades to undefined on a bad value.
     cost: z.number().nonnegative().optional().catch(undefined),
-    // Degrades to undefined, which claims no loss.
     lastSequence: z.number().int().nonnegative().optional().catch(undefined),
   })
   .passthrough()

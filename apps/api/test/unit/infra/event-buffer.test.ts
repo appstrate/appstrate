@@ -220,8 +220,7 @@ describeRequiresRedis("RedisEventBuffer", () => {
   // one type in the same millisecond with the same fields. In a Redis sorted set,
   // ZADD with an existing member updates the score instead of inserting a
   // new entry, so all 10 would collapse into one entry and 9 sequences
-  // would silently disappear from the buffer (then re-surface only via
-  // finalize's gap_fill, clustered at the close timestamp).
+  // would silently disappear from the buffer.
   //
   // The fix prefixes each member with its sequence so member identity is
   // sequence-keyed regardless of payload.

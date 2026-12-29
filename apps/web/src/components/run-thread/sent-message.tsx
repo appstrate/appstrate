@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useTranslation } from "react-i18next";
 import { directiveSegments } from "@appstrate/shared-types/chat/directives";
 import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
@@ -23,16 +22,9 @@ export function SentMessage({
   parts: readonly UserPart[];
   onOpenFile: OpenFile | undefined;
 }) {
-  const { t } = useTranslation("chat");
   const resumed = parts.find((part) => part.type === "integration_resumed");
-  if (resumed) {
-    const name =
-      resumed.name || resumed.packageId?.split("/").pop() || t("connect.integrationName");
-    return (
-      // The words beside it are its card's, not the person's.
-      <ConnectedLine icon={resumed.icon}>{t("connect.resumed", { name })}</ConnectedLine>
-    );
-  }
+  // The words beside it are its card's, not the person's.
+  if (resumed) return <ConnectedLine resume={resumed} />;
   const files = parts.filter((part) => part.type === "file");
   const words = parts.filter((part) => part.type === "text" || part.type === "agent_answer");
   return (

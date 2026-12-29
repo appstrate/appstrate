@@ -6,7 +6,7 @@
  * The caller judges the permissions those routes ask.
  */
 
-import { useInfiniteQuery, useQuery, type QueryKey } from "@tanstack/react-query";
+import { useInfiniteQuery, type QueryKey } from "@tanstack/react-query";
 import { keysetPaging, pagedQueryKey } from "@appstrate/ui/keyset-paging";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { $api, client, type paths } from "../api/client";
@@ -148,14 +148,14 @@ export function useActionCalls(
     header,
     query: { runId: run.id, tool_call_id: callId, limit: ACTION_CALLS_MAX },
   };
-  return useQuery({
+  return $api.useQuery(
+    "get",
+    "/api/integrations/calls",
     // By action: what was read for an earlier one of its id lacks its own calls.
-    queryKey: ["get", "/api/integrations/calls", { params }, id],
-    queryFn: async ({ signal }) =>
-      (await client.GET("/api/integrations/calls", { params, signal })).data!,
+    { params, action: id },
     // Its calls are recorded one by one as it runs: they are read once it has ended.
-    enabled: enabled && run.spaceId !== null && state !== "running",
-  });
+    { enabled: enabled && run.spaceId !== null && state !== "running" },
+  );
 }
 
 export function useIntegrationUnusedAccess(packageId: string, enabled: boolean) {

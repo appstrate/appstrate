@@ -7410,7 +7410,7 @@ export interface paths {
         put?: never;
         /**
          * Ingest one signed CloudEvent (HMAC)
-         * @description Receives a single AFPS `RunEvent` CloudEvent from the run's HttpSink. Authenticated via Standard Webhooks HMAC-SHA256 (`webhook-id`, `webhook-timestamp`, `webhook-signature` headers). Idempotent: duplicate `webhook-id` values inside the replay window return `200 { outcome: "replay" }` without reprocessing. Events with non-contiguous sequence numbers are buffered and drained in order on the next contiguous arrival or when a terminal event flushes the buffer.
+         * @description Receives a single AFPS `RunEvent` CloudEvent from the run's HttpSink. Authenticated via Standard Webhooks HMAC-SHA256 (`webhook-id`, `webhook-timestamp`, `webhook-signature` headers). Idempotent: duplicate `webhook-id` values inside the replay window return `200 { outcome: "replay" }` without reprocessing. Events with non-contiguous sequence numbers are buffered, and drained in order when the missing one arrives, when an event emitted `REMOTE_RUN_BUFFER_FLUSH_MS` (65 s by default) after the first one held gives it up, or when the run ends.
          */
         post: operations["ingestRunEvent"];
         delete?: never;
@@ -7430,7 +7430,7 @@ export interface paths {
         put?: never;
         /**
          * Terminal RunResult — close the sink (HMAC, idempotent)
-         * @description Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay after the sink is closed returns `200 { ok: true }` without re-broadcasting.
+         * @description Closes the run. Flushes any buffered events (accepting sequence gaps — no more will arrive), sets terminal status/result/cost/duration on the `runs` row, broadcasts the `onRunStatusChange` module event. Idempotent: a replay racing the first returns `200 { ok: true }` without re-broadcasting, and a later one `410`.
          *
          *     Events the runner handed out and the platform never stored are told in the run's transcript, by a `warning` step whose `data` is `{ code: "events_lost", count }`: one where stored events surround the missing ones, and one at the end when `lastSequence` is past the last event stored. The status does not change.
          *

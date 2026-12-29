@@ -714,8 +714,8 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
     // A run that never recorded its launch message still keeps its launch's warnings.
     if (ordered) {
       await ordered.flushHeld();
-      // Still queued when a cancel lands (the last assistant text, the output step): stored
-      // before the run's release, which is what lets the cancel's finalize close the sink.
+      // Still queued when a cancel lands (the last assistant text, the output step): given longer
+      // here, before the release a cancel waits for, than its finalize gives (`settleHostedSink`).
       await bounded(ordered.drain(), SINK_DRAIN_BUDGET_MS);
     } else for (const step of input.launchSteps ?? []) await recordRunStep({ orgId }, runId, step);
     await live?.close();

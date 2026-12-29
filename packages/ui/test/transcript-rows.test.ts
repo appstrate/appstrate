@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
+import { boundContent } from "@appstrate/core/bounded-content";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import {
   activityCounts,
@@ -376,7 +377,8 @@ describe("calls that bear the same id", () => {
   });
 
   it("have each its run when one message launches both, whichever is answered first", () => {
-    const both = made("1", { id: "call_1", q: "A" }, { id: "call_1", q: "B" });
+    const start_run = { id: "call_1", name: "start_run" };
+    const both = made("1", { ...start_run, q: "A" }, { ...start_run, q: "B" });
     const runs = (...after: PublicTranscriptEntry[]) =>
       read([both, ...after]).map(([, , words, , runId]) => [words, runId]);
     const [a, b] = [answers("4", "call_1", "A"), answers("5", "call_1", "B")];
@@ -423,9 +425,19 @@ describe("calls that bear the same id", () => {
         ["2:0", "run_a"],
         ["3:0", undefined],
       ]);
-      // It names none: its place says it.
-      expect(runs(launched("1", "run_a"), answers("2", "call_1", "timeout", true))).toEqual([
-        ["2:0", "run_a"],
+      // It names none: its place says it, whatever bears its id after.
+      const timeout = [launched("1", "run_a"), answers("2", "call_1", "timeout", true)];
+      expect(runs(...timeout)).toEqual([["2:0", "run_a"]]);
+      for (const next of [[search("3")], [search("3"), names("4", "run_a")]]) {
+        expect(runs(...timeout, ...next)).toEqual([
+          ["2:0", "run_a"],
+          ["3:0", undefined],
+        ]);
+      }
+      // Recorded before the call before it was answered, the run is that one's.
+      expect(runs(search("0"), ...timeout, answers("3", "call_1", "found"))).toEqual([
+        ["0:0", "run_a"],
+        ["3:0", undefined],
       ]);
     });
 
@@ -447,13 +459,19 @@ describe("calls that bear the same id", () => {
     });
 
     it("draw it on none of several calls when none fits: its own was lost", () => {
-      const later = [launched("1", "run_a"), search("2"), answers("3", "call_1", "found")];
+      const later = [launched("1", "run_a"), search("2"), names("3", "run_b")];
       for (const next of [search("4"), start("4")]) {
         expect(runs(...later, next)).toEqual([
           ["2:0", undefined],
           ["4:0", undefined],
         ]);
       }
+      // Nor on one that follows a launch, itself of another run.
+      const other = [launched("1", "run_a"), start("2"), names("3", "run_b"), search("4")];
+      expect(runs(...other)).toEqual([
+        ["2:0", undefined],
+        ["4:0", undefined],
+      ]);
     });
 
     it("draw it on the one it fits of several calls whose names say nothing", () => {
@@ -466,6 +484,48 @@ describe("calls that bear the same id", () => {
       // Stored after the launch, its response says it.
       const early = [...first, launched("2b", "run_a"), search("3")];
       expect(runs(...early, names("4", "run_a"))).toEqual(expected);
+      // So does it when the first one was left unanswered.
+      expect(runs(search("1"), launched("2", "run_a"), search("3"), names("4", "run_a"))).toEqual(
+        expected,
+      );
+    });
+
+    it("draw it on a launch whose arguments were cut, its operation with them", () => {
+      const whole = { operation_id: "runInline", body: { prompt: "p".repeat(3000) } };
+      const cut = (id: string) =>
+        assistant(id, [
+          {
+            type: "tool_call",
+            id: "call_1",
+            name: "appstrate_platform__invoke_operation",
+            arguments: boundContent(whole),
+          },
+        ]);
+      const first = [search("1"), answers("2", "call_1", "found")];
+      const expected = [
+        ["1:0", undefined],
+        ["4:0", "run_a"],
+      ];
+      for (const made of [
+        [cut("4"), launched("5", "run_a")],
+        [launched("3", "run_a"), cut("4")],
+      ]) {
+        expect(runs(...first, ...made)).toEqual(expected);
+        expect(runs(...first, ...made, names("6", "run_a"))).toEqual(expected);
+        expect(runs(...first, ...made, answers("6", "call_1", "timeout", true))).toEqual(expected);
+      }
+      // A call that bears its id after it changes nothing.
+      const early = [launched("1", "run_a"), cut("2"), answers("3", "call_1", "timeout", true)];
+      for (const next of [search("4"), start("4")]) {
+        expect(runs(...early, next)).toEqual([
+          ["2:0", "run_a"],
+          ["4:0", undefined],
+        ]);
+      }
+      // The launch recorded after its message is surer than one whose own call was lost.
+      expect(runs(launched("1", "run_a"), cut("2"), launched("3", "run_b"))).toEqual([
+        ["2:0", "run_b"],
+      ]);
     });
 
     it("give each of two launches to the call whose response names its run", () => {
@@ -533,6 +593,10 @@ describe("the calls a message in progress holds", () => {
     },
   ];
   const c = (id: string, name = "search") => ({ type: "tool_call" as const, id, name });
+  const activities = (...read: Parameters<typeof transcriptItems>) =>
+    transcriptBlocks(transcriptItems(...read)).flatMap((block) =>
+      block.kind === "activity" ? [block.id] : [],
+    );
 
   it("are a step of the activity in hand, which keeps its id once they are stored", () => {
     const thought = { type: "reasoning" as const, content: "Look for" };
@@ -568,10 +632,6 @@ describe("the calls a message in progress holds", () => {
       { type: "text" as const, content: "Here" },
       { type: "reasoning" as const, content: "Then" },
     ];
-    const ids = (...read: Parameters<typeof transcriptItems>) =>
-      transcriptBlocks(transcriptItems(...read)).flatMap((block) =>
-        block.kind === "activity" ? [block.id] : [],
-      );
     const live = [
       {
         turn_id: "trn_1",
@@ -580,10 +640,10 @@ describe("the calls a message in progress holds", () => {
         parts: parts.map((part, index) => ({ index, ...part })),
       },
     ];
-    const writes = ids([], live, { running: true });
+    const writes = activities([], live, { running: true });
     expect(new Set(writes).size).toBe(2);
     const entry = { ...assistant("1", parts), message: "m" };
-    expect(ids([entry], [], { running: true })).toEqual(writes);
+    expect(activities([entry], [], { running: true })).toEqual(writes);
   });
 
   describe("leave each other activity of the message its id", () => {
@@ -592,10 +652,6 @@ describe("the calls a message in progress holds", () => {
       ({ type: "tool_call", id, name, arguments: {} }) as Parts[number];
     const text = { type: "text", content: "Here" } as Parts[number];
     const thought = { type: "reasoning", content: "Then" } as Parts[number];
-    const activities = (...read: Parameters<typeof transcriptItems>) =>
-      transcriptBlocks(transcriptItems(...read)).flatMap((block) =>
-        block.kind === "activity" ? [block.id] : [],
-      );
     const stored = (parts: Parts, ...after: PublicTranscriptEntry[]) =>
       activities(
         [{ ...assistant("1", parts), message: "m" } as PublicTranscriptEntry, ...after],

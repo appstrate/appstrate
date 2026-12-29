@@ -35,12 +35,12 @@ import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { ChatReply } from "./chat-reply.tsx";
-import type { AppstrateResumeMetadata } from "@appstrate/core/chat-turn-metadata";
 import { parseResume, rawResumeOf } from "./resume-metadata.ts";
 import { resumeOf } from "./chat-route.ts";
 import { ActivityLabel, ActivityLead } from "@appstrate/ui/transcript/activity-line";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
 import { ConnectedLine } from "@appstrate/ui/transcript/connected-line";
+import { connectedSentence } from "@appstrate/ui/transcript/sentence-with-name";
 import { stepText, transcriptBlocks, type StepEntry } from "@appstrate/ui/transcript/rows";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
 import {
@@ -64,15 +64,8 @@ import {
   stagedImagePreviewUrl,
   subscribeResolvedUploads,
 } from "./upload.ts";
-import {
-  actsIn,
-  useChatHost,
-  useChatTransport,
-  useReplyTrace,
-  type ChatTranslate,
-} from "./runtime-context.ts";
+import { actsIn, useChatHost, useChatTransport, useReplyTrace } from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
-import { sentenceWithName } from "./sentence-with-name.tsx";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
@@ -474,7 +467,7 @@ function QueuedLabel({ item: { text, append } }: { item: QueuedMessage }) {
       title={resume ? undefined : `${readableDirectives(text)} ${files}`.trim()}
     >
       {resume ? (
-        sentenceWithName(t, "connect.resumed", resumedName(resume, t))
+        connectedSentence(t, resume)
       ) : (
         <>
           <DirectiveText text={text} /> {files}
@@ -729,9 +722,6 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
   );
 }
 
-const resumedName = (resume: AppstrateResumeMetadata, t: ChatTranslate) =>
-  resume.name || resume.packageId?.split("/").pop() || t("connect.integrationName");
-
 // ─── User message ────────────────────────────────────────────────────────────
 
 /** Module-level: assistant-ui memoizes each part on these members' identity. */
@@ -765,9 +755,7 @@ export function UserMessage() {
       // The user's act, so on the user's side; an activity line like the connect line it answers,
       // not a surface of its own.
       <MessagePrimitive.Root className={cn("flex justify-end", THREAD_WIDTH_CLASS)}>
-        <ConnectedLine icon={resume.icon}>
-          {sentenceWithName(t, "connect.resumed", resumedName(resume, t))}
-        </ConnectedLine>
+        <ConnectedLine resume={resume} />
       </MessagePrimitive.Root>
     );
   }
