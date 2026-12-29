@@ -38,7 +38,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
 export const KNOWN_IGNORED: readonly string[] = [
   "apps/web/src/api/schema.d.ts",
   // node-postgres, bundled by scripts/vendor-pg.ts
-  "scripts/system-packages/integration-sql-1.0.0/server/vendor/pg.js",
+  "scripts/system-packages/integration-sql-1.0.1/server/vendor/pg.js",
 ];
 
 /** The ignored set is exactly `KNOWN_IGNORED` — no more, no fewer. */

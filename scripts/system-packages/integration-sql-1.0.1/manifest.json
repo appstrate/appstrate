@@ -1,10 +1,10 @@
 {
   "name": "@appstrate/sql",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "SQL",
-  "icon": "mdi:database-search",
+  "icon": "logos:postgresql",
   "description": "Let an agent read a PostgreSQL database: the database of an application, a website or an in-house tool. One connection is one database account, and that account is the boundary: an account that can only read is the one guarantee that nothing gets written. The connection is always encrypted and the server's certificate verified. Sharing a connection shares its account's rights.",
   "license": "Apache-2.0",
   "keywords": ["sql", "postgresql", "postgres", "database", "query"],
