@@ -318,6 +318,22 @@ describe("named conversations", () => {
       await waitForRunPipelineSettled();
       expect(await stored()).toEqual(kept);
     });
+
+    it("changes nothing of it when it is a relaunch of its person's, replied to or not", async () => {
+      const opener = await wrote("Hello");
+      const second = await reply(opener);
+      await waitForRunPipelineSettled();
+      const kept = await stored();
+      const headers = authHeaders(colleague);
+      const theirs = await created<{ id: string }>(
+        await launch({ rerun_from: second.id }, headers),
+      );
+      await runEnded(theirs.id);
+      await reply(theirs, "Mine", headers);
+      await waitForRunPipelineSettled();
+      expect(await stored()).toEqual(kept);
+      expect(await conversationOf(theirs.id, colleague)).toMatchObject({ id: null, total: 4 });
+    });
   });
 
   describe("the next replies", () => {
@@ -534,6 +550,65 @@ describe("named conversations", () => {
       expect(await conversationOf(opener.id)).toMatchObject({ id: null, title: null, total: 2 });
     });
   });
+
+  it.each(["owner", "runner"] as const)(
+    "is read by each as they may, held by one: %s",
+    async (held) => {
+      const person = held === "owner" ? ctx : await memberContext(ctx, "member", "runner");
+      const headers = authHeaders(person);
+      const opener = await created<{ id: string }>(
+        await launch({ input: { message: "Between us" } }, headers),
+      );
+      await runEnded(opener.id);
+      const { id } = await reply(opener, "Go on", headers);
+      await runEnded(id);
+      await waitForRunPipelineSettled();
+      const [row] = await stored();
+      const { title } = row!;
+      const input = { message: "Go on" };
+      const none = { listed: 0, opened: 404, renamed: 404 };
+      for (const [who, sees] of [
+        [
+          person,
+          {
+            listed: 1,
+            opened: 200,
+            renamed: 204,
+            run: { input, can_message: true, conversation: { id: row!.id, title } },
+          },
+        ],
+        [
+          await memberContext(ctx, "admin"),
+          { ...none, run: { input, can_message: false, conversation: { id: null, title } } },
+        ],
+        [
+          await memberHolding(ctx, ["runs:read", "runs:read-all"]),
+          {
+            ...none,
+            opened: 403,
+            listed: undefined,
+            run: { input: null, can_message: false, conversation: { id: null, title: null } },
+          },
+        ],
+        [await memberContext(ctx, "member", "operator"), { ...none, run: { status: 404 } }],
+      ] as const) {
+        const sessions = `/api/orgs/${ctx.orgId}/chat/sessions`;
+        const list = await app.request(sessions, { headers: orgOnlyHeaders(who) });
+        const { data } = (await list.json()) as { data?: unknown[] };
+        const opened = await app.request(`${sessions}/${row!.id}`, {
+          headers: orgOnlyHeaders(who),
+        });
+        const run = await app.request(`/api/runs/${id}`, { headers: authHeaders(who) });
+        const renamed = await rename(row!.id, { title }, authHeaders(who));
+        expect({
+          listed: data?.length,
+          opened: opened.status,
+          renamed: renamed.status,
+          run: await run.json(),
+        }).toMatchObject(sees);
+      }
+    },
+  );
 
   describe("the search of the run lists", () => {
     const orgRuns = () => `/api/orgs/${ctx.orgId}/runs`;

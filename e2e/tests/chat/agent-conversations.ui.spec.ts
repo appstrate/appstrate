@@ -387,6 +387,42 @@ test("a name being typed from the header stays when the thread comes", async ({
   });
 });
 
+test("one opened in the chat is read in Runs too, and stays there once its agent is deleted", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  const at = addressesOf(org);
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const first = await runOnce(apiClient, agent, { message: "Demande un" });
+    await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+    const row = rowOf(page, "Demande un");
+    const dot = row.getByLabel("Réponse non lue");
+    const badge = rowOf(page, "Runs").getByLabel("1 run non lu");
+    await page.goto(at.studio("agents", ALL_SPACES));
+    await expect(badge).toBeVisible();
+    await page.goto(at.chat(ALL_SPACES));
+    await expect(dot).toBeVisible();
+    await row.getByText("Demande un").click();
+    await expect(parts(page)).toHaveCount(2);
+    await expect(box(page)).toBeVisible();
+    await expect(dot).toHaveCount(0);
+    await page.goto(at.studio("agents", ALL_SPACES));
+    await expect(page.getByRole("link", { name: "Runs", exact: true })).toBeVisible();
+    await expect(badge).toHaveCount(0);
+
+    const deleted = await apiClient.delete(`/packages/agents/${agent}`);
+    expect(deleted.ok(), await deleted.text()).toBe(true);
+    await page.goto(at.chat(ALL_SPACES));
+    await row.getByText("Demande un").click();
+    await expect(parts(page).last()).toContainText("Réponse deux");
+    // The run is read, which says whether it takes a message.
+    await expect(parts(page).last().getByRole("button", { name: "Copier" })).toHaveCount(2);
+    await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
+  });
+});
+
 test("a file and a required setting go with one message, and the next one starts without them", async ({
   authedPage: page,
   apiClient,

@@ -14,5 +14,8 @@ has a name and a place in lists; everything else it shows is read from its runs.
 
 **Chat conversation**: a conversation with a person's own assistant, held in the chat.
 
+**The box**: the message box under an exchange, the same on a run's page and in the chat. What it sends
+follows the last run of the version shown.
+
 **Reply**: a run a person launches from the dashboard that continues one of their own runs: a message,
 the answer to a question the agent asked, or a relaunch of such a run.

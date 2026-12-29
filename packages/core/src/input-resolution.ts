@@ -246,7 +246,8 @@ export function rawTextField(input: MessageInput): string | undefined {
 /**
  * The required fields a launch with `values` would be refused for missing, `""` and `null` being no
  * value: `open`, which the caller can fill, and `locked`, which no launch can. A file field is
- * neither, the launch not requiring one, nor is a field whose value the reader is not shown.
+ * neither, the launch not requiring one and a conversation giving back those of its earlier messages,
+ * nor is a field whose value the reader is not shown.
  */
 export function missingRequiredFields(
   input: AgentLaunchInput,
