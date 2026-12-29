@@ -91,12 +91,6 @@ const CASES: Record<string, Case> = {
     accountId: "jane@example.com",
     source_doc: "developer.calendly.com/how-to-find-the-organization-or-user-uri",
   },
-  "@appstrate/canva": {
-    authKey: "primary",
-    source: { team_user: { user_id: "oUnPjZ2k2yuhftbWF7873o", team_id: "oUnPjZ2k2yuhftbWF7873o" } },
-    accountId: "oUnPjZ2k2yuhftbWF7873o",
-    source_doc: "canva.dev/docs/connect/api-reference/users/users-me",
-  },
   "@appstrate/clickup": {
     authKey: "primary",
     source: { user: { id: 123, username: "John Doe", email: "user@company.com", initials: "JD" } },
@@ -146,18 +140,6 @@ const CASES: Record<string, Case> = {
     source: { livetrack_url: "https://livetrack.garmin.com/jane-doe" },
     accountId: "https://livetrack.garmin.com/jane-doe",
     source_doc: "the connect form's credential bag — integration-garmin-livetrack manifest",
-  },
-  "@appstrate/github": {
-    authKey: "primary",
-    source: {
-      login: "octocat",
-      id: 1,
-      name: "The Octocat",
-      email: "octocat@github.com",
-      avatar_url: "https://avatars/u/1",
-    },
-    accountId: "octocat",
-    source_doc: "docs.github.com/rest/users/users#get-the-authenticated-user",
   },
   "@appstrate/github-git": {
     authKey: "oauth",

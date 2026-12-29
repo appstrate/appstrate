@@ -282,11 +282,11 @@ const agentListResponses = {
               unread_count: 0,
               dependencies: {
                 skills: { "@appstrate/summarize": "^1.0.0" },
-                integrations: { "@appstrate/github": "^2.0.0" },
+                integrations: { "@appstrate/github-mcp": "^1.0.0" },
               },
               integrations: [
                 {
-                  id: "@appstrate/github",
+                  id: "@appstrate/github-mcp",
                   name: "GitHub",
                   icon: "logos:github-icon",
                   required: true,

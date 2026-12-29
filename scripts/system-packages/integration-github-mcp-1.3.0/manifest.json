@@ -1,11 +1,11 @@
 {
   "name": "@appstrate/github-mcp",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "GitHub",
   "icon": "logos:github-icon",
-  "description": "GitHub integration backed by GitHub's official remote MCP server (api.githubcopilot.com/mcp/). Full catalog of the `/mcp/x/all` endpoint, spanning every toolset it serves (context, repos, issues, pull_requests, actions, code_security, secret_protection, dependabot, notifications, users, orgs, projects, gists, discussions, copilot, copilot_spaces, copilot_automations, noodles, git, labels, stargazers, security_advisories, github_support_docs_search, governance). Copilot automations and sessions, Noodles (a technical preview, under its own `read:noodles` / `write:noodles` scopes), alert updates and `ui_get`, which feeds GitHub's own interface cards, are declared outside the default tools: an agent selects them by name. Two interchangeable auth paths: (1) OAuth — full OAuth App flow with per-tool scope inference; (2) PAT — Personal Access Token Bearer. GitHub MCP does not support Dynamic Client Registration: OAuth requires an OAuth App registered in the user's GitHub account. The selected access token is Bearer-injected on every MCP request by the sidecar.",
+  "description": "GitHub integration backed by GitHub's official remote MCP server (api.githubcopilot.com/mcp/). Full catalog of the `/mcp/x/all` endpoint, spanning every toolset it serves (context, repos, issues, pull_requests, actions, code_security, secret_protection, dependabot, notifications, users, orgs, projects, gists, discussions, copilot, copilot_spaces, copilot_automations, noodles, git, labels, stargazers, security_advisories, github_support_docs_search, governance). Copilot automations and sessions, Noodles (a technical preview, under its own `read:noodles` / `write:noodles` scopes), alert updates and `ui_get`, which feeds GitHub's own interface cards, are declared outside the default tools: an agent selects them by name. So are `api_call__oauth` and `api_call__pat`, one per auth path, which call the GitHub REST and GraphQL APIs directly for what the server has no tool for (publishing a release, deleting a branch, webhooks, Actions secrets, repository settings, archives). Two interchangeable auth paths: (1) OAuth — full OAuth App flow with per-tool scope inference; (2) PAT — Personal Access Token Bearer. GitHub MCP does not support Dynamic Client Registration: OAuth requires an OAuth App registered in the user's GitHub account. The selected access token is Bearer-injected on every MCP request by the sidecar.",
   "license": "Apache-2.0",
   "source": {
     "kind": "remote",
@@ -150,7 +150,18 @@
           "implies": ["read:noodles"]
         }
       ],
-      "authorized_uris": ["https://api.githubcopilot.com/**", "https://api.github.com/**"],
+      "authorized_uris": [
+        "https://api.githubcopilot.com/**",
+        "https://api.github.com/**",
+        "https://codeload.github.com/**",
+        "https://raw.githubusercontent.com/**",
+        "https://gist.githubusercontent.com/**",
+        "https://objects.githubusercontent.com/**",
+        "https://media.githubusercontent.com/**",
+        "https://release-assets.githubusercontent.com/**",
+        "https://pipelines.actions.githubusercontent.com/**",
+        "https://uploads.github.com/**"
+      ],
       "delivery": {
         "http": {
           "in": "header",
@@ -170,7 +181,18 @@
     },
     "pat": {
       "type": "api_key",
-      "authorized_uris": ["https://api.githubcopilot.com/**", "https://api.github.com/**"],
+      "authorized_uris": [
+        "https://api.githubcopilot.com/**",
+        "https://api.github.com/**",
+        "https://codeload.github.com/**",
+        "https://raw.githubusercontent.com/**",
+        "https://gist.githubusercontent.com/**",
+        "https://objects.githubusercontent.com/**",
+        "https://media.githubusercontent.com/**",
+        "https://release-assets.githubusercontent.com/**",
+        "https://pipelines.actions.githubusercontent.com/**",
+        "https://uploads.github.com/**"
+      ],
       "credentials": {
         "schema": {
           "type": "object",
@@ -1075,11 +1097,22 @@
       "required_scopes": {
         "oauth": ["security_events"]
       }
+    },
+    "api_call__oauth": {
+      "required_scopes": {
+        "oauth": ["repo"]
+      }
     }
   },
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/api": {
+      "auths": {
+        "oauth": {},
+        "pat": {}
+      }
     }
   }
 }

@@ -5,7 +5,7 @@
  *
  * Opens an outbound Streamable-HTTP MCP client to `source.remote.url`
  * (reusing `createMcpHttpClient`), lists tools, and diffs against the
- * manifest's `tools_policy` keys, in both directions.
+ * manifest's `tools_policy` keys, in both directions (an `api_call` is the platform's, not the server's).
  *
  * This is a MONITOR check, not a gate: the server is upstream-controlled and
  * can change or go down at any time. Severity reflects that —
@@ -21,6 +21,7 @@
 
 import { maskQueryCredential } from "@appstrate/afps-shared/delivery-http";
 import { createMcpHttpClient } from "@appstrate/mcp-transport";
+import { getApiCallConfigs, type IntegrationManifest } from "@appstrate/core/integration";
 import type { SystemPackageEntry } from "@appstrate/core/system-packages";
 import type { Finding } from "./types.ts";
 import { diffToolSets } from "./tool-diff.ts";
@@ -56,10 +57,17 @@ export function remoteUrl(manifest: Record<string, unknown>): string | undefined
   return undefined;
 }
 
-/** Declared tool names = keys of `tools_policy`. */
-export function toolsPolicyKeys(manifest: Record<string, unknown>): string[] {
+/** The server's tools the manifest declares: `tools_policy` but for the platform's own `api_call`s. */
+export function declaredServerTools(manifest: Record<string, unknown>): string[] {
   const tp = manifest.tools_policy;
-  return tp && typeof tp === "object" && !Array.isArray(tp) ? Object.keys(tp) : [];
+  if (!tp || typeof tp !== "object" || Array.isArray(tp)) return [];
+  const own = new Set(
+    getApiCallConfigs(manifest as unknown as IntegrationManifest).flatMap((config) => [
+      config.toolName,
+      config.uploadToolName,
+    ]),
+  );
+  return Object.keys(tp).filter((name) => !own.has(name));
 }
 
 /**
@@ -108,7 +116,7 @@ export async function checkMcpRemoteParity(
     ];
   }
 
-  const declared = toolsPolicyKeys(manifest);
+  const declared = declaredServerTools(manifest);
 
   // Token: minted fresh from a refresh credential when configured. A dead
   // refresh token is a "couldn't test" (WARN), not a parity failure.
