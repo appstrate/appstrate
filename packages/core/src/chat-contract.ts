@@ -80,7 +80,7 @@ export interface NamedConversationState {
   /** `packageId` is null once the agent is deleted; the name is then the one it had. */
   agent: {
     packageId: string | null;
-    displayName: string | null;
+    name: string | null;
     icon: string | null;
     color: string | null;
   };

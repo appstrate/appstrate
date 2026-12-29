@@ -111,7 +111,7 @@ async function deleteUnlessAnswering(orgId: string, chatSessionId: string): Prom
     if (crossed) return "again" as const;
     await deleteMessageRuns(tx, orgId, messageIds);
     await detachOrDeleteContainedFiles({ chatSessionId, orgId }, tx);
-    await tx.delete(chatSessions).where(eq(chatSessions.id, chatSessionId));
+    await tx.delete(chatSessions).where(and(eq(chatSessions.id, chatSessionId), withAssistant));
     return row;
   });
   if (conversation === "again") return false;

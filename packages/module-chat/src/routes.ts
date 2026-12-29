@@ -262,7 +262,7 @@ function toNamedDto(row: SessionRow, { agent, ...state }: NamedConversationState
     title: row.title,
     agent: {
       packageId: agent.packageId,
-      display_name: agent.displayName,
+      display_name: agent.name,
       icon: agent.icon,
       color: agent.color,
     },
@@ -715,7 +715,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
           await tx
             .select({ id: chatSessions.id })
             .from(chatSessions)
-            .where(eq(chatSessions.id, session.id))
+            .where(and(eq(chatSessions.id, session.id), withAssistant))
             .for("update");
           const rows = await tx
             .update(chatSessions)
@@ -730,6 +730,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
             .where(
               and(
                 eq(chatSessions.id, session.id),
+                withAssistant,
                 restricted === undefined
                   ? undefined
                   : or(eq(chatSessions.restricted, restricted), idleConversation),
@@ -793,7 +794,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         .set({
           lastReadEntryId: sql`GREATEST(coalesce(${chatSessions.lastReadEntryId}, 0), coalesce(${chatSessions.lastAnswerEntryId}, 0))`,
         })
-        .where(eq(chatSessions.id, session.id));
+        .where(and(eq(chatSessions.id, session.id), withAssistant));
       notifySessionUpdate(session.id, session.orgId, session.userId);
       return c.body(null, 204);
     },

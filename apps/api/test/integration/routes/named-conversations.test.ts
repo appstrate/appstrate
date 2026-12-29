@@ -11,11 +11,18 @@
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { asc, eq, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { chatSessions, runs } from "@appstrate/db/schema";
+import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
+import { chatSessions, chatSessionSpaces, runs } from "@appstrate/db/schema";
 import { overrideJwks } from "../../../src/modules/oidc/services/enduser-token.ts";
 import { ensureCliClient } from "../../../src/modules/oidc/services/ensure-cli-client.ts";
 import { resetOidcGuardsLimiters } from "../../../src/modules/oidc/auth/guards.ts";
 import { mintCliToken } from "../../../src/modules/oidc/test/helpers/cli-token.ts";
+import {
+  applyGeneratedTitle,
+  readSessionTitle,
+  recordAnswer,
+} from "../../../src/services/chat-messages/conversation.ts";
+import { readMessageTree } from "../../../src/services/chat-messages/path.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf, chatHeaders, runHeaders } from "../../helpers/assistant.ts";
@@ -793,6 +800,20 @@ describe("named conversations", () => {
           "chat_sessions_named_holds_nothing",
         );
       }
+    });
+
+    it("is no conversation of the assistant to what reads or writes one by its id", async () => {
+      const { id } = named();
+      await insert({ id, title: "Hello" });
+      const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
+      const kept = await stored();
+      expect(await readMessageTree(ctx.orgId, id)).toBeNull();
+      expect(await readSessionTitle(id)).toBeUndefined();
+      expect(await applyGeneratedTitle(id, "Hello", "Generated")).toBe(false);
+      await recordAnswer(id, 1);
+      await touchLaunchingSessionSpaces(ctx.orgId, id, [other.id]);
+      expect(await stored()).toEqual(kept);
+      expect(await db.$count(chatSessionSpaces)).toBe(0);
     });
 
     it("names an exchange once", async () => {

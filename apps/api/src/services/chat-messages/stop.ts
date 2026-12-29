@@ -4,6 +4,7 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { withAssistant } from "@appstrate/db/conversation-spaces";
 import { chatSessions, runs } from "@appstrate/db/schema";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
@@ -27,6 +28,7 @@ export async function stopConversation({ orgId, sessionId }: ConversationRef): P
       and(
         eq(chatSessions.id, sessionId),
         eq(chatSessions.orgId, orgId),
+        withAssistant,
         eq(runs.messageSessionId, sessionId),
         inArray(runs.status, [...activeRunStatusValues]),
       ),

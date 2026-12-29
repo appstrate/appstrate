@@ -22,6 +22,7 @@ import {
 import { truncateAll } from "../../helpers/db.ts";
 import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { rowsRead } from "../../helpers/query-plans.ts";
+import { seedAgent } from "../../helpers/seed.ts";
 
 const MESSAGES = 300;
 const ELSEWHERE = 4000;
@@ -130,6 +131,57 @@ describe("a page of runs, on an instance that names many conversations", () => {
         expect(total).toBe(query.includes("fold") ? 111 : 222);
       };
       expect(await rowsRead("chat_sessions", search)).toBeLessThanOrEqual(3 * ELSEWHERE);
+    }
+  });
+});
+
+describe("an agent's conversations, on an instance where another agent holds many", () => {
+  it("reads the runs of that agent and the names of its page, and no other", async () => {
+    await truncateAll();
+    const ctx = await createTestContext();
+    const [agent, other] = await Promise.all(
+      ["agent", "other"].map((name) =>
+        seedAgent({ id: `@plans/${name}`, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId }),
+      ),
+    );
+    const HELD = 40;
+    const TURNS = 2;
+    // Under some ten thousand, one read of every reply of the space costs less than a look-up for
+    // each run of the agent, and is what the planner does.
+    const EXCHANGES = 4 * ELSEWHERE;
+    await db.execute(sql`INSERT INTO runs (id, org_id, space_id, user_id, package_id, status,
+        run_number, started_at, previous_run_id, conversation_id)
+      SELECT 'run_' || n || '_' || turn, ${ctx.orgId}::uuid, ${ctx.defaultSpaceId}, ${ctx.user.id},
+        CASE WHEN n % ${EXCHANGES / HELD}::int = 0 THEN ${agent!.id} ELSE ${other!.id} END, 'success',
+        n * ${TURNS}::int + turn, now() - n * interval '1 minute' + turn * interval '1 second',
+        CASE WHEN turn > 1 THEN 'run_' || n || '_1' END,
+        CASE WHEN turn > 1 THEN 'run_' || n || '_1' END
+      FROM generate_series(1, ${EXCHANGES}::int) n, generate_series(1, ${TURNS}::int) turn`);
+    await db.execute(sql`INSERT INTO chat_sessions (id, org_id, user_id, space_id, exchange_id, title)
+      SELECT 'chs_' || n, ${ctx.orgId}::uuid, ${ctx.user.id}, ${ctx.defaultSpaceId},
+        'run_' || n || '_1', 'Exchange ' || n
+      FROM generate_series(1, ${EXCHANGES}::int) n`);
+    const LIMIT = 25;
+    // The reader's own, then « Tous ».
+    for (const user of ["&user=me", ""]) {
+      const read = async () => {
+        const query = `packageId=${agent!.id}&fold=conversation&in_conversation=true${user}`;
+        const res = await getTestApp().request(`/api/runs?${query}&limit=${LIMIT}`, {
+          headers: authHeaders(ctx),
+        });
+        const page = (await res.json()) as {
+          data: { conversation: { title: string } }[];
+          total: number;
+        };
+        expect(page.total).toBe(HELD);
+        expect(page.data.map((run) => run.conversation.title)).toEqual(
+          Array.from({ length: LIMIT }, (_, at) => `Exchange ${((at + 1) * EXCHANGES) / HELD}`),
+        );
+      };
+      await read();
+      expect(await rowsRead("chat_sessions", read)).toBe(LIMIT);
+      // The agent's runs a few times over (the total, the page, its fold, what each line adds up to).
+      expect(await rowsRead("runs", read)).toBeLessThanOrEqual(10 * HELD * TURNS);
     }
   });
 });

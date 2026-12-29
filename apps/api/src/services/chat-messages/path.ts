@@ -12,6 +12,7 @@
 
 import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { withAssistant } from "@appstrate/db/conversation-spaces";
 import { chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import type { ChatPath } from "@appstrate/core/chat-contract";
 import { branchEnd } from "@appstrate/core/run-branch";
@@ -22,14 +23,14 @@ import { storedOpening, type Opening } from "../run-opening.ts";
 /** The head of a conversation, by its id. */
 export const headOf = (orgId: string, chatSessionId: string): SQL => sql`(
   SELECT ${chatSessions.headRunId} FROM ${chatSessions}
-  WHERE ${chatSessions.id} = ${chatSessionId} AND ${chatSessions.orgId} = ${orgId}
+  WHERE ${and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId), withAssistant)}
 )`;
 
 export async function readHead(orgId: string, chatSessionId: string): Promise<string | null> {
   const [row] = await db
     .select({ headRunId: chatSessions.headRunId })
     .from(chatSessions)
-    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId)));
+    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId), withAssistant));
   return row?.headRunId ?? null;
 }
 
@@ -94,7 +95,7 @@ export async function onCurrentPath(
   const [row] = await executor
     .select({ on: onPath(runId, pathTo(orgId, headOf(orgId, chatSessionId))) })
     .from(chatSessions)
-    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId)));
+    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId), withAssistant));
   return row?.on === true;
 }
 
@@ -144,7 +145,7 @@ export async function readMessageTree(
     })
     .from(chatSessions)
     .leftJoin(runs, and(eq(runs.messageSessionId, chatSessions.id), eq(runs.orgId, orgId)))
-    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId)))
+    .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId), withAssistant))
     .orderBy(runs.startedAt, runs.id);
   if (rows.length === 0) return null;
   return {

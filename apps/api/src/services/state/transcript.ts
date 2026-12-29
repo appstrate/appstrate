@@ -401,7 +401,7 @@ const askedOfRun = sql<string | null>`CASE WHEN ${roleOf} = 'user' THEN (
 const repliedRun = (orgId: string, chatSessionId: string): SQL => sql`(
   SELECT replied.id FROM ${runs} replied
   WHERE replied.org_id = ${orgId} AND replied.message_session_id IS NULL AND replied.id = ANY(ARRAY(
-    SELECT ${chatSessions.headRunId} FROM ${chatSessions} WHERE ${chatSessions.id} = ${chatSessionId}
+    SELECT ${headOf(orgId, chatSessionId)}
     UNION ALL
     SELECT message.previous_run_id FROM ${runs} message
     WHERE message.message_session_id = ${chatSessionId}

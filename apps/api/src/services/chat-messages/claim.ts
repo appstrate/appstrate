@@ -260,7 +260,7 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
       .with(message)
       .update(chatSessions)
       .set({ headRunId: sql`(SELECT ${message.id} FROM ${message})` })
-      .where(eq(chatSessions.id, claim.chatSessionId));
+      .where(and(eq(chatSessions.id, claim.chatSessionId), withAssistant));
     const owner = { runId: claim.runId, messageSessionId: claim.chatSessionId };
     await appendTranscriptEntries(claim.scope, owner, entries, tx);
     return { claimed: true };
@@ -291,7 +291,9 @@ export function releaseMessage(
     const taken = await tx
       .update(chatSessions)
       .set({ headRunId })
-      .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId)))
+      .where(
+        and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId), withAssistant),
+      )
       .returning({ id: chatSessions.id });
     if (taken.length > 0) await deleteMessageRuns(tx, scope.orgId, [runId]);
     return false;

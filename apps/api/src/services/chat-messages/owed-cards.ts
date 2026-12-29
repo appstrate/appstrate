@@ -14,6 +14,7 @@ import { and, asc, eq, gt, lte, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
+import { withAssistant } from "@appstrate/db/conversation-spaces";
 import { assistantProposals, chatSessions, runs, transcriptEntries } from "@appstrate/db/schema";
 import type { ConversationRef } from "./conversation.ts";
 import { onPath, pathTo } from "./path.ts";
@@ -85,7 +86,7 @@ export async function owedCards(
   until = new Date(),
   client: Pick<typeof db, "select"> = db,
 ): Promise<string[]> {
-  const mine = and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId));
+  const mine = and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), withAssistant);
   return (await owed(mine, until, client)).map(({ id }) => id);
 }
 

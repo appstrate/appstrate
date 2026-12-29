@@ -8,7 +8,8 @@
 
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
-import { runReads, runs } from "@appstrate/db/schema";
+import { chatSessions, runReads, runs } from "@appstrate/db/schema";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -186,6 +187,27 @@ describe("run conversations", () => {
       expect(idsOf(await list(member, "/api/runs?fold=conversation&unread=true"))).toEqual([
         second,
       ]);
+    });
+
+    it("counts an unread answer once, its conversation named, off the chat list or neither", async () => {
+      const named = { orgId: owner.orgId, userId: member.user.id, spaceId: owner.defaultSpaceId };
+      const answers: string[] = [];
+      for (const name of [null, { title: "Invoices" }, { title: "Reports", unlisted: true }]) {
+        const opener = await seed();
+        const answer = await reply(opener);
+        answers.unshift(answer);
+        await unread(answer);
+        if (name) {
+          await db
+            .insert(chatSessions)
+            .values({ id: mintSessionId(), exchangeId: opener, ...named, ...name });
+        }
+        for (const path of bothLists("?limit=1&fold=conversation&unread=true")) {
+          const page = await list(member, path);
+          expect(page.total).toBe(answers.length);
+          expect(idsOf(page)).toEqual([answer]);
+        }
+      }
     });
 
     it("folds each level apart when a conversation holds roots and sub-runs", async () => {

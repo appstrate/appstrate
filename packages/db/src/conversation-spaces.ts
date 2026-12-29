@@ -20,9 +20,9 @@ export const touchedSpaces = sql`(
 
 /**
  * The outer `chat_sessions` row is a conversation with the assistant, not the name of an exchange of
- * an agent's runs. Every read or write that takes a conversation's id from a client carries it: a
- * named conversation answers there as an id that does not exist. The chat's list and its read of one
- * conversation alone take both kinds.
+ * an agent's runs. Every read or write of a conversation by its id carries it: a named conversation
+ * answers there as an id that does not exist. The chat's list and its read of one conversation alone
+ * take both kinds. A lock taken ahead of a foreign key's holds the row whatever its kind.
  */
 export const withAssistant: SQL = isNull(chatSessions.exchangeId);
 
@@ -71,7 +71,7 @@ export async function touchLaunchingSessionSpaces(
   const [session] = await db
     .select({ userId: chatSessions.userId, originSpaceId: chatSessions.spaceId })
     .from(chatSessions)
-    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)))
+    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), withAssistant))
     .limit(1);
   if (session) await touchSessionSpaces({ id: sessionId, orgId, ...session }, spaceIds);
 }

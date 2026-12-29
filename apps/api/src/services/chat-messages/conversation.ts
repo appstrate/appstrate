@@ -276,7 +276,7 @@ async function touchSession(
             ...model,
           }),
     })
-    .where(eq(chatSessions.id, sessionId))
+    .where(and(eq(chatSessions.id, sessionId), withAssistant))
     .returning({ orgId: chatSessions.orgId, userId: chatSessions.userId });
   return session ?? null;
 }
@@ -448,7 +448,7 @@ export async function readSessionTitle(sessionId: string): Promise<string | null
   const [row] = await db
     .select({ title: chatSessions.title })
     .from(chatSessions)
-    .where(eq(chatSessions.id, sessionId));
+    .where(and(eq(chatSessions.id, sessionId), withAssistant));
   return row ? row.title : undefined;
 }
 
@@ -468,6 +468,7 @@ export async function applyGeneratedTitle(
     .where(
       and(
         eq(chatSessions.id, sessionId),
+        withAssistant,
         expected === null ? isNull(chatSessions.title) : eq(chatSessions.title, expected),
       ),
     )
