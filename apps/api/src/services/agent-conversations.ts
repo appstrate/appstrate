@@ -10,7 +10,7 @@
 import { and, eq, isNotNull, lte, sql, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
 import { chatActsIn } from "@appstrate/core/chat-contract";
-import { isFileUri, strippedDataUriName } from "@appstrate/core/file-uri";
+import { canReadRuns } from "@appstrate/core/permissions";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate, notifySessionUpdateIn } from "@appstrate/db/conversation-signal";
 import { chatSessions, packages, runs } from "@appstrate/db/schema";
@@ -46,15 +46,20 @@ export type ConversationMove =
   | { id?: undefined; lastRunId: string };
 
 /**
- * Refuse a launch with `agent_conversation_id` where its caller cannot send in their chat, or where
- * the run it continues takes no messages from them.
+ * Refuse a launch with `agent_conversation_id` where its caller cannot send in their chat or read
+ * their runs, which seeing the conversation and going on with it both ask for, or where the run it
+ * continues takes no messages from them.
  */
 export async function assertSendsInChat(
   c: Context<AppEnv>,
   previousRunId: string | undefined,
 ): Promise<void> {
   assertDashboardSession(c);
-  if (!chatActsIn([...callerPermissions(c)])) throw permissionDenied(c, "chat:write");
+  const permissions = callerPermissions(c);
+  if (!chatActsIn([...permissions])) throw permissionDenied(c, "chat:write");
+  if (!canReadRuns((permission) => permissions.has(permission))) {
+    throw permissionDenied(c, "runs:read");
+  }
   if (previousRunId === undefined) return;
   const { orgId, spaceId } = getSpaceScope(c);
   const [run] = await db
@@ -71,14 +76,13 @@ export async function assertSendsInChat(
 }
 
 /**
- * The words of a message that are the person's own: a text, not a file or a value of another type,
- * and not the choices of a question, which are its agent's.
+ * The words of a message that are the person's own: a text, not a value of another type, and not the
+ * choices of a question, which are its agent's.
  */
 function wordsOf(message: CreateRunParams): string {
   const { input, messageField, authoredFields, answer } = message;
   const text = messageField && authoredFields?.includes(messageField) && input?.[messageField];
-  if (typeof text === "string" && !isFileUri(text) && strippedDataUriName(text) === null)
-    return text;
+  if (typeof text === "string") return text;
   const answers = answer && "answers" in answer ? answer.answers : [];
   return answers.find((given) => given.text !== undefined)?.text ?? "";
 }

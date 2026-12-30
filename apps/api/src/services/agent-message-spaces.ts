@@ -5,6 +5,7 @@
 import { and, eq, inArray, not, or, sql } from "drizzle-orm";
 import { chatActsIn } from "@appstrate/core/chat-contract";
 import { asJSONSchemaObject } from "@appstrate/core/form";
+import { canRunAgents } from "@appstrate/core/permissions";
 import { asRecord } from "@appstrate/core/safe-json";
 import { readAgentMessageField } from "@appstrate/core/validation";
 import { db } from "@appstrate/db/client";
@@ -38,7 +39,10 @@ export async function agentMessageSpaces(
 ): Promise<Map<string, string[]>> {
   const talksIn = new Set(
     accessible
-      .filter(({ permissions }) => permissions.has("agents:run") && chatActsIn([...permissions]))
+      .filter(
+        ({ permissions }) =>
+          canRunAgents((permission) => permissions.has(permission)) && chatActsIn([...permissions]),
+      )
       .map((space) => space.id),
   );
   const open = new Map(
@@ -84,7 +88,7 @@ export async function agentMessageSpaces(
   );
 }
 
-/** The message goes in, and what the settings impose beside it is still valid. */
+/** The message goes in, and each value the settings impose beside it is still valid. */
 function takesFirstMessage(manifest: AgentManifest, settings: SettingLevels): boolean {
   if (!agentTakesMessage(manifest, settings)) return false;
   const { values } = inputInForce(settings.space, settings.organization);

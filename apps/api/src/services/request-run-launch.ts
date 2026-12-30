@@ -152,9 +152,9 @@ async function requestedContinuation(
 }
 
 /**
- * The conversation of the caller the launch of `agent`, at the version it runs, is a message of. A
- * first message and a relaunch bring one only to a run that takes the next message: a launch that
- * names it is refused, any other leaves it where it is.
+ * The conversation of the caller the launch of `agent`, at the version it runs, is a message of. It
+ * goes only to a run that takes the next message: a launch that names it is refused, any other leaves
+ * it where it is.
  */
 async function requestedConversation(
   c: Context<AppEnv>,
@@ -163,18 +163,16 @@ async function requestedConversation(
 ): Promise<ConversationMove | undefined> {
   const lastRunId = rerun_from ?? previous_response_id;
   if (!isDashboardSession(c) || (id ?? lastRunId) === undefined) return undefined;
-  if (previous_response_id === undefined) {
-    const [owner, settings] = await Promise.all([
-      assistantOwner(agent.id),
-      readSettingLevels(getSpaceScope(c), agent.id),
-    ]);
-    if (owner !== null || !agentTakesMessage(agent.manifest, settings)) {
-      if (id === undefined) return undefined;
-      throw invalidRequest(
-        `Agent '${agent.id}' takes no message in this space at the version launched`,
-        "agent_conversation_id",
-      );
-    }
+  const [owner, settings] = await Promise.all([
+    assistantOwner(agent.id),
+    readSettingLevels(getSpaceScope(c), agent.id),
+  ]);
+  if (owner !== null || !agentTakesMessage(agent.manifest, settings)) {
+    if (id === undefined) return undefined;
+    throw invalidRequest(
+      `Agent '${agent.id}' takes no message in this space at the version launched`,
+      "agent_conversation_id",
+    );
   }
   if (id !== undefined) return { id, lastRunId, opens: rerun_from === undefined };
   return lastRunId === undefined ? undefined : { lastRunId };
@@ -246,7 +244,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     connectOffers: connectOfferPolicyFromRequest(c),
     launchSpaces: launchSpacesLookup(c, ["agents:run"], { version, dependencyOverrides }),
   });
-  // Once the agent is judged ready, so that what is wrong with it is said first.
+  // Once the agent is judged ready, so that what is wrong with it is said first; before the input is.
   const conversation = application
     ? undefined
     : await requestedConversation(c, effectiveAgent, body);

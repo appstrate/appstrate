@@ -492,7 +492,7 @@ const MESSAGE_SPACE_IDS = {
   type: "array",
   items: { type: "string", pattern: SPACE_ID_RE.source },
   description:
-    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
+    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
 };
 
 /** An agent's required integrations not active in the space (`AgentListItem`, `GET /api/me/context`). */

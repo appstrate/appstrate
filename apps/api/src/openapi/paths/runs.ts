@@ -442,8 +442,9 @@ const canonicalRunsPaths = {
                     "- A conversation of the caller with an agent, in this space, that ends on the run it goes after: it moves to this run.\n" +
                     "- Any other of theirs in this space: `409 chat_head_moved`.\n" +
                     "- Any other conversation: `404`.\n\n" +
-                    "Nothing is launched on a refusal, so the same request sent twice launches one run. Without the field no conversation is opened: one of the caller's that ends on the run continued or replayed moves to the new run, a replay only when the agent still takes a message.\n\n" +
-                    "Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat. For a first message or a replay, `400` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant. `400` too when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.",
+                    "Nothing is launched on a refusal, so the same request sent twice launches one run. Without the field no conversation is opened: one of the caller's that ends on the run continued or replayed moves to the new run, only when the agent still takes a message.\n\n" +
+                    "Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat, and `runs:read`.\n\n" +
+                    "`400` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant; an agent that is not ready to run is refused for that first, and the input is judged after. `400` too when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.",
                 },
                 modelId: {
                   type: "string",
@@ -1665,7 +1666,7 @@ const canonicalRunsPaths = {
                   type: "string",
                   pattern: SESSION_ID_PATTERN.source,
                   description:
-                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400` when the run that asked takes no messages from the caller, an inline run among them.",
+                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400` when the agent takes no message any more, or when the run that asked takes none from the caller, an inline run among them.",
                 },
                 connection_overrides: {
                   ...runConnectionOverrides,

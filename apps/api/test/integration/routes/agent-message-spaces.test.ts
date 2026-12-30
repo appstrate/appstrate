@@ -16,6 +16,7 @@ import { assistantOf } from "../../helpers/assistant.ts";
 import {
   authHeaders,
   createTestContext,
+  memberContext,
   memberHolding,
   orgOnlyHeaders,
   type TestContext,
@@ -61,7 +62,7 @@ interface Offer {
 const TEXT = { type: "string" };
 const INTERACTION = "dev.appstrate/interaction";
 const takes = (message_field: string) => ({ _meta: { [INTERACTION]: { message_field } } });
-const READS = ["agents:read", "agents:run"];
+const READS = ["agents:read", "agents:run", "runs:read"];
 const CHATS = ["chat:read", "chat:write", "mcp:read"];
 
 describe("message_space_ids", () => {
@@ -171,6 +172,38 @@ describe("message_space_ids", () => {
         sandbox.close();
       }
     });
+
+    const tone = { $ref: "#/$defs/tone" };
+    const $defs = { tone: { type: "string", enum: ["warm"] } };
+    /** Each holds once the message is there; the last one declares the field the space locks. */
+    const rules: [string, Record<string, unknown>][] = [
+      ["`anyOf`", { anyOf: [{ required: ["message"] }] }],
+      ["`minProperties`", { minProperties: 2 }],
+      ["`dependentRequired`", { dependentRequired: { tone: ["message"] } }],
+      [
+        "`patternProperties`",
+        { properties: { message: TEXT }, patternProperties: { "^tone$": tone } },
+      ],
+    ];
+    it.each(rules)("whose first message satisfies its %s", async (_, rule) => {
+      await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+      scriptModel(async () => "Done.");
+      const properties = { message: TEXT, tone };
+      const schema = { type: "object", properties, additionalProperties: false, $defs, ...rule };
+      await redraft({ input: { schema } });
+      await settings({ tone: "warm" }, ["tone"]);
+      expect(await offered()).toEqual([ctx.defaultSpaceId]);
+      await runEnded((await created(await send())).id);
+      await waitForRunPipelineSettled();
+    });
+
+    it.each(["runner", "operator", "builder", "admin"] as const)(
+      "to a preset `%s`",
+      async (preset) => {
+        const who = await memberContext(ctx, "member", preset);
+        expect(await offered(agent, who)).toEqual([ctx.defaultSpaceId]);
+      },
+    );
   });
 
   describe("does not offer", () => {
@@ -204,6 +237,27 @@ describe("message_space_ids", () => {
           const properties = { message: TEXT, tone: { type: "string", enum: ["warm"] } };
           await redraft({ input: { schema: { type: "object", properties } } });
           await settings({ tone: "cold" }, ["tone"]);
+        },
+      ],
+      [
+        "one whose locked value a definition it refers to no longer takes",
+        "400 validation_failed",
+        async () => {
+          const properties = { message: TEXT, tone: { $ref: "#/$defs/tone" } };
+          const $defs = { tone: { type: "string", enum: ["warm"] } };
+          await redraft({ input: { schema: { type: "object", properties, $defs } } });
+          await settings({ tone: "cold" }, ["tone"]);
+        },
+      ],
+      [
+        "one that takes no other field, when a stored value is of none it declares",
+        "400 validation_failed",
+        async () => {
+          const properties = { message: TEXT };
+          await redraft({
+            input: { schema: { type: "object", properties, additionalProperties: false } },
+          });
+          await settings({ gone: "x" }, []);
         },
       ],
       [
@@ -358,20 +412,23 @@ describe("message_space_ids", () => {
       expect(await offered(id, await memberHolding(ctx, [...READS, ...CHATS]))).toEqual([]);
     });
 
-    it("leaving out the space where they may not use the chat, or not launch", async () => {
-      const [mute, idle] = [
+    it("leaving out the space where they may not use the chat, launch, or read their runs", async () => {
+      const [mute, idle, blind] = [
         await seedSpace({ orgId: ctx.orgId, name: "Mute" }),
         await seedSpace({ orgId: ctx.orgId, name: "Idle" }),
+        await seedSpace({ orgId: ctx.orgId, name: "Blind" }),
       ];
-      await seedSpacePackage(mute.id, agent);
-      await seedSpacePackage(idle.id, agent);
+      for (const space of [mute, idle, blind]) await seedSpacePackage(space.id, agent);
       const reader = await memberHolding(ctx, [...READS, ...CHATS]);
       const holding = (spaceId: string, permissions: string[]) =>
         seedSpaceGrant({ orgId: ctx.orgId, spaceId, userId: reader.user.id, permissions });
       await holding(mute.id, READS);
-      await holding(idle.id, ["agents:read", ...CHATS]);
+      await holding(idle.id, ["agents:read", "runs:read", ...CHATS]);
+      await holding(blind.id, ["agents:read", "agents:run", ...CHATS]);
       const [row] = await everywhere(agent, reader);
-      expect(row!.space_ids.toSorted()).toEqual([ctx.defaultSpaceId, mute.id, idle.id].toSorted());
+      expect(row!.space_ids.toSorted()).toEqual(
+        [ctx.defaultSpaceId, mute.id, idle.id, blind.id].toSorted(),
+      );
       expect(await offered(agent, reader)).toEqual([ctx.defaultSpaceId]);
     });
 

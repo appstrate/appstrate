@@ -10,7 +10,6 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { asc, eq, isNotNull } from "drizzle-orm";
-import { fileUri } from "@appstrate/core/file-uri";
 import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
 import { chatSessions, chatSessionSpaces, packages, runReads, runs } from "@appstrate/db/schema";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
@@ -21,7 +20,6 @@ import { mintCliToken } from "../../../src/modules/oidc/test/helpers/cli-token.t
 import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
 import { openSession } from "../../../src/services/chat-messages/conversation.ts";
 import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
-import { createFileFromStream } from "../../../src/services/files.ts";
 import { deleteOrganization } from "../../../src/services/organizations.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -468,6 +466,15 @@ describe("agent conversations", () => {
       expect(await stored()).toMatchObject([{ userId }, { userId }]);
     });
 
+    it("needs the right to read one's runs, which the next message asks for", async () => {
+      const who = await memberHolding(ctx, ["agents:run", "chat:read", "chat:write", "mcp:read"]);
+      await refused(
+        () => launch(opening(mintSessionId()), authHeaders(who)),
+        "403 Insufficient permissions: runs:read required",
+        async (res) => `${res.status} ${((await res.json()) as { detail: string }).detail}`,
+      );
+    });
+
     it("sent twice alike, opens one conversation and launches one run", async () => {
       const from = await ran();
       const chat = mintSessionId();
@@ -607,6 +614,45 @@ describe("agent conversations", () => {
       const moved = await seedServedAgent(ctx, "moved", { spaceId: elsewhere.id });
       await refused(() => send(moved), "404 agent_not_found");
       await refused(() => send(`@${ctx.org.slug}/deleted`), "404 agent_not_found");
+    });
+  });
+
+  describe("a message after a run, on an agent that takes none any more", () => {
+    const sendDraft = (body: object) =>
+      call("POST", `/api/agents/${agent}/run?version=draft`, body);
+
+    it.each([
+      ["whose message field was removed", () => redraft({ _meta: {} }), { message: "Go on" }],
+      ["whose message the space locks", () => settings({ message: "Hi" }, ["message"]), {}],
+    ])("%s, leaves the conversation, or is refused with one", async (_, arrange, input) => {
+      const chat = mintSessionId();
+      const only = await ended(sendDraft(opening(chat)));
+      await arrange();
+      const next = { previous_response_id: only.id, input };
+      for (const id of [chat, mintSessionId()]) {
+        await refused(
+          () => sendDraft({ ...next, agent_conversation_id: id }),
+          "400 agent_conversation_id",
+          refusedField,
+        );
+      }
+      await ended(sendDraft(next));
+      expect(await heads()).toEqual({ [chat]: only.id });
+    });
+
+    it("an answer too", async () => {
+      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const chat = await conversationOn(asking);
+      await settings({ message: "Hi" }, ["message"]);
+      for (const id of [chat, mintSessionId()]) {
+        await refused(
+          () => answer(asking.id, { skipped: true, agent_conversation_id: id }),
+          "400 agent_conversation_id",
+          refusedField,
+        );
+      }
+      await ended(answer(asking.id, { skipped: true }));
+      expect(await heads()).toEqual({ [chat]: asking.id });
     });
   });
 
@@ -872,22 +918,12 @@ describe("agent conversations", () => {
       expect(await titleOf(chat)).toBe(title);
     });
 
-    it("is none for a message left at the agent's default, a file, or of another type than a text", async () => {
+    it("is none for a message left at the agent's default, or of another type than a text", async () => {
       const text = { type: "string", default: "Sum up the day" };
-      const object = { type: "object", properties: { text: { type: "string" } } };
-      const file = { type: "string", format: "uri", contentMediaType: "text/plain" };
-      const { row } = await createFileFromStream(
-        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
-        (await ran()).id,
-        { userId: ctx.user.id, endUserId: null },
-        null,
-        { name: "report.txt", mime: "text/plain", body: new Blob(["Hello"]).stream() },
-      );
+      const open = { type: ["string", "object"] };
       for (const [name, message, value] of [
         ["ready", text, "Sum up the day"],
-        ["filed", file, fileUri(row.id)],
-        ["inlined", file, "data:text/plain;base64,SGVsbG8="],
-        ["typed", object, { text: "Hello" }],
+        ["typed", open, { text: "Hello" }],
       ] as const) {
         const id = await seedServedAgent(ctx, name, { fields: { message } });
         const from = await seedTurn(ctx, id, { messageField: "message" });
