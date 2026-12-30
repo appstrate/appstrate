@@ -13,8 +13,9 @@ import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
+import type { OrgModelInfo } from "../hooks/use-models.ts";
 import type { RunPageState } from "../hooks/use-run-page-href.ts";
-import { chatRest, chatStartRest, runRest, studioPath } from "../lib/addresses.ts";
+import { chatAgentRest, chatRest, chatStartRest, runRest, studioPath } from "../lib/addresses.ts";
 import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
@@ -114,6 +115,10 @@ interface Shown {
   chat?: AgentConversationRow[];
   /** Opened in the chat on a new conversation that starts from this run. */
   startsFrom?: string;
+  /** Opened in the chat on a new conversation with an agent, at the address its reader follows. */
+  startsWith?: { agent: string; space?: string };
+  /** The models of the organization; none by default. */
+  models?: OrgModelInfo[];
   /** The chat's list, and the conversation's own read, are answered once this settles. */
   chatHeld?: Promise<unknown>;
   /** What else is said of the space `spc_a`. */
@@ -318,6 +323,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
               : agent),
           };
         }
+        if (path === "/api/models") return list(shown.models ?? []);
         if (path === "/api/agents/{scope}/{name}/model") {
           return { in_force: { value: { modelId: null } } };
         }
@@ -376,11 +382,13 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       ],
       studioPath(
         { org: "acme", space },
-        shown.startsFrom
-          ? chatStartRest(shown.startsFrom)
-          : shown.chat
-            ? chatRest(shown.chat[0]?.id ?? "chs_1")
-            : runRest("@acme/reporter", at),
+        shown.startsWith
+          ? chatAgentRest(shown.startsWith.agent, shown.startsWith.space ?? "spc_a", space)
+          : shown.startsFrom
+            ? chatStartRest(shown.startsFrom)
+            : shown.chat
+              ? chatRest(shown.chat[0]?.id ?? "chs_1")
+              : runRest("@acme/reporter", at),
       ) + rest,
     );
     leave = () => {

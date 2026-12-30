@@ -7,11 +7,13 @@
 
 import {
   ALL_SPACES,
+  chatAgentRest,
   chatConversationOf,
   chatRest,
   isChatAddress,
   readAddress,
   START_RUN_PARAM,
+  startAgentOf,
   studioPath,
   withSpaceSegment,
   type StudioSpace,
@@ -70,6 +72,13 @@ export function spaceSwitchTarget(
   // Under `all` a resource keeps its address; into another space it may not exist.
   const fallback = switchFallbackOf(route);
   if (fallback && next !== ALL_SPACES && next !== address.space) return studioPath(scope, fallback);
+  // A conversation about to start with an agent is of one space, which the new scope holds or leaves.
+  const start = isChatAddress(address) ? startAgentOf(from.search, address.space) : null;
+  if (start) {
+    const { packageId, spaceId } = start;
+    const kept = spaceId !== null && (next === ALL_SPACES || next === spaceId);
+    return studioPath(scope, kept ? chatAgentRest(packageId, spaceId, next) : chatRest());
+  }
   const query = new URLSearchParams(from.search);
   if (next !== ALL_SPACES) query.delete(SPACE_PARAM);
   // A conversation about to start from a run is of that run's space.

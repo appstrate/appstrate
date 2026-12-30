@@ -605,6 +605,7 @@
   "run.answer.unreadable": "Answered in a run you cannot read",
   "run.message.label": "Message {{agent}}",
   "run.message.wait": "The agent is working: you can send once this run ends.",
+  "run.message.draft": "The agent works on its current draft.",
   "run.message.moved": "The conversation changed while you were writing.",
   "run.message.sendAfter": "Send after run #{{number}}",
   "run.message.settings": "Settings",

@@ -59,8 +59,9 @@ export interface AgentConversationRow extends AgentConversationState {
 export type ListedConversation = SessionSummary | AgentConversationRow;
 
 /** The spaces a conversation touched, its own first. */
-export const spacesOfConversation = (row: ListedConversation): readonly string[] =>
-  row.object === "agent_conversation" ? [row.spaceId] : row.space_ids;
+export const spacesOfConversation = (
+  row: SessionSummary | Pick<AgentConversationRow, "object" | "spaceId">,
+): readonly string[] => (row.object === "agent_conversation" ? [row.spaceId] : row.space_ids);
 
 /** `row` when it is one with the assistant. */
 export const assistantOnly = <T extends SessionSummary>(

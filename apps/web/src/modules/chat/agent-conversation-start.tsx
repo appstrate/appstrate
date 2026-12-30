@@ -4,32 +4,129 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Navigate } from "react-router";
 import { canReadRuns } from "@appstrate/core/permissions";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
+import { cn } from "@appstrate/ui/cn";
+import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import { isUnreadable } from "../../api/errors";
 import {
   AgentConversationSkeleton,
+  AgentWelcomeSkeleton,
   ChatHeaderActionsBlocks,
 } from "../../components/loading-skeletons";
 import { ResourceErrorState } from "../../components/page-states";
 import { ResourceReadSpace } from "../../components/resource-read-space";
-import { useAgents } from "../../hooks/use-packages";
+import { RetryAlert } from "../../components/retry-alert";
+import { ReadSpaceProvider } from "../../hooks/read-space";
+import { useAgents, usePackageDetail } from "../../hooks/use-packages";
 import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useRun } from "../../hooks/use-runs";
 import { useChatPath, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useSpaces } from "../../hooks/use-spaces";
+import { isPackageId } from "../../lib/agent-filter";
+import { errorMessage } from "../../lib/mutation-error";
 import { isQueryInFlight } from "../../lib/query-state";
 import { mayDiscuss } from "../../lib/run-conversation";
 import { ChatTitleCrumb } from "./chat-title-crumb";
+import type { OpenAgentConversation } from "./use-agent-conversations";
 
-interface Start {
+interface Start<Conversation> {
+  /** The conversation it would be, under an id the server does not know yet. */
+  onStart: (conversation: Conversation) => void;
+}
+
+interface RunStart extends Start<AgentConversationRow> {
   runId: string;
-  /** The conversation the run would open, under an id the server does not know yet. */
-  onStart: (conversation: AgentConversationRow) => void;
   /** In place of a run its reader cannot go on with. */
   unknown: ReactNode;
 }
 
+interface AgentStart extends Start<OpenAgentConversation> {
+  packageId: string;
+  /** `null` when the address names none. */
+  spaceId: string | null;
+  /** In place of an agent its reader cannot write to there. */
+  unavailable: ReactNode;
+}
+
+/** A new conversation with an agent, until that agent is read in the space of the conversation. */
+export function AgentConversationWith(start: AgentStart) {
+  const { packageId, spaceId, unavailable } = start;
+  const { data: spaces, error, refetch } = useSpaces();
+  if (!spaceId || !isPackageId(packageId)) return unavailable;
+  // Without them, what its reader may do there is not known.
+  if (error && !spaces) return <Unread error={error} onRetry={() => void refetch()} />;
+  return (
+    <ReadSpaceProvider spaceId={spaceId}>
+      <AgentToWriteTo {...start} spaceId={spaceId} />
+    </ReadSpaceProvider>
+  );
+}
+
+function AgentToWriteTo({
+  packageId,
+  spaceId,
+  onStart,
+  unavailable,
+}: AgentStart & { spaceId: string }) {
+  const query = usePackageDetail("agent", packageId);
+  const { data: agent, error } = query;
+  const { can, ready } = usePermissions();
+  const may = useWritesInChat() && can("agents:run") && canReadRuns(can);
+  const [id] = useState(mintSessionId);
+  // An answer kept from another page does not say what the agent takes now.
+  const read = ready && (query.isFetchedAfterMount || (!query.isPending && !query.isFetching));
+  const offered = may && !isUnreadable(error) && !!agent?.message_space_ids?.includes(spaceId);
+  const starts = read && offered;
+  useEffect(() => {
+    if (!starts || !agent) return;
+    onStart({
+      object: "agent_conversation",
+      id,
+      title: null,
+      agent: {
+        packageId,
+        display_name: agent.display_name ?? null,
+        icon: agent.icon ?? null,
+        color: agent.color ?? null,
+      },
+      spaceId,
+      runId: null,
+      runNumber: null,
+      generating: false,
+      unread: false,
+      updatedAt: "",
+    });
+  }, [starts, agent, packageId, spaceId, id, onStart]);
+  if (ready && !may) return unavailable;
+  if (!read || starts) return <AgentStartSkeleton spaceId={spaceId} />;
+  if (error && !isUnreadable(error) && !agent) {
+    return <Unread error={error} onRetry={() => void query.refetch()} />;
+  }
+  return unavailable;
+}
+
+function Unread({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <>
+      <ChatTitleCrumb conversationId={null} />
+      <div className={cn("py-4", THREAD_COLUMN_CLASS)}>
+        <RetryAlert message={errorMessage(error)} onRetry={onRetry} />
+      </div>
+    </>
+  );
+}
+
+function AgentStartSkeleton({ spaceId }: { spaceId: string }) {
+  return (
+    <>
+      <ChatTitleCrumb conversationId={null} name={null} />
+      <AgentWelcomeSkeleton spaceId={spaceId} />
+    </>
+  );
+}
+
 /** A conversation about to start from a run, until that run is read in its own space. */
-export function AgentConversationStart(start: Start) {
+export function AgentConversationStart(start: RunStart) {
   return (
     <ResourceReadSpace kind="run" id={start.runId} pending={<StartSkeleton />}>
       <RunToStartFrom {...start} />
@@ -37,7 +134,7 @@ export function AgentConversationStart(start: Start) {
   );
 }
 
-function RunToStartFrom({ runId, onStart, unknown }: Start) {
+function RunToStartFrom({ runId, onStart, unknown }: RunStart) {
   const query = useRun(runId);
   const run = query.isPlaceholderData ? undefined : query.data;
   const agents = useAgents();

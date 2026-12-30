@@ -610,10 +610,16 @@ function ConversationLoadFailed({ onRetry, retrying }: { onRetry: () => void; re
 
 export function ConversationNotFound({
   t,
+  title = t("conversation.notFound.title"),
+  hint = t("conversation.notFound.hint"),
   canWrite,
   onNew,
 }: {
   t: ChatTranslate;
+  /** What is not there: a conversation, by default. */
+  title?: string;
+  /** Why it may not be. */
+  hint?: string;
   canWrite: boolean;
   onNew: SelectConversation | undefined;
 }) {
@@ -626,8 +632,8 @@ export function ConversationNotFound({
         THREAD_SIDE_PADDING_CLASS,
       )}
     >
-      <p className="text-sm font-medium">{t("conversation.notFound.title")}</p>
-      <p className="text-muted-foreground max-w-sm text-sm">{t("conversation.notFound.hint")}</p>
+      <p className="text-sm font-medium">{title}</p>
+      <p className="text-muted-foreground max-w-sm text-sm">{hint}</p>
       {canWrite && onNew ? (
         <Button type="button" variant="outline" size="sm" onClick={() => onNew(null)}>
           {t("threads.new")}

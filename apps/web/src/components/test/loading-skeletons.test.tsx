@@ -3,6 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
 import {
+  AgentWelcomeSkeleton,
   ChatConversationSkeleton,
   ChatPanelSkeleton,
   DashboardBodySkeleton,
@@ -64,6 +65,14 @@ describe("loading skeletons", () => {
     expect(drawn[0]).not.toContain("overflow-y-auto");
   });
 
+  it("wait for a new conversation in the shape of who it is with", () => {
+    const at = (path: string) => render(<WorkScopeSkeleton />, { initialEntries: [path] });
+    const tile = "size-10 rounded-[10px]";
+    expect(at("/o/acme/s/spc_1/chat?agent=%40acme%2Fcontrats")).toContain(tile);
+    expect(at("/o/acme/s/all/chat?agent=%40acme%2Fcontrats&space=spc_1")).toContain(tile);
+    expect(at("/o/acme/s/spc_1/chat")).not.toContain(tile);
+  });
+
   it("announce one status and hide their blocks from assistive technology", () => {
     for (const node of [
       <TextSkeleton />,
@@ -73,6 +82,7 @@ describe("loading skeletons", () => {
       <DashboardBodySkeleton />,
       <ChatPanelSkeleton />,
       <ChatConversationSkeleton />,
+      <AgentWelcomeSkeleton spaceId="spc_1" />,
       <SettingsTableSkeleton />,
     ]) {
       const html = render(node);

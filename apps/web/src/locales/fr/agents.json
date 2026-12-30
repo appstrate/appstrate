@@ -605,6 +605,7 @@
   "run.answer.unreadable": "Répondu dans un run que vous ne pouvez pas lire",
   "run.message.label": "Message à {{agent}}",
   "run.message.wait": "L’agent travaille : vous pourrez envoyer à la fin de ce run.",
+  "run.message.draft": "L’agent travaille sur son brouillon actuel.",
   "run.message.moved": "La conversation a changé pendant que vous écriviez.",
   "run.message.sendAfter": "Envoyer après le run #{{number}}",
   "run.message.settings": "Paramètres",

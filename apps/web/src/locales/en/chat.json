@@ -404,6 +404,8 @@
   "agentConversation.remove.title": "Remove this conversation from the chat?",
   "agentConversation.remove.description": "“{{title}}” will leave your chat. Its runs stay in Runs.",
   "agentConversation.remove.error": "The conversation could not be removed. Try again.",
+  "agentConversation.unavailable.title": "This agent is not available",
+  "agentConversation.unavailable.hint": "It was turned off or deleted, or you cannot write to it in this space.",
   "threads.new": "New conversation",
   "threads.delete.title": "Delete this conversation?",
   "threads.delete.description": "“{{title}}”, its messages and its files will be permanently deleted. A file a run still uses is kept.",

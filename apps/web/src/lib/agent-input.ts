@@ -119,13 +119,30 @@ export function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): str
 /** The input an agent's detail serves, as {@link launchInput} reads it. */
 export type MessageInput = AgentLaunchInput & AgentInputSettings;
 
+/** What a message to an agent holds, as the agent's `input` declares it, each list in presentation order. */
+export interface MessageFields {
+  input: MessageInput;
+  /** Its text's. */
+  text: string;
+  files: string[];
+  /** Those of `files` that must hold one. */
+  requiredFiles: string[];
+  /** Asked at each message: required, and given by no level. */
+  asked: string[];
+  /** The others, which have a value or can go without. */
+  settings: string[];
+  /**
+   * What draws `asked` and `settings`: a field whose value the reader is not shown has one, so it is
+   * not required there.
+   */
+  form: MessageInput;
+}
+
 /**
- * Where a message to the agent holds its fields other than `text`, each list in presentation order:
- * its `files`, those `asked` at each message (required, and given by no level), and the `settings`
- * that have a value or can go without. `form` is what draws them: a field whose value the reader is
- * not shown has one, so it is not required there.
+ * The fields of a message whose text goes to `text`. No file is required: the agent still has those
+ * of the messages before it.
  */
-export function messageFields(input: MessageInput, text: string) {
+export function messageFields(input: MessageInput, text: string): MessageFields {
   const keys = getOrderedKeys(input.schema, input.property_order);
   const open = keys.filter((key) => !input.locked_fields.includes(key));
   const files = open.filter((key) => isFileField(input.schema.properties[key]));
@@ -137,11 +154,30 @@ export function messageFields(input: MessageInput, text: string) {
   };
   const others = open.filter((key) => key !== text && !files.includes(key));
   return {
+    input,
+    text,
     form,
     files,
+    requiredFiles: [],
     asked: others.filter((key) => missing.includes(key)),
     settings: others.filter((key) => !missing.includes(key)),
   };
+}
+
+/** {@link messageFields} of a first message, which no other gave its required files before. */
+export function firstMessageFields(input: MessageInput, text: string): MessageFields {
+  const fields = messageFields(input, text);
+  const given = resolvedInputDefaults(input, {
+    values: input.in_force.values,
+    locked_fields: input.locked_fields,
+  });
+  const requiredFiles = fields.files.filter(
+    (key) =>
+      input.schema.required?.includes(key) &&
+      !(key in input.in_force.sources) &&
+      [given[key] ?? ""].flat().every((uri) => uri === ""),
+  );
+  return { ...fields, requiredFiles };
 }
 
 /**
@@ -149,7 +185,7 @@ export function messageFields(input: MessageInput, text: string) {
  * are not known): the agent may have changed since. An emptied setting is none.
  */
 export function takenByInput<F extends { field: string }>(
-  fields: Pick<ReturnType<typeof messageFields>, "files" | "asked" | "settings"> | undefined,
+  fields: Pick<MessageFields, "files" | "asked" | "settings"> | undefined,
   { files, settings }: { files: readonly F[]; settings: Record<string, unknown> },
 ): { files: readonly F[]; settings: Record<string, unknown> } {
   const open = fields && [...fields.asked, ...fields.settings];
@@ -177,7 +213,7 @@ interface MessageContent {
  */
 export function messageValues(
   input: MessageInput,
-  { text, asked }: { text: string; asked: readonly string[] },
+  { text, asked }: Pick<MessageFields, "text" | "asked">,
   { message, files, filled, settings }: MessageContent,
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {

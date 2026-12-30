@@ -72,8 +72,8 @@ interface ThreadConversation {
   id: string;
   /** `run` was just launched as its next message. */
   onSent: (run: EnrichedRun) => void;
-  /** A message was refused: the conversation ends on another run than the one it was to follow. */
-  onMoved: () => void;
+  /** A message was refused, or its answer lost: the conversation may hold more than is drawn. */
+  onFailed: () => void;
 }
 
 /** The conversation of the chat the thread is; `null` on a run's page. */
@@ -157,3 +157,6 @@ export function useDrawnEnd(id: string | null, left: (end: string) => boolean): 
   }, [last, writtenFor, drafts]);
   return writtenFor !== last;
 }
+
+/** {@link useDrawnEnd} of a thread that has no run yet: one that comes otherwise than by its message is after it. */
+export const useNoRunDrawn = () => void useDrawnEnd("", () => false);

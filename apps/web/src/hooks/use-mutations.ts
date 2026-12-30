@@ -341,9 +341,10 @@ type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
  * Shows the run just launched under the one it continues, from what the launch answered, nothing on
- * screen waiting for it: whether a message may follow is said as of the run it continues. From a
- * run's page (`sentFrom`, its path) its own opens in place of that one, on the tab its panel shows,
- * unless the reader left it; a conversation of the chat is told.
+ * screen waiting for it: whether a message may follow is said as of the run it continues, and one
+ * that continues none was let through as a message. From a run's page (`sentFrom`, its path) its own
+ * opens in place of that one, on the tab its panel shows, unless the reader left it; a conversation
+ * of the chat is told.
  */
 function useOpenNextRun() {
   const qc = useQueryClient();
@@ -359,7 +360,7 @@ function useOpenNextRun() {
     const continued = qc.getQueryData<EnrichedRun>(detail(launched.previous_response_id));
     qc.setQueryData<EnrichedRun>(detail(launched.id), {
       ...launched,
-      can_message: continued?.can_message,
+      can_message: launched.previous_response_id === null || continued?.can_message,
       agent_conversation_id: conversation?.id ?? continued?.agent_conversation_id,
     });
     // Only a reply to the last message of a conversation is one of it: its page reads which it is.
@@ -426,8 +427,8 @@ export function useAnswerRun(run: ExchangeRun) {
       return open(launched, sentFrom);
     },
     // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
-    onError: (refusal) => {
-      if (isHeadMoved(refusal)) conversation?.onMoved();
+    onError: () => {
+      conversation?.onFailed();
       void refreshRuns(qc);
     },
   });
@@ -439,32 +440,42 @@ export function useAnswerRun(run: ExchangeRun) {
   };
 }
 
-/** Goes on with the exchange `run` ends by a message, at the version `run` executed. */
+/**
+ * Sends a message to an agent, at the version `version_ref`: it goes on with the exchange the run
+ * `after` ends, or opens the conversation of the chat it is sent in (`null`).
+ */
 export function useSendMessage(
-  run: Pick<EnrichedRun, "id" | "packageId" | "spaceId" | "version_ref">,
-  { onSent }: { onSent: () => void },
+  {
+    packageId,
+    spaceId,
+    version_ref,
+    after,
+  }: Pick<EnrichedRun, "packageId" | "spaceId"> & {
+    version_ref: string | undefined;
+    after: string | null;
+  },
+  { onSent }: { onSent: (launched: EnrichedRun) => void },
 ) {
   const qc = useQueryClient();
   const conversation = useContext(ThreadConversationContext);
   const open = useOpenNextRun();
-  const runAgent = useRunAgent(run.packageId ?? "", { errorHandledByCaller: true });
+  const runAgent = useRunAgent(packageId ?? "", { errorHandledByCaller: true });
   const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
     const sentFrom = window.location.pathname;
     const launched = await runAgent.mutateAsync(
       { launch, spaceId },
       {
         onError: (refusal) => {
-          if (!isHeadMoved(refusal)) return;
-          conversation?.onMoved();
-          void refreshRuns(qc);
+          conversation?.onFailed();
+          if (isHeadMoved(refusal)) void refreshRuns(qc);
         },
       },
     );
-    onSent();
+    onSent(launched);
     await open(launched, sentFrom);
   });
   // The page holds it from one run to the next: what it was refused is said under the run it was for.
-  const here = runAgent.variables?.launch.previous_response_id === run.id;
+  const here = (runAgent.variables?.launch.previous_response_id ?? null) === after;
   return {
     ...launcher,
     refusal: here ? launcher.refusal : null,
@@ -473,11 +484,11 @@ export function useSendMessage(
       launcher.launch(
         {
           input,
-          previous_response_id: run.id,
+          previous_response_id: after ?? undefined,
           agent_conversation_id: conversation?.id,
-          version: run.version_ref,
+          version: version_ref,
         },
-        run.spaceId,
+        spaceId,
       ),
   };
 }
