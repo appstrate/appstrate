@@ -9,7 +9,11 @@
  * iteration count drives the timing rather than wall-clock waits.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, afterEach, beforeEach } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readAttachments } from "../src/commands/run/attachments.ts";
 import {
   EXIT_INPUT_REQUIRED,
   runRemote,
@@ -65,7 +69,9 @@ function makeFetchImpl(
         headersObj[k] = v;
       });
     }
-    const body = typeof init?.body === "string" ? init.body : undefined;
+    const sent = init?.body;
+    const body =
+      sent instanceof Blob ? await sent.text() : typeof sent === "string" ? sent : undefined;
     calls.push({ url: urlStr, method, headers: headersObj, body });
 
     // Match by `<METHOD> <pathPattern>` keys. The patterns are URL-suffix
@@ -699,6 +705,32 @@ describe("runRemote — happy path", () => {
     expect(JSON.parse(trigger.body!).connection_overrides).toEqual(connectionOverrides);
   });
 
+  it("sends the message beside the input, its text as it was written", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": { status: 201, body: { id: "run_m" } },
+        "GET /api/runs/run_m": {
+          status: 200,
+          body: recordSummary({ id: "run_m", status: "success" }),
+        },
+      },
+      calls,
+    );
+    const message = "  Sort my inbox.\n\n";
+
+    await runRemote(
+      withCapturedWriters(buildBaseOpts({ fetchImpl, message })),
+      new AbortController().signal,
+    );
+
+    const trigger = calls.find((c) => c.method === "POST" && c.url.includes("/run"))!;
+    expect(JSON.parse(trigger.body!)).toEqual({
+      input: { greeting: "hi" },
+      message: { text: message },
+    });
+  });
+
   it("forwards Idempotency-Key when provided", async () => {
     const calls: FetchCall[] = [];
     const fetchImpl = makeFetchImpl(
@@ -832,6 +864,213 @@ describe("runRemote — happy path", () => {
     expect(finalized.result.output).toEqual({ greeting: "hi" });
     // The tier bands survive, so the result prices as the platform did.
     expect(finalized.result.usage).toEqual(USAGE);
+  });
+});
+
+describe("runRemote — attached files", () => {
+  const LAUNCH = "POST /api/agents/@system/hello-world/run";
+  const STORAGE = "https://storage.example.net";
+
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "appstrate-run-attach-"));
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  /** `files` written to disk, then read as `--attach` reads them. */
+  async function attach(files: Record<string, string>) {
+    const paths = Object.keys(files).map((name) => join(dir, name));
+    await Promise.all(Object.values(files).map((text, at) => writeFile(paths[at]!, text)));
+    return readAttachments(paths);
+  }
+
+  /** What `POST /api/uploads` answers for a file it takes. */
+  const taken = (id: string, mime: string): FetchResponseSpec => ({
+    status: 201,
+    body: {
+      object: "upload",
+      id: `upl_${id}`,
+      uri: `upload://upl_${id}`,
+      url: `${STORAGE}/${id}?signature=s`,
+      method: "PUT",
+      headers: { "Content-Type": mime, "If-None-Match": "*" },
+      expiresAt: "2026-04-29T10:15:00Z",
+    },
+  });
+
+  /** A platform that takes two files; `onBytes` runs before the bytes of one are recorded. */
+  function platform(
+    calls: FetchCall[],
+    over: Record<string, FetchResponseSpec | FetchResponseSpec[]> = {},
+    onBytes: (init: RequestInit) => void = () => {},
+  ): typeof fetch {
+    const scripted = makeFetchImpl(
+      {
+        "POST /api/uploads": [taken("a", "application/pdf"), taken("b", "text/plain")],
+        [`PUT ${STORAGE}`]: { body: "" },
+        [LAUNCH]: { status: 201, body: { id: "run_f" } },
+        "GET /api/runs/run_f": { body: recordSummary({ id: "run_f" }) },
+        ...over,
+      },
+      calls,
+    );
+    return (async (input, init) => {
+      if (init?.method === "PUT") onBytes(init);
+      return scripted(input, init);
+    }) as typeof fetch;
+  }
+
+  const run = (over: Partial<RunRemoteOptions>, signal = new AbortController().signal) =>
+    runRemote(withCapturedWriters(buildBaseOpts(over)), signal);
+
+  const sent = (calls: FetchCall[]) => calls.map(({ method, url }) => `${method} ${url}`);
+  const launches = (calls: FetchCall[]) => calls.filter(({ url }) => url.endsWith("/run"));
+
+  it("uploads each file, then launches with their addresses in the order given", async () => {
+    const calls: FetchCall[] = [];
+    const attachments = await attach({ "report.pdf": "%PDF-1.7", "notes.txt": "hello" });
+
+    await run({ fetchImpl: platform(calls), message: "Compare them.", attachments });
+
+    expect(sent(calls).slice(0, 5)).toEqual([
+      "POST https://app.example.com/api/uploads",
+      `PUT ${STORAGE}/a?signature=s`,
+      "POST https://app.example.com/api/uploads",
+      `PUT ${STORAGE}/b?signature=s`,
+      "POST https://app.example.com/api/agents/@system/hello-world/run",
+    ]);
+    const [asked, put, askedNext, putNext, launch] = calls;
+    expect(asked!.headers).toMatchObject({
+      authorization: "Bearer ask_test_key",
+      "x-space-id": "spc_1",
+      "x-org-id": "org_1",
+    });
+    expect([asked, askedNext].map((call) => JSON.parse(call!.body!))).toEqual([
+      { name: "report.pdf", size: 8, mime: "application/pdf" },
+      { name: "notes.txt", size: 5, mime: "text/plain" },
+    ]);
+    expect([put!.body, putNext!.body]).toEqual(["%PDF-1.7", "hello"]);
+    // The storage may be another host: it gets the headers signed for it, and no credential.
+    expect(put!.headers).toEqual({ "content-type": "application/pdf", "if-none-match": "*" });
+    expect(JSON.parse(launch!.body!).message).toEqual({
+      text: "Compare them.",
+      files: ["upload://upl_a", "upload://upl_b"],
+    });
+  });
+
+  it("launches on files alone, without a text", async () => {
+    const calls: FetchCall[] = [];
+    const attachments = await attach({ "report.pdf": "%PDF-1.7" });
+    await run({ fetchImpl: platform(calls), attachments });
+
+    expect(JSON.parse(launches(calls)[0]!.body!)).toEqual({
+      input: { greeting: "hi" },
+      message: { files: ["upload://upl_a"] },
+    });
+  });
+
+  it("uploads nothing again when the launch is retried", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = platform(calls, {
+      [LAUNCH]: [
+        { status: 503, body: { error: "service unavailable" } },
+        { status: 201, body: { id: "run_f" } },
+      ],
+    });
+    await run({ fetchImpl, attachments: await attach({ "report.pdf": "%PDF-1.7" }) });
+
+    const [first, second] = launches(calls);
+    expect(second!.body).toBe(first!.body);
+    expect(sent(calls).filter((call) => call.endsWith("/api/uploads"))).toHaveLength(1);
+  });
+
+  for (const { name, over, detail, refused } of [
+    {
+      name: "a file the platform does not take",
+      over: (refusal: FetchResponseSpec) => ({
+        "POST /api/uploads": [taken("a", "application/pdf"), refusal],
+      }),
+      detail: "size: Too small: expected number to be >0",
+      refused: "notes.txt",
+    },
+    {
+      name: "bytes the platform does not take",
+      over: (refusal: FetchResponseSpec) => ({ [`PUT ${STORAGE}`]: refusal }),
+      detail: "Content-Type 'text/plain' does not match signed 'application/pdf'",
+      refused: "report.pdf",
+    },
+  ]) {
+    it(`does not launch on ${name}: it names the file, with the platform's reason`, async () => {
+      const calls: FetchCall[] = [];
+      const refusal = { status: 400, contentType: "application/problem+json", body: { detail } };
+      const attachments = await attach({ "report.pdf": "%PDF-1.7", "notes.txt": "hello" });
+
+      await expect(
+        run({ fetchImpl: platform(calls, over(refusal)), attachments }),
+      ).rejects.toMatchObject({
+        name: "RemoteRunError",
+        message: expect.stringContaining(`Upload of ${join(dir, refused)} failed: 400`),
+        hint: detail,
+      });
+      expect(launches(calls)).toEqual([]);
+    });
+  }
+
+  it("names the file whose storage cannot be reached", async () => {
+    const calls: FetchCall[] = [];
+    const cause = new Error("Unable to connect");
+    const fetchImpl = platform(calls, {}, () => {
+      throw cause;
+    });
+
+    await expect(
+      run({ fetchImpl, attachments: await attach({ "report.pdf": "%PDF-1.7" }) }),
+    ).rejects.toMatchObject({ message: `Upload of ${join(dir, "report.pdf")} failed`, cause });
+    expect(launches(calls)).toEqual([]);
+  });
+
+  it("cuts the upload in progress on a signal, and sends nothing after it", async () => {
+    const calls: FetchCall[] = [];
+    const ctrl = new AbortController();
+    const fetchImpl = platform(calls, {}, ({ signal }) => {
+      ctrl.abort(new Error("shutdown (SIGINT)"));
+      signal?.throwIfAborted();
+    });
+    const attachments = await attach({ "report.pdf": "%PDF-1.7", "notes.txt": "hello" });
+
+    await expect(run({ fetchImpl, attachments }, ctrl.signal)).rejects.toThrow(
+      /^shutdown \(SIGINT\)$/,
+    );
+    expect(sent(calls)).toEqual(["POST https://app.example.com/api/uploads"]);
+  });
+
+  it("does not launch when the signal comes as the last upload ends", async () => {
+    const calls: FetchCall[] = [];
+    const ctrl = new AbortController();
+    const fetchImpl = platform(calls, {}, () => ctrl.abort(new Error("shutdown (SIGINT)")));
+    const attachments = await attach({ "report.pdf": "%PDF-1.7" });
+
+    await expect(run({ fetchImpl, attachments }, ctrl.signal)).rejects.toThrow("shutdown (SIGINT)");
+    expect(sent(calls)).toHaveLength(2);
+  });
+
+  for (const { name, wrong } of [
+    { name: "a path that does not exist", wrong: () => join(dir, "missing.pdf") },
+    { name: "a folder", wrong: () => dir },
+  ]) {
+    it(`refuses ${name}, naming it`, async () => {
+      await writeFile(join(dir, "report.pdf"), "%PDF-1.7");
+      await expect(readAttachments([join(dir, "report.pdf"), wrong()])).rejects.toThrow(
+        `--attach ${wrong()} cannot be read.`,
+      );
+    });
+  }
+
+  it("refuses a file it may not read, naming it", async () => {
+    if (process.getuid?.() === 0) return; // root bypasses unix perms
+    const path = join(dir, "report.pdf");
+    await writeFile(path, "%PDF-1.7", { mode: 0o000 });
+    await expect(readAttachments([path])).rejects.toThrow(`--attach ${path} cannot be read.`);
   });
 });
 
@@ -1289,6 +1528,25 @@ describe("runRemote — error paths", () => {
         "  @appstrate/gmail: Integration '@appstrate/gmail' is not connected (not_connected)\n" +
         "  @appstrate/clickup: must_choose_connection (must_choose_connection)",
     );
+  });
+
+  it("gives the platform's own reason for any other refusal", async () => {
+    const detail =
+      "Agent '@system/hello-world' needs a message to start: send `message`, with a `text`.";
+    const fetchImpl = makeFetchImpl(
+      {
+        "POST /api/agents/@system/hello-world/run": {
+          status: 400,
+          contentType: "application/problem+json",
+          body: { code: "message_required", detail },
+        },
+      },
+      [],
+    );
+
+    await expect(
+      runRemote(withCapturedWriters(buildBaseOpts({ fetchImpl })), new AbortController().signal),
+    ).rejects.toMatchObject({ name: "RemoteRunError", status: 400, hint: detail });
   });
 
   it("throws RemoteRunError when trigger response lacks an id", async () => {

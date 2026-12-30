@@ -108,14 +108,22 @@ import {
   ExecutionModeError,
   type ExecutionMode,
 } from "./run/mode.ts";
+import { readAttachments } from "./run/attachments.ts";
 import { runRemote } from "./run/remote-runner.ts";
 import { resolveSignalPolicy, readStdinIsTty } from "./run/signal-policy.ts";
-import { resolveLocalInput, validateLocalInput, type StoredInputLayer } from "./run/input.ts";
+import {
+  resolveLocalInput,
+  resolveLocalMessage,
+  validateLocalInput,
+  type StoredInputLayer,
+} from "./run/input.ts";
 import { onShutdown, shutdownSignal, shutdownExitCode } from "../lib/shutdown.ts";
 
 export interface RunCommandOptions {
   profile?: string;
   bundle: string;
+  message?: string;
+  attach?: string[];
   input?: string;
   inputFile?: string;
   snapshot?: string;
@@ -292,6 +300,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   const storedInput: StoredInputLayer | undefined = inheritedConfig.inherited
     ? { values: inheritedConfig.inputValues, lockedFields: inheritedConfig.lockedInputFields }
     : undefined;
+  const message = resolveLocalMessage(bundle, opts.message, storedInput);
   const callerInput = await resolveInput(opts);
   const input = resolveLocalInput(bundle, callerInput, storedInput);
   validateLocalInput(bundle, input);
@@ -314,7 +323,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
   const context = mergeSnapshotIntoContext(baseContext, snapshot);
   // Refused before a run is registered on the instance, which would record it failed. The task
   // does not depend on which integrations get wired.
-  renderLocalPrompt(cliPromptInputs(bundle, context, [], new Set()));
+  renderLocalPrompt(cliPromptInputs(bundle, context, [], new Set(), message));
   // `--integrations none` is the caller's choice to run without them: a required one does not stop
   // the run, and one it does not serve is not warned about.
   const enforceRequired = mode !== "none";
@@ -535,6 +544,7 @@ async function runCommandLocal(opts: RunCommandOptions): Promise<void> {
       context,
       notStarted,
       new Set([...apiCall.integrationIds, ...remoteMcp.integrationIds, ...servedLocally]),
+      message,
     );
 
     // Start the sink liveness heartbeat when reporting to a platform.
@@ -645,6 +655,9 @@ async function runCommandRemote(
     throw new ExecutionModeError("remote mode requires an `@scope/agent` package id");
   }
 
+  // Before the credentials, whose refresh would already be a request.
+  const attachments = await readAttachments(opts.attach ?? []);
+
   // `buildResolverInputs("remote", …)` always returns a `RemoteResolverInputs`
   // (with `bearerToken`) or throws — the `null` / `LocalResolverInputs`
   // branches are reserved for `mode === "local"` / `"none"`.
@@ -681,6 +694,8 @@ async function runCommandRemote(
       scope: target.scope,
       name: target.name,
       spec: target.spec,
+      message: opts.message,
+      attachments,
       input,
       ...(opts.model != null ? { modelId: opts.model } : {}),
       ...(opts.connectionOverrides ? { connectionOverrides: opts.connectionOverrides } : {}),
@@ -877,8 +892,8 @@ export function renderLocalPrompt(inputs: Parameters<typeof renderPlatformPrompt
   const prompt = renderPlatformPrompt(inputs);
   if (prompt.task.trim() === "") {
     throw new Error(
-      "The agent's prompt (prompt.md) is empty and the run has no input to give it a task: " +
-        "write the prompt, or pass an input.",
+      "The agent's prompt (prompt.md) is empty and the run has neither a message nor an input to " +
+        "give it a task: write the prompt, or pass one of them.",
     );
   }
   return prompt;
@@ -937,6 +952,7 @@ export function cliPromptInputs(
   context: ExecutionContext,
   unavailable: ReadonlyArray<{ id: string; reason: string }>,
   wiredIntegrationIds: ReadonlySet<string>,
+  message?: string,
 ): PlatformPromptOptions {
   const withoutServer = new Set(unavailable.map(({ id }) => id));
   const inputs = buildPlatformPromptInputs(bundle, context, {
@@ -944,6 +960,7 @@ export function cliPromptInputs(
     resourceReadTool: READ_RESOURCE_TOOL,
     unavailableIntegrations: unavailable.filter(({ id }) => !wiredIntegrationIds.has(id)),
     availableIntegrationIds: wiredIntegrationIds,
+    message,
   });
   return {
     ...inputs,
@@ -1213,6 +1230,7 @@ async function registerReportSession(
       mode,
       fallback,
       input: callerInput,
+      message: opts.message,
       ttlSeconds: opts.sinkTtl,
       connectionOverrides: opts.connectionOverrides,
     },

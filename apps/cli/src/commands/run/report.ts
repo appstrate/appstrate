@@ -45,6 +45,8 @@ interface ReportOptions {
    * and refuses one it holds locked.
    */
   input: Record<string, unknown>;
+  /** The text said to the agent, recorded on the run. */
+  message?: string | undefined;
   /** Requested sink TTL in seconds. Clamped by the server. */
   ttlSeconds?: number;
   /** `--connection` picks, sent as the body's `connection_overrides`. */
@@ -165,6 +167,7 @@ export async function startReportSession(
   const baseBody = {
     spaceId: ctx.spaceId,
     input: opts.input,
+    ...(opts.message !== undefined ? { message: { text: opts.message } } : {}),
     contextSnapshot: truncateSnapshot(contextSnapshot),
     ...sink,
     ...(opts.connectionOverrides ? { connection_overrides: opts.connectionOverrides } : {}),

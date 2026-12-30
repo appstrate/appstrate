@@ -147,7 +147,7 @@ describe("local run — an integration that gives the run its workspace", () => 
 describe("renderLocalPrompt", () => {
   const context = { runId: "run_x", input: {} };
 
-  it("refuses an agent whose prompt is blank and whose run has no input", () => {
+  it("refuses an agent whose prompt is blank and whose run has neither message nor input", () => {
     expect(() => renderLocalPrompt({ template: " \n", context })).toThrow(/prompt\.md\) is empty/);
   });
 
@@ -156,5 +156,11 @@ describe("renderLocalPrompt", () => {
     expect(
       renderLocalPrompt({ template: "", context: { ...context, input: { a: 1 } } }).task,
     ).not.toBe("");
+  });
+
+  it("takes a message alone as the task", () => {
+    expect(renderLocalPrompt({ template: "", context, message: "Sort my inbox." }).task).toContain(
+      "Sort my inbox.",
+    );
   });
 });

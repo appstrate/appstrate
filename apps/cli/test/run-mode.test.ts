@@ -123,8 +123,24 @@ describe("validateOptsForMode — local mode", () => {
     }
   });
 
-  it("stays silent when the tri-state flag is absent", () => {
-    expect(() => validateOptsForMode("local", { cancelOnExit: undefined })).not.toThrow();
+  it("rejects --attach in local mode, listed with every other refused flag", () => {
+    try {
+      validateOptsForMode("local", { cancelOnExit: true, attach: ["./report.pdf"] });
+      throw new Error("expected throw");
+    } catch (err) {
+      if (!(err instanceof ExecutionModeError)) throw err;
+      expect(err.message).toContain("  --cancel-on-exit — ");
+      expect(err.message).toContain(
+        "  --attach — a file the platform stores cannot reach a run executed on this machine",
+      );
+      expect(err.hint).toMatch(/--remote/);
+    }
+  });
+
+  it("stays silent when neither remote-only flag was passed", () => {
+    expect(() =>
+      validateOptsForMode("local", { cancelOnExit: undefined, attach: [] }),
+    ).not.toThrow();
   });
 });
 
@@ -136,6 +152,10 @@ describe("validateOptsForMode — remote mode", () => {
   it("accepts --cancel-on-exit in both directions (remote-only flag)", () => {
     expect(() => validateOptsForMode("remote", { cancelOnExit: true })).not.toThrow();
     expect(() => validateOptsForMode("remote", { cancelOnExit: false })).not.toThrow();
+  });
+
+  it("accepts --attach (remote-only flag)", () => {
+    expect(() => validateOptsForMode("remote", { attach: ["./report.pdf"] })).not.toThrow();
   });
 
   it("accepts --integrations=remote (the implicit default)", () => {

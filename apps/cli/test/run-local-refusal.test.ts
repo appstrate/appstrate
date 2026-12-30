@@ -16,34 +16,58 @@ const AGENT = {
   display_name: "Hello",
 };
 
-describe("appstrate run — local refusal", () => {
-  it("refuses a blank prompt with no input before registering a run on the instance", async () => {
-    const requests: string[] = [];
-    const server = Bun.serve({
-      port: 0,
-      fetch: (req) => {
-        requests.push(`${req.method} ${new URL(req.url).pathname}`);
-        return new Response("unexpected", { status: 500 });
-      },
-    });
-    try {
-      const { stdout, stderr, exitCode } = await runLocalBundle(agentBundle(AGENT, " \n"), {
-        instance: `http://127.0.0.1:${server.port}`,
-        args: [
-          "--model-api",
-          "anthropic-messages",
-          "--model",
-          "claude-test",
-          "--llm-api-key",
-          "sk-test",
-        ],
-      });
+/** It needs a message, and a parameter. */
+const DEMANDING = {
+  ...AGENT,
+  input: {
+    schema: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
+  },
+  _meta: { "dev.appstrate/interaction": { message: { required: true } } },
+};
 
-      expect(stdout + stderr).toContain("prompt.md) is empty");
-      expect(exitCode).not.toBe(0);
-      expect(requests).toEqual([]);
-    } finally {
-      server.stop(true);
-    }
-  }, 30_000);
+describe("appstrate run — local refusal", () => {
+  for (const { name, agent, prompt, refusal } of [
+    {
+      name: "a blank prompt with neither message nor input",
+      agent: AGENT,
+      prompt: " \n",
+      refusal: "prompt.md) is empty",
+    },
+    {
+      name: "a missing message, ahead of a missing parameter",
+      agent: DEMANDING,
+      prompt: "Do it.",
+      refusal: "Agent '@acme/hello' needs a message to start: pass --message <text>.",
+    },
+  ]) {
+    it(`refuses ${name} before registering a run on the instance`, async () => {
+      const requests: string[] = [];
+      const server = Bun.serve({
+        port: 0,
+        fetch: (req) => {
+          requests.push(`${req.method} ${new URL(req.url).pathname}`);
+          return new Response("unexpected", { status: 500 });
+        },
+      });
+      try {
+        const { stdout, stderr, exitCode } = await runLocalBundle(agentBundle(agent, prompt), {
+          instance: `http://127.0.0.1:${server.port}`,
+          args: [
+            "--model-api",
+            "anthropic-messages",
+            "--model",
+            "claude-test",
+            "--llm-api-key",
+            "sk-test",
+          ],
+        });
+
+        expect(stdout + stderr).toContain(refusal);
+        expect(exitCode).not.toBe(0);
+        expect(requests).toEqual([]);
+      } finally {
+        server.stop(true);
+      }
+    }, 30_000);
+  }
 });

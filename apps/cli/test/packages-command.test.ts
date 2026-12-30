@@ -336,6 +336,24 @@ function skill(overrides: Partial<FakePackage> = {}): FakePackage {
   };
 }
 
+/** An agent whose manifest declares `message`, or none. */
+function agent(message?: Record<string, unknown>): FakePackage {
+  const manifest = {
+    name: "@acme/triage",
+    type: "agent",
+    version: "1.0.0",
+    ...(message ? { _meta: { "dev.appstrate/interaction": { message } } } : {}),
+  };
+  return skill({
+    id: manifest.name,
+    type: "agent",
+    draft: { lock: 3, manifest, files: { "prompt.md": "Sort the inbox.\n" } },
+  });
+}
+
+const NEEDS_MESSAGE =
+  "warning: This agent needs a message to work. A platform that does not support Appstrate messages could run it without a request.\n";
+
 const configHome = useTempConfigHome("appstrate-cli-packages-cfg-");
 const originalFetch = globalThis.fetch;
 const originalHome = process.env.HOME;
@@ -958,6 +976,21 @@ describe("packages push", () => {
       "Created @acme/fresh in space spc_mine and published its first version 1.0.0",
     );
   });
+
+  it("warns when the agent it creates, published at once, requires a message", async () => {
+    createPackageServer([]).install();
+    const dir = join(root, "triage");
+    await mkdir(dir);
+    const { draft } = agent({ required: true });
+    await writeFile(join(dir, "manifest.json"), JSON.stringify(draft.manifest));
+    await writeFile(join(dir, "prompt.md"), "Sort the inbox.\n");
+    const { io, stdout, stderr } = createMemoryIO();
+
+    await packagesPushCommand({ dir, create: true }, io);
+
+    expect(stdout()).toContain("Created @acme/triage");
+    expect(stderr()).toBe(NEEDS_MESSAGE);
+  });
 });
 
 describe("packages publish", () => {
@@ -982,6 +1015,22 @@ describe("packages publish", () => {
     expect(status.stdout()).toContain("clean");
     expect(status.stdout()).not.toContain("edited elsewhere");
   });
+
+  for (const { name, message, warning } of [
+    { name: "requires a message", message: { required: true }, warning: NEEDS_MESSAGE },
+    { name: "takes a message without requiring it", message: { required: false }, warning: "" },
+    { name: "takes no message", message: undefined, warning: "" },
+  ]) {
+    it(`${warning ? "warns of" : "says nothing of"} an agent that ${name}`, async () => {
+      createPackageServer([agent(message)]).install();
+      const { io, stdout, stderr } = createMemoryIO();
+
+      await packagesPublishCommand({ package: "@acme/triage" }, io);
+
+      expect(stdout()).toBe("Published @acme/triage@1.0.1\n");
+      expect(stderr()).toBe(warning);
+    });
+  }
 
   it("carries only the version into a synced folder, keeping its own manifest edits", async () => {
     const pkg = skill();

@@ -233,6 +233,20 @@ describe("startReportSession — source discrimination", () => {
     expect(stub.calls.map(({ body }) => body.input)).toEqual([input, input]);
   });
 
+  it("sends the message beside the input, and no key without one", async () => {
+    for (const message of ["  Sort my inbox.\n", undefined]) {
+      await resolveReportSession(
+        { bundle: "./agent.afps", report: "true", json: true, message },
+        makeBundle(),
+        { kind: "path", path: "./agent.afps", label: "./agent.afps" },
+        REPORT_CTX,
+        {},
+      );
+    }
+    expect(stub.calls[0]!.body.message).toEqual({ text: "  Sort my inbox.\n" });
+    expect(stub.calls[1]!.body).not.toHaveProperty("message");
+  });
+
   it("states the runner protocol it speaks on the launch", async () => {
     await startReportSession(
       { kind: "inline", bundle: makeBundle() },

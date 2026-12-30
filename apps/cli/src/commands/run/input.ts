@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Input resolution + validation for a LOCAL `appstrate run`.
+ * Message and input resolution + validation for a LOCAL `appstrate run`.
  *
  * The platform resolves an agent's declared defaults and the per-space
  * stored values on every launch, then validates the result against the
@@ -9,7 +9,8 @@
  * this module runs the same two steps with the same shared implementations
  * (`@appstrate/core/input-resolution`, `@appstrate/core/schema-validation`) —
  * otherwise `appstrate run @scope/agent` executes the same agent with
- * different parameters than the dashboard would.
+ * different parameters than the dashboard would. The message is judged first,
+ * as there, by the platform's own rule (`@appstrate/core/agent-message`).
  *
  * Kept out of `commands/run.ts`: these are pure functions over a manifest, and
  * living in the 1300-line command file forced their test to import PiRunner,
@@ -18,6 +19,12 @@
  */
 
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import {
+  AGENT_MESSAGE_MAX_BYTES,
+  isBlankMessage,
+  judgeMessage,
+  readAgentMessage,
+} from "@appstrate/core/agent-message";
 import type { JSONSchemaObject } from "@appstrate/core/form";
 import { resolveEffectiveInput } from "@appstrate/core/input-resolution";
 import { validateAgainstSchema } from "@appstrate/core/schema-validation";
@@ -50,6 +57,36 @@ export class LockedInputFieldError extends Error {
     );
     this.name = "LockedInputFieldError";
   }
+}
+
+/** `text` as it was written, `undefined` when it is blank. Throws when the agent cannot be given it. */
+export function resolveLocalMessage(
+  bundle: Bundle,
+  text: string | undefined,
+  stored?: StoredInputLayer | undefined,
+): string | undefined {
+  const manifest = rootManifest(bundle);
+  const agent = `Agent '${manifest?.name}'`;
+  const message = { text };
+  switch (judgeMessage({ declaration: readAgentMessage(manifest), message, newRequest: true })) {
+    case "message_required":
+      throw new Error(`${agent} needs a message to start: pass --message <text>.`);
+    case "message_too_large":
+      throw new Error(
+        `${agent} takes a message of ${AGENT_MESSAGE_MAX_BYTES} bytes at most in UTF-8: shorten --message.`,
+      );
+    case "agent_takes_no_message": {
+      const fields = Object.keys(readBundleInputSchema(bundle)?.properties ?? {}).filter(
+        (field) => !stored?.lockedFields.includes(field),
+      );
+      throw new Error(
+        fields.length > 0
+          ? `${agent} takes no message: drop --message, and give its parameters (${fields.join(", ")}) with --input.`
+          : `${agent} takes no message, and no parameter either: drop --message.`,
+      );
+    }
+  }
+  return isBlankMessage(message) ? undefined : text;
 }
 
 /**
@@ -143,11 +180,13 @@ export function validateLocalInput(
  * schema (so default resolution is a no-op).
  */
 function readBundleInputSchema(bundle: Bundle): JSONSchemaObject | undefined {
-  const rootPkg = bundle.packages.get(bundle.root);
-  const manifest = rootPkg?.manifest as Record<string, unknown> | undefined;
-  const section = manifest?.input;
+  const section = rootManifest(bundle)?.input;
   if (!section || typeof section !== "object" || Array.isArray(section)) return undefined;
   const schema = (section as Record<string, unknown>).schema;
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) return undefined;
   return schema as JSONSchemaObject;
+}
+
+function rootManifest(bundle: Bundle): Record<string, unknown> | undefined {
+  return bundle.packages.get(bundle.root)?.manifest as Record<string, unknown> | undefined;
 }
