@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "sdk_version": "1.8.0",
-  "source_version": "sha256-ffb3e8de5621d5ed7ae434a522403237678c9e147bf5fd1d4ae546689c68a78c",
-  "serial": 1798574486,
+  "source_version": "sha256-ddd18bd0a393b33d62cad3b541cd3ccd3ede9662034c5571bd3ee7b5dc9a62b6",
+  "serial": 1798659473,
   "records": [
     {
       "provider": "amazon-bedrock",
@@ -1895,6 +1895,42 @@
     {
       "provider": "fireworks",
       "api": "anthropic-messages",
+      "id": "accounts/fireworks/routers/muse-spark-open-ultrafast",
+      "name": "Muse Spark Open Ultra-fast",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 3.125,
+        "output": 10.625,
+        "cacheRead": 0.375,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": null
+      },
+      "compat": {
+        "allowEmptySignature": true,
+        "sendSessionAffinityHeaders": true,
+        "supportsEagerToolInputStreaming": false,
+        "supportsCacheControlOnTools": false,
+        "supportsLongCacheRetention": false,
+        "forceAdaptiveThinking": true
+      }
+    },
+    {
+      "provider": "fireworks",
+      "api": "anthropic-messages",
       "id": "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot",
       "name": "Nemotron 3 Ultra 550B A55B Spot",
       "reasoning": true,
@@ -2329,9 +2365,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.15,
-        "cacheRead": 0,
+        "input": 0.03,
+        "output": 0.18,
+        "cacheRead": 0.003,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -2360,7 +2396,7 @@
         "image"
       ],
       "cost": {
-        "input": 0.05,
+        "input": 0.03,
         "output": 0.15,
         "cacheRead": 0.018,
         "cacheWrite": 0
@@ -2484,9 +2520,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.056,
-        "output": 0.2248,
-        "cacheRead": 0.0024,
+        "input": 0.055,
+        "output": 0.165,
+        "cacheRead": 0.00165,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -4008,8 +4044,8 @@
         "text"
       ],
       "cost": {
-        "input": 0.5,
-        "output": 1.337,
+        "input": 0.496,
+        "output": 1.451,
         "cacheRead": 0.015,
         "cacheWrite": 0
       },
@@ -4345,9 +4381,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.015,
-        "output": 0.06,
-        "cacheRead": 0.0003,
+        "input": 0.15,
+        "output": 0.6,
+        "cacheRead": 0.003,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -4379,13 +4415,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.038,
-        "output": 0.135,
-        "cacheRead": 0.002,
+        "input": 0.05,
+        "output": 0.15,
+        "cacheRead": 0,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 943718,
+      "maxTokens": 384000,
       "thinkingLevelMap": {
         "off": "none",
         "minimal": null,
@@ -5369,12 +5405,12 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.15,
-        "cacheRead": 0,
+        "input": 0.06,
+        "output": 0.36,
+        "cacheRead": 0.003,
         "cacheWrite": 0
       },
-      "contextWindow": 500000,
+      "contextWindow": 1048576,
       "maxTokens": 65536,
       "thinkingLevelMap": {
         "off": "none",
@@ -6761,7 +6797,7 @@
         "input": 0.3,
         "output": 1.2,
         "cacheRead": 0.006,
-        "cacheWrite": 0.3
+        "cacheWrite": 0
       },
       "contextWindow": 1048576,
       "maxTokens": 131072,
