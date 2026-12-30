@@ -8,6 +8,7 @@ import {
   activityFacts,
   activityRunning,
   activityStep,
+  blockKey,
   filterTranscriptItems,
   foundInside,
   itemAsText,
@@ -692,6 +693,27 @@ describe("the calls a message in progress holds", () => {
     expect(new Set(writes).size).toBe(2);
     const entry = { ...assistant("1", parts), message: "m" };
     expect(activities([entry], [], { running: true })).toEqual(writes);
+  });
+
+  it("leave each text its key once it is stored, several in a row being one", () => {
+    const text = (content: string) => ({ type: "text" as const, content });
+    const parts = [text("Here"), text(" it is"), c("c1"), text("Done")];
+    const live = [
+      {
+        turn_id: "trn_1",
+        message: "m",
+        seq: 1,
+        parts: parts.map((part, index) => ({ index, content: "{", ...part })),
+      },
+    ];
+    const keys = (...read: Parameters<typeof transcriptItems>) =>
+      transcriptBlocks(transcriptItems(...read)).map(blockKey);
+    const written = keys([], live, { running: true });
+    expect(new Set(written).size).toBe(4);
+    const stored = [parts[0]!, parts[1]!, { ...c("c1"), arguments: {} }, parts[3]!];
+    const entry = { ...assistant("1", stored as Parameters<typeof assistant>[1]), message: "m" };
+    const [first, activity, second] = keys([entry], [], { running: true });
+    expect(written).toEqual([first!, "live:m:1", second!, activity!]);
   });
 
   describe("leave each other activity of the message its id", () => {

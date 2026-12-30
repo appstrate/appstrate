@@ -38,6 +38,7 @@ import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
   agentAnswerText,
   transcriptItems,
+  writtenText,
   type StepEntry,
   type TranscriptItem,
   type UserPart,
@@ -521,7 +522,7 @@ export function replyItems(message: AssistantThreadMessage): readonly Transcript
 function itemText(item: TranscriptItem): string | null {
   if (item.kind === "tool") return shownRunOf(item.response?.response).answer;
   if (item.kind !== "message") return null;
-  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
+  const text = writtenText(item);
   return text.trim() ? text : null;
 }
 

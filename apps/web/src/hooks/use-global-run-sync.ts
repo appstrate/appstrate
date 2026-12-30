@@ -89,7 +89,7 @@ function readContextChatSessionId(init: unknown): unknown {
  * than restarts one that holds no data yet (a conversation's detail on every mount): it is awaited
  * and followed by one read, never cancelled, never taken for the answer (`applyCacheEffects`).
  */
-function refreshChatSession(qc: QueryClient, sessionId: string | undefined) {
+export function refreshChatSession(qc: QueryClient, sessionId: string | undefined) {
   void applyCacheEffects(qc, [{ refresh: (key) => matchesChatSessionQuery(key, sessionId) }]);
 }
 
@@ -397,7 +397,7 @@ export function handleSSEMessage(
   }
 
   if (ended && evt.conversationId) {
-    // It has read the messages before it, which any schedule of the space may have launched.
+    // It has read the messages it follows, which any schedule of the space may have launched.
     for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
     broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));
   }

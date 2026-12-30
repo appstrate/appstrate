@@ -12,6 +12,13 @@ import { cn } from "../cn.ts";
 /** The column a thread is read in. */
 export const THREAD_WIDTH_CLASS = "w-full max-w-2xl";
 
+/** The column that holds it with its side margins, which add to that width. */
+export const THREAD_COLUMN_CLASS = "mx-auto w-full max-w-[44rem] px-4";
+
+/** The box a message is written in. The gap between its rows is each caller's. */
+export const COMPOSER_FRAME_CLASS =
+  "bg-card flex w-full flex-col rounded-xl border px-3 py-2 shadow-sm";
+
 /** The person's side: their files ({@link UserTurnFiles}), then their words ({@link UserBubble}). */
 export function UserTurn({ className, ...props }: React.ComponentProps<"div">) {
   return (

@@ -367,10 +367,12 @@ export type EnrichedRun = RunWireDto & {
   /** Detail read only — whether the caller may reply to this run of their assistant, in the chat. */
   can_reply?: boolean;
   /**
-   * Detail read only — whether the caller may go on with this run's exchange by a message alone,
-   * whatever state it is in.
+   * Detail read only — whether the caller may go on with this run's exchange by a message,
+   * whatever state it is in. The agent's input says what else the launch requires.
    */
   can_message?: boolean;
+  /** Detail read only — the agent conversation of the caller's this run is a message of, in their chat. */
+  agent_conversation_id?: string | null;
   /** Detail read only — what the run asked before it ended; null for a run that ended on no question. */
   question?: RunQuestion | null;
 };

@@ -56,6 +56,7 @@ column chat_session_spaces.session_id text not null
 column chat_session_spaces.space_id text not null
 column chat_sessions.active_stream_id text
 column chat_sessions.created_at timestamp with time zone not null default now()
+column chat_sessions.exchange_id text
 column chat_sessions.generation jsonb
 column chat_sessions.head_run_id text
 column chat_sessions.id text not null
@@ -640,6 +641,7 @@ column runs.agent_name text
 column runs.agent_scope text
 column runs.api_key_id text
 column runs.artifacts jsonb
+column runs.authored_fields text[]
 column runs.boot_deadline_at timestamp with time zone
 column runs.chat_end_owed boolean not null default false
 column runs.checkpoint jsonb
@@ -874,6 +876,7 @@ constraint chat_messages uq_chat_messages_session_message UNIQUE (session_id, me
 constraint chat_session_spaces chat_session_spaces_session_id_space_id_pk PRIMARY KEY (session_id, space_id)
 constraint chat_session_spaces chat_session_spaces_session_org_fk FOREIGN KEY (session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
 constraint chat_session_spaces chat_session_spaces_space_org_fk FOREIGN KEY (space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE CASCADE
+constraint chat_sessions chat_sessions_agent_holds_nothing CHECK (((exchange_id IS NULL) OR ((space_id IS NOT NULL) AND (head_run_id IS NOT NULL) AND (NOT restricted) AND (model_id IS NULL) AND (generation IS NULL) AND (last_answer_entry_id IS NULL) AND (last_read_entry_id IS NULL) AND skill_discovery AND (pinned_skills = '{}'::text[]))))
 constraint chat_sessions chat_sessions_head_run_id_org_id_fk FOREIGN KEY (head_run_id, org_id) REFERENCES runs(id, org_id) ON DELETE SET NULL (head_run_id)
 constraint chat_sessions chat_sessions_org_id_organizations_id_fk FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint chat_sessions chat_sessions_pkey PRIMARY KEY (id)
@@ -1266,6 +1269,7 @@ index CREATE INDEX idx_audit_events_org_created ON public.audit_events USING btr
 index CREATE INDEX idx_audit_events_resource ON public.audit_events USING btree (resource_type, resource_id)
 index CREATE INDEX idx_chat_messages_session_seq ON public.chat_messages USING btree (session_id, seq)
 index CREATE INDEX idx_chat_session_spaces_space ON public.chat_session_spaces USING btree (space_id)
+index CREATE INDEX idx_chat_sessions_exchange ON public.chat_sessions USING btree (exchange_id) WHERE (exchange_id IS NOT NULL)
 index CREATE INDEX idx_chat_sessions_head_run ON public.chat_sessions USING btree (head_run_id) WHERE (head_run_id IS NOT NULL)
 index CREATE INDEX idx_chat_sessions_org_user ON public.chat_sessions USING btree (org_id, user_id)
 index CREATE INDEX idx_chat_sessions_space_user ON public.chat_sessions USING btree (space_id, user_id)

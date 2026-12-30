@@ -237,6 +237,7 @@ const MIME_EXTENSIONS: ReadonlyMap<string, string> = new Map([
   ["application/x-yaml", "yaml"],
   ["application/yaml", "yaml"],
   ["application/pdf", "pdf"],
+  ["application/zip", "zip"],
   ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
   ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
   ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"],

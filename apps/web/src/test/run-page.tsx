@@ -3,21 +3,23 @@
 /** A run's page mounted for real over a fake API that holds one exchange, for the tests of its Journal. */
 
 import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
-import { act, Suspense } from "react";
+import { act, Suspense, type ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ChatAgentCommand } from "@appstrate/shared-types/chat/commands";
+import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
 import type { RunPageState } from "../hooks/use-run-page-href.ts";
-import { runRest, studioPath } from "../lib/addresses.ts";
+import { chatRest, chatStartRest, runRest, studioPath } from "../lib/addresses.ts";
 import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
+import { agentConversationRow } from "../../../../packages/module-chat/test/test-host.ts";
 import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { mountNode, nameOf } from "./mount-node.tsx";
 import { PageRequest } from "./page-request.ts";
@@ -90,8 +92,8 @@ interface Shown {
   limitedTo?: string;
   /** What the reader may do in the other space, when it is not `permissions`. */
   elsewhere?: string[];
-  /** The runs of the exchange cannot be read. */
-  exchange?: "failed";
+  /** The runs of the exchange cannot be read, or are never answered. */
+  exchange?: "failed" | "held";
   /** The runs that cannot be read by themselves, and why; read at each read. */
   unread?: Record<string, Error>;
   /** The runs whose own read is answered once this settles. */
@@ -100,8 +102,6 @@ interface Shown {
   agent?: object | ((version?: string) => unknown);
   /** The agents of the organization's library. */
   library?: unknown[];
-  /** The runs on both sides of the page's are asked for. */
-  whole?: boolean;
   /** The parts near the screen as the page opens; all of them by default. */
   near?: readonly string[];
   /** What a transcript's stream answers; it stays open, silent, by default. */
@@ -110,12 +110,27 @@ interface Shown {
   post?: (path: string, init: Posted) => unknown;
   /** What marking a run read changes on the server. */
   onRead?: () => void;
+  /** Opened in the chat instead: the conversations its reader has, the first one on screen. */
+  chat?: AgentConversationRow[];
+  /** Opened in the chat on a new conversation that starts from this run. */
+  startsFrom?: string;
+  /** The chat's list, and the conversation's own read, are answered once this settles. */
+  chatHeld?: Promise<unknown>;
+  /** What else is said of the space `spc_a`. */
+  spaces?: Parameters<typeof testSpace>[3];
 }
+
+/** A conversation of its reader's in the exchange `run_1` opened, whose last message is its run `n`. */
+export const chatOn = (n: number, over: Partial<AgentConversationRow> = {}) =>
+  agentConversationRow({ id: "chs_1", runId: `run_${n}`, runNumber: n, ...over });
 
 const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
 
-/** Called once per file, at its head, with what `installPlainDocument` returned. */
-export function runPage(container: () => HTMLElement) {
+/**
+ * Called once per file, at its head, with what `installPlainDocument` returned; `chatPage` for the
+ * files that open the chat.
+ */
+export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
   /** What the observed parts come near the screen by, by run. */
   const watched = new Map<string, () => void>();
   class FakeIntersectionObserver {
@@ -135,7 +150,7 @@ export function runPage(container: () => HTMLElement) {
   let stream: Shown["stream"];
   let onRead: Shown["onRead"];
   /** What the chat's own routes answer. */
-  let ofChat: (url: URL) => unknown = () => undefined;
+  let ofChat: (url: URL, method: string, body: string) => unknown = () => undefined;
   let leave = () => {};
   const streams: string[] = [];
   const slugs = orgSlugStore.getState();
@@ -160,15 +175,20 @@ export function runPage(container: () => HTMLElement) {
   });
   beforeEach(() => {
     streams.length = 0;
-    globalThis.fetch = ((input: string | Request) => {
+    globalThis.fetch = (async (input: string | Request) => {
       const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
       const { pathname, searchParams } = url;
       if (pathname.endsWith("/realtime/transcript")) {
         streams.push(searchParams.get("runId")!);
-        if (stream) return Promise.resolve(stream());
+        if (stream) return stream();
       }
-      const answer = ofChat(url);
-      if (answer) return Promise.resolve(Response.json(answer));
+      const [method, body] =
+        typeof input === "string" ? ["GET", ""] : [input.method, await input.text()];
+      const answer = await ofChat(url, method, body);
+      if (answer instanceof ApiError) {
+        return Response.json({ code: answer.code, detail: answer.message }, { status: 404 });
+      }
+      if (answer) return Response.json(answer);
       return new Promise(() => {});
     }) as unknown as typeof fetch;
     put = spyOn(client, "PUT").mockImplementation((async () => {
@@ -192,16 +212,34 @@ export function runPage(container: () => HTMLElement) {
     const { permissions = MEMBER, space = "spc_a", rest = "", files = [] } = shown;
     const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
     const reads: string[] = [];
-    ofChat = ({ pathname, searchParams }) => {
+    const writes: string[] = [];
+    ofChat = async ({ pathname, searchParams }, method, body) => {
       if (pathname === "/api/orgs/org_1/chat/commands") {
         const spaceId = searchParams.get("spaceId");
         reads.push(`commands ${spaceId}`);
         return { skills: [], agents: shown.commands?.(spaceId) ?? [] };
       }
-      const id = /^\/api\/orgs\/org_1\/chat\/sessions\/(\w+)$/.exec(pathname)?.[1];
+      if (shown.chat && pathname === "/api/orgs/org_1/chat/sessions") {
+        await shown.chatHeld;
+        return { object: "list", data: shown.chat, hasMore: false };
+      }
+      const [, id, rest] =
+        /^\/api\/orgs\/org_1\/chat\/sessions\/(\w+)(\/.*)?$/.exec(pathname) ?? [];
       if (!id) return undefined;
-      reads.push(`conversation ${id}`);
+      if (method === "DELETE" || method === "PATCH") {
+        writes.push([method, id, body].filter(Boolean).join(" "));
+        const at = shown.chat!.findIndex((one) => one.id === id);
+        if (method === "DELETE") shown.chat!.splice(at, 1);
+        else shown.chat![at] = { ...shown.chat![at]!, ...JSON.parse(body) };
+        return {};
+      }
+      reads.push(`conversation ${id}${rest ?? ""}`);
+      if (shown.chat) {
+        await shown.chatHeld;
+        return shown.chat.find((one) => one.id === id) ?? new ApiError("not_found", "gone", 404);
+      }
       return {
+        object: "chat_session",
         id,
         spaceId: shown.limitedTo ?? null,
         restricted: shown.limitedTo !== undefined,
@@ -219,6 +257,7 @@ export function runPage(container: () => HTMLElement) {
       const answer = async () => {
         if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
           reads.push("exchange");
+          if (shown.exchange === "held") return new Promise(() => {});
           if (shown.exchange) throw new ApiError("forbidden", "no", 403);
           const fields = String(params.query.fields).split(",");
           const row = (run: EnrichedRun) =>
@@ -229,7 +268,7 @@ export function runPage(container: () => HTMLElement) {
           reads.push(`tree ${params.query.root_run_id}`);
           return list(shown.tree ?? []);
         }
-        if (path === "/api/orgs/{orgId}/agents") {
+        if (path === "/api/agents" || path === "/api/orgs/{orgId}/agents") {
           reads.push("agents");
           return list(shown.agents ?? []);
         }
@@ -269,6 +308,7 @@ export function runPage(container: () => HTMLElement) {
                 type: "object",
                 properties: { message: { type: "string" } },
               },
+              message_field: "message",
               locked_fields: [],
               in_force: { values: {}, sources: {} },
             },
@@ -324,13 +364,24 @@ export function runPage(container: () => HTMLElement) {
                 path="/o/:org/s/:space/agents/:scope/:name/runs/:runId"
                 element={<RunDetailPage />}
               />
+              <Route path="/o/:org/s/:space/chat/:conversationId?" element={chatPage} />
             </Routes>
           </Suspense>
           <HeaderSlotOutlet slot="panel" />
         </ShellFrameProvider>
       </TooltipProvider>,
-      [testSpace("spc_a", permissions), testSpace("spc_b", shown.elsewhere ?? permissions)],
-      studioPath({ org: "acme", space }, runRest("@acme/reporter", at)) + rest,
+      [
+        testSpace("spc_a", permissions, undefined, shown.spaces),
+        testSpace("spc_b", shown.elsewhere ?? permissions),
+      ],
+      studioPath(
+        { org: "acme", space },
+        shown.startsFrom
+          ? chatStartRest(shown.startsFrom)
+          : shown.chat
+            ? chatRest(shown.chat[0]?.id ?? "chs_1")
+            : runRest("@acme/reporter", at),
+      ) + rest,
     );
     leave = () => {
       mounted.unmount();
@@ -357,10 +408,6 @@ export function runPage(container: () => HTMLElement) {
       return most;
     };
     await settle();
-    if (shown.whole) {
-      const sides = mounted.names().filter((name) => /^Afficher les? .*runs? (pré|sui)/.test(name));
-      for (const side of sides) await mounted.press(side);
-    }
     if (shown.near) await comeNear(...shown.near);
     await settle();
     const elements = mounted.elements;
@@ -374,6 +421,7 @@ export function runPage(container: () => HTMLElement) {
     return {
       ...mounted,
       reads,
+      writes,
       streams,
       settle,
       comeNear,
@@ -381,10 +429,13 @@ export function runPage(container: () => HTMLElement) {
       /** To an address, or `-1`: Back. */
       go: (to: string | -1, state?: RunPageState) =>
         act(async () => void go(to as string, { state })),
-      /** Follows the first link that says `words`. */
+      /** Follows the link named `words`, else the first one that says them. */
       follow: (words: string) =>
         act(async () => {
-          const link = elements().find((at) => at.tagName === "A" && nameOf(at).includes(words))!;
+          const links = elements().filter(({ tagName }) => tagName === "A");
+          const link =
+            links.find((at) => nameOf(at) === words) ??
+            links.find((at) => nameOf(at).includes(words))!;
           propsOf(link).onClick({ button: 0, defaultPrevented: false, preventDefault() {} });
         }),
       /** Changes what the API answers, and says it did as a run's event does. */

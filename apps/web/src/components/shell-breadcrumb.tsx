@@ -84,6 +84,17 @@ export function CrumbName({ crumb: { agent, label } }: { crumb: BreadcrumbEntry 
   );
 }
 
+/**
+ * Where the parent `i` leaves a header with no room for it: sooner before an agent, for its name to be
+ * read, and an agent's tile last of all, for the number of its run.
+ */
+const leavesClass = (entries: readonly BreadcrumbEntry[], i: number) => {
+  if (entries[i]!.agent !== undefined) return "@max-sm/bar:hidden";
+  return entries[i + 1]?.agent === undefined
+    ? "max-md:hidden @max-xl/bar:hidden"
+    : "max-md:hidden @max-4xl/bar:hidden";
+};
+
 /** The trail, in every shell's header; it titles the browser tab too. */
 export function ShellBreadcrumb() {
   const { t } = useTranslation("common");
@@ -103,10 +114,7 @@ export function ShellBreadcrumb() {
           <Fragment key={i}>
             {i > 0 && (
               <BreadcrumbSeparator
-                className={cn(
-                  "text-border shrink-0 select-none",
-                  entries[i - 1]!.agent === undefined && "max-md:hidden @max-xl/bar:hidden",
-                )}
+                className={cn("text-border shrink-0 select-none", leavesClass(entries, i - 1))}
               >
                 /
               </BreadcrumbSeparator>
@@ -116,9 +124,13 @@ export function ShellBreadcrumb() {
                 // The parents give way first, down to a first letter or two: never a bare separator.
                 i === entries.length - 1
                   ? "min-w-0"
-                  : crumb.agent === undefined
-                    ? "min-w-8 shrink-[999999] max-md:hidden @max-xl/bar:hidden"
-                    : "min-w-14 shrink-[999999] max-md:min-w-7 @max-xl/bar:min-w-7",
+                  : cn(
+                      "shrink-[999999]",
+                      crumb.agent === undefined
+                        ? "min-w-8"
+                        : "min-w-14 max-md:min-w-7 @max-xl/bar:min-w-7",
+                      leavesClass(entries, i),
+                    ),
               )}
             >
               {crumb.slot ? (

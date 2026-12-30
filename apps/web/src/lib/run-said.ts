@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import { isFileUri, strippedDataUriName } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
-import { runInputWithheld } from "./run-external-tools";
+import { agentAnswerText, type UserPart } from "@appstrate/ui/transcript/rows";
 
 export type RunSaid = {
   /** The person's words; `null` for none. */
   text: string | null;
-  /** Why they cannot be shown: past their retention, or not the reader's role to read. */
-  gone: "expired" | "withheld" | null;
+  /** They were kept until the end of their retention, and no longer are. */
+  expired: boolean;
   /** The names of the files sent inside the input itself, which are not stored: there is none to open. */
   inlineFileNames: string[];
 };
@@ -30,10 +31,10 @@ function valueText(value: unknown): string | null {
 
 /**
  * What a person said to launch `run`, its detail (`GET /api/runs/{id}`): an inline run's prompt, or
- * the value of its message field. `null` when they said nothing, as to a task agent: its input is
- * values (`PersonSide`).
+ * the value of its message field, when the reader is served it. `null` when they said nothing, as to
+ * a task agent: its input is values (`PersonSide`).
  */
-export function runSaid(run: EnrichedRun, canReadAgent: boolean): RunSaid | null {
+export function runSaid(run: EnrichedRun): RunSaid | null {
   const field = run.message_field;
   const inline = run.package_ephemeral;
   if (field === null && !inline) return null;
@@ -43,8 +44,33 @@ export function runSaid(run: EnrichedRun, canReadAgent: boolean): RunSaid | null
     .flatMap((value) => inlineFileName(value) ?? []);
   if (inline) {
     const text = run.inline_prompt || null;
-    return { text, gone: text ? null : "expired", inlineFileNames };
+    return { text, expired: !text, inlineFileNames };
   }
-  if (runInputWithheld(run, canReadAgent)) return { text: null, gone: "withheld", inlineFileNames };
-  return { text: valueText(input[field!]), gone: null, inlineFileNames };
+  return { text: valueText(input[field!]), expired: false, inlineFileNames };
+}
+
+/**
+ * What opens `run` on the person's side: the `reply` it opens on, and what else they `said`. A chat
+ * message says it in its transcript.
+ */
+export function runOpening(run: EnrichedRun, answer: QuestionOutcome | undefined) {
+  // Its message is what was said.
+  const reply = answer && !("in_message" in answer) ? answer : undefined;
+  // An inline run that answers keeps the prompt of the one that asked, which nobody said again.
+  const silent = run.message_session_id !== null || (reply && run.package_ephemeral);
+  return { reply, said: silent ? null : runSaid(run) };
+}
+
+/** What a copy of the person's side holds, as in the chat; `sent`: the parts of a chat message. */
+export function runOpeningText(
+  run: EnrichedRun,
+  sent: readonly UserPart[] | undefined,
+  answer: QuestionOutcome | undefined,
+): string {
+  const { reply, said } = runOpening(run, answer);
+  const texts = (sent ?? []).map((part) => {
+    if (part.type === "text") return part.content;
+    return part.type === "agent_answer" ? agentAnswerText(part) : "";
+  });
+  return [reply && agentAnswerText({ reply }), ...texts, said?.text].filter(Boolean).join("\n\n");
 }

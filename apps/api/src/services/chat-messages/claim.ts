@@ -12,6 +12,7 @@
 
 import { and, asc, eq, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
+import { assistantConversation } from "@appstrate/db/conversation-spaces";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   chatSessions,
@@ -132,8 +133,7 @@ async function lockConversation(
       .from(chatSessions)
       .where(
         and(
-          eq(chatSessions.id, claim.chatSessionId),
-          eq(chatSessions.orgId, claim.scope.orgId),
+          assistantConversation(claim.scope.orgId, claim.chatSessionId),
           eq(chatSessions.userId, claim.userId),
         ),
       )

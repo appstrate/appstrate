@@ -29,7 +29,6 @@ import { NotificationItemSkeleton } from "./notification-item";
 import { DeedSkeleton, SkeletonBadge, SkeletonLine } from "./skeleton-line";
 import { RunPanelFrame, RunPanelSubject, RunPanelToggle } from "./run-detail/run-panel-frame";
 import { useRunPanel, type RunPanel } from "./run-detail/use-run-panel";
-import { ThreadLine } from "./run-thread/thread-line";
 import { PanelColumns } from "./side-panel/panel-columns";
 import { PANEL_TEXT_CLASS, PanelPage } from "./side-panel/panel-page";
 import { MODEL_ROW_ACTIONS, MODEL_ROW_ITEM, MODEL_ROW_MENUS } from "./model-configs/row-layout";
@@ -40,9 +39,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { AgentTurn, THREAD_WIDTH_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
-import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
-import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
+import { COMPOSER_FRAME_CLASS, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
+import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
 import { SettingsHeading } from "./settings/settings-heading";
@@ -61,7 +59,7 @@ import { agentConfigurationSections } from "../lib/agent-configuration-sections"
 import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
-import { usePermissions } from "../hooks/use-permissions";
+import { usePermissions, useWritesInChat } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -76,6 +74,7 @@ import { ShellPageHeading } from "./shell-page-heading";
 import { PageHeading } from "./page-header";
 import { CONTENT_TAB_RULE } from "./detail-tabs";
 import { SpaceSettingsHeading } from "./space-name";
+import { SpaceReadersNote } from "./space-readers";
 import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
 import { ACROSS_SPACES, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
@@ -340,48 +339,29 @@ function MemoryTabBlocks() {
  * band that may come over it (`run-thread/running-sub-runs.tsx`), whether it is there or not.
  */
 export function ThreadColumn({ children }: { children: ReactNode }) {
-  return (
-    <div className={cn("mx-auto flex flex-col gap-8 px-4 pt-4 pb-14", THREAD_WIDTH_CLASS)}>
-      {children}
-    </div>
-  );
+  return <div className={cn("pt-6 pb-14", THREAD_COLUMN_CLASS)}>{children}</div>;
 }
+
+const ANSWER = { activity: "w-28", lines: ["w-full", "w-11/12", "w-3/5"] };
 
 /** What a run of a thread did and answered, on its way. */
 export function ThreadAnswerSkeleton() {
-  return <AgentTurnSkeleton activity="w-28" lines={["w-full", "w-11/12", "w-3/5"]} />;
+  return <AgentTurnSkeleton {...ANSWER} />;
 }
 
-/** A run in its thread, on its way: the person's side, the agent's and the row under it. */
-function ThreadPartSkeleton({ line }: { line?: ReactNode }) {
+/**
+ * A run's thread, on its way, in `ThreadScroller`'s box, which keeps the room of its scrollbar.
+ * `numbered`, as its parts are.
+ */
+export function ThreadSkeleton({ numbered = true }: { numbered?: boolean }) {
   return (
-    <div className="flex flex-col gap-1">
-      {line}
-      <UserTurn>
-        <UserTurnSkeleton width="w-2/5" />
-      </UserTurn>
-      <AgentTurn>
-        <ThreadAnswerSkeleton />
-        <TurnFooter />
-      </AgentTurn>
-    </div>
-  );
-}
-
-/** A run that continues others, while they are being read: the way to them, then it alone. */
-export function ThreadSkeleton() {
-  return (
-    <Waiting className="flex flex-col gap-8">
-      <Skeleton className="h-9 w-56 self-center max-sm:h-10" />
-      <ThreadPartSkeleton
-        line={
-          <ThreadLine>
-            <SkeletonLine className="w-14 text-sm" />
-            <SkeletonBadge className="w-16" />
-            <SkeletonLine className="w-10" />
-          </ThreadLine>
-        }
-      />
+    <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
+      <ThreadColumn>
+        <ExchangeSkeleton said="w-2/5" {...ANSWER}>
+          {/* Which run it is. */}
+          {numbered && <SkeletonLine className="ml-auto w-24 text-xs" />}
+        </ExchangeSkeleton>
+      </ThreadColumn>
     </Waiting>
   );
 }
@@ -524,12 +504,7 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
         badges={1}
         panelToggle={<RunPanelToggle panel={panel} />}
       />
-      {/* `ThreadScroller`'s box, which keeps the room of its scrollbar. */}
-      <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
-        <ThreadColumn>
-          <ThreadPartSkeleton />
-        </ThreadColumn>
-      </Waiting>
+      <ThreadSkeleton />
       <RunPanelFrame
         panel={panel}
         subject={
@@ -1530,7 +1505,7 @@ export function AccountShellSkeleton() {
  * The chat's header actions (`ChatModulePage`), icon buttons 44 px on touch and 32 px under a
  * mouse: for a stored conversation its « … » (a reader's too), then the button of the closed panel.
  */
-function ChatHeaderActionsBlocks({
+export function ChatHeaderActionsBlocks({
   conversation,
   panelOpen = false,
 }: {
@@ -1601,6 +1576,39 @@ export function ChatConversationSkeleton({ panelOpen }: { panelOpen?: boolean })
         }
       />
     </>
+  );
+}
+
+/**
+ * A conversation with an agent in the chat, below its own header, while its runs are read: its last
+ * one and, for who may go on with it (`deleted`, its agent: no one), the box.
+ */
+export function AgentConversationSkeleton({
+  spaceId,
+  deleted,
+}: {
+  spaceId: string | null;
+  deleted: boolean;
+}) {
+  const { can } = usePermissions();
+  const box = useWritesInChat() && can("agents:run") && !deleted;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ThreadSkeleton numbered={false} />
+      {box && (
+        <div aria-hidden className={cn("pb-4", THREAD_COLUMN_CLASS)}>
+          <div className={cn(COMPOSER_FRAME_CLASS, "gap-2")}>
+            <div className="min-h-14 px-2 py-2">
+              <SkeletonLine className="w-40 text-sm" />
+            </div>
+            <div className="desktop-pointer:min-h-9 flex min-h-12 items-center justify-end">
+              <Skeleton className="h-10 w-20 rounded-md sm:h-9" />
+            </div>
+          </div>
+          <SpaceReadersNote spaceId={spaceId} />
+        </div>
+      )}
+    </div>
   );
 }
 

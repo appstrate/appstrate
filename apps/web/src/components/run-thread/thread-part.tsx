@@ -9,24 +9,18 @@ import { askedQuestions } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { cn } from "@appstrate/ui/cn";
 import { Alert, AlertDescription, AlertTitle } from "@appstrate/ui/components/alert";
-import { CopyButton } from "@appstrate/ui/components/copy-button";
 import { isFailedRunStatus, isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { MessageText } from "@appstrate/ui/transcript/message-block";
-import {
-  type MessageItem,
-  type ToolCallItem,
-  type TranscriptItem,
-} from "@appstrate/ui/transcript/rows";
+import { writtenText, type ToolCallItem, type TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { RunWork } from "@appstrate/ui/transcript/run-work";
 import { ToolCallLine } from "@appstrate/ui/transcript/tool-call-line";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
 import {
-  ACTION_BAR_CLASS,
-  TraceButton,
   TurnFooter,
-  TurnModel,
+  TurnSignature,
+  UserTurnFooter,
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
 import { TurnLoader } from "@appstrate/ui/transcript/turn-loader";
@@ -43,16 +37,17 @@ import type { ConversationTurn } from "../../lib/conversation-thread";
 import { isModifiedPress } from "@appstrate/ui/row-click";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
+import { runOpeningText } from "../../lib/run-said";
 import { shownRunNumber } from "../../lib/run-title";
 import { shownRunStatus } from "../../lib/shown-run-status";
-import { threadLineId, threadPartId, threadVersionsId } from "../../lib/thread-scroll";
+import { threadPartId, threadVersionsId } from "../../lib/thread-scroll";
 import { ThreadAnswerSkeleton } from "../loading-skeletons";
 import { RunTranscriptScope } from "../run-detail/run-transcript-scope";
 import { useExternalToolFacts } from "../run-detail/use-external-tool-facts";
 import { RunDuration } from "../run-duration";
 import { RunsReadError } from "../runs-read-error";
 import type { OpenFile } from "../side-panel/file-page";
-import { RunStatusBadge } from "../status-badge";
+import { RunStatusMark } from "../status-badge";
 import { TranscriptReadError } from "../transcript-read-error";
 import { CallCard } from "./call-cards";
 import { KnownAgentIcon } from "./known-agent-icon";
@@ -60,25 +55,19 @@ import { MessageFiles } from "./message-files";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
 import { SubRunBlock, SubRunFilesRefusal } from "./sub-run";
-import { ThreadLine } from "./thread-line";
 import { ThreadRule } from "./thread-rule";
-
-/**
- * The tint of the page's own run: drawn behind it and past the column, so that nothing moves. In the
- * light theme its greys and its blue are darker, for 4.5:1 on it.
- */
-const SELECTED_CLASS =
-  "not-dark:*:[--muted-foreground:oklch(0.51_0.023_264.4)] not-dark:*:[--primary:oklch(0.49_0.202_262)] before:bg-primary/8 before:absolute before:-inset-x-2.5 before:-inset-y-3 before:-z-10 before:rounded-[14px] sm:before:-inset-x-4";
 
 /** Goes from the version run `from` opens to the one run `to` opens. */
 export type ChooseVersion = (from: string, to: string, step: VersionStep) => void;
 
 /** The page's side panel, for one part of the thread. */
 export interface PartPanel {
-  /** The run's page on the tab the panel shows; none when it does not open. */
+  /** The run's page on the tab the panel shows; none when it does not open, or when none is selected. */
   href: string | undefined;
   /** The same, on its Trace. */
   traceHref: string | undefined;
+  /** Opens its Trace there, where its page is not what is opened. */
+  onOpenTrace: (() => void) | undefined;
   /** One of those links opens it here. */
   onPick: () => void;
   /** What the panel shows of this run: a tab, and a page over it. */
@@ -91,46 +80,44 @@ export interface PartPanel {
 }
 
 /**
- * One run of a thread: its line when the exchange holds others, what the person gave it, what the agent
- * did and said, what came of it, then the row under the reply. It is read once it comes near the screen;
- * until then its line, off the exchange's rows, is drawn over skeletons. The page's own is drawn as any
- * other.
+ * One run of a thread: what the person gave it, what the agent did and said, what came of it, then the
+ * row under the reply. It is read once it comes near the screen; until then it is skeletons, and which
+ * run it is, off the exchange's rows. The one selected is drawn as any other.
  */
 export function ThreadPart({
   turn,
   answers,
   first,
   current,
-  single,
-  alone,
+  numbered,
   panel,
   last,
   following,
   onChoose,
 }: {
   turn: ConversationTurn<MessageRun>;
-  /** The run it continues, drawn or not, asked a question. */
+  /** The run it continues asked a question. */
   answers: boolean;
-  /** It is the first one drawn. */
+  /** It opens the thread. */
   first: boolean;
-  /** It is the page's own: marked, and read live. */
+  /** It is the one selected: marked, and read live. */
   current: boolean;
-  /** It is the only one of its exchange: the page's header and panel say all its line would. */
-  single: boolean;
-  /** It is the only one drawn: there is no other run to tell it from. */
-  alone: boolean;
+  /** It says which run it is: not in the chat, which reads as one conversation. */
+  numbered: boolean;
   panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
   last: boolean;
-  /** The runs that continue it, shown or not; `undefined` until they are known. */
+  /** The runs that continue it, on every branch; `undefined` until they are known. */
   following: readonly MessageRun[] | undefined;
-  onChoose: ChooseVersion;
+  /** Absent where a message has no version. */
+  onChoose: ChooseVersion | undefined;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
   const { message: row, gap } = turn;
   const ref = useRef<HTMLElement>(null);
   const scroller = useContext(TranscriptScrollContext)?.element ?? null;
-  const near = useNearScreen(ref, scroller, current);
+  // What the thread opens on is read at once.
+  const near = useNearScreen(ref, scroller, current || (last && !numbered));
   const query = useRun(near ? row.id : undefined, { onceSettled: !current && !last });
   // A list's row may stand in for the run, without what was asked.
   const read = query.isPlaceholderData ? undefined : query.data;
@@ -179,6 +166,9 @@ export function ThreadPart({
   const sent = ofChat
     ? entries.find((entry) => entry.kind === "message" && entry.role === "user")?.parts
     : undefined;
+  const answer = openingAnswer(work.items);
+  const words = given && runOpeningText(given, sent, answer);
+  const resumed = !!sent?.some(({ type }) => type === "integration_resumed");
   // Just launched under the one it continues, it has nothing to hold a place for.
   const holdsPlace = first || work.ended;
   // Its agent names no field for words: nothing is to come on the person's side.
@@ -222,11 +212,26 @@ export function ThreadPart({
   };
   const asksInWork = blocks.some((block) => block.kind === "tool" && block.question);
   const asks = run.status === "input_required" && !asksInWork && told;
-  // Its failure under it, or its row, says what a run without a line is at.
+  // Its failure under it, or its row, says what a run that wrote nothing is at.
   const saidElsewhere =
     blocks.length === 0 && (saidTwice || (work.inFlight && reading === "ready"));
 
-  const marked = current && !alone;
+  const number = numbered ? shownRunNumber(row) : null;
+  const name = number === null ? undefined : t("run.breadcrumb", { number });
+  const versions = onChoose && turn.choices.length > 1 && (
+    <div id={threadVersionsId(row.id)}>
+      <VersionSwitch
+        ids={turn.choices.map(({ id }) => id)}
+        shown={row.id}
+        labels={{
+          previous: t("chat:version.previous"),
+          next: t("chat:version.next"),
+          position: (at, total) => t("chat:version.position", { at, total }),
+        }}
+        onShow={(id, step) => onChoose(row.id, id, step)}
+      />
+    </div>
+  );
 
   return (
     <article
@@ -234,24 +239,18 @@ export function ThreadPart({
       id={threadPartId(row.id)}
       tabIndex={-1}
       aria-current={current || undefined}
-      className={cn("relative isolate flex flex-col gap-1 outline-none", marked && SELECTED_CLASS)}
+      aria-label={name}
+      className="outline-none"
     >
       {gap && (
-        <ThreadRule className="mb-3">
+        <ThreadRule className="py-3">
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </ThreadRule>
       )}
-      {!single && <PartRunLine run={run} current={current} marked={marked} panel={panel} />}
-      <UserTurn className="empty:hidden">
+      {/* Its row alone: nothing was said, and there is no other version. */}
+      <UserTurn className={cn(!versions && !resumed && "not-has-[>:nth-child(2)]:hidden")}>
         {given ? (
-          <PersonSide
-            run={given}
-            sent={sent}
-            answer={openingAnswer(work.items)}
-            files={files}
-            saysRefusal={first}
-            onOpenFile={openFile}
-          />
+          <PersonSide run={given} sent={sent} answer={answer} files={files} onOpenFile={openFile} />
         ) : !read && query.error ? (
           <RunsReadError
             message={t("run.thread.partError")}
@@ -261,20 +260,7 @@ export function ThreadPart({
         ) : (
           holdsPlace && !wordless && <UserTurnSkeleton width="w-2/5" />
         )}
-        {turn.choices.length > 1 && (
-          <div id={threadVersionsId(row.id)}>
-            <VersionSwitch
-              ids={turn.choices.map(({ id }) => id)}
-              shown={row.id}
-              labels={{
-                previous: t("chat:version.previous"),
-                next: t("chat:version.next"),
-                position: (at, total) => t("chat:version.position", { at, total }),
-              }}
-              onShow={(id, step) => onChoose(row.id, id, step)}
-            />
-          </div>
-        )}
+        {!resumed && <UserTurnFooter said={words ? () => words : undefined} versions={versions} />}
       </UserTurn>
       <AgentTurn>
         <AgentTurnBody>
@@ -309,7 +295,7 @@ export function ThreadPart({
           {asks && question()}
         </AgentTurnBody>
         {outcome && (
-          <div className="mt-3 flex flex-col gap-3 empty:hidden">
+          <div className="mt-2 flex flex-col gap-2 empty:hidden">
             {outcome.file_counts.output > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 <MessageFiles
@@ -332,8 +318,9 @@ export function ThreadPart({
               starting={starting}
             />
           ) : (
-            outcome && <PartSignature run={outcome} items={work.items} panel={panel} />
+            outcome && <PartSignature run={outcome} name={name} items={work.items} panel={panel} />
           )}
+          {numbered && <PartRun run={run} name={name} current={current} panel={panel} />}
         </TurnFooter>
       </AgentTurn>
     </article>
@@ -348,89 +335,82 @@ const pageLink = (run: MessageRun, { onPick }: PartPanel) => ({
   },
 });
 
-/** Where a run starts in the thread, and which: what it is at. The page's own (`current`) leads nowhere. */
-function PartRunLine({
+/** Which run it is, at the end of the row: how long it took, what it is at, its number at the edge. */
+function PartRun({
   run,
+  name,
   current,
-  marked,
   panel,
 }: {
   run: MessageRun;
+  /** None for a run without a number. */
+  name: string | undefined;
+  /** It is the one selected: it leads nowhere. */
   current: boolean;
-  /** It is told from the others. */
-  marked: boolean;
   panel: PartPanel;
 }) {
-  const { t } = useTranslation(["agents", "chat"]);
-  const number = shownRunNumber(run);
-  const name = number === null ? t("chat:run.openPage") : t("run.breadcrumb", { number });
+  const { t } = useTranslation("chat");
   return (
-    <ThreadLine id={threadLineId(run.id)}>
+    <div className="text-muted-foreground ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+      {/* The row's left has the clock until then. */}
+      {isTerminalRunStatus(run.status) && (
+        <RunDuration
+          status={run.status}
+          startedAt={run.started_at}
+          duration={run.duration}
+          className="after:ml-1.5 after:content-['·']"
+        />
+      )}
+      <RunStatusMark status={shownRunStatus(run)} />
       {!current && panel.href ? (
         <Link
           {...pageLink(run, panel)}
           to={panel.href}
-          className="text-foreground ring-offset-background focus-visible:ring-ring rounded-sm text-sm font-semibold hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+          className="ring-offset-background focus-visible:ring-ring hover:text-foreground rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
         >
-          {name}
+          {name ?? t("run.openPage")}
         </Link>
       ) : (
-        number !== null && (
-          <span
-            className={cn("text-sm font-semibold", marked ? "text-primary" : "text-foreground")}
-          >
-            {name}
-          </span>
-        )
+        name && <span className={cn(current && "text-primary")}>{name}</span>
       )}
-      <RunStatusBadge status={shownRunStatus(run)} />
-      <RunDuration status={run.status} startedAt={run.started_at} duration={run.duration} />
-    </ThreadLine>
+    </div>
   );
 }
 
-const messageText = (item: MessageItem) =>
-  item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
-
-/** The model that answered, a copy of what the agent said, and the way to the run's Trace. */
+/** What the agent's row holds once the run ended, as under a reply of the chat. */
 function PartSignature({
   run,
+  name,
   items,
   panel,
 }: {
   run: EnrichedRun;
+  name: string | undefined;
   items: readonly TranscriptItem[];
   panel: PartPanel;
 }) {
-  const { t } = useTranslation(["chat", "agents"]);
-  const { traceHref, tab, page } = panel;
-  const number = shownRunNumber(run);
-  const { model_label: model, model_connection_label: connection } = run;
+  const { t } = useTranslation("chat");
+  const { traceHref, onOpenTrace, tab, page } = panel;
   const said = items
-    .flatMap((item) => (item.kind === "message" ? [messageText(item)] : []))
+    .flatMap((item) => (item.kind === "message" ? [writtenText(item)] : []))
     .join("\n\n");
-  const sentence = [
-    t(isFailedRunStatus(run.status) ? "model.failedWith" : "model.answeredBy", { model }),
-    ...(connection ? [t("model.servedBy", { connection })] : []),
-  ].join(" · ");
   return (
-    <>
-      {model && <TurnModel model={model} connection={connection} sentence={sentence} />}
-      <div className={ACTION_BAR_CLASS}>
-        {said && <CopyButton value={said} />}
-        {traceHref && (
-          <TraceButton
-            current={tab === "trace" && (!page || page.kind === "line")}
-            aria-label={
-              number === null
-                ? undefined
-                : `${t("context.tabs.trace")} · ${t("agents:run.breadcrumb", { number })}`
+    <TurnSignature
+      model={run.model_label}
+      connection={run.model_connection_label}
+      failed={isFailedRunStatus(run.status)}
+      said={said ? () => said : undefined}
+      trace={
+        traceHref || onOpenTrace
+          ? {
+              current: tab === "trace" && (!page || page.kind === "line"),
+              "aria-label": name && `${t("context.tabs.trace")} · ${name}`,
+              onClick: onOpenTrace,
+              render: traceHref ? <Link {...pageLink(run, panel)} to={traceHref} /> : undefined,
             }
-            render={<Link {...pageLink(run, panel)} to={traceHref} />}
-          />
-        )}
-      </div>
-    </>
+          : undefined
+      }
+    />
   );
 }
 

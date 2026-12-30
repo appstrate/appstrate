@@ -20,7 +20,7 @@ import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { readCollapsedGroups, setGroupFolded } from "../src/ui/collapsed-groups.ts";
 import { LOCAL_STORAGE_KEYS, storageKey } from "@appstrate/ui/local-storage";
 import { transportOf } from "./fake-request.ts";
-import { sessionRow } from "./test-host.ts";
+import { agentConversations, sessionRow } from "./test-host.ts";
 
 const COLLAPSED_GROUPS_KEY = storageKey(LOCAL_STORAGE_KEYS.chatCollapsedGroups);
 
@@ -62,6 +62,8 @@ function render(activeId: string | null = null): string {
           <ChatTransportProvider value={transport}>
             <ChatConversationList
               activeId={activeId}
+              agentConversations={agentConversations}
+              RenameModal={() => null}
               t={(key) => key}
               can={() => true}
               renderSpaces={(ids) => ids.join(", ")}

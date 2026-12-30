@@ -17,7 +17,7 @@ import { ChatConversationList } from "../src/ui/thread-list.tsx";
 import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
 import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
-import { sessionRow } from "./test-host.ts";
+import { agentConversations, sessionRow } from "./test-host.ts";
 
 const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a" }));
 
@@ -41,6 +41,8 @@ function render(granted: string[], hasMore = false): string {
           <ChatTransportProvider value={transport}>
             <ChatConversationList
               activeId={null}
+              agentConversations={agentConversations}
+              RenameModal={() => null}
               t={(key) => key}
               can={(permission) => granted.includes(permission)}
               renderSpaces={(ids) => ids.join(", ")}

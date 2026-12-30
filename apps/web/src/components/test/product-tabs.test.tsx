@@ -53,11 +53,25 @@ function productTabs(
 const space = (id: string, permissions: string[], studio = true) =>
   testSpace(id, permissions, id, { studio });
 
-/** A loaded conversation list of `unread` conversations, `chs_0` onwards, each with an unread reply. */
-const unreadList = (unread: number) => ({
+/**
+ * A loaded conversation list of `unread` conversations with the assistant, `chs_0` onwards, each with
+ * an unread reply, after `withAgents` ones with an agent, unread too.
+ */
+const unreadList = (unread: number, { withAgents = 0 } = {}) => ({
   pages: [
     {
-      data: Array.from({ length: unread }, (_, i) => ({ id: `chs_${i}`, unread: true })),
+      data: [
+        ...Array.from({ length: withAgents }, (_, i) => ({
+          object: "agent_conversation",
+          id: `run_${i}`,
+          unread: true,
+        })),
+        ...Array.from({ length: unread }, (_, i) => ({
+          object: "chat_session",
+          id: `chs_${i}`,
+          unread: true,
+        })),
+      ],
       hasMore: false,
     },
   ],
@@ -138,6 +152,32 @@ describe("the products toggle", () => {
     expect(tabs(chatRest("chs_0"))).toContain('aria-label="1 conversation non lue"');
     // The open conversation is the only unread one: no badge at all.
     expect(tabs(chatRest("chs_0"), 1)).not.toContain("non lue");
+  });
+
+  it("counts the conversations with the assistant alone: an agent's is a run, counted in the Studio", () => {
+    const spaces = [space("spc_a", ["runs:read", "chat:read", "chat:write", "mcp:read"])];
+    const tabs = (unread: number) =>
+      productTabs(spaces, {
+        seed: (queryClient) =>
+          queryClient.setQueryData(
+            ["chat", "sessions", "org_1", "spc_a"],
+            unreadList(unread, { withAgents: 3 }),
+          ),
+      });
+    expect(tabs(2)).toContain('aria-label="2 conversations non lues"');
+    expect(tabs(0)).not.toContain("non lue");
+  });
+
+  it("offers who may only read the chat its tab for any conversation, with the assistant or an agent", () => {
+    const reader = [space("spc_a", ["runs:read", "chat:read"])];
+    const offered = (list: object) =>
+      productTabs(reader, {
+        seed: (queryClient) =>
+          queryClient.setQueryData(["chat", "sessions", "org_1", "spc_a"], list),
+      }).includes("/chat");
+    expect(offered(unreadList(1))).toBe(true);
+    expect(offered(unreadList(0, { withAgents: 1 }))).toBe(true);
+    expect(offered(unreadList(0))).toBe(false);
   });
 
   it("is not drawn for a role without the Studio: the chat is its one product", () => {

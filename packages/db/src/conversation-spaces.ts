@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { notifySessionUpdate } from "./conversation-signal.ts";
 import { chatSessions, chatSessionSpaces } from "./schema/index.ts";
@@ -17,6 +17,18 @@ export const touchedSpaces = sql`(
   SELECT ${chatSessionSpaces.spaceId}, ${chatSessionSpaces.createdAt}
     FROM ${chatSessionSpaces} WHERE ${chatSessionSpaces.sessionId} = ${chatSessions.id}
 )`;
+
+/**
+ * The outer `chat_sessions` row is a conversation with the assistant, not one with an agent. What
+ * opens a conversation carries it, and an agent conversation answers there as an id that does not
+ * exist; what follows such a read does not repeat it. The chat's list, its read of one conversation,
+ * renaming and removing alone take both kinds.
+ */
+export const withAssistant: SQL = isNull(chatSessions.exchangeId);
+
+/** The conversation `id` of `orgId` with the assistant: what opens one by its id takes it. */
+export const assistantConversation = (orgId: string, id: string): SQL =>
+  and(eq(chatSessions.id, id), eq(chatSessions.orgId, orgId), withAssistant)!;
 
 /**
  * A conversation is visible while every space of its touched set is readable: none outside
@@ -63,7 +75,7 @@ export async function touchLaunchingSessionSpaces(
   const [session] = await db
     .select({ userId: chatSessions.userId, originSpaceId: chatSessions.spaceId })
     .from(chatSessions)
-    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId)))
+    .where(assistantConversation(orgId, sessionId))
     .limit(1);
   if (session) await touchSessionSpaces({ id: sessionId, orgId, ...session }, spaceIds);
 }

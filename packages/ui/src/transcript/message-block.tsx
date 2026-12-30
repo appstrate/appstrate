@@ -15,6 +15,7 @@ import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
 import {
   messageText,
   stepText,
+  writtenText,
   type MessageItem,
   type StepItem,
   type UserPart,
@@ -118,7 +119,7 @@ export function MessageText({
 }) {
   const { t } = useTranscriptText();
   const markdown = useContext(TranscriptMarkdownContext);
-  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
+  const text = writtenText(item);
   return (
     <Said label={messageText(item, t)} onOpen={onOpen}>
       {markdown ? markdown(text) : <p className="break-words whitespace-pre-wrap">{text}</p>}

@@ -269,6 +269,7 @@ const AGENT_WRITES: Record<string, Write> = {
 /** The operations that name a package or a schedule and write no agent that exists. */
 const EXCUSED: Record<string, string> = {
   runAgent: "launches it: `assertAssistantLaunch`, see assistant.test.ts",
+  answerRun: "launches it as `runAgent` does; `agent_conversation_id` names a conversation",
   createRemoteRun: "launches it: `assertNoRemoteAssistant`, see assistant.test.ts",
   createAgent: "creates: an id already taken is refused",
   forkPackage: "reads it and creates an ordinary agent: the copy the refusals advise",

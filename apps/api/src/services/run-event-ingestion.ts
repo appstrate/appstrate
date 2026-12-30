@@ -18,6 +18,7 @@
 
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { recordAnswer } from "./chat-messages/conversation.ts";
+import { recordLastMessageEnd } from "./agent-conversations.ts";
 import { cutMessageEnd } from "./chat-messages/turn-end.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
 import { settleHostedSink } from "./run-tracker.ts";
@@ -754,6 +755,14 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
   if (message && closedAt !== undefined) {
     await recordAnswer(run.messageSessionId, closedAt).catch((err) => {
       logger.error("finalize: a message's answer was not marked", {
+        runId: run.id,
+        err: getErrorMessage(err),
+      });
+    });
+  }
+  if (!message) {
+    await recordLastMessageEnd(run).catch((err) => {
+      logger.error("finalize: the conversation of a run was not moved up", {
         runId: run.id,
         err: getErrorMessage(err),
       });

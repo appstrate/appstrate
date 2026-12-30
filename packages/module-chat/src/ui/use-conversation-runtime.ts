@@ -21,6 +21,7 @@ import { createMessageQueue, queuedAgain, textOfMessage } from "./message-queue.
 import { useChatHost } from "./runtime-context.ts";
 import type { ChatTransport, SelectConversation, UploadFile } from "./runtime-context.ts";
 import {
+  assistantOnly,
   patchSessionsCache,
   sessionQueryKey,
   orgSessionsQueryKey,
@@ -28,6 +29,7 @@ import {
   showVersion,
   startTurnRow,
   stopSession,
+  type ReadConversation,
   type SessionHistory,
   type SessionsCache,
 } from "./sessions.ts";
@@ -178,8 +180,8 @@ export function useConversationRuntime({
   // The last message on screen. Before one, and while another version is on its way, the server's.
   const headTurnId = useCallback((): string | null => {
     const shown = getSwitchingTo() === null ? headTurnOf(getEntries()) : null;
-    const read = queryClient.getQueryData<SessionHistory | null>(sessionQueryKey(listOrgId, id));
-    return shown ?? read?.head_turn_id ?? null;
+    const read = queryClient.getQueryData<ReadConversation | null>(sessionQueryKey(listOrgId, id));
+    return shown ?? assistantOnly(read)?.head_turn_id ?? null;
   }, [getSwitchingTo, getEntries, queryClient, listOrgId, id]);
 
   // The messages sent from this page, shown until their stored entries arrive.

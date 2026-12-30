@@ -83,6 +83,16 @@ class PlainNode {
   scrollIntoView = noop;
   focus = noop;
   getAnimations = () => [];
+  getBoundingClientRect = () => ({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  });
   closest = () => null;
   querySelector = () => null;
   querySelectorAll = () => [];
@@ -100,14 +110,16 @@ class PlainDocument {
   querySelector = () => null;
   createElement = (name: string) => new PlainNode(this, 1, name.toUpperCase());
   createElementNS = (_: string, name: string) => new PlainNode(this, 1, name);
+  /** Nothing is laid out. */
+  elementFromPoint = (): object | null => null;
   createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));
 }
 
 export type Drawn = HTMLElement &
   Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
 
-/** No layout: no size ever changes. */
-class SilentResizeObserver {
+/** No layout: no size ever changes, and nothing drawn moves another. */
+class SilentObserver {
   observe = noop;
   unobserve = noop;
   disconnect = noop;
@@ -163,7 +175,8 @@ export function installPlainDocument(): () => HTMLElement {
     const installed = {
       ...browser,
       window: { ...window, ...browser },
-      ResizeObserver: SilentResizeObserver,
+      ResizeObserver: SilentObserver,
+      MutationObserver: SilentObserver,
       CSS: { escape: (text: string) => text },
       IS_REACT_ACT_ENVIRONMENT: true,
       // `getAnimations` answers the application's own reads: Base UI's wait for more of a browser.

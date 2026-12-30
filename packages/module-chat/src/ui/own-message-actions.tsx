@@ -9,12 +9,12 @@ import * as React from "react";
 import { PencilIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
+import { UserTurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { useConversationPath } from "./conversation-path.ts";
 import { IconButton } from "./icon-button.tsx";
 import { MessageVersions } from "./message-versions.tsx";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { useChatHost } from "./runtime-context.ts";
-import { USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 
 /** Said before a gesture that goes back, when something was done since: nothing undoes it. */
@@ -35,7 +35,7 @@ export function OwnMessageActions({
   editLabel,
   editRef,
   onEdit,
-  copy,
+  said,
 }: {
   turnId: string;
   /** What was said can not change: its versions alone are offered. */
@@ -43,7 +43,8 @@ export function OwnMessageActions({
   editLabel: string;
   editRef: React.Ref<HTMLButtonElement>;
   onEdit: () => void;
-  copy: React.ReactNode;
+  /** As `UserTurnFooter` takes it. */
+  said: (() => string) | undefined;
 }) {
   const { t } = useChatHost();
   const { locked, didSince, tryAgain } = useConversationPath();
@@ -53,31 +54,27 @@ export function OwnMessageActions({
   const again = useFocusWhenDrawn<HTMLButtonElement>();
   return (
     <>
-      <div className="flex max-w-full items-center justify-end">
-        <div className={USER_ACTION_BAR_CLASS}>
-          {copy}
-          {offered && (
-            <>
-              <IconButton ref={editRef} label={editLabel} onClick={onEdit}>
-                <PencilIcon />
-              </IconButton>
-              <IconButton
-                ref={again.attach}
-                label={t("version.tryAgain")}
-                aria-expanded={confirming}
-                onClick={() => {
-                  if (!didSince(turnId)) return tryAgain(turnId);
-                  confirm.ask();
-                  setConfirming(true);
-                }}
-              >
-                <RotateCcwIcon />
-              </IconButton>
-            </>
-          )}
-        </div>
-        <MessageVersions turnId={turnId} />
-      </div>
+      <UserTurnFooter said={said} versions={<MessageVersions turnId={turnId} />}>
+        {offered && (
+          <>
+            <IconButton ref={editRef} label={editLabel} onClick={onEdit}>
+              <PencilIcon />
+            </IconButton>
+            <IconButton
+              ref={again.attach}
+              label={t("version.tryAgain")}
+              aria-expanded={confirming}
+              onClick={() => {
+                if (!didSince(turnId)) return tryAgain(turnId);
+                confirm.ask();
+                setConfirming(true);
+              }}
+            >
+              <RotateCcwIcon />
+            </IconButton>
+          </>
+        )}
+      </UserTurnFooter>
       {confirming && offered && (
         <div
           role="group"

@@ -111,3 +111,6 @@ export function useRunPanel(runId: string) {
 }
 
 export type RunPanel = ReturnType<typeof useRunPanel>;
+
+/** What draws the panel asks of it, on a run's page as in the chat. */
+export type RunPanelView = Omit<RunPanel, "showPage">;

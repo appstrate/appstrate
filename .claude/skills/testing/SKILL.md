@@ -127,7 +127,7 @@ Instead of `mock.module()` (banned, see root `AGENTS.md`), use dependency inject
 | `message-fixtures.ts` | `seedConversation()`, `seedMessage()`, `seedLaunchedRun()`, `messageClaim()`, `said()` — a conversation's rows, without a model                   |
 | `assistant.ts`        | `assistantOf()`, `writeSkill()`, `storedAgent()`, `chatHeaders()` / `runHeaders()` — a person's assistant and the credentials acting for them     |
 | `scripted-model.ts`   | `scriptModel()`, `seedScriptedModel()`, `runEnded()` — in-process runs whose model answers from the test                                          |
-| `pg-locks.ts`         | `heldTransactions()`, `waitsOn()`, `quiet()` — two writers at once on a real PostgreSQL                                                           |
+| `pg-locks.ts`         | `heldTransactions()`, `waitsOn()`, `waiting()`, `quiet()` — two writers at once on a real PostgreSQL                                              |
 | `test-modules.ts`     | `withModules(modules, test)` — other modules for the time of one test                                                                             |
 
 To write a new test, copy the nearest existing one in the matching directory (unit = pure, integration = `getTestApp()` + `truncateAll()` + `createTestContext()`).

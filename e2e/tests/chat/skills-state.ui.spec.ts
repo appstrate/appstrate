@@ -21,7 +21,10 @@ import {
 } from "../../helpers/chat-transcript.ts";
 
 // Typed from the generated API types: a contract change breaks the typecheck, not the mock.
-type SessionDetail = operations["getChatSession"]["responses"][200]["content"]["application/json"];
+type SessionDetail = Extract<
+  operations["getChatSession"]["responses"][200]["content"]["application/json"],
+  { object: "chat_session" }
+>;
 type SkillsPatch =
   operations["updateChatSessionSkills"]["requestBody"]["content"]["application/json"];
 type Pin = components["schemas"]["ChatSession"]["pins"][number];

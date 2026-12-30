@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -9,16 +9,14 @@ import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { useAgentCrumb, useListedAgent } from "../hooks/use-agent-crumb";
 import { useInAppLinks } from "../hooks/use-in-app-links";
 import { useRun } from "../hooks/use-runs";
-import { useRefreshOnPublishedFiles } from "../hooks/use-run-transcript";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { ShownRunTabContext, useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
-import type { MessageRun } from "../hooks/use-run-conversation";
+import { useExchange, type MessageRun } from "../hooks/use-run-conversation";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
 import { RunDetailSkeleton } from "../components/loading-skeletons";
-import { useReadShownRun } from "../hooks/use-run-reads";
 import { useUrlModal } from "../hooks/use-url-modal";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { isUnreadable } from "../api/errors";
@@ -29,7 +27,6 @@ import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-tit
 import { shownRunStatus } from "../lib/shown-run-status";
 import { RunActions } from "../components/run-detail/run-actions";
 import { RunMessageNotice } from "../components/run-detail/run-message-notice";
-import { createThreadDrafts, ThreadDraftsContext } from "../components/run-thread/thread-drafts";
 import { RunSidePanel } from "../components/run-detail/run-panel";
 import { RunPanelToggle } from "../components/run-detail/run-panel-frame";
 import { RunTab } from "../components/run-detail/run-tab";
@@ -37,13 +34,11 @@ import { useRunPanel, type RunPanel } from "../components/run-detail/use-run-pan
 import { useRunView } from "../components/run-detail/use-run-view";
 import { shownPage } from "../components/side-panel/stacked-page";
 import { RunJournal } from "../components/run-thread/run-journal";
-import {
-  createTranscriptHolder,
-  TranscriptHolderContext,
-  type TranscriptReading,
-} from "@appstrate/ui/transcript/use-transcript";
+import { ExchangeScope } from "../components/run-thread/exchange-scope";
+import { useThread } from "../components/run-thread/use-thread";
 import { RunStatusBadge } from "../components/status-badge";
-import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { SpaceReadersIcon } from "../components/space-readers";
+import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { cn } from "@appstrate/ui/cn";
 import { lineRead, OVERVIEW_HASH, TURNS_PARAM } from "../lib/run-panel";
 import { traceOpening } from "../lib/run-trace";
@@ -54,7 +49,7 @@ import { useStudioPath, useCurrentOrgId } from "../hooks/use-scope";
 export function RunDetailPage() {
   const { runId = "" } = useParams<{ runId: string }>();
   // Every word its thread is drawn with: one still to load would suspend what is on screen.
-  useTranslation(["agents", "common", "chat"]);
+  useTranslation(["agents", "common", "chat", "settings"]);
   const panel = useRunPanel(runId);
   return (
     <ShownRunTabContext value={panel.state.open ? panel.tab : null}>
@@ -93,32 +88,6 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
   );
 }
 
-/**
- * One exchange: moving along it changes the run shown, and keeps the page, the transcripts it read
- * and what is being written in it.
- */
-function ExchangeScope({ children }: { children: ReactNode }) {
-  const [transcripts] = useState(createTranscriptHolder);
-  const [drafts] = useState(createThreadDrafts);
-  return (
-    <TranscriptHolderContext value={transcripts}>
-      <ThreadDraftsContext value={drafts}>{children}</ThreadDraftsContext>
-    </TranscriptHolderContext>
-  );
-}
-
-/** Keyed by its run: what one published says nothing of the next. */
-function RefreshPublishedFiles({
-  run,
-  transcript,
-}: {
-  run: EnrichedRun;
-  transcript: TranscriptReading;
-}) {
-  useRefreshOnPublishedFiles(transcript, run.id, run.spaceId);
-  return null;
-}
-
 /** The Journal of the run's exchange, and beside it what `panel` shows of the run. */
 function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const { t } = useTranslation(["agents", "common"]);
@@ -144,13 +113,12 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   );
   const runNumber = run.runNumber ?? stateNumber;
 
-  useReadShownRun(run);
-
   // The panel alone draws its memory.
   const { state, dispatch } = panel;
   const shown = state.pagesOf === runId ? shownPage(state.pages) : null;
   const view = useRunView(run, { memories: state.open });
-  const { run: enrichedRun, ancestors, transcript } = view;
+  const { run: enrichedRun, ancestors } = view;
+  const thread = useThread(useExchange(enrichedRun), runId);
   const runHref = useRunPageLink();
   const agentName = useRunAgentName({ enabled: run.root_run_id != null });
   const turns = useUrlModal(TURNS_PARAM);
@@ -211,7 +179,13 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         trail={trail}
         // No unread dot here: this page is the reading. Where the run comes from, what launched it
         // and what it launched are its panel's.
-        badge={<RunStatusBadge status={shownRunStatus(enrichedRun)} compact />}
+        badge={
+          <>
+            <RunStatusBadge status={shownRunStatus(enrichedRun)} compact />
+            {/* For who writes in it. */}
+            {run.can_message && <SpaceReadersIcon spaceId={run.spaceId} />}
+          </>
+        }
         actions={
           <RunActions
             key={runId}
@@ -224,23 +198,32 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         panelToggle={<RunPanelToggle panel={panel} />}
       />
 
-      <RefreshPublishedFiles key={runId} run={run} transcript={transcript} />
-      <div className={cn("mx-auto px-4 pt-4 empty:hidden", THREAD_WIDTH_CLASS)}>
+      <div className={cn("pt-4 empty:hidden", THREAD_COLUMN_CLASS)}>
         <RunMessageNotice runId={run.id} />
       </div>
       <RunJournal
-        run={enrichedRun}
+        thread={thread}
+        selected={runId}
         agentName={identity?.display_name || packageId}
+        onVersion={(version) => {
+          const href = runHref(version);
+          return href ? () => void navigate(href, { replace: true }) : undefined;
+        }}
         panel={{
+          runId,
           tab: state.open ? panel.tab : null,
           page: state.open ? shown : null,
-          onOpen: (opened, page) => {
-            if (opened.id === addressed) return panel.showPage(page);
-            // A line is read over its run's Trace.
-            const href = runHref(opened, page.kind === "line" ? "trace" : undefined);
-            if (!href) return;
-            dispatch({ type: "show-page", runId: opened.id, page, moves: true });
-            void navigate(href, { state: { runNumber: opened.runNumber } });
+          onOpen: (opened) => {
+            if (opened.id === addressed) return panel.showPage;
+            const [href, traceHref] = [runHref(opened), runHref(opened, "trace")];
+            if (!href || !traceHref) return undefined;
+            return (page) => {
+              dispatch({ type: "show-page", runId: opened.id, page, moves: true });
+              // A line is read over its run's Trace.
+              void navigate(page.kind === "line" ? traceHref : href, {
+                state: { runNumber: opened.runNumber },
+              });
+            };
           },
           onOpenTab: (opened, tab) => {
             if (opened.id === addressed) return () => panel.selectTab(tab);

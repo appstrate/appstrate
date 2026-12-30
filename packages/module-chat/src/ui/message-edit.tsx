@@ -18,6 +18,7 @@ import {
 import { PaperclipIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
+import { COMPOSER_FRAME_CLASS } from "@appstrate/ui/transcript/turn";
 import type { PendingTurn } from "./chat-thread.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useComposerAttach } from "./composer-attach.ts";
@@ -80,7 +81,7 @@ export function MessageEdit({
     <ComposerPrimitive.Root
       ref={root}
       data-testid="message-edit"
-      className="group/composer bg-card relative flex w-full flex-col gap-2 rounded-xl border px-3 py-2 shadow-sm"
+      className={cn(COMPOSER_FRAME_CLASS, "group/composer relative gap-2")}
       onSubmit={(event) => {
         event.preventDefault();
         send();

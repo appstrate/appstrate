@@ -88,8 +88,14 @@ import { respondTranscriptPage, transcriptPageQuerySchema } from "@appstrate/cor
 import { listServedEntries, runTranscriptWithheld } from "../services/state/transcript.ts";
 import { isChatMessage } from "../services/chat-messages/is-chat-message.ts";
 import { canReply } from "../services/chat-messages/reply.ts";
+import { conversationOfRun } from "../services/agent-conversations.ts";
 import { canMessage } from "../services/run-message.ts";
+import { SESSION_ID_PATTERN } from "@appstrate/shared-types/chat/session-id";
 import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts";
+
+const agentConversationIdSchema = z
+  .string()
+  .regex(SESSION_ID_PATTERN, { error: "Must be an agent conversation id (chs_ + 32 hex)" });
 
 /**
  * Wire-shape guard for the agent-run body (`POST /agents/{scope}/{name}/run`).
@@ -110,13 +116,14 @@ export const runAgentBodySchema = z
   .object({
     input: runInputSchema.optional(),
     /**
-     * Replay a prior run's persisted input. Emptiness and the mutual exclusion
-     * with `input` are checked in `resolveReplayedRun`, which owns the message
-     * naming the field — neither is a shape.
+     * Replay a prior run, under its persisted input or the `input` beside it. Emptiness is
+     * checked in `resolveReplayedRun`, which owns the message naming the field.
      */
     rerun_from: z.string().optional(),
     /** The finished run of this agent the new one continues; judged by `resolveRunContinuation`. */
     previous_response_id: z.string().min(1).optional(),
+    /** The agent conversation the run is a message of; judged by `assertSendsInChat`. */
+    agent_conversation_id: agentConversationIdSchema.optional(),
     modelId: z.string().optional(),
     generation: modelGenerationSettingsSchema.optional(),
     connection_overrides: connectionOverridesSchema.optional(),
@@ -161,12 +168,19 @@ const inlineRunBodySchema = z
   })
   .strict();
 
-/** Body of `POST /runs/{id}/answer`: the reply, and the connections to launch with instead. */
+/**
+ * Body of `POST /runs/{id}/answer`: the reply, the connections to launch with instead, and the agent
+ * conversation it is a message of.
+ */
 export const runAnswerBodySchema = questionReplyShape
-  .extend({ connection_overrides: connectionOverridesSchema.optional() })
-  .transform(({ connection_overrides: connectionOverrides, ...fields }, ctx) => {
+  .extend({
+    connection_overrides: connectionOverridesSchema.optional(),
+    agent_conversation_id: agentConversationIdSchema.optional(),
+  })
+  .transform((body, ctx) => {
+    const { connection_overrides, agent_conversation_id: agentConversationId, ...fields } = body;
     const { data: reply, error } = questionReplySchema.safeParse(fields);
-    if (reply) return { reply, connectionOverrides };
+    if (reply) return { reply, connectionOverrides: connection_overrides, agentConversationId };
     ctx.addIssue({ code: "custom", message: error.issues[0]!.message });
     return z.NEVER;
   });
@@ -332,8 +346,11 @@ async function runDetail(
       holdsPackageWriteAuthority(c, id, run.spaceId),
     ),
   ]);
-  const can_message = await canMessage(c, run, question, permissions);
-  return { ...run, can_reply, can_message, question };
+  const [can_message, agent_conversation_id] = await Promise.all([
+    canMessage(c, run, question, permissions),
+    conversationOfRun(c, run, permissions),
+  ]);
+  return { ...run, can_reply, can_message, agent_conversation_id, question };
 }
 
 /** The run `runId`, for a caller who may cancel it: the route asks for `runs:cancel`. */

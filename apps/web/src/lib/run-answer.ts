@@ -22,3 +22,8 @@ export function answeredBy(
   const name = run.end_user_name ?? run.user_name;
   return name ? t("run.answer.by", { ns: "agents", name }) : null;
 }
+
+/** Where the question of `run` has its answer, by a run its reader is not told of. */
+export const answeredUnseen = (run: Pick<EnrichedRun, "of_assistant">, t: TFunction): string =>
+  // Only the chat answers the assistant.
+  t(run.of_assistant ? "run.answer.inChat" : "run.answer.unreadable", { ns: "agents" });

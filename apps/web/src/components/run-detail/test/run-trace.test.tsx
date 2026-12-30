@@ -85,6 +85,9 @@ const trace = async (
       transcripts: { run_1: transcript, run_c: [said("Fiche faite.")] },
     }),
   );
+/** What the button of the line's link copies. */
+const linkCopied = (page: Awaited<ReturnType<typeof trace>>) =>
+  page.propsOf(CopyButton).find(({ label }) => label === "Copier le lien")!.getValue!();
 /** Two calls that bear one id. */
 const TWICE = [
   called("1", "call_1", "crm__find", { q: "premier" }),
@@ -412,10 +415,7 @@ describe("the line an address names", () => {
     const transcript = [{ ...said("", "1"), parts }];
     const page = await trace("", {}, transcript);
     await pressLine(page, "1:1");
-    const [link] = page
-      .propsOf(CopyButton)
-      .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
-    const { search } = new URL(link!);
+    const { search } = new URL(linkCopied(page));
     expect(search).toBe("?entry=1%3A1");
     for (const [address, id] of [
       [search, "1:1"],
@@ -440,10 +440,7 @@ describe("the line an address names", () => {
     expect(lines(page)).toEqual(["1:0", "2:0"]);
     expect(page.said()).toContain("@acme/fiche");
     await pressLine(page, "2:0");
-    const [link] = page
-      .propsOf(CopyButton)
-      .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
-    const { search } = new URL(link!);
+    const { search } = new URL(linkCopied(page));
     expect(search).toBe("?entry=2%3A0");
     for (const address of [search, "?entry=2"]) {
       const opened = await trace(address, {}, transcript);
@@ -524,13 +521,11 @@ describe("the line an address names", () => {
 describe("the detail of a line", () => {
   it("is an action with its calls, its text, or the entry as it is stored, each with its link", async () => {
     const page = await trace();
-    const link = () =>
-      page.propsOf(CopyButton).find((props) => "getValue" in props && props.getValue)!.getValue!();
     await page.press("crm__find");
     expect(detailed(page)).toBe(true);
     expect(page.text()).toContain("crm__findRun #1");
     expect(page.propsOf(RunActionDetail)[0]!.action.callId).toBe("c1");
-    expect(link()).toMatch(/\/runs\/run_1\?entry=5%3A0#trace$/);
+    expect(linkCopied(page)).toMatch(/\/runs\/run_1\?entry=5%3A0#trace$/);
     await page.press("Retour : Trace");
     expect(detailed(page)).toBe(false);
     // The text is drawn as the model wrote it, the entry it is stored as copied from here.
@@ -539,7 +534,7 @@ describe("the detail of a line", () => {
     expect(page.propsOf(CopyButton).map(({ value }) => value)).toContainEqual(
       expect.stringContaining('"id": "10"'),
     );
-    expect(link()).toMatch(/\/runs\/run_1\?entry=10%3A0#trace$/);
+    expect(linkCopied(page)).toMatch(/\/runs\/run_1\?entry=10%3A0#trace$/);
     await page.press("Retour : Trace");
     await pressLine(page, "9");
     expect(page.propsOf(JsonView).map(({ value }) => value)).toContainEqual(
@@ -595,10 +590,7 @@ describe("the detail of a line", () => {
     };
     const page = await trace("", {}, [answer, said("Fini.", "4")]);
     await pressLine(page, "3:0");
-    const [copied] = page
-      .propsOf(CopyButton)
-      .flatMap((props) => ("getValue" in props && props.getValue ? [props.getValue()] : []));
-    expect(copied).toMatch(/\/runs\/run_1\?entry=3%3A0#trace$/);
+    expect(linkCopied(page)).toMatch(/\/runs\/run_1\?entry=3%3A0#trace$/);
   });
 
   it("goes through the lines a search kept alone, and nowhere from the only one", async () => {

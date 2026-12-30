@@ -34,7 +34,6 @@ import { describe, it, expect, beforeEach, afterEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import * as jose from "jose";
 import { db } from "@appstrate/db/client";
-import { user as userTable, session as sessionTable } from "@appstrate/db/schema";
 import { getTestApp } from "../../../../../../test/helpers/app.ts";
 import { truncateAll } from "../../../../../../test/helpers/db.ts";
 import {
@@ -64,12 +63,8 @@ import {
 import oidcModule from "../../../index.ts";
 import { resetOidcGuardsLimiters } from "../../../auth/guards.ts";
 import { ensureCliClient } from "../../../services/ensure-cli-client.ts";
-import {
-  deviceCode,
-  integrationConnections,
-  oidcEndUserProfiles,
-  spacePackages,
-} from "@appstrate/db/schema";
+import { mintCliToken } from "../../helpers/cli-token.ts";
+import { integrationConnections, oidcEndUserProfiles, spacePackages } from "@appstrate/db/schema";
 import { overrideJwks } from "../../../services/enduser-token.ts";
 import { createClient } from "../../../services/oauth-admin.ts";
 
@@ -81,58 +76,6 @@ interface Principal {
   orgId: string;
   spaceId: string;
   accessToken: string;
-}
-
-/** Mint a device-flow JWT (`oauth2-instance`) for `ctx.user`: the interactive CLI's login. */
-async function mintCliToken(ctx: TestContext): Promise<string> {
-  // Platform realm is the default for BA's `databaseHooks.user.create.before`
-  // but we assert it explicitly to match the cli-token-flow pattern — the
-  // device-flow plugin refuses users in non-platform realms.
-  await db.update(userTable).set({ realm: "platform" }).where(eq(userTable.id, ctx.user.id));
-  await db
-    .update(sessionTable)
-    .set({ realm: "platform" })
-    .where(eq(sessionTable.userId, ctx.user.id));
-
-  // Device-flow dance — code, approve, exchange.
-  const codeRes = await app.request("/api/auth/device/code", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: "appstrate-cli",
-      scope: "openid profile email offline_access",
-    }),
-  });
-  expect(codeRes.status).toBe(200);
-  const code = (await codeRes.json()) as { device_code: string; user_code: string };
-
-  // BA 1.7: claim the code (GET /device) before approving.
-  await app.request(`/api/auth/device?user_code=${encodeURIComponent(code.user_code)}`, {
-    headers: { Cookie: ctx.cookie },
-  });
-  const approveRes = await app.request("/api/auth/device/approve", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: ctx.cookie },
-    body: JSON.stringify({ userCode: code.user_code }),
-  });
-  expect(approveRes.status).toBe(200);
-
-  await db
-    .update(deviceCode)
-    .set({ lastPolledAt: new Date(Date.now() - 10_000) })
-    .where(eq(deviceCode.deviceCode, code.device_code));
-
-  const tokenRes = await app.request("/api/auth/cli/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      device_code: code.device_code,
-      client_id: "appstrate-cli",
-    }),
-  });
-  expect(tokenRes.status).toBe(200);
-  return ((await tokenRes.json()) as { access_token: string }).access_token;
 }
 
 /**
@@ -148,7 +91,7 @@ async function createJwtPrincipal(): Promise<Principal> {
     cookie: ctx.cookie,
     orgId: ctx.orgId,
     spaceId: ctx.defaultSpaceId,
-    accessToken: await mintCliToken(ctx),
+    accessToken: await mintCliToken(app, ctx),
   };
 }
 
@@ -321,7 +264,7 @@ describe("POST /api/credential-proxy/proxy — the permission of each path, thro
 
   /** A call by `caller` with their CLI token, minted once per test. */
   async function call(caller: TestContext, extra: Record<string, string> = {}): Promise<Response> {
-    const accessToken = tokens.get(caller.user.id) ?? (await mintCliToken(caller));
+    const accessToken = tokens.get(caller.user.id) ?? (await mintCliToken(app, caller));
     tokens.set(caller.user.id, accessToken);
     mockUpstream();
     return app.request("/api/credential-proxy/proxy", {

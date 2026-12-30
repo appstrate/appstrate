@@ -6,6 +6,7 @@
  */
 
 import * as React from "react";
+import { XIcon } from "lucide-react";
 import { cn } from "../cn.ts";
 import { MimeIcon } from "./mime-icon.tsx";
 import { Skeleton } from "./skeleton.tsx";
@@ -99,5 +100,18 @@ export function FileChip({
       {body}
       {remove}
     </div>
+  );
+}
+
+/** Takes a file away: a `FileChip`'s `remove`. Its box is the button's own, so a tap never reaches the chip. */
+export function FileChipRemove(props: Omit<React.ComponentProps<"button">, "className">) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className="text-muted-foreground hover:text-foreground desktop-pointer:size-3.5 flex size-10 shrink-0 items-center justify-center disabled:opacity-50"
+    >
+      <XIcon className="size-3.5" />
+    </button>
   );
 }

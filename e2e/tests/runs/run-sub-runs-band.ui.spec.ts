@@ -31,6 +31,22 @@ async function holdStream(page: Page) {
   };
 }
 
+/** The agent of the run, which the message box reads: it takes a text and nothing else. */
+const AGENT = {
+  id: "@acme/veille",
+  display_name: "Veille concurrentielle",
+  home_writable: true,
+  dependencies: { skills: [], integrations: [] },
+  input: {
+    schema: { type: "object", properties: { message: { type: "string" } } },
+    message_field: "message",
+    values: {},
+    locked_fields: [],
+    in_force: { values: {}, sources: {} },
+    organization: { values: {} },
+  },
+};
+
 const y = async (of: Locator) => (await of.boundingBox())!.y;
 
 // Beside the panel, the title's own pill goes to a second row once it says how many go.
@@ -59,6 +75,11 @@ for (const { writes, format } of [
       can_message: writes,
       message_field: "message",
     });
+    if (writes) {
+      await page.route(/\/api\/packages\/agents\/@acme\/veille(?:\?|$)/, (route) =>
+        route.fulfill({ json: AGENT }),
+      );
+    }
     await mockRunTranscript(page, "veille", [
       userEntry(1, "Compare les fournisseurs"),
       assistantText(2, LINES.join("\n\n")),

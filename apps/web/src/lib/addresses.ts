@@ -68,6 +68,7 @@ export type StudioRest =
   | "dashboard"
   | "chat"
   | `chat/${string}`
+  | `chat?${string}`
   | "assistant"
   | "runs"
   | "files"
@@ -153,6 +154,16 @@ export const notificationRest = (notificationId: string): StudioRest =>
 
 export const chatRest = (conversationId?: string): StudioRest =>
   conversationId ? chatConversationRest(conversationId) : "chat";
+
+export const START_RUN_PARAM = "run";
+
+/** A new conversation that starts from the run `runId`. */
+export const chatStartRest = (runId: string): StudioRest =>
+  `chat?${START_RUN_PARAM}=${encodeURIComponent(runId)}`;
+
+/** The run {@link chatStartRest} names. */
+export const startRunOf = (search: string): string | null =>
+  new URLSearchParams(search).get(START_RUN_PARAM);
 
 export type Address =
   | { level: "work"; org: string; space: StudioSpace; rest: string }

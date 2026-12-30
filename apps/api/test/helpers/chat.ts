@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { chatSessions } from "@appstrate/db/schema";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import type { RunNotice } from "@appstrate/shared-types/chat/run-notice";
-import { mintSessionId } from "../../../../packages/module-chat/src/session-id.ts";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import type { StartedMessage } from "../../src/services/chat-messages/launch.ts";
 import * as wakes from "../../src/services/chat-messages/wake.ts";
 import { getTestApp } from "./app.ts";

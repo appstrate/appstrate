@@ -9,7 +9,7 @@ import { FilePage } from "../side-panel/file-page";
 import { RunStatusBadge } from "../status-badge";
 import { RunLinePage } from "./line-page";
 import { RunPanelFrame, RunPanelSubject } from "./run-panel-frame";
-import type { RunPanel } from "./use-run-panel";
+import type { RunPanelView } from "./use-run-panel";
 
 /** The side panel of a run's page: its shown tab (`children`) and the pages over it, of that run alone. */
 export function RunSidePanel({
@@ -19,7 +19,7 @@ export function RunSidePanel({
   title,
   children,
 }: {
-  panel: RunPanel;
+  panel: RunPanelView;
   run: EnrichedRun;
   /** Its agent, as the header's trail names it. */
   agent: BreadcrumbEntry;

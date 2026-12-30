@@ -26,14 +26,19 @@
  * fixture look identical.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { beforeAll, describe, it, expect, beforeEach } from "bun:test";
+import { eq } from "drizzle-orm";
+import { orgPackageSettings, runs, spacePackages } from "@appstrate/db/schema";
 import type { RunWireDto } from "@appstrate/shared-types";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
+import { scriptedRuns, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
 import {
   authHeaders,
   createTestContext,
   memberContext,
+  memberHolding,
   type TestContext,
 } from "../../helpers/auth.ts";
 import {
@@ -44,14 +49,18 @@ import {
   seedRun,
   seedSchedule,
   seedApiKey,
+  seedUpload,
   configIdOf,
 } from "../../helpers/seed.ts";
 import { deactivatePackage } from "../../../src/services/space-packages.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
+import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { presetPermissions } from "../../../src/lib/permissions.ts";
+import { invokeOperation, mcpAuthHeaders, mcpHeaders, mcpPath } from "../../helpers/mcp.ts";
 import { messageHeaders } from "../../helpers/message-headers.ts";
 import { createApiKeyCredential } from "../../../src/services/model-providers/credentials.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import {
   createOrgModel,
   waitForRunPipelineSettled,
@@ -795,6 +804,278 @@ describe("runner preset", () => {
     expect(((await full.json()) as RunWireDto).input).toEqual({
       tone: LOCKED_VALUE,
       topic: "weekly",
+    });
+  });
+
+  describe("what a runner reads of the input of a run", () => {
+    const RUN_PATH = `/api/agents/${LAUNCH_AGENT_ID}/run`;
+    /** Every field that has a value from somewhere else than the person. */
+    const IMPOSED = {
+      tone: LOCKED_VALUE,
+      folder: "SPACE-VALUE",
+      region: "ORGANIZATION-VALUE",
+      language: "AUTHOR-DEFAULT",
+    };
+    const STORED = { tone: IMPOSED.tone, folder: IMPOSED.folder };
+    const WORDS = { topic: "What I asked", options: { depth: 3 } };
+
+    beforeEach(async () => {
+      await seedAgent({
+        id: LAUNCH_AGENT_ID,
+        homeSpaceId: owner.defaultSpaceId,
+        orgId: owner.orgId,
+        createdBy: owner.user.id,
+        draftManifest: {
+          name: LAUNCH_AGENT_ID,
+          version: "1.0.0",
+          type: "agent",
+          _meta: { "dev.appstrate/interaction": { message_field: "topic" } },
+          input: {
+            schema: {
+              type: "object",
+              properties: {
+                topic: { type: "string" },
+                tone: { type: "string" },
+                folder: { type: "string" },
+                region: { type: "string" },
+                language: { type: "string", default: IMPOSED.language },
+                options: {
+                  type: "object",
+                  properties: {
+                    depth: { type: "integer" },
+                    house: { type: "string", default: "NESTED-AUTHOR-DEFAULT" },
+                  },
+                },
+                attachment: { type: "string", format: "uri", contentMediaType: "text/plain" },
+              },
+            },
+          },
+        },
+        draftContent: "Do the thing.",
+      });
+      await seedPublishedVersion(LAUNCH_AGENT_ID, "1.0.0");
+      await seedSpacePackage(owner.defaultSpaceId, LAUNCH_AGENT_ID, {
+        inputSettings: { values: STORED, locked: ["tone"] },
+      });
+      await db.insert(orgPackageSettings).values({
+        orgId: owner.orgId,
+        packageId: LAUNCH_AGENT_ID,
+        inputValues: { region: IMPOSED.region },
+      });
+      await setDefaultModel(owner.orgId, await seedScriptedModel(owner.orgId));
+      scriptModel(async () => "Done.");
+    });
+    beforeAll(registerTestPlatformApp);
+    scriptedRuns();
+
+    async function launch(
+      body: Record<string, unknown>,
+      headers = authHeaders(runner),
+      path = RUN_PATH,
+    ): Promise<RunWireDto> {
+      const res = await app.request(path, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      return (await res.json()) as RunWireDto;
+    }
+
+    /** The input of `id` as `reader` is served it, the same by each read of a run. */
+    async function inputRead(id: string, reader = runner) {
+      const read = async <T>(path: string) => {
+        const res = await app.request(path, { headers: authHeaders(reader) });
+        expect(res.status, path).toBe(200);
+        return (await res.json()) as T;
+      };
+      const { input } = await read<RunWireDto>(`/api/runs/${id}`);
+      for (const list of [
+        "/api/runs",
+        `/api/agents/${LAUNCH_AGENT_ID}/runs`,
+        `/api/orgs/${owner.orgId}/runs`,
+      ]) {
+        const { data } = await read<{ data: RunWireDto[] }>(list);
+        expect(data.find((run) => run.id === id)!.input, list).toEqual(input);
+      }
+      return input;
+    }
+
+    it("is what they gave from the dashboard, and nothing another layer filled in", async () => {
+      const launched = await launch({ input: WORDS });
+      expect(launched.input).toEqual(WORDS);
+      expect(await inputRead(launched.id)).toEqual(WORDS);
+      // The run used the whole of it, and who reads the agent reads the whole of it.
+      expect(await inputRead(launched.id, owner)).toEqual({ ...IMPOSED, ...WORDS });
+    });
+
+    it("is their own value of a field the space, the organization or the author also set", async () => {
+      const own = { folder: "mine", region: "", language: "fr" };
+      const { id } = await launch({ input: own });
+      expect(await inputRead(id)).toEqual(own);
+    });
+
+    it("is nothing of the values their form had before they touched it", async () => {
+      const { tone: _, ...shown } = IMPOSED;
+      const untouched = await launch({ input: shown });
+      expect(await inputRead(untouched.id)).toBeNull();
+      const { id } = await launch({ input: { ...shown, ...WORDS, folder: "mine" } });
+      expect(await inputRead(id)).toEqual({ ...WORDS, folder: "mine" });
+    });
+
+    it("is nothing when they gave nothing", async () => {
+      const { id } = await launch({ input: {} });
+      expect(await inputRead(id)).toBeNull();
+      expect(await inputRead(id, owner)).toEqual(IMPOSED);
+    });
+
+    it("names the file they attached, which they list and download", async () => {
+      const attachment = await seedUpload(runner, { name: "notes.txt", text: "My notes" });
+      const { id } = await launch({ input: { attachment } });
+      await waitForRunPipelineSettled();
+      const input = (await inputRead(id)) as { attachment: string };
+      expect(Object.keys(input)).toEqual(["attachment"]);
+      expect(input.attachment).toStartWith("appfile://");
+
+      const listed = await app.request(`/api/files?runId=${id}`, { headers: authHeaders(runner) });
+      const { data } = (await listed.json()) as { data: { id: string; name: string }[] };
+      expect(data.map((file) => [file.name, input.attachment])).toEqual([
+        ["notes.txt", `appfile://${data[0]!.id}`],
+      ]);
+      const content = await app.request(`/api/files/${data[0]!.id}/content`, {
+        headers: authHeaders(runner),
+      });
+      expect(await content.text()).toBe("My notes");
+    });
+
+    it("is what they gave a reply; an answer alone gives none", async () => {
+      const previous = await seedTurn(runner, LAUNCH_AGENT_ID);
+      const reply = await launch({ input: WORDS, previous_response_id: previous.id });
+      expect(await inputRead(reply.id)).toEqual(WORDS);
+
+      const asked = await seedAskingTurn(runner, LAUNCH_AGENT_ID);
+      const answer = await launch(
+        { answers: [{ choices: ["Monthly"] }] },
+        authHeaders(runner),
+        `/api/runs/${asked.id}/answer`,
+      );
+      expect(await inputRead(answer.id)).toBeNull();
+    });
+
+    it("follows a relaunch of their own run, less the fields locked since", async () => {
+      const { id } = await launch({ input: { ...WORDS, folder: "mine" } });
+      const replay = await launch({ rerun_from: id });
+      expect(await inputRead(replay.id)).toEqual({ ...WORDS, folder: "mine" });
+
+      await db
+        .update(spacePackages)
+        .set({ inputSettings: { values: STORED, locked: ["tone", "folder"] } })
+        .where(eq(spacePackages.packageId, LAUNCH_AGENT_ID));
+      const since = await launch({ rerun_from: id });
+      expect(await inputRead(since.id)).toEqual(WORDS);
+      expect(await inputRead(since.id, owner)).toEqual({ ...IMPOSED, ...WORDS });
+      // What they gave the first run is still theirs to read there.
+      expect(await inputRead(id)).toEqual({ ...WORDS, folder: "mine" });
+    });
+
+    it("is, of a relaunch whose input they reviewed, what was theirs and what they changed", async () => {
+      const attachment = await seedUpload(runner, { name: "notes.txt", text: "My notes" });
+      const { id } = await launch({ input: { topic: WORDS.topic, attachment } });
+      await waitForRunPipelineSettled();
+      const { topic, attachment: file } = (await inputRead(id)) as Record<string, string>;
+      const { tone: _, ...shown } = IMPOSED;
+      const reviewed = { ...shown, topic, attachment: file };
+      const same = await launch({ rerun_from: id, input: reviewed });
+      expect(await inputRead(same.id)).toEqual({ topic, attachment: file });
+      const changed = await launch({ rerun_from: id, input: { ...reviewed, region: "mine" } });
+      expect(await inputRead(changed.id)).toEqual({ topic, attachment: file, region: "mine" });
+
+      // The input sent is the whole of it: what they removed is not given again.
+      const { attachment: __, ...without } = reviewed;
+      const removed = await launch({ rerun_from: id, input: without });
+      expect(await inputRead(removed.id, owner)).toEqual({ ...IMPOSED, topic });
+
+      await db
+        .update(spacePackages)
+        .set({ inputSettings: { values: STORED, locked: ["tone", "topic"] } })
+        .where(eq(spacePackages.packageId, LAUNCH_AGENT_ID));
+      const since = await launch({ rerun_from: id, input: { attachment: file } });
+      expect(await inputRead(since.id)).toEqual({ attachment: file });
+      const refused = await app.request(RUN_PATH, {
+        method: "POST",
+        headers: authHeaders(runner, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ rerun_from: id, input: reviewed }),
+      });
+      expect(await refused.json()).toMatchObject({ status: 400, code: "locked_input_field" });
+    });
+
+    it("holds nothing of a colleague's run they relaunched", async () => {
+      const colleague = await launch({ input: WORDS }, authHeaders(operator));
+      // Relaunched while they read the agent, read once they no longer do.
+      const theirs = await launch({ rerun_from: colleague.id }, authHeaders(owner));
+      expect(await inputRead(theirs.id, owner)).toEqual({ ...IMPOSED, ...WORDS });
+      const preview = await app.request(`/api/runs/${theirs.id}`, {
+        headers: authHeaders(owner, {
+          "X-View-As": `org_role=member; space=${owner.defaultSpaceId}; role=preset:runner`,
+        }),
+      });
+      expect(((await preview.json()) as RunWireDto).input).toBeNull();
+    });
+
+    it("is nothing for a run of theirs that did not come from the dashboard", async () => {
+      const key = await seedApiKey({
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        createdBy: runner.user.id,
+        scopes: ["agents:run", "runs:read"],
+      });
+      const byKey = await launch({ input: WORDS }, { Authorization: `Bearer ${key.rawKey}` });
+      expect(byKey.input).toBeNull();
+
+      // The cookie of the dashboard, sent to the MCP endpoint.
+      const mcp = mcpAuthHeaders(runner);
+      const byMcp = await invokeOperation(app, mcpPath(mcp), mcpHeaders(mcp), {
+        operation_id: "runAgent",
+        path_params: { scope: "@runner", name: "simple-agent" },
+        body: { input: WORDS },
+      });
+      expect(byMcp.status, JSON.stringify(byMcp.body)).toBe(201);
+      expect(byMcp.body.input).toBeNull();
+
+      const schedule = await seedSchedule({
+        orgId: owner.orgId,
+        spaceId: owner.defaultSpaceId,
+        packageId: LAUNCH_AGENT_ID,
+        userId: runner.user.id,
+        input: WORDS,
+      });
+      await triggerScheduledRun(schedule.id);
+      const [scheduled] = await db.select().from(runs).where(eq(runs.scheduleId, schedule.id));
+
+      for (const id of [byKey.id, byMcp.body.id as string, scheduled!.id]) {
+        expect(await inputRead(id)).toBeNull();
+        expect(await inputRead(id, owner)).toEqual({ ...IMPOSED, ...WORDS });
+        // Relaunched from the dashboard, it still says of no field whose it is.
+        expect((await launch({ rerun_from: id })).input).toBeNull();
+      }
+    });
+
+    it("is nothing of what an application sent with their cookie", async () => {
+      const response = await app.request("/api/responses", {
+        method: "POST",
+        headers: authHeaders(runner, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ model: LAUNCH_AGENT_ID, input: WORDS.topic }),
+      });
+      expect(response.status, await response.clone().text()).toBe(200);
+      const { id } = (await response.json()) as { id: string };
+      expect(await inputRead(id)).toBeNull();
+      expect(await inputRead(id, owner)).toEqual({ ...IMPOSED, topic: WORDS.topic });
+    });
+
+    it("is nothing for who reads everyone's runs without reading the agent", async () => {
+      const supervisor = await memberHolding(owner, ["runs:read", "runs:read-all", "agents:run"]);
+      const { id } = await launch({ input: WORDS });
+      expect(await inputRead(id, supervisor)).toBeNull();
     });
   });
 

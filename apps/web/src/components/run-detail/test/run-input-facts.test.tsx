@@ -26,7 +26,7 @@ const ATELIER = { ...testSpace("spc_a", []), role: { preset_role: "viewer", name
 const FILES_REFUSED =
   "Votre rôle (Lecteur) ne donne pas accès aux fichiers. Demandez à un administrateur de l'espace.";
 const INPUT_REFUSED =
-  "Votre rôle (Lecteur) ne donne pas accès aux valeurs d’entrée de ce run. Demandez à un administrateur de l'espace.";
+  "Votre rôle (Lecteur) ne donne pas accès à toutes les valeurs d’entrée de ce run. Demandez à un administrateur de l'espace.";
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -126,6 +126,12 @@ describe("a run answered without an input", () => {
     const html = facts([UPLOADED], { inputCount: 1, inputDenied: true });
     expect(html).toContain(INPUT_REFUSED);
     expect(html).toContain("brief.pdf");
+  });
+
+  it("shows that role the values it is served, still saying there may be more", () => {
+    const html = facts([], { input: { topic: "Arbres" }, inputDenied: true });
+    expect(html).toContain("Arbres");
+    expect(html).toContain(INPUT_REFUSED);
   });
 
   it("says none was given to a role that may read them", () => {

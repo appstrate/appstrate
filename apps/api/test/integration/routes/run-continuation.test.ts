@@ -509,6 +509,12 @@ describe("previous_response_id", () => {
         conversation_id: opening.id,
         input: { message: "Et en anglais ?" },
       });
+      // Under another input, it keeps its place.
+      const input = { message: "Et en espagnol ?" };
+      expect(await launched(await launch({ rerun_from: second.id, input }))).toMatchObject({
+        previous_response_id: opening.id,
+        input,
+      });
       const first = await launched(await launch({ rerun_from: opening.id }));
       expect(first).toMatchObject({ previous_response_id: null, conversation_id: null });
     });

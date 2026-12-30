@@ -42,7 +42,7 @@ export function RunInputFacts({
   error: unknown;
   /** The caller may not list files, so none were fetched. */
   filesDenied: boolean;
-  /** Without it, the run carries no input value ({@link runInputWithheld}). */
+  /** Without it, the run may carry only part of its input ({@link runInputWithheld}). */
   canReadAgent: boolean;
   results: readonly ClientResultItem[];
   /** The transcript holding the results is still being read. */
