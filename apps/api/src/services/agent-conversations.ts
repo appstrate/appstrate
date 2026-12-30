@@ -82,14 +82,11 @@ export async function assertSendsInChat(
 }
 
 /**
- * The words of a message that are the person's own: a text, not a value of another type, and not the
- * choices of a question, which are its agent's.
+ * The words of a message that are the person's own: those they wrote in it, else beside the choices
+ * of a question, which are its agent's.
  */
-function wordsOf(run: CreateRunParams): string {
-  const { message, messageAuthored, input, messageField, authoredFields, answer } = run;
-  if (message && messageAuthored) return message.text;
-  const text = messageField && authoredFields?.includes(messageField) && input?.[messageField];
-  if (typeof text === "string") return text;
+function wordsOf({ message, messageAuthored, answer }: CreateRunParams): string {
+  if (message?.text && messageAuthored) return message.text;
   const answers = answer && "answers" in answer ? answer.answers : [];
   return answers.find((given) => given.text !== undefined)?.text ?? "";
 }

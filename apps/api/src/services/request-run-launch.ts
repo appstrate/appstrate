@@ -5,7 +5,7 @@
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
-import type { LaunchMessage } from "@appstrate/core/agent-message";
+import { readAgentMessage, type LaunchMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -41,10 +41,10 @@ import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
-import { readSettingLevels } from "./package-settings.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
 import { resolveReplayedRun } from "./replayed-run.ts";
 import { requestInputCaller } from "./request-files.ts";
+import { sentMessage } from "./request-resolution.ts";
 import { assertAwaits, type AnswerDoor } from "./run-answer.ts";
 import {
   previousContextUnavailable,
@@ -59,7 +59,6 @@ import {
   type LaunchOptions,
   type RunDefinition,
 } from "./run-launch.ts";
-import { agentTakesMessage } from "./run-message.ts";
 import type { ParentScope } from "./run-tree.ts";
 import { apartScope } from "./run-tree-launch.ts";
 import { getRunFull } from "./state/runs.ts";
@@ -116,8 +115,8 @@ interface AgentRunLaunch {
     previous_response_id?: string | undefined;
     agent_conversation_id?: string | undefined;
   };
-  /** The input, for a route that writes it from what the launched version takes; none for results alone. */
-  inputFor?: (agent: LoadedPackage) => Record<string, unknown> | undefined;
+  /** What `body` asks, for a route that writes it from what the launched version takes. */
+  requestFor?: (agent: LoadedPackage) => Pick<RunRequestBody, "message" | "input">;
   /** Who receives the run's result, when the launching route knows it. */
   launchedBy?: RunLauncher;
   /**
@@ -156,8 +155,8 @@ async function requestedContinuation(
 
 /**
  * The conversation of the caller the launch of `agent`, at the version it runs, is a message of. It
- * goes only to a run that takes the next message: a launch that names it is refused, any other leaves
- * it where it is.
+ * goes only to a run of an agent that takes a message, and is no personal assistant: a launch that
+ * names it is refused, any other leaves it where it is.
  */
 async function requestedConversation(
   c: Context<AppEnv>,
@@ -166,17 +165,20 @@ async function requestedConversation(
 ): Promise<ConversationMove | undefined> {
   const lastRunId = rerun_from ?? previous_response_id;
   if (!isDashboardSession(c) || (id ?? lastRunId) === undefined) return undefined;
-  const [owner, settings] = await Promise.all([
-    assistantOwner(agent.id),
-    readSettingLevels(getSpaceScope(c), agent.id),
-  ]);
-  if (owner !== null || !agentTakesMessage(agent.manifest, settings)) {
+  const isAssistant = (await assistantOwner(agent.id)) !== null;
+  if (isAssistant || readAgentMessage(agent.manifest) === null) {
     if (id === undefined) return undefined;
+    if (isAssistant) {
+      throw invalidRequest(
+        `Agent '${agent.id}' is a personal assistant: its conversations are the chat's own`,
+        "agent_conversation_id",
+      );
+    }
     throw new ApiError({
       status: 400,
       code: "agent_takes_no_message",
       title: "Agent Takes No Message",
-      detail: `Agent '${agent.id}' takes no message in this space at the version launched`,
+      detail: `Agent '${agent.id}' takes no message at the version launched: no conversation is held with it`,
       param: "agent_conversation_id",
     });
   }
@@ -186,7 +188,7 @@ async function requestedConversation(
 
 /** Launch a saved agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
-  const { agent, version, body, inputFor, launchedBy, application, answer } = launch;
+  const { agent, version, body, requestFor, launchedBy, application, answer } = launch;
 
   if (body.previous_response_id !== undefined && body.rerun_from !== undefined) {
     throw invalidRequest(
@@ -204,7 +206,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     agent,
     version,
   );
-  const input = inputFor ? inputFor(effectiveAgent) : body.input;
+  const { message, input } = requestFor ? requestFor(effectiveAgent) : body;
 
   // Same-agent gate for `rerun_from` — replaying another agent's run
   // input is rejected with 409 `rerun_agent_mismatch`.
@@ -214,10 +216,10 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
   const continuation = await requestedContinuation(c, previousRunId, {
     saved: { agent, overrideVersionLabel },
-    // It answers a question again as that run did: with another message or input, it would be a
-    // second answer.
+    // It answers a question again as that run did: beside a message or parameters of its own, it
+    // would be a second answer.
     again:
-      replayed && body.message === undefined && input === undefined
+      replayed && !sentMessage(message) && !presentOrUndefined(input)
         ? eq(runs.id, replayed.runId)
         : undefined,
     resends: application !== undefined,
@@ -263,7 +265,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   const launchedFrom: LaunchedFrom =
     application && !from.byLoop ? { byLoop: false, ceiling: null } : from;
   return launchForRequest(c, launchedFrom, definition, {
-    message: body.message,
+    message,
     input,
     replayed,
     continuation,
@@ -330,6 +332,7 @@ export async function inlineAsked(c: Context<AppEnv>, body: InlineRunBody) {
     preflight: {
       ...scope,
       body: held.body,
+      continuation,
       dependencyOverrides,
       actor: getActor(c),
       authorizeDependencies: (declared: Record<string, unknown>) =>
@@ -351,9 +354,10 @@ function inlineScope(c: Context<AppEnv>, body: InlineRunBody) {
 }
 
 /**
- * Launch the run that answers `asked` with `reply`, for the request's caller: what that run ran, at
- * its version. `agent` is the saved agent the route's guards loaded; none for an inline run. Whoever
- * may not answer, or comes second, is refused first: they have nothing to fix in the rest.
+ * Launch the run that answers `asked` with `reply`, and the message sent with it, for the request's
+ * caller: what that run ran, at its version. `agent` is the saved agent the route's guards loaded;
+ * none for an inline run. Whoever may not answer, or comes second, is refused first: they have
+ * nothing to fix in the rest.
  */
 export async function launchAnswer(
   c: Context<AppEnv>,
@@ -361,16 +365,22 @@ export async function launchAnswer(
   agent: LoadedPackage | undefined,
   {
     reply,
+    message,
     connectionOverrides,
     agentConversationId,
   }: {
     reply: QuestionReply;
+    message?: LaunchMessage;
     connectionOverrides?: ConnectionOverrides;
     agentConversationId?: string;
   },
 ) {
   await assertAwaits(db, c.get("orgId"), asked, continuesAs(c));
-  const body = { connection_overrides: connectionOverrides, previous_response_id: asked.id };
+  const body = {
+    message,
+    connection_overrides: connectionOverrides,
+    previous_response_id: asked.id,
+  };
   if (agent) {
     return launchAgentRun(c, {
       agent,

@@ -88,6 +88,14 @@ continue a run of any tree, or of none.
   `manifest` and `prompt` as ever and gets a package of its own: nothing is taken from the run it
   continues, whose definition it may change. The chat's `continue_run` is where a composition is given
   again for the model (`CHAT.md`).
+- **The run it continues says what the launch is, never its caller** (`resolveRequest`,
+  `services/request-resolution.ts`). When it waits for nothing, the launch is a new request,
+  judged in full. When it asked a question, or handed calls over to the application that launches, the
+  launch is its answer: a reply, the results, a message. An answer goes on with a request, so nothing the
+  agent requires of a new one is asked, it takes no `input` (`400 answer_takes_no_parameters`), and the
+  new run records no parameter. A launch that leaves the question open is refused (`400 answer_required`).
+  The message and the parameters are judged by one call at every door (`messageRefusal`,
+  `services/message-refusal.ts`).
 - **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
   Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
@@ -101,7 +109,8 @@ continue a run of any tree, or of none.
   `rerun_from`, which gives the new run the message and the input of the old one, or those sent in
   their place, asks the same of the run it names. It refuses a run launched with an application's
   tools, or with its results of their calls (`409 run_has_client_tools`): a message and an input are
-  all it replays. One that answered a question gives that answer again, and takes neither a `message`
+  all it replays, with the history an application reported (`runs.reported_history`), which comes again
+  whichever message is used. One that answered a question gives that answer again, and takes neither a `message`
   nor an `input` (`409 run_already_answered`): it would be a second answer.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
@@ -117,8 +126,8 @@ continue a run of any tree, or of none.
 
 - **A run that ended on a question** (`input_required`) opens the run that continues it on the
   question's response, after the results above: `resolveRequest` writes it for every door, as answered by
-  the message of the new run (`in_message`) unless the launch brings the reply. Results that do not
-  hold the reply leave the question without an answer, and are refused alone (400 on `input`).
+  the message of the new run (`in_message`) unless the launch brings the reply. Results alone leave the
+  question without an answer, and are refused (`400 answer_required`).
 - **What a run opened on is read by one module** (`services/run-opening.ts`), off its transcript, the
   only place that holds it: the results, the answer, then the entry that follows. A replay,
   `question.answer` of the run that asked, another version of a chat message, a chat question answered
@@ -168,8 +177,8 @@ the rest is read from the runs. An exchange holds as many as its people opened.
   continues none, which opens another exchange, and the conversation takes that one (`moveConversation`).
   Its name stays, and the run relaunched stays in Runs.
 - **It only goes to a run that takes a message** (`requestedConversation`,
-  `services/request-run-launch.ts`; `agentTakesMessage`, `services/run-message.ts`): not to a personal
-  assistant, nor to a version with no message field or one the space locks. A launch that names the
+  `services/request-run-launch.ts`): not to a personal
+  assistant, nor to a version that declares no message. A launch that names the
   conversation is refused (`400 agent_takes_no_message`); one that does not, from the page of the run,
   launches its run and leaves the conversation where it is.
 - **Only its person moves it, and only from the dashboard's own session** (`fromDashboard`, decided at
@@ -184,7 +193,7 @@ the rest is read from the runs. An exchange holds as many as its people opened.
   one of a first message that continues nothing is one. The read of one run names it to its person
   (`agent_conversation_id`, `conversationOfRun`).
 - **Its name is the person's own words**: the text of its first message, when the run records that they
-  wrote it (`runs.message_authored`, `runs.authored_fields` for a message field:
+  wrote it (`runs.message_authored`:
   [RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
   With none, it has no name. No run carries the name, nor does the search of Runs match it.
 - **It goes with its runs**, its space or its person ([ASSISTANT.md](ASSISTANT.md#when-its-owner-leaves)),
@@ -235,7 +244,8 @@ of each run, never here.
   another tab went on from it), the message goes after the new last run by a click on the button, which
   names it, never by Enter (`moved`, `components/run-thread/thread-drafts.ts`).
   Whether there is a box is the API's answer, `can_message` of that run's own read (`canMessage`,
-  `apps/api/src/services/run-message.ts`): who may go on by a message. It never says when, which the box
+  `apps/api/src/services/run-message.ts`): who may go on by a message, given what the run waits for. It
+  turns false once a question is answered, when nobody can make a new request. It never says when, which the box
   judges by the state of the run, nor what else the agent requires, which its input says
   (`missingRequiredFields`, `@appstrate/core/input-resolution`). Neither what a launch answers nor a row of
   a list carries it. The run just launched is given the answer of the one it continues, until it is read
@@ -670,8 +680,10 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   (`run-abandon.ts`), which ends it `cancelled` under `QUESTION_ABANDONED`. A replay of the run that
   answered continues it again, and so does an application that sends the same request again
   (`assertSameRequest`), when its answer started a run that did not succeed and that nothing continues
-  (`AnswerDoor.resends`). Another answer, or the same one with other results or another message, is
-  refused: a failure takes nothing of the first one back.
+  (`AnswerDoor.resends`). Two requests are the same when they give the same results, the same answer,
+  the same message and the same parameters, whatever the options. A file is compared by its name and its
+  content (`files.sha256`), since one sent again is stored under another address. Any other is refused
+  (`409 run_already_answered`): a failure takes nothing of the first one back.
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
   it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
   good: once the message that answered is taken back, or deleted with its conversation, the run waits

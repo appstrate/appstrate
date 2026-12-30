@@ -2,9 +2,8 @@
 
 /**
  * Who answers the question a run asked, and that it is answered once. A run that asked ends
- * `input_required` and waits until another run continues it, whatever that one brings (a reply, or
- * an ordinary input), or until it is abandoned. "Answered" is recorded nowhere: it is that a run
- * continues it.
+ * `input_required` and waits until another run continues it, by a reply, a message or, inline, its
+ * prompt, or until it is abandoned. "Answered" is recorded nowhere: it is that a run continues it.
  *
  * Every door that continues a run comes through {@link assertAwaits}, once before the launch is
  * prepared and once under the lock ({@link settleAskingRun}) in the transaction that settles it.
@@ -24,17 +23,20 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import type { RecordedMessage } from "@appstrate/core/agent-message";
+import { fileUri, parseFileUri } from "@appstrate/core/file-uri";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
-import { runs } from "@appstrate/db/schema";
+import { files, runs } from "@appstrate/db/schema";
 import { actorFilter, actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { runNamed, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../lib/errors.ts";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
-import { openingResponses } from "./run-opening.ts";
+import type { PendingUploadMaterialization } from "./files.ts";
+import { openingResponses, recordedOutcome } from "./run-opening.ts";
 import { readQuestionNotice } from "./state/notifications.ts";
 
 /**
@@ -73,8 +75,8 @@ export interface AnswerDoor {
   /** The run the launch comes from: its dispatch, or the parent in a tree; never a request field. */
   runId: string | null;
   /**
-   * The runs that gave the same answer before and are done again: the one a rerun replays, another
-   * version of a message that answers its own assistant.
+   * The runs that answered before and are done again: the one a rerun replays, whose answer it gives
+   * ({@link assertSameRequest}), another version of a message that answers its own assistant.
    */
   again?: SQL | undefined;
   /**
@@ -231,27 +233,63 @@ const answeredBy = (runId: string, by: string) =>
     { answered_by_run_id: by },
   );
 
+/** All that a launch which answers a run brings. */
+interface SentAnswer {
+  message?: RecordedMessage | null;
+  input: Record<string, unknown> | null;
+  /** The responses to the calls that run handed over, the one to its question among them. */
+  openingEntries?: readonly TranscriptEntryBody[] | undefined;
+  /** The uploads its message names, not stored yet. */
+  pendingFiles?: readonly PendingUploadMaterialization[] | undefined;
+}
+
 /**
- * Refuse, once a run that asked is held, a request sent again that is not the first one: a failure
- * takes back neither the answer nor what came with it. `sent` is what this one opens on, a response
- * to each call the run handed over, and the message it brings.
+ * Refuse, once a run that asked is held, a request that comes again and is not the first one: a
+ * failure takes back neither the answer nor what came with it. Two are the same when they give the
+ * same responses, the same message and the same parameters, whatever the options. A file is its name
+ * and its content: one sent again is stored under another address. Gone, it is its address.
  */
 export async function assertSameRequest(
   tx: Tx,
   scope: OrgScope,
   runId: string,
-  sent: { entries: readonly TranscriptEntryBody[]; input: unknown },
+  { message = null, input, openingEntries = [], pendingFiles = [] }: SentAnswer,
 ): Promise<void> {
   const [first] = await tx
-    .select({ id: runs.id, input: runs.input })
+    .select({ id: runs.id, message: runs.message, input: runs.input })
     .from(runs)
     .where(and(eq(runs.previousRunId, runId), eq(runs.orgId, scope.orgId)))
     .orderBy(asc(runs.startedAt), asc(runs.id))
     .limit(1);
   if (!first) return;
-  const entries = await openingResponses(scope, first.id, sent.entries.length, tx);
+  const contents = new Map(pendingFiles.map(({ fileId, sha256 }) => [fileUri(fileId), sha256]));
+  const stored = [message, first.message].flatMap((said) =>
+    (said?.files ?? []).flatMap(({ uri }) => parseFileUri(uri) ?? []),
+  );
+  if (stored.length > 0) {
+    const rows = await tx
+      .select({ id: files.id, sha256: files.sha256 })
+      .from(files)
+      .where(and(inArray(files.id, stored), eq(files.orgId, scope.orgId)));
+    for (const { id, sha256 } of rows) contents.set(fileUri(id), sha256);
+  }
+  const request = (
+    entries: readonly TranscriptEntryBody[],
+    said: RecordedMessage | null,
+    parameters: unknown,
+  ) => ({
+    // An outcome, whatever the words it was given to the model in.
+    responses: entries.map((entry) => recordedOutcome(entry) ?? entry),
+    text: said?.text,
+    files: said?.files.map(({ uri, name }) => ({ name, content: contents.get(uri) ?? uri })),
+    parameters,
+  });
+  const responses = await openingResponses(scope, first.id, openingEntries.length, tx);
   // As stored, both.
-  const same = Bun.deepEquals({ entries, input: first.input }, toPgSafe(sent));
+  const same = Bun.deepEquals(
+    request(responses, first.message, first.input),
+    toPgSafe(request(openingEntries, message, input)),
+  );
   if (!same) throw answeredBy(runId, first.id);
 }
 

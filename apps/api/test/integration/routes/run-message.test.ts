@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
+import { AGENT_MESSAGE_MAX_BYTES, type ReportedMessage } from "@appstrate/core/agent-message";
 import { fileUri, parseFileUri } from "@appstrate/core/file-uri";
 import type { RunStatusChangeParams } from "@appstrate/core/module";
 import { fileLinks, files, runs, spacePackages, uploads } from "@appstrate/db/schema";
@@ -40,6 +40,7 @@ import {
   scriptedRuns,
   scriptModel,
   seedScriptedModel,
+  taskOf,
 } from "../../helpers/scripted-model.ts";
 import { seedPublishedVersion, seedRun, seedUpload } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
@@ -444,6 +445,38 @@ describe("the message of a launch", () => {
       });
       const moved = { folder: "sent" };
       expect(await again({ input: moved })).toMatchObject({ message, input: moved });
+    });
+
+    it("comes with the history reported with the run, one size for both, whichever is sent", async () => {
+      const agent = await seedAgent({ message: {} });
+      const { id } = await launched(agent, { message: { text: "First" } });
+      await waitForRunPipelineSettled();
+      const said = "a".repeat(AGENT_MESSAGE_MAX_BYTES - 8);
+      const reportedHistory: ReportedMessage[] = [
+        { role: "user", content: said },
+        { role: "assistant", content: "b" },
+      ];
+      await db.update(runs).set({ reportedHistory }).where(eq(runs.id, id));
+      const tasks: string[] = [];
+      scriptModel(async (body) => {
+        tasks.push(taskOf(body));
+        return "Done.";
+      });
+      for (const [body, text] of [
+        [{}, "First"],
+        [{ message: { text: "Second" } }, "Second"],
+      ] as const) {
+        const run = await launched(agent, { rerun_from: id, ...body });
+        expect(run).toMatchObject({ message: { text }, reported_history: reportedHistory });
+        await waitForRunPipelineSettled();
+        expect(tasks.at(-1)).toContain(said);
+      }
+      const refused = await launch(agent, { rerun_from: id, message: { text: "The third" } });
+      expect(await refused.json()).toMatchObject({
+        status: 400,
+        code: "message_too_large",
+        param: "message",
+      });
     });
 
     it("must be sent once the agent needs one the run does not have", async () => {

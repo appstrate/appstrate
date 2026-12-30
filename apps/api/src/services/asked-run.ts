@@ -8,6 +8,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import {
   collectOverridableDependencyIds,
   parseManifestIntegrations,
@@ -58,14 +59,13 @@ export async function readAskedRun(scope: SpaceScope, runId: string) {
 
 /**
  * The manifest of an inline run that goes on from another: what that one took, the exchange holds.
- * No input, so no message field either.
+ * It takes no input, and a message as that one did.
  */
-export function continuedManifest({
-  input: _taken,
-  _meta,
-  ...manifest
-}: Record<string, unknown>): Record<string, unknown> {
-  const { [AGENT_INTERACTION_META_KEY]: _field, ...meta } = asRecord(_meta);
+export function continuedManifest(composed: Record<string, unknown>): Record<string, unknown> {
+  const { input: _taken, _meta, ...manifest } = composed;
+  const { [AGENT_INTERACTION_META_KEY]: _interaction, ...meta } = asRecord(_meta);
+  const message = readAgentMessage(composed);
+  if (message) meta[AGENT_INTERACTION_META_KEY] = { message };
   return Object.keys(meta).length > 0 ? { ...manifest, _meta: meta } : manifest;
 }
 

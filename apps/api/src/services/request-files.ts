@@ -370,20 +370,30 @@ async function placeNamedFiles(
   const storedWorkspaceNames = workspaceNames.slice(uploads.length + inline.length);
 
   let files: FileReference[];
+  let pending: PendingUploadMaterialization[];
   try {
     const streamed = await mapWithConcurrency(
       uploads,
       RUN_FILE_STREAM_CONCURRENCY,
-      async ({ ref, id }, i): Promise<FileReference> => {
+      async ({ ref, id }, i) => {
         const workspaceName = workspaceNames[i]!;
-        const { name, mime, size } = await consumeUploadStream(
+        const { name, mime, size, sha256 } = await consumeUploadStream(
           id,
           { orgId, spaceId, actor },
           uploadSink(runId, workspaceName, { id, size: metas.get(id)!.size }),
         );
-        return { origin: ref.origin, name, workspaceName, type: mime, size };
+        const file: FileReference = {
+          origin: ref.origin,
+          name,
+          workspaceName,
+          type: mime,
+          size,
+        };
+        // The id is minted now, for the record; the file's own row waits for the run's.
+        return { file, stored: { uploadId: id, fileId: prefixedId("file"), sha256 } };
       },
     );
+    pending = streamed.map(({ stored }) => stored);
     // One at a time: they are small, and in memory already.
     const written: FileReference[] = [];
     for (const [i, { ref, file }] of inline.entries()) {
@@ -406,14 +416,12 @@ async function placeNamedFiles(
         return { origin: ref.origin, ...copy };
       },
     );
-    files = [...streamed, ...written, ...copied];
+    files = [...streamed.map(({ file }) => file), ...written, ...copied];
   } catch (err) {
     await deleteRunFiles(runId, workspaceNames);
     throw err;
   }
 
-  // The id is minted now, for the record; the file's own row waits for the run's (`files.run_id`).
-  const pending = uploads.map(({ id }) => ({ uploadId: id, fileId: prefixedId("file") }));
   // In the order of `files`.
   const addresses = [
     ...pending.map(({ fileId }) => fileUri(fileId)),

@@ -25,7 +25,7 @@ import {
   type InputOverlay,
   type InputOverlayOrigin,
 } from "@appstrate/core/input-resolution";
-import { ASK_USER_TOOL_NAME, type QuestionOutcome } from "@appstrate/core/question";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { SchemaValidationResult } from "@appstrate/core/schema-validation";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import {
@@ -35,7 +35,8 @@ import {
   type ValidationFieldError,
 } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
-import { messageRefusal, parametersRefusal } from "./message-refusal.ts";
+import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
+import { answerRequired, messageRefusal } from "./message-refusal.ts";
 import type { PackageSettingsInForce } from "./package-settings.ts";
 import type { ReplayedRun } from "./replayed-run.ts";
 import {
@@ -237,39 +238,33 @@ export interface LaunchRequest {
   /** What was said before, as the application that launches it reports it, oldest first. */
   reportedHistory?: readonly ReportedMessage[] | undefined;
   input: Record<string, unknown> | undefined;
-  /** The run it replays, whose message and input each stand for the one that is not sent. */
+  /** The run it replays, whose message, history and input each stand for the one that is not sent. */
   replayed?:
-    Pick<ReplayedRun, "message" | "messageAuthored" | "input" | "authoredFields"> | undefined;
+    | Pick<
+        ReplayedRun,
+        "message" | "messageAuthored" | "reportedHistory" | "input" | "authoredFields"
+      >
+    | undefined;
   /** The person launches it from the dashboard: what is theirs in it is recorded. */
   fromDashboard?: boolean;
   /** The conversation the run joins: it is given its files back. */
   continuation?: RunContinuation | undefined;
   /**
-   * How it answers the run it continues, which asked. A reply stands for an input; without one, the
-   * input is the answer.
+   * How it answers the run it continues, which asked. Without it, its message is the answer, or the
+   * prompt of an inline run.
    */
   answer?: QuestionOutcome | undefined;
   /** The results it brings of the calls the run it continues handed over. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
 }
 
-/**
- * What a launch is, told by what it brings and never by its caller. An `answer` is a reply or results
- * alone: it takes no parameters. All the rest is a `request`, whose parameters are judged in full. A
- * replay is the one or the other, made again.
- */
-type Intention = "request" | "answer";
-
-function intentionOf({ input, replayed, answer, openingEntries }: LaunchRequest): Intention {
-  const replies = answer !== undefined && !("in_message" in answer);
-  const answers = replies || !!openingEntries?.length;
-  return answers && input === undefined && !replayed?.input ? "answer" : "request";
-}
+/** The message a caller sends: a blank one is none. */
+export const sentMessage = (message: LaunchMessage | undefined): LaunchMessage | undefined =>
+  message && !isBlankMessage(message) ? message : undefined;
 
 function messageOf({ message, replayed, fromDashboard }: LaunchRequest) {
-  if (message && !isBlankMessage(message)) {
-    return { text: message.text ?? "", files: message.files ?? [], authored: !!fromDashboard };
-  }
+  const sent = sentMessage(message);
+  if (sent) return { text: sent.text ?? "", files: sent.files ?? [], authored: !!fromDashboard };
   if (!replayed?.message) return undefined;
   const { text, files } = replayed.message;
   // To launch is not to write.
@@ -279,30 +274,30 @@ function messageOf({ message, replayed, fromDashboard }: LaunchRequest) {
 const attachmentRef = (uri: string, index: number): RequestFileRef =>
   toFileRef({ origin: { kind: "message" }, member: "message.files", index }, uri);
 
-/** What the run opens on for the question of the run it continues, if that one waits for an answer. */
-async function responseTo(
+/**
+ * Whether a launch answers the run it continues or makes a new request, told by what that run waits
+ * for and never by the caller; `response`: what it opens on for the question that run asked. Refuses
+ * one that leaves a question unanswered.
+ */
+async function answerOf(
   orgId: string,
-  { continuation, answer }: LaunchRequest,
-  intention: Intention,
-): Promise<TranscriptEntryBody | undefined> {
-  if (!continuation) return undefined;
+  requested: RequestedAgent,
+  { continuation, answer, openingEntries }: LaunchRequest,
+  hasMessage: boolean,
+): Promise<{ answers: boolean; response?: TranscriptEntryBody }> {
+  if (!continuation) return { answers: false };
   const { runId: id, status } = continuedTurn(continuation);
   if (status !== "input_required") {
     if (answer) throw notAwaitingAnswer({ id, status });
-    return undefined;
+    return { answers: !!openingEntries?.length };
+  }
+  // The prompt of an inline run says something.
+  if (!answer && !hasMessage && !isInlineShadowPackageId(requested.agent.id)) {
+    throw answerRequired(requested, id);
   }
   const question = await questionOf({ orgId }, id);
-  if (!question) {
-    if (answer) throw previousContextUnavailable(id);
-    return undefined;
-  }
-  if (intention === "answer" && (!answer || "in_message" in answer)) {
-    throw invalidRequest(
-      `Run '${id}' also asked a question, which the results do not answer: send the output of its \`${ASK_USER_TOOL_NAME}\` call with them, or a message.`,
-      "input",
-    );
-  }
-  return openingResponse(question, answer);
+  if (!question) throw previousContextUnavailable(id);
+  return { answers: true, response: openingResponse(question, answer) };
 }
 
 /** A request resolved: all that the record of its run and the task written for the model hold of it. */
@@ -331,25 +326,23 @@ export async function resolveRequest(
   runId: string,
   requested: RequestedAgent,
 ): Promise<ResolvedRequest> {
-  const { input, replayed, fromDashboard, continuation, answer } = request;
-  const { reportedHistory: history = [], openingEntries = [] } = request;
-  const intention = intentionOf(request);
-  const response = await responseTo(caller.orgId, request, intention);
-
+  const { input, replayed, fromDashboard, continuation, answer, openingEntries = [] } = request;
+  const history = request.reportedHistory ?? replayed?.reportedHistory ?? [];
   const message = messageOf(request);
-  const newRequest = intention === "request";
-  const refusal =
-    messageRefusal(requested, { message, history, newRequest }) ??
-    (message && newRequest ? parametersRefusal(requested, { sendsParameters: true }) : null);
+  const { answers, response } = await answerOf(caller.orgId, requested, request, !!message);
+  const refusal = messageRefusal(requested, { message, history, input, newRequest: !answers });
   if (refusal) throw refusal;
 
   const { agent, ...layers } = requested;
   const inputSchema = agent.manifest.input?.schema;
   const overlay: InputOverlay = { origin: "input", values: input };
-  const parameters =
-    intention === "answer"
-      ? { input: {}, authoredFields: [] }
-      : resolveParameters({ ...layers, inputSchema, overlay, replayed });
+  const parameters: ResolvedParameters = answers
+    ? // None of its own; run again, those its record holds, as they are.
+      {
+        input: { ...replayed?.input, ...layers.injected },
+        authoredFields: [...(replayed?.authoredFields ?? [])],
+      }
+    : resolveParameters({ ...layers, inputSchema, overlay, replayed });
   if (parameters.errors) throw validationFailed(inputFieldErrors(parameters.errors));
 
   const fieldRefs = inputSchema

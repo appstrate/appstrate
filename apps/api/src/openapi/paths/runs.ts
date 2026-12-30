@@ -68,10 +68,11 @@ const launchMessage = {
 
 /** Why a launch refuses what is said to the agent. */
 const MESSAGE_REFUSALS =
-  "- `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;\n" +
+  "- `agent_takes_no_message`: the agent declares no message; the refusal names what it takes instead;\n" +
   "- `agent_takes_no_attachment`: it takes a text only, and `message.files` holds some;\n" +
   "- `message_required`: it needs a message to start;\n" +
-  "- `message_too_large`: see `message.text`;\n";
+  "- `message_too_large`: see `message.text`;\n" +
+  "- `answer_required`, `answer_takes_no_parameters`: the run continued asked a question; see `previous_response_id`;\n";
 
 const inlineRunPermission =
   "\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
@@ -80,8 +81,11 @@ const inlineRunPermission =
 const ANSWERERS =
   "The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.";
 
-const KEPT_FROM_ASKING =
-  "A run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\n";
+/** What the run continued waits for decides what the launch is; `by`: what answers it from this door. */
+const continuedByAnswer = (by: string) =>
+  "**What that run waits for decides what this launch is**, whatever its caller means. After one that waits for nothing, it is a new request, judged as any other. After one that ended on a question (`input_required`), it is its answer, given by " +
+  `${by}. An answer goes on with the parameters of the request it answers: it sends none (\`400 answer_takes_no_parameters\`), and is asked for no message or parameter that a new request requires. ` +
+  "Its model, `generation`, connections and dependency versions are those of the run that asked, wherever this launch states none.\n\n";
 
 const ASKING_REFUSALS =
   "- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n" +
@@ -396,7 +400,7 @@ const canonicalRunsPaths = {
         "- an `appfile://file_xxx` reference to an existing file;\n" +
         "- a data URI `data:<mime>;name=<filename>;base64,<payload>` of at most 4 MiB decoded (`name` is optional), the single-call way for JSON-only clients such as MCP.\n\n" +
         "Inline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.\n\n" +
-        "**Replay or continue.** `rerun_from` replays a previous run, under its recorded message and input unless they are sent. `previous_response_id`, beside `message` and `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n" +
+        "**Replay or continue.** `rerun_from` replays a previous run, under its recorded message and input unless they are sent. `previous_response_id`, beside `message` and `input`, continues a finished run of this agent: the new run is the next turn of its conversation, or the answer to the question that run ended on.\n\n" +
         "**Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.\n\n" +
         "**Bad artifacts refuse the launch.** The bundle is assembled from stored artifacts first, and no run is created on `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid`, `422 bundle_signature_invalid` or `500 bundle_integrity_mismatch`.",
       parameters: [
@@ -440,7 +444,7 @@ const canonicalRunsPaths = {
                 rerun_from: {
                   type: "string",
                   description:
-                    "Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, an `input` that of the whole input alone. Cannot be sent with `previous_response_id` (`400`).\n\n" +
+                    "Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, its files included, an `input` that of the whole input alone. The history an application reported with that run (`reported_history`) comes again with either message. The input is resolved again: a field locked since takes its locked value. Cannot be sent with `previous_response_id` (`400`).\n\n" +
                     "`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\n" +
                     "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
                     "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
@@ -452,7 +456,9 @@ const canonicalRunsPaths = {
                   minLength: 1,
                   description:
                     "Id of a finished run of this agent to continue, whatever its status: the new run joins its exchange (`exchange_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
-                    KEPT_FROM_ASKING +
+                    continuedByAnswer(
+                      "`message` (a reply on its card is `answerRun`): without one, `400 answer_required`",
+                    ) +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n" +
                     ASKING_REFUSALS +
@@ -473,7 +479,7 @@ const canonicalRunsPaths = {
                     "- Any other conversation: `404`.\n\n" +
                     "Nothing is launched on a refusal, so the same request sent twice launches one run. Without the field no conversation is opened: one of the caller's that ends on the run continued or replayed moves to the new run, only when the agent still takes a message.\n\n" +
                     "Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat, and `runs:read`.\n\n" +
-                    "`400 agent_takes_no_message` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant; an agent that is not ready to run is refused for that first, and the input is judged after. `400 invalid_request` when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.",
+                    "`400 agent_takes_no_message` when the agent declares no message at the version launched; an agent that is not ready to run is refused for that first, and the request is judged after. `400 invalid_request` for a personal assistant, whose conversations are the chat's own, and when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.",
                 },
                 modelId: {
                   type: "string",
@@ -889,7 +895,7 @@ const canonicalRunsPaths = {
                   minLength: 1,
                   description:
                     "Id of a finished inline run to continue, whatever its status: the new run joins its exchange (`exchange_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
-                    KEPT_FROM_ASKING +
+                    continuedByAnswer("`prompt`, or by `message` when the manifest declares one") +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n" +
                     ASKING_REFUSALS +
@@ -1141,7 +1147,7 @@ const canonicalRunsPaths = {
                 message: {
                   ...launchMessage,
                   description:
-                    "Same field as `POST /api/runs/inline`, judged against what the manifest declares, as a new request. Its files are not read.",
+                    "Same field as `POST /api/runs/inline`, judged as the launch judges it. Its files are not read.",
                 },
                 input: { type: "object" },
                 context_files: {
@@ -1668,11 +1674,11 @@ const canonicalRunsPaths = {
       summary: "Answer the question a run ended on",
       description:
         "Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.\n\n" +
-        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. No input is taken, and none is required.\n\n" +
+        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. It goes on with the parameters of the request the question was asked in: none is taken here, and nothing that the agent requires of a new request is asked for.\n\n" +
         "**Who.** " +
         ANSWERERS +
         " The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.\n\n" +
-        "**Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer in an ordinary message instead, launch the agent with `previous_response_id`.\n\n" +
+        "**Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer by a message alone, launch the agent with `previous_response_id`.\n\n" +
         "Counted in the launch rate limit of the agent, or of inline runs.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -1689,7 +1695,7 @@ const canonicalRunsPaths = {
           "application/json": {
             schema: {
               type: "object",
-              description: "Either `answers` or `skipped`.",
+              description: "Either `answers` or `skipped`, and what is said beside it.",
               properties: {
                 answers: {
                   type: "array",
@@ -1702,11 +1708,16 @@ const canonicalRunsPaths = {
                   const: true,
                   description: "The run goes on without an answer.",
                 },
+                message: {
+                  ...launchMessage,
+                  description:
+                    "What the person says beside the reply, never in its place: a text, files, or both, for an agent that declares a message. Same field and refusals as on `POST /api/agents/{scope}/{name}/run`. It is recorded on the run that answers, whose agent reads both.",
+                },
                 agent_conversation_id: {
                   type: "string",
                   pattern: SESSION_ID_PATTERN.source,
                   description:
-                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent takes no message any more, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them.",
+                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent declares no message, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them.",
                 },
                 connection_overrides: {
                   ...runConnectionOverrides,
@@ -1742,7 +1753,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "`validation_failed`: both `answers` and `skipped`, neither, or an unknown field. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it.",
+            "`validation_failed`: both `answers` and `skipped`, neither, a `message` alone included, or an unknown field, `input` included. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

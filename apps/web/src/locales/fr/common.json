@@ -384,6 +384,8 @@
   "apiError.run_in_progress": "Des runs sont encore en cours. Attendez leur fin ou annulez-les.",
   "apiError.run_not_continuable": "Ce run n'a plus son journal : il ne peut pas être poursuivi.",
   "apiError.run_answer_not_yours": "Cette question attend quelqu'un d'autre : la personne pour qui le run a été lancé, ou le run ou la conversation qui l'a lancé.",
+  "apiError.answer_required": "Ce run attend la réponse à sa question : répondez-y avant de continuer.",
+  "apiError.answer_takes_no_parameters": "Une réponse ne change pas les paramètres de l’agent : envoyez-la seule, puis relancez-le pour en modifier un.",
   "apiError.run_already_answered": "Cette question a déjà reçu une réponse.",
   "apiError.run_not_awaiting_answer": "Ce run n'attend pas de réponse.",
   "apiError.runner_protocol_mismatch": "Ce runner parle une autre version du protocole d'exécution que la plateforme. Mettez à jour la CLI avec « appstrate self-update ».",

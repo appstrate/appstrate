@@ -5,10 +5,10 @@ description: Start a run from an earlier one, to ask a follow-up question or to 
 
 A run does not know what earlier runs said or did, apart from what they saved to [memory](/features/memory). Name an earlier run at launch to start from it, with one of two fields:
 
-| Field                  | The new run gets                                      | Use it to                                    |
-| ---------------------- | ----------------------------------------------------- | -------------------------------------------- |
-| `previous_response_id` | The whole exchange of that run, and your new message. | Ask a follow-up, or have a result corrected. |
-| `rerun_from`           | The same input, and none of what happened.            | Try again.                                   |
+| Field                  | The new run gets                                       | Use it to                                    |
+| ---------------------- | ------------------------------------------------------ | -------------------------------------------- |
+| `previous_response_id` | The whole exchange of that run, and your new message.  | Ask a follow-up, or have a result corrected. |
+| `rerun_from`           | The same message and input, and none of what happened. | Try again.                                   |
 
 The two are mutually exclusive.
 
@@ -26,11 +26,13 @@ curl -X POST https://your-instance/api/agents/@acme/support/run \
   -H "Content-Type: application/json" \
   -d '{
     "previous_response_id": "run_0194...",
-    "input": { "message": "Send it to my office instead." }
+    "message": { "text": "Send it to my office instead." }
   }'
 ```
 
-This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that is meant for a conversation takes the user's words in its [message field](/features/agents#an-agent-people-talk-to).
+This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that [takes a message](/features/agents#message) is given the person's words in `message`; send any other its parameters, in `input`.
+
+When the run you continue waits for nothing, the launch is a new request, judged as any other: a message or a parameter the agent requires must be sent, even if the earlier run had it. When it [asked a question](#answer-a-run-that-asked), the launch is the answer.
 
 You can continue the same run several times, unless it [asked a question](#answer-a-run-that-asked). Each new run starts from that one and knows nothing of the others.
 
@@ -74,6 +76,8 @@ curl -X POST https://your-instance/api/runs/run_0194.../answer \
 
 `answers` holds one item per question, in their order: the `choices` taken, by their `label`, a `text` in the person's own words, both, or neither to leave that question blank. Send `{ "skipped": true }` instead to have the agent go on without an answer.
 
+A `message` can go with either, when the agent [takes one](/features/agents#message): `{ "text": "...", "files": [...] }`, as in a launch. The agent reads both. It is never required, whatever the agent asks of a new request, and is not a reply by itself.
+
 This creates the run that continues the one that asked, and answers `201` with it as a launch does. It takes no input, and keeps what the first run was launched with: the version of the agent, or the inline run's manifest and prompt, the model, the generation settings, the connections and the dependency overrides. A model that is gone is chosen again as for a new launch.
 
 The connections are those the first run used, whether someone picked them or they were [chosen for it](/integrations/which-connection). One is never replaced by another without you: when it is gone, or an administrator now imposes another and allows no addition, the answer is refused (`409 missing_integration_connection`) and the question stays open. Send the same answer with `connection_overrides` to choose another. For an integration it had no connection for, one is chosen as for a new launch, so a connection made since then is used, unless the first run was launched with `[]` for it.
@@ -91,13 +95,21 @@ Once the run or the chat that launched it was deleted, it waits for the person o
 
 Anyone else gets `403 run_answer_not_yours`, here and on every launch that names the run in `previous_response_id`. With its Appstrate tools, a run does not answer for the person it works for: it is refused too, unless it launched the run that asked with its own `start_run`. A run it launches another way, through the MCP server for example, waits for the person.
 
-**Once.** Launching a run with `previous_response_id` answers the question too, its message being the answer. That run also keeps what the first one was launched with, except what the launch states itself. Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run-with-the-same-input): the new run starts from the same answer. An application [sends the same answer again](/api/responses-api#questions-of-the-agent) instead.
+**By a message.** Launching a run with `previous_response_id` and a `message` answers the question too, its message being the answer. An inline run answers by its `prompt`. The new run also keeps what the first one was launched with, except what the launch states itself. An answer goes on with the request it is about, so it changes none of its parameters, and the agent's required ones are not asked again:
+
+| Refusal                          | When                                                                                                     |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `400 answer_required`            | The launch brings neither a reply nor a message: nothing, or an `input` alone.                           |
+| `400 answer_takes_no_parameters` | It brings an `input` beside the answer. Send the answer alone, then a new request to change a parameter. |
+| `400 agent_takes_no_message`     | The agent takes no message: it is answered by a reply only.                                              |
+
+**Once.** Whoever comes second gets `409 run_already_answered`, with the run that answered in `answered_by_run_id`. A launch that is refused leaves the question open. When the run that answered fails, [run it again](#repeat-a-run): the new run starts from the same answer, and no other is taken. An application [sends the same answer again](/api/responses-api#questions-of-the-agent) instead.
 
 **Abandon.** [Cancelling the run](/features/runs#cancelling) (`POST /api/runs/{id}/cancel`) ends the wait when nobody will answer: the run becomes `cancelled`, and its result, duration and cost stay. The same people can do it, with `runs:cancel`, for an inline run whose details were deleted too, which can no longer be answered.
 
 A run read by its id says all this in `question`: what was `asked`, whom the run is `awaiting` (`user`, `end_user`, `run` or `chat`, `null` once it waits for nobody), whether you `can_answer` or `can_abandon`, and the `answer` that the run named by `answered_by_run_id` gives. Every run, in the lists too, says whether its question was `answered`, by a run, by a message of the chat or by a run you may not read; `answered_by_run_id` names the run that answered, when you may read it.
 
-**From a tool.** An agent with its own `start_run`, or an MCP client, reads the questions in the result of the run it launched, and answers with the same tool: `kind: "answer"`, the run in `previous_response_id`, and in `answer` the body above, or a plain text when there is one question. An agent that does not know the answer can ask its own person first: its next run can still answer.
+**From a tool.** An agent with its own `start_run`, or an MCP client, reads the questions in the result of the run it launched, and answers with the same tool: `kind: "answer"`, the run in `previous_response_id`, and in `answer` the `answers` or `skipped` above, or a plain text when there is one question. An agent that does not know the answer can ask its own person first: its next run can still answer.
 
 **Find what waits for you.** The one a run waits for is [notified](/features/notifications#what-you-are-notified-of), and the notification stays unread until the run is answered or abandoned. `GET /api/runs?awaiting_answer=me` lists these runs. The other run lists take the same filter, which the web app calls **To do**.
 
@@ -152,9 +164,9 @@ An image returned by a tool, or a PDF given as input, ends the reuse at the poin
 
 On every run, `previous_response_id` is the run it continues, and `exchange_id` the first run of the conversation (`null` on that first run). `previous_run` describes the run it continues: `id`, `runNumber`, `spaceId`, `packageId`, `agent_name` and `package_ephemeral`. It is `null` when you may not read that run. When the continued run is deleted, `previous_response_id` becomes `null` and `exchange_id` stays.
 
-A run read by its id also says `can_message` (Preview): whether you may go on with it by a message, whose text goes in its `message_field`, with `previous_response_id` and `version` set to its `version_ref`. When the agent requires other fields that have no value, send them too, as for any launch. It stays the same while the run is in progress and once another run has continued it, so wait for the end of the run before you send. The launch is still judged when you make it.
+A run read by its id also says `can_message` (Preview): whether you may go on with it by a `message`, with `previous_response_id` and `version` set to its `version_ref`. It depends on your rights, on what the run waits for and on what the agent takes. It does not say that the run has ended, so wait for its end before you send, nor that a given message will pass: the launch is still judged when you make it. When the agent requires parameters that have no value, send them too, except in an answer.
 
-Two cases to know. A run that asked a question is answered once: send the next message to the run that answered it, `answered_by_run_id`. A run that failed before it started has nothing to go on from, and cannot be continued: `can_message` is then `false`, as it is once an earlier run of the conversation was deleted.
+Three cases to know. A run that asked a question is answered once: send the next message to the run that answered it, `answered_by_run_id`. A run that asked can be written to even when nobody can make a new request, for example when the space locks a required field with no value: `can_message` then turns `false` once the question is answered. A run that failed before it started has nothing to go on from, and cannot be continued: `can_message` is then `false`, as it is once an earlier run of the conversation was deleted.
 
 An agent that selects the [`run_context`](/features/tools#run-context) tool gets the same `exchange_id`, with the run's own id on a first run, and the person the current run acts for, when one is known: they may not be the one who started the conversation (Preview).
 
@@ -208,7 +220,7 @@ A message of your chat opens the chat instead. A run your [personal assistant](/
 
 **Discuss in the chat**, on the page of a run you may go on with, opens a conversation that starts from what that run did (Preview). Your role must let you write in the chat, and a run whose question has its answer does not offer it. It is saved with your first message: leave before, and nothing is kept. One run, such as a scheduled report, can start several conversations, each with its own thread. See [Conversations with agents](/using-appstrate/chat#conversations-with-agents).
 
-On a run that is a message of one of these conversations, **Open in the chat** leads back to it instead. Launching an agent, or replying on the page of a run, never opens a conversation in the chat; but a reply to the last message of one, or its **Re-run**, moves that conversation to the new run. When the version of the agent it starts takes no message any more, the run starts and the conversation stays where it was.
+On a run that is a message of one of these conversations, **Open in the chat** leads back to it instead. Launching an agent, or replying on the page of a run, never opens a conversation in the chat; but a reply to the last message of one, or its **Re-run**, moves that conversation to the new run. When the version of the agent it starts takes no message any more, a message is refused, and so is the **Re-run** of one; an answer on the card of a question starts its run, and the conversation stays where it was.
 
 A conversation can also start with no run before it: [write to the agent](/using-appstrate/chat#conversations-with-agents) from the chat.
 
@@ -223,17 +235,22 @@ A launch and the answer to a question take `agent_conversation_id`, which makes 
 | Any other conversation of yours with an agent, in this space                                      | `409 chat_head_moved`                                 |
 | Any other conversation                                                                            | `404`                                                 |
 
-A refusal launches nothing, so the same request sent twice launches one run. When the agent takes no message in the space, at the version launched, the answer is `400 agent_takes_no_message`.
+A refusal launches nothing, so the same request sent twice launches one run. When the agent takes no message at the version launched, the answer is `400 agent_takes_no_message`, and `400 agent_requires_parameters` when the space locks one of its required fields with no value.
 
 A run read by its id says in `agent_conversation_id` which conversation of yours it is a message of.
 
-## Repeat a run with the same input
+## Repeat a run
 
-Send `rerun_from` alone: the new run gets the input of the run it names. Send `input` beside it to correct that input (Preview): it is used whole in its place, so a field you leave out is not taken from the earlier run.
+Send `rerun_from` alone: the new run gets the message (Preview) and the input of the run it names. Send another beside it to correct one of them (Preview), and the other stays:
+
+- `message` takes the place of the message alone, its files included. A blank one changes nothing;
+- `input` takes the place of the input alone. It is used whole, so a field you leave out is not taken from the earlier run.
+
+The launch is then judged as a new request, under today's settings: a field locked since takes its locked value, and an agent whose author now requires a message refuses a run that had none (`400 message_required`) until you send one. The history an application reported with the first run comes again with it, whichever message is used (Preview).
 
 Files attached through `upload://` are kept as durable `appfile://` references, so a rerun does not need them uploaded again. Inline `data:` files are not replayable (`409 rerun_inline_input_unavailable`): stage them with an upload when the input must be replayable.
 
-A rerun of a run that [continued](#continue-a-run) another one continues that same run again, and one that opened on the answer to a question opens on the same answer (Preview). `input` is refused on the latter (`409 run_already_answered`), since a question is answered once.
+A rerun of a run that [continued](#continue-a-run) another one continues that same run again, and one that opened on the answer to a question opens on the same answer, message and files included (Preview). A `message` or an `input` is refused beside the latter (`409 run_already_answered`), since a question is answered once. Its options, such as the model, can change.
 
 A run that an application launched with [its own tools](/api/responses-api#your-own-tools), or with its answers to their calls, cannot be repeated (`409 run_has_client_tools`): only that application can execute them. Send the request again from there, an answer to a question included, or launch a new run. **Re-run** is disabled on such a run (Preview).
 

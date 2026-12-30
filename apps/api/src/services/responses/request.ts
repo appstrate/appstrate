@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import type { ErrorObject } from "ajv";
+import { readAgentMessage, type LaunchMessage } from "@appstrate/core/agent-message";
 import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
@@ -371,12 +372,14 @@ function readText(agentId: string, schema: JSONSchemaObject, text: string) {
   );
 }
 
-/** The input of `agent` for a conversation, whose schema judges it as at any launch; none without a message. */
-export function toAgentInput(
+/** What `agent` is asked by a conversation that ends on `message`; its schema judges an input as at any launch. */
+export function toAgentRequest(
   agent: LoadedPackage,
   { message, earlier }: ConversationInput,
-): Record<string, unknown> | undefined {
-  if (message === undefined) return undefined;
+): { message?: LaunchMessage; input?: Record<string, unknown> } {
+  if (message === undefined) return {};
+  if (readAgentMessage(agent.manifest) && earlier.length === 0)
+    return { message: { text: message } };
   const schema = asJSONSchemaObject(agent.manifest.input?.schema ?? {});
   const declared = declaredFields(schema);
   const named = readAgentMessageField(agent.manifest);
@@ -393,5 +396,5 @@ export function toAgentInput(
     named !== null
       ? { [named]: fieldValue(schema, named, message) }
       : readText(agent.id, schema, message);
-  return earlier.length > 0 ? { ...said, history: earlier } : said;
+  return { input: earlier.length > 0 ? { ...said, history: earlier } : said };
 }

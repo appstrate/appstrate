@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Why a door refuses the message it was given: core's judgement, as this API's errors. */
+/** Why a launch is refused for what it says, or leaves unsaid: core's judgement, as this API's errors. */
 
 import {
   AGENT_MESSAGE_MAX_BYTES,
+  isBlankMessage,
   judgeMessage,
   readAgentMessage,
 } from "@appstrate/core/agent-message";
+import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { asJSONSchemaObject, isFileField, type JSONSchema7 } from "@appstrate/core/form";
 import { missingRequiredFields } from "@appstrate/core/input-resolution";
 import { ApiError } from "../lib/errors.ts";
+import { presentOrUndefined } from "../lib/launch-schemas.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import type { RequestedAgent } from "./request-resolution.ts";
 
@@ -28,31 +31,45 @@ function openFields(requested: RequestedAgent, kept: (field: JSONSchema7) => boo
   );
 }
 
+/** What a launch says to its agent, through its door. */
+interface Said extends Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
+  /** The parameters it sends. */
+  input?: Record<string, unknown> | undefined;
+  /** A door that takes no file, or no parameter, says so: no refusal then asks its caller for one. */
+  sendsFiles?: boolean;
+  sendsParameters?: boolean;
+}
+
+/**
+ * Why an agent cannot be given what a launch says, if it cannot. What it declares decides of the
+ * message. Then, a new request with one is refused for a required parameter that has no value and
+ * that this launch could not give (one its caller can still send is refused with the rest of the
+ * parameters), and any other, which goes on with a request, for the parameters it sends.
+ */
 export function messageRefusal(
   requested: RequestedAgent,
-  said: Omit<Parameters<typeof judgeMessage>[0], "declaration">,
+  { input, sendsFiles = true, sendsParameters = true, ...said }: Said,
 ): ApiError | null {
   const declaration = readAgentMessage(requested.agent.manifest);
   const agent = nameOf(requested.agent);
   switch (judgeMessage({ ...said, declaration })) {
     case null:
-      return null;
-    case "agent_takes_no_message": {
-      const fields = openFields(requested, () => true);
+      if (!said.newRequest) {
+        return presentOrUndefined(input) ? answerTakesNoParameters(requested) : null;
+      }
+      return said.message && !isBlankMessage(said.message)
+        ? parametersRefusal(requested, sendsParameters)
+        : null;
+    case "agent_takes_no_message":
       return new ApiError({
         status: 400,
         code: "agent_takes_no_message",
         title: "Agent Takes No Message",
-        detail:
-          `${agent} takes no message. ` +
-          (fields.length > 0
-            ? `It is launched by its parameters, sent in \`input\`: ${named(fields)}.`
-            : "It is launched with nothing: it has no parameter to send either."),
+        detail: `${agent} takes no message. ${withoutMessage(requested, said.newRequest)}`,
         param: "message",
       });
-    }
     case "agent_takes_no_attachment": {
-      const fields = openFields(requested, isFileField);
+      const fields = said.newRequest ? openFields(requested, isFileField) : [];
       return new ApiError({
         status: 400,
         code: "agent_takes_no_attachment",
@@ -72,7 +89,7 @@ export function messageRefusal(
         title: "Message Required",
         detail:
           `${agent} needs a message to start: send \`message\`, with ` +
-          (declaration?.attachments ? "a `text`, `files` or both." : "a `text`."),
+          (declaration?.attachments && sendsFiles ? "a `text`, `files` or both." : "a `text`."),
         param: "message",
       });
     case "message_too_large":
@@ -88,14 +105,18 @@ export function messageRefusal(
   }
 }
 
-/**
- * The refusal of a message to an agent that cannot start on it: a required parameter has no value that
- * this launch could give. One the caller can still send is refused with the rest of the parameters.
- */
-export function parametersRefusal(
-  requested: RequestedAgent,
-  { sendsParameters }: { sendsParameters: boolean },
-): ApiError | null {
+/** What an agent that takes no message is sent in its place. */
+function withoutMessage(requested: RequestedAgent, newRequest: boolean): string {
+  if (!newRequest) {
+    return "Answer it by a reply alone (`POST /api/runs/{id}/answer`), or by the outputs of its calls.";
+  }
+  const fields = openFields(requested, () => true);
+  return fields.length > 0
+    ? `It is launched by its parameters, sent in \`input\`: ${named(fields)}.`
+    : "It is launched with nothing: it has no parameter to send either.";
+}
+
+function parametersRefusal(requested: RequestedAgent, sendsParameters: boolean): ApiError | null {
   const { values = {}, locked: locked_fields = [] } = requested.settings ?? {};
   const { open, locked } = missingRequiredFields({
     schema: inputSchemaOf(requested),
@@ -117,6 +138,32 @@ export function parametersRefusal(
     code: "agent_requires_parameters",
     title: "Agent Requires Parameters",
     detail: `${nameOf(requested.agent)} cannot start on a message alone. It requires ${causes.join("; and ")}.`,
+    param: "input",
+  });
+}
+
+/** The refusal of a launch that continues `runId`, which asked a question, and answers nothing. */
+export function answerRequired({ agent }: RequestedAgent, runId: string): ApiError {
+  return new ApiError({
+    status: 400,
+    code: "answer_required",
+    title: "Answer Required",
+    detail:
+      `${nameOf(agent)} waits for the answer to the question of run '${runId}': send a reply (` +
+      '`POST /api/runs/{id}/answer`, `start_run` with `kind: "answer"`, or the output of its ' +
+      `\`${ASK_USER_TOOL_NAME}\` call)${readAgentMessage(agent.manifest) ? ", or a `message`" : ""}.`,
+    param: "message",
+  });
+}
+
+function answerTakesNoParameters({ agent }: RequestedAgent): ApiError {
+  return new ApiError({
+    status: 400,
+    code: "answer_takes_no_parameters",
+    title: "Answer Takes No Parameters",
+    detail:
+      `${nameOf(agent)} goes on, once answered, with the parameters of the request it is answered ` +
+      "about: send the answer without `input`. To change one, send a new request after it.",
     param: "input",
   });
 }

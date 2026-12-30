@@ -53,9 +53,8 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
   const turn = () => ({
     spaceId: scope.spaceId,
     versionRef: "draft",
-    messageField: "message",
-    input: { message: "Hello" },
-    authoredFields: ["message"],
+    message: { text: "Hello", files: [] },
+    messageAuthored: true,
   });
   const previous = () => ({ id: opener, exchangeId: null });
 
@@ -69,9 +68,9 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
         id: `run_${crypto.randomUUID()}`,
         packageId: agent,
         actor,
-        input: { message: "Go on" },
-        authoredFields: ["message"],
-        messageField: "message",
+        input: null,
+        message: { text: "Go on", files: [] },
+        messageAuthored: true,
         modelId: null,
         inferenceRoute: null,
         versionRef: "draft",

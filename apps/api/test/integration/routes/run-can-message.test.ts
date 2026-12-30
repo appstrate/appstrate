@@ -48,22 +48,21 @@ const NEEDS_TOPIC = { topic: { type: "string" } };
 let ctx: TestContext;
 const scope = () => ({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
 
-const manifestWith = (properties: Record<string, unknown> = {}) => ({
+/** An agent that requires each of `properties`, and takes no message when `mute`. */
+const manifestWith = (properties: Record<string, unknown> = {}, mute = false) => ({
   ...inlineAgentManifest(),
   name: AGENT,
   version: "1.0.0",
-  _meta: { "dev.appstrate/interaction": { message_field: "message" } },
-  input: {
-    schema: {
-      type: "object",
-      properties: { message: { type: "string" }, ...properties },
-      required: ["message", ...Object.keys(properties).filter((name) => name !== "message")],
-    },
-  },
+  _meta: { "dev.appstrate/interaction": mute ? {} : { message: {} } },
+  input: { schema: { type: "object", properties, required: Object.keys(properties) } },
 });
 
 /** The agent published at 1.0.0, which every case but a few runs; its draft needs a topic too. */
-async function publish(properties?: Record<string, unknown>, homeSpaceId = ctx.defaultSpaceId) {
+async function publish({
+  properties,
+  mute,
+  homeSpaceId = ctx.defaultSpaceId,
+}: { properties?: Record<string, unknown>; mute?: boolean; homeSpaceId?: string } = {}) {
   await seedAgent({
     id: AGENT,
     orgId: ctx.orgId,
@@ -71,7 +70,7 @@ async function publish(properties?: Record<string, unknown>, homeSpaceId = ctx.d
     createdBy: ctx.user.id,
     draftManifest: manifestWith(NEEDS_TOPIC),
   });
-  await seedPublishedVersion(AGENT, "1.0.0", { manifest: manifestWith(properties) });
+  await seedPublishedVersion(AGENT, "1.0.0", { manifest: manifestWith(properties, mute) });
   await activatePackage({ orgId: ctx.orgId, spaceId: homeSpaceId }, AGENT);
 }
 
@@ -81,7 +80,7 @@ interface Arranged {
   headers?: Record<string, string>;
   /** What an in-process caller states of itself. */
   env?: object;
-  /** What the person gives the launch, beside or in place of the message "Go on". */
+  /** The parameters the person gives the launch, beside the message "Go on". */
   gives?: Record<string, unknown>;
 }
 type Case = [
@@ -91,10 +90,8 @@ type Case = [
   launch: string | 201,
 ];
 
-const TALKED = { messageField: "message" };
-const turn = (overrides?: TurnOverrides) => seedTurn(ctx, AGENT, { ...TALKED, ...overrides });
-const asking = (overrides?: TurnOverrides) =>
-  seedAskingTurn(ctx, AGENT, { ...TALKED, ...overrides });
+const turn = (overrides?: TurnOverrides) => seedTurn(ctx, AGENT, overrides);
+const asking = (overrides?: TurnOverrides) => seedAskingTurn(ctx, AGENT, overrides);
 
 /** A run of the published agent. */
 const ran = (overrides?: TurnOverrides) => async () => {
@@ -109,9 +106,10 @@ const taking =
       space?: { values: object; locked: string[] };
       organization?: Record<string, unknown>;
     } = {},
+    run = turn,
   ) =>
   async () => {
-    await publish(properties);
+    await publish({ properties });
     if (set.space) {
       await seedSpacePackage(ctx.defaultSpaceId, AGENT, { inputSettings: set.space as never });
     }
@@ -120,8 +118,10 @@ const taking =
         .insert(orgPackageSettings)
         .values({ orgId: ctx.orgId, packageId: AGENT, inputValues: set.organization });
     }
-    return turn();
+    return run();
   };
+/** What nobody can fill at a launch. */
+const LOCKED_EMPTY = { space: { values: { topic: "" }, locked: ["topic"] } };
 const givenTopic = (arrange: () => Promise<Arranged>) => async () => ({
   ...(await arrange()),
   gives: { topic: "news" },
@@ -146,6 +146,12 @@ const MAY: Case[] = [
       await publish();
       return asking();
     },
+    201,
+  ],
+  // An answer goes on with a request: it is asked for none of its parameters.
+  [
+    "that waits on it, whose agent takes no new request",
+    taking(NEEDS_TOPIC, LOCKED_EMPTY, asking),
     201,
   ],
   [
@@ -180,56 +186,38 @@ const MAY: Case[] = [
   ["of a member who runs agents and reads none", byMemberHolding(["runs:read", "agents:run"]), 201],
   ["of the draft, by its author", draftTurn, 201],
   [
-    "whose other field has an author's default",
+    "whose parameter has an author's default",
     taking({ topic: { type: "string", default: "news" } }),
     201,
   ],
   [
-    "whose other field the organization fills",
+    "whose parameter the organization fills",
     taking(NEEDS_TOPIC, { organization: { topic: "news" } }),
     201,
   ],
   [
-    "whose other field the space fills and locks",
+    "whose parameter the space fills and locks",
     taking(NEEDS_TOPIC, { space: { values: { topic: "news" }, locked: ["topic"] } }),
     201,
   ],
   ["whose agent needs another value", taking(NEEDS_TOPIC), "validation_failed"],
   ["whose agent needs another value, given with the message", givenTopic(taking(NEEDS_TOPIC)), 201],
   [
-    "whose other field the space leaves empty",
+    "whose parameter the space leaves empty",
     givenTopic(taking(NEEDS_TOPIC, { space: { values: { topic: "" }, locked: [] } })),
     201,
   ],
   [
-    "whose other field the organization sets to null",
+    "whose parameter the organization sets to null",
     givenTopic(taking(NEEDS_TOPIC, { organization: { topic: null } })),
     201,
   ],
   [
-    "whose other field has an empty author's default",
+    "whose parameter has an empty author's default",
     givenTopic(taking({ topic: { type: "string", default: "" } })),
     201,
   ],
   ["whose agent has a required file", taking({ report: FILE }), 201],
-  ["whose message field may be null", taking({ message: { type: ["string", "null"] } }), 201],
-  ["whose message field has no type", taking({ message: {} }), 201],
-  [
-    "whose message field takes a text that is a number",
-    async () => ({
-      ...(await taking({ message: { type: "number" } })()),
-      gives: { message: "42" },
-    }),
-    201,
-  ],
-  [
-    "whose message field takes a text that is a boolean",
-    async () => ({
-      ...(await taking({ message: { type: ["boolean", "null"] } })()),
-      gives: { message: "true" },
-    }),
-    201,
-  ],
   [
     "launched by the API key that reads it",
     async () => {
@@ -303,10 +291,9 @@ const RUN_SAYS_NO: Case[] = [
     byMemberHolding(["runs:read", "agents:read"]),
     "forbidden",
   ],
-  ["that names no message field", ran({ messageField: null }), 201],
   [
     "of a deleted agent",
-    () => seedTurn(ctx, null as never, { ...TALKED, agentName: "Gone" }),
+    () => seedTurn(ctx, null as never, { agentName: "Gone" }),
     "agent_not_found",
   ],
   [
@@ -319,7 +306,7 @@ const RUN_SAYS_NO: Case[] = [
         manifest: manifestWith() as never,
         prompt: "Answer.",
       });
-      return seedTurn(ctx, agent, TALKED);
+      return seedTurn(ctx, agent);
     },
     "previous_run_agent_mismatch",
   ],
@@ -349,10 +336,7 @@ const RUN_SAYS_NO: Case[] = [
     "that is a message of the chat",
     async () => {
       await publish();
-      return seedMessage(ctx, AGENT, await seedConversation(ctx), {
-        ...TALKED,
-        ofAssistant: false,
-      });
+      return seedMessage(ctx, AGENT, await seedConversation(ctx), { ofAssistant: false });
     },
     "not_found",
   ],
@@ -388,18 +372,28 @@ const RUN_SAYS_NO: Case[] = [
   ],
 ];
 
+/** A run of an agent that takes no message. */
+const mute =
+  (run = turn) =>
+  async () => {
+    await publish({ mute: true });
+    return run();
+  };
+
 const REFUSED: Case[] = [
+  ["whose agent takes no message", mute(), "agent_takes_no_message"],
+  [
+    "that waits on the caller's own question, whose agent takes no message",
+    mute(asking),
+    "agent_takes_no_message",
+  ],
   [
     "that failed before it opened",
     async () => {
       await publish();
       const id = prefixedId("run");
       const actor = { type: "user", id: ctx.user.id } as const;
-      await createFailedRun(scope(), id, AGENT, actor, "Input refused", undefined, {
-        scope: "@messaging",
-        name: "Agent",
-        messageField: "message",
-      });
+      await createFailedRun(scope(), id, AGENT, actor, "Input refused");
       await db.update(runs).set({ versionRef: "1.0.0" }).where(eq(runs.id, id));
       return { id };
     },
@@ -439,7 +433,8 @@ const REFUSED: Case[] = [
   [
     "of an agent no longer placed in the space",
     async () => {
-      await publish({}, (await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" })).id);
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+      await publish({ homeSpaceId: elsewhere.id });
       return turn();
     },
     "agent_not_found",
@@ -455,33 +450,14 @@ const REFUSED: Case[] = [
     "draft_not_writable",
   ],
   [
-    "whose message field takes no text",
-    taking({ message: { type: "object" } }),
-    "validation_failed",
-  ],
-  ["whose message field is a list", taking({ message: { type: "array" } }), "validation_failed"],
-  ...["null", ["object", "null"], ["array", "null"], ["object", "array", "null"]].map(
-    (type): Case => [
-      `whose message field is typed ${JSON.stringify(type)}`,
-      taking({ message: { type } }),
-      "validation_failed",
-    ],
-  ),
-  ["whose message field is a file", taking({ message: FILE }), "invalid_request"],
-  [
-    "whose message field the space locks",
-    taking({}, { space: { values: { message: "Hello" }, locked: ["message"] } }),
-    "locked_input_field",
-  ],
-  [
-    "whose other field the space locks and does not give",
+    "whose parameter the space locks and does not give",
     taking(NEEDS_TOPIC, { space: { values: {}, locked: ["topic"] } }),
-    "validation_failed",
+    "agent_requires_parameters",
   ],
   [
-    "whose other field the space locks empty",
-    taking(NEEDS_TOPIC, { space: { values: { topic: "" }, locked: ["topic"] } }),
-    "validation_failed",
+    "whose parameter the space locks empty",
+    taking(NEEDS_TOPIC, LOCKED_EMPTY),
+    "agent_requires_parameters",
   ],
 ];
 
@@ -500,10 +476,13 @@ async function read(path: string, { headers = authHeaders(ctx), env }: Omit<Arra
   return { can_message, statements };
 }
 
-/** The same read of a run that names no message field, which nothing more is read to judge. */
-async function readUnnamed({ id, ...by }: Arranged) {
-  await db.update(runs).set({ messageField: null }).where(eq(runs.id, id));
-  return read(pathOf(id), by);
+/** The same read of a run given an application's tools, which nothing more is read to judge. */
+async function readSettled({ id, ...by }: Arranged) {
+  const [run] = await db.select().from(runs).where(eq(runs.id, id));
+  await db.update(runs).set({ clientTools: [] }).where(eq(runs.id, id));
+  const settled = await read(pathOf(id), by);
+  await db.update(runs).set({ clientTools: run!.clientTools }).where(eq(runs.id, id));
+  return settled;
 }
 
 /** What the launch `can_message` speaks of answers. */
@@ -514,7 +493,11 @@ async function launch({ id, headers = authHeaders(ctx), env, gives }: Arranged) 
     {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ input: { message: "Go on", ...gives }, previous_response_id: id }),
+      body: JSON.stringify({
+        message: { text: "Go on" },
+        ...(gives && { input: gives }),
+        previous_response_id: id,
+      }),
     },
     env,
   );
@@ -540,9 +523,9 @@ describe("a run's can_message", () => {
       const arranged = await arrange();
       const { can_message, statements } = await read(pathOf(arranged.id), arranged);
       expect(can_message).toBe(says);
-      const unnamed = await readUnnamed(arranged);
-      if (cases === RUN_SAYS_NO) expect(statements).toHaveLength(unnamed.statements.length);
-      else expect(statements.length).toBeGreaterThan(unnamed.statements.length);
+      const settled = await readSettled(arranged);
+      if (cases === RUN_SAYS_NO) expect(statements).toHaveLength(settled.statements.length);
+      else expect(statements.length).toBeGreaterThan(settled.statements.length);
       expect(await launch(arranged)).toBe(answers);
       // The suite waits for every run to end.
       await db.update(runs).set({ status: "failed" }).where(eq(runs.id, arranged.id));
@@ -558,8 +541,23 @@ describe("a run's can_message", () => {
     expect(statements.filter(({ sql }) => sql.includes("draft_content"))).toEqual([]);
     const drafts = statements.filter(({ sql }) => sql.includes("draft_manifest"));
     expect(drafts).toHaveLength(arrange === draftTurn ? 1 : 0);
-    const unnamed = await readUnnamed({ id });
-    expect(statements.length - unnamed.statements.length).toBeLessThanOrEqual(more);
+    const settled = await readSettled({ id });
+    expect(statements.length - settled.statements.length).toBeLessThanOrEqual(more);
+  });
+
+  it("costs one statement for an agent that takes no message", async () => {
+    const { id } = await mute()();
+    const { statements } = await read(pathOf(id));
+    expect(statements.length - (await readSettled({ id })).statements.length).toBe(1);
+  });
+
+  it("turns false once the question is answered, when nobody can make a new request", async () => {
+    const asked = await taking(NEEDS_TOPIC, LOCKED_EMPTY, asking)();
+    expect((await read(pathOf(asked.id))).can_message).toBe(true);
+    expect(await launch(asked)).toBe(201);
+    expect((await read(pathOf(asked.id))).can_message).toBe(false);
+    const [answered] = await db.select().from(runs).where(eq(runs.previousRunId, asked.id));
+    expect((await read(pathOf(answered!.id))).can_message).toBe(false);
   });
 
   it("brings back no file sent inline in the exchange", async () => {
@@ -567,7 +565,9 @@ describe("a run's can_message", () => {
     const file = "data:text/csv;name=june.csv;base64,YSxi";
     const given = await turn({
       previous: await turn(),
-      input: { message: "Hello", report: file },
+      message: { text: "Hello", files: [] },
+      messageAuthored: true,
+      input: { report: file },
     });
     const { id } = await turn({ previous: await turn({ previous: given }) });
     const { can_message, statements } = await read(pathOf(id));

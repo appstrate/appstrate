@@ -27,7 +27,7 @@ import { assertScheduleAgentActive } from "./space-packages.ts";
 import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 import { getPackageSettingsInForce, type PackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
-import { messageRefusal, parametersRefusal } from "./message-refusal.ts";
+import { messageRefusal } from "./message-refusal.ts";
 import { resolveParameters } from "./request-resolution.ts";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -402,10 +402,8 @@ export function resolveScheduledRequest(
   settings: PackageSettingsInForce,
   { message, input }: Pick<ScheduleWireDto, "message" | "input">,
 ) {
-  const requested = { agent, settings };
-  const refusal =
-    messageRefusal(requested, { message: message ?? undefined, newRequest: true }) ??
-    (message ? parametersRefusal(requested, { sendsParameters: true }) : null);
+  const said = { message: message ?? undefined, newRequest: true, sendsFiles: false };
+  const refusal = messageRefusal({ agent, settings }, said);
   if (refusal) throw refusal;
   return resolveParameters({
     inputSchema: agent.manifest.input?.schema,

@@ -3,7 +3,7 @@
 /** The run a launch request replays (`rerun_from`). */
 
 import type { Context } from "hono";
-import type { RecordedMessage } from "@appstrate/core/agent-message";
+import type { RecordedMessage, ReportedMessage } from "@appstrate/core/agent-message";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { AppEnv } from "../types/index.ts";
 import { actorOwns, getActor } from "../lib/actor.ts";
@@ -19,6 +19,8 @@ export interface ReplayedRun {
   message: RecordedMessage | null;
   /** Whether its record says the caller wrote `message` themselves. */
   messageAuthored: boolean;
+  /** `undefined`: it recorded none. */
+  reportedHistory: readonly ReportedMessage[] | undefined;
   /** `undefined`: it recorded none. */
   input: Record<string, unknown> | undefined;
   /** The fields of `input` its record says the caller gave. */
@@ -77,6 +79,7 @@ export async function resolveReplayedRun(
     runId: rerunFrom,
     message: prior.message,
     messageAuthored: own && prior.messageAuthored === true,
+    reportedHistory: prior.reportedHistory ?? undefined,
     input: (input as Record<string, unknown> | null) ?? undefined,
     authoredFields: (own && prior.authoredFields) || [],
     answer,

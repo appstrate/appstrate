@@ -674,6 +674,7 @@ export async function prepareAndExecuteRun(
         payerUserId: plan.llmConfig.payerUserId ?? null,
         consumedFileIds: params.consumedFileIds,
         givenBackFileIds: params.givenBackFileIds,
+        pendingFiles: params.pendingFiles,
       },
     ),
   );

@@ -41,7 +41,7 @@ credential bound to a space, an API key or an end user's token, needs no header;
   declares no `history`.
 
   The message field is the one the manifest names (`_meta["dev.appstrate/interaction"].message_field`).
-  An agent that names none is called all the same (`toAgentInput`). `history` aside, the text goes to
+  An agent that names none is called all the same (`toAgentRequest`). `history` aside, the text goes to
   its only required field, or to its only field when none is required; without any field, not even
   `history`, it is passed as `message`, which the prompt shows, and which a schema closed to undeclared
   fields refuses. Otherwise, `history` declared alone included, the text must be a JSON object that fills
@@ -162,8 +162,8 @@ declared no tool as well. `openingResults` takes its output apart from the other
 - Who may answer, and once, is the rule of every door (`RUN_TREES.md`), but for one point: a
   run that continues the asking one and ended `failed`, `timeout` or `cancelled` does not count as its
   answer here (`AnswerDoor.resends`), while no run continues it in turn. Results cannot be replayed (below), so the
-  application sends its request again: the same results, the same answer and the same message as the
-  first time (`assertSameRequest`), or it is refused (`409 run_already_answered`).
+  application sends its request again: the same results, the same answer and the same message, files
+  included, as the first time (`assertSameRequest`), or it is refused (`409 run_already_answered`).
 
 `rerun_from` refuses a run whose `client_tools` is not NULL (`409 run_has_client_tools`): it replays an
 input, and neither the tools nor the results are part of it.

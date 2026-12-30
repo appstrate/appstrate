@@ -467,7 +467,7 @@ export interface paths {
          *
          *     Inline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.
          *
-         *     **Replay or continue.** `rerun_from` replays a previous run, under its recorded message and input unless they are sent. `previous_response_id`, beside `message` and `input`, continues a finished run of this agent: the new run is the next turn of its conversation.
+         *     **Replay or continue.** `rerun_from` replays a previous run, under its recorded message and input unless they are sent. `previous_response_id`, beside `message` and `input`, continues a finished run of this agent: the new run is the next turn of its conversation, or the answer to the question that run ended on.
          *
          *     **Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.
          *
@@ -7356,11 +7356,11 @@ export interface paths {
          * Answer the question a run ended on
          * @description Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.
          *
-         *     **What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. No input is taken, and none is required.
+         *     **What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. It goes on with the parameters of the request the question was asked in: none is taken here, and nothing that the agent requires of a new request is asked for.
          *
          *     **Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`. The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.
          *
-         *     **Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer in an ordinary message instead, launch the agent with `previous_response_id`.
+         *     **Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer by a message alone, launch the agent with `previous_response_id`.
          *
          *     Counted in the launch rate limit of the agent, or of inline runs.
          */
@@ -11764,11 +11764,11 @@ export interface components {
             /** @description Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message; and neither it nor a run it continues acted in a space they no longer read. Always false outside a dashboard session, during a role preview, and without the chat module. */
             can_reply?: boolean;
             /**
-             * @description Only where `can_reply` is. Whether the caller may go on with this run's exchange by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and the text in `message_field`. The agent may require other fields that have no value yet, which that launch gives too: they are read from its `input`, as for any launch. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.
+             * @description Only where `can_reply` is. Whether the caller may go on with this run by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and `message`. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.
              *
-             *     It says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.
+             *     It tells their rights, what the run waits for and what its agent declares. It promises neither that the run has ended nor that a given message will pass: a new request may still have to bring parameters the agent requires. A run that asked a question takes a message even where a new request is impossible, so the value can turn false once the question is answered. A question is answered once: the next message then continues `answered_by_run_id`.
              *
-             *     False for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.
+             *     False for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here or that declares no message at that version, a new request to an agent that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.
              */
             can_message?: boolean;
             /** @description Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A first message that continues no run is one of them; a run a conversation started from is not. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space. */
@@ -14854,7 +14854,7 @@ export interface operations {
                      */
                     input?: Record<string, never>;
                     /**
-                     * @description Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, an `input` that of the whole input alone. Cannot be sent with `previous_response_id` (`400`).
+                     * @description Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, its files included, an `input` that of the whole input alone. The history an application reported with that run (`reported_history`) comes again with either message. The input is resolved again: a field locked since takes its locked value. Cannot be sent with `previous_response_id` (`400`).
                      *
                      *     `404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.
                      *
@@ -14870,7 +14870,7 @@ export interface operations {
                     /**
                      * @description Id of a finished run of this agent to continue, whatever its status: the new run joins its exchange (`exchange_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.
                      *
-                     *     A run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.
+                     *     **What that run waits for decides what this launch is**, whatever its caller means. After one that waits for nothing, it is a new request, judged as any other. After one that ended on a question (`input_required`), it is its answer, given by `message` (a reply on its card is `answerRun`): without one, `400 answer_required`. An answer goes on with the parameters of the request it answers: it sends none (`400 answer_takes_no_parameters`), and is asked for no message or parameter that a new request requires. Its model, `generation`, connections and dependency versions are those of the run that asked, wherever this launch states none.
                      *
                      *     Refused in this order, before a run is created or a file consumed:
                      *     - `404`: the caller may not continue this run here (same rule as `rerun_from`);
@@ -14895,7 +14895,7 @@ export interface operations {
                      *
                      *     Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat, and `runs:read`.
                      *
-                     *     `400 agent_takes_no_message` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant; an agent that is not ready to run is refused for that first, and the input is judged after. `400 invalid_request` when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.
+                     *     `400 agent_takes_no_message` when the agent declares no message at the version launched; an agent that is not ready to run is refused for that first, and the request is judged after. `400 invalid_request` for a personal assistant, whose conversations are the chat's own, and when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.
                      */
                     agent_conversation_id?: string;
                     /** @description Model ID override for this run — a system model key or an org-model UUID. Pins THIS run to that model, taking priority over the full resolution cascade (request `modelId` > agent model setting > org default model > system default). Without it, the org default is resolved at run creation — not ahead of time — so changing the org default between triggers silently changes the model used by subsequent runs. Returns 404 when the referenced model does not exist. The response echoes the resolved `model_label` + `model_source` so callers can verify which model the run actually uses. */
@@ -15041,10 +15041,11 @@ export interface operations {
              * @description The launch is refused as written:
              *     - `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;
              *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;
-             *     - `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;
+             *     - `agent_takes_no_message`: the agent declares no message; the refusal names what it takes instead;
              *     - `agent_takes_no_attachment`: it takes a text only, and `message.files` holds some;
              *     - `message_required`: it needs a message to start;
              *     - `message_too_large`: see `message.text`;
+             *     - `answer_required`, `answer_takes_no_parameters`: the run continued asked a question; see `previous_response_id`;
              *     - `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;
              *     - `locked_input_field`: the input sets a locked field;
              *     - `empty_prompt`, `missing_skill`: the agent is not ready to run;
@@ -40739,7 +40740,7 @@ export interface operations {
                     /**
                      * @description Id of a finished inline run to continue, whatever its status: the new run joins its exchange (`exchange_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.
                      *
-                     *     A run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.
+                     *     **What that run waits for decides what this launch is**, whatever its caller means. After one that waits for nothing, it is a new request, judged as any other. After one that ended on a question (`input_required`), it is its answer, given by `prompt`, or by `message` when the manifest declares one. An answer goes on with the parameters of the request it answers: it sends none (`400 answer_takes_no_parameters`), and is asked for no message or parameter that a new request requires. Its model, `generation`, connections and dependency versions are those of the run that asked, wherever this launch states none.
                      *
                      *     Refused in this order, before a run is created or a file consumed:
                      *     - `404`: the caller may not continue this run here (same rule as on `runAgent`);
@@ -40959,7 +40960,7 @@ export interface operations {
                     /** @description Full AFPS manifest, with the same task-specific `display_name` and descriptive `@inline/<kebab-case-slug>` naming guidance as `POST /api/runs/inline`. */
                     manifest: components["schemas"]["InlineAgentManifest"];
                     prompt: string;
-                    /** @description Same field as `POST /api/runs/inline`, judged against what the manifest declares, as a new request. Its files are not read. */
+                    /** @description Same field as `POST /api/runs/inline`, judged as the launch judges it. Its files are not read. */
                     message?: {
                         /** @description At most 256 KiB in UTF-8. */
                         text?: string;
@@ -41469,7 +41470,14 @@ export interface operations {
                      * @constant
                      */
                     skipped?: true;
-                    /** @description This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent takes no message any more, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them. */
+                    /** @description What the person says beside the reply, never in its place: a text, files, or both, for an agent that declares a message. Same field and refusals as on `POST /api/agents/{scope}/{name}/run`. It is recorded on the run that answers, whose agent reads both. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text?: string;
+                        /** @description The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run. */
+                        files?: string[];
+                    };
+                    /** @description This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent declares no message, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them. */
                     agent_conversation_id?: string;
                     /** @description Connections to launch with, by integration, instead of those the run that asked was launched with: what a `missing_integration_connection` refusal asks to choose. An integration left out keeps its own. */
                     connection_overrides?: {
@@ -41493,7 +41501,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"] & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description `validation_failed`: both `answers` and `skipped`, neither, or an unknown field. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it. */
+            /** @description `validation_failed`: both `answers` and `skipped`, neither, a `message` alone included, or an unknown field, `input` included. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it. */
             400: {
                 headers: {
                     [name: string]: unknown;

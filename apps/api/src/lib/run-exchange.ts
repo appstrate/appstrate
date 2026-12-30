@@ -22,7 +22,6 @@ export function runsOfExchange(id: string): SQL {
  * select on `runs` that joins `packages`.
  */
 export const messagedRunColumns = {
-  message_field: runs.messageField,
   packageId: runs.packageId,
   package_ephemeral: sql<boolean>`coalesce(${packages.ephemeral}, false)`,
   runOrigin: runs.runOrigin,
@@ -40,9 +39,8 @@ type MessagedRun = Pick<EnrichedRun, keyof typeof messagedRunColumns>;
 export function takesMessages<R extends MessagedRun>(
   actor: Actor | null,
   run: R,
-): run is R & { message_field: string; packageId: string } {
+): run is R & { packageId: string } {
   return (
-    run.message_field !== null &&
     run.packageId !== null &&
     !run.package_ephemeral &&
     run.runOrigin !== "remote" &&

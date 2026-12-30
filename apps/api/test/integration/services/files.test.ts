@@ -1057,8 +1057,8 @@ describe("files service + routes", () => {
     );
     await expect(
       materializeRunUploads(scope, userActor, runId, "@scope/agent", [
-        { uploadId: goodUpload, fileId: `file_${crypto.randomUUID()}` },
-        { uploadId: "upl_does_not_exist", fileId: `file_${crypto.randomUUID()}` },
+        { uploadId: goodUpload, fileId: `file_${crypto.randomUUID()}`, sha256: "" },
+        { uploadId: "upl_does_not_exist", fileId: `file_${crypto.randomUUID()}`, sha256: "" },
       ]),
     ).rejects.toMatchObject({ status: 404 });
 
@@ -1106,8 +1106,8 @@ describe("files service + routes", () => {
           actor: userActor,
           payerUserId: null,
           pendingFiles: [
-            { uploadId: goodUpload, fileId: `file_${crypto.randomUUID()}` },
-            { uploadId: "upl_does_not_exist", fileId: `file_${crypto.randomUUID()}` },
+            { uploadId: goodUpload, fileId: `file_${crypto.randomUUID()}`, sha256: "" },
+            { uploadId: "upl_does_not_exist", fileId: `file_${crypto.randomUUID()}`, sha256: "" },
           ],
         }),
       ).rejects.toMatchObject({ status: 404 });

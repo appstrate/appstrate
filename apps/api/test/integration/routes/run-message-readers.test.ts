@@ -249,8 +249,11 @@ describe("the readers of the message of a run", () => {
       message: WORDS,
       messageAuthored: false,
     });
-    expect(await seen(reader, id)).toEqual(WITHHELD);
-    expect(await seen(owner, id)).toMatchObject({ message: WORDS, message_withheld: false });
+    const again = await launch(authHeaders(reader), { rerun_from: id });
+    for (const run of [id, again.id]) {
+      expect(await seen(reader, run)).toEqual(WITHHELD);
+      expect(await seen(owner, run)).toMatchObject({ message: WORDS, message_withheld: false });
+    }
   });
 
   it("are the end-user whose application may read the agent", async () => {
@@ -353,6 +356,24 @@ describe("the readers of the message of a run", () => {
       expect(await seen(runner, own.id)).toMatchObject({ message: WORDS });
       const replaced = await again(own.id, key, { message: WORDS });
       expect(await seen(runner, replaced.id)).toEqual(WITHHELD);
+    });
+
+    it("are not given the history that comes again, though they write the message themselves", async () => {
+      const { id } = await launch(await keyOf(runner, LAUNCHES), { message: WORDS });
+      await db.update(runs).set({ reportedHistory: HISTORY }).where(eq(runs.id, id));
+      const own = { text: "My own words", files: [] };
+      for (const [body, message] of [
+        [{}, null],
+        [{ message: own }, own],
+      ] as const) {
+        const run = await again(id, authHeaders(runner), body);
+        expect(run).toMatchObject({ message, reported_history: null });
+        expect(await seen(runner, run.id)).toMatchObject({ message, reported_history: null });
+        expect(await seen(owner, run.id)).toMatchObject({
+          message: message ?? WORDS,
+          reported_history: HISTORY,
+        });
+      }
     });
   });
 });

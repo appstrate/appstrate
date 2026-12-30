@@ -749,20 +749,19 @@ describe("run trees", () => {
       const other = await seedTurn(ctx, agentId);
       const by = (origin: { id: string }) =>
         seedAskingTurn(ctx, agentId, { originRunId: origin.id, rootRunId: origin.id });
-      for (const how of [continuing, answering]) {
-        for (const asked of [await by(parent), await by(opening)]) {
-          const { runId } = await launch(parent.id, how(asked.id));
-          expect(await rowOf(runId)).toMatchObject({
-            previousRunId: asked.id,
-            originRunId: parent.id,
-            packageId: agentId,
-            versionRef: "1.0.0",
-          });
-          for (const again of [continuing, answering]) {
-            expect(await refusalCode(launch(parent.id, again(asked.id)))).toBe(
-              "run_already_answered",
-            );
-          }
+      for (const asked of [await by(parent), await by(opening)]) {
+        expect(await refusalCode(launch(parent.id, continuing(asked.id)))).toBe("answer_required");
+        const { runId } = await launch(parent.id, answering(asked.id));
+        expect(await rowOf(runId)).toMatchObject({
+          previousRunId: asked.id,
+          originRunId: parent.id,
+          packageId: agentId,
+          versionRef: "1.0.0",
+        });
+        for (const again of [continuing, answering]) {
+          expect(await refusalCode(launch(parent.id, again(asked.id)))).toBe(
+            "run_already_answered",
+          );
         }
       }
       const elsewhere = await seedAskingTurn(ctx, agentId, {

@@ -51,6 +51,7 @@ describe("the notification of a run that waits for an answer", () => {
       homeSpaceId: ctx.defaultSpaceId,
       createdBy: ctx.user.id,
       tools: ["ask_user"],
+      manifest: { _meta: { "dev.appstrate/interaction": { message: {} } } },
     });
   });
 
@@ -184,8 +185,11 @@ describe("the notification of a run that waits for an answer", () => {
     const DOORS: Record<string, (runId: string) => ReturnType<typeof postJson>> = {
       "an answer": (id) => postJson(ctx, `/api/runs/${id}/answer`, ANSWER),
       "a skip": (id) => postJson(ctx, `/api/runs/${id}/answer`, { skipped: true }),
-      "an ordinary continuation": (id) =>
-        postJson(ctx, `/api/agents/${agentId}/run`, { input: {}, previous_response_id: id }),
+      "a message": (id) =>
+        postJson(ctx, `/api/agents/${agentId}/run`, {
+          message: { text: "Monthly." },
+          previous_response_id: id,
+        }),
       "an abandon": (id) => postJson(ctx, `/api/runs/${id}/cancel`),
     };
     for (const [door, settle] of Object.entries(DOORS)) {

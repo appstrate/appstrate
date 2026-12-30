@@ -104,7 +104,7 @@ import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-re
 import { appendTranscriptEntries, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
-import { detachOrDeleteContainedFiles } from "../files.ts";
+import { detachOrDeleteContainedFiles, type PendingUploadMaterialization } from "../files.ts";
 import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
@@ -799,6 +799,8 @@ export interface CreateRunParams {
    * it was copied is left unlinked: the run holds its copy, and was not asked for it by name.
    */
   givenBackFileIds?: string[];
+  /** The uploads the request consumed, stored as files of the run once it exists. */
+  pendingFiles?: readonly PendingUploadMaterialization[] | undefined;
   scheduleId?: string;
   versionLabel?: string;
   versionRef?: string;
@@ -998,9 +1000,11 @@ async function holdContinuation(
   {
     actor,
     launchOrigin,
-    openingEntries: entries = [],
-    input,
-  }: Pick<CreateRunParams, "actor" | "launchOrigin" | "openingEntries" | "input">,
+    ...sent
+  }: Pick<
+    CreateRunParams,
+    "actor" | "launchOrigin" | "message" | "input" | "openingEntries" | "pendingFiles"
+  >,
   continuation: RunContinuation,
   chatSessionId: string | null,
 ): Promise<void> {
@@ -1016,7 +1020,7 @@ async function holdContinuation(
   }
   const from = launchOrigin?.runId ?? null;
   await settleAskingRun(tx, scope, runId, { actor, runId: from, again, resends });
-  if (resends) await assertSameRequest(tx, scope, runId, { entries, input });
+  if (again || resends) await assertSameRequest(tx, scope, runId, sent);
 }
 
 /** What a launch's origin names that still exists, as `createRun` resolves it under lock. */
@@ -2142,6 +2146,7 @@ export async function getRun(scope: SpaceScope, id: string) {
       authoredFields: runs.authoredFields,
       message: runs.message,
       messageAuthored: runs.messageAuthored,
+      reportedHistory: runs.reportedHistory,
       // Same path: a replayed turn continues the run it continued, and gives it the same answer.
       previousRunId: runs.previousRunId,
       exchangeId: runs.exchangeId,

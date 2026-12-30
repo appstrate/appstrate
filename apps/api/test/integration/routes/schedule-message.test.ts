@@ -206,16 +206,25 @@ describe("the message of a schedule", () => {
 
     it("when the schedule is created", async () => {
       const silent = await seedAgent({ properties: { folder: TEXT } }, "silent");
-      const needing = await seedAgent({ message: { required: true } }, "needing");
+      const needing = await seedAgent(
+        { message: { required: true, attachments: true } },
+        "needing",
+      );
       const both = await seedAgent(
         { message: {}, properties: { customer: TEXT }, required: ["customer"] },
         "both",
       );
       const text = "a".repeat(AGENT_MESSAGE_MAX_BYTES + 1);
+      const unsaid = {
+        code: "message_required",
+        param: "message",
+        // No `files`, which a schedule does not take.
+        detail: `Agent '${needing}' needs a message to start: send \`message\`, with a \`text\`.`,
+      };
       for (const [agent, body, problem] of [
         [silent, { message: HELLO }, { code: "agent_takes_no_message", param: "message" }],
-        [needing, {}, { code: "message_required", param: "message" }],
-        [needing, { message: { text: " " } }, { code: "message_required", param: "message" }],
+        [needing, {}, unsaid],
+        [needing, { message: { text: " " } }, unsaid],
         [needing, { message: { text } }, { code: "message_too_large", param: "message" }],
         [
           both,

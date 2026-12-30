@@ -12,7 +12,7 @@ import { Hono } from "hono";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import { platformToolName } from "@appstrate/core/integration";
 import type { AppstrateModule } from "@appstrate/core/module";
-import { runs, transcriptEntries } from "@appstrate/db/schema";
+import { files, runs, transcriptEntries } from "@appstrate/db/schema";
 import { requireAgent } from "../../../src/middleware/guards.ts";
 import { requirePermission } from "../../../src/middleware/require-permission.ts";
 import { SCOPED_PACKAGE_ROUTE } from "../../../src/routes/scoped-package-route.ts";
@@ -31,7 +31,7 @@ import {
   scriptModel,
   seedScriptedModel,
 } from "../../helpers/scripted-model.ts";
-import { seedAgent, seedPublishedVersion } from "../../helpers/seed.ts";
+import { seedAgent, seedPublishedVersion, seedUpload } from "../../helpers/seed.ts";
 import { runTranscriptRows } from "../../helpers/transcript.ts";
 import {
   sentMessages,
@@ -48,6 +48,9 @@ const ASK: ClientTool = {
   parameters: { type: "object", properties: { question: { type: "string" } } },
 };
 const OPEN: ClientTool = { name: "open_page", parameters: { type: "object" } };
+const COUNTRY = { questions: [{ question: "Which country?" }] };
+/** Of an agent that asks its person. */
+const ASKER = { integrations_configuration: { [PLATFORM]: { tools: ["ask_user"] } } };
 const HANDED = "provided by the application that launched this run";
 const ANSWERED = "where the application answered your calls";
 
@@ -122,6 +125,7 @@ describe("client tools", () => {
             required: ["question"],
           },
         },
+        _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
         dependencies: { integrations: { [PLATFORM]: "^1.0.0" } },
         integrations_configuration: { [PLATFORM]: { tools: ["start_run"] } },
         ...manifest,
@@ -183,6 +187,10 @@ describe("client tools", () => {
   async function refusal(res: Response) {
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   }
+  const noParameters = {
+    status: 400,
+    body: expect.objectContaining({ code: "answer_takes_no_parameters", param: "input" }),
+  };
 
   it("opens the next run on the application's result, which the runs after it read too", async () => {
     serve(calls(["call_a", ASK]), { text: "Blue it is." }, { text: "Done again." });
@@ -255,13 +263,13 @@ describe("client tools", () => {
     serve(calls(["call_a", ASK], ["call_b", OPEN]));
     const first = await handOver();
     const second = await turn({
-      body: { previous_response_id: first.id, input: { question: "In June?" } },
+      body: { previous_response_id: first.id, message: { text: "In June?" } },
       results: [
         { callId: "call_b", output: "opened" },
         { callId: "call_a", output: "Blue." },
       ],
     });
-    expect(second.input).toEqual({ question: "In June?" });
+    expect(second).toMatchObject({ message: { text: "In June?", files: [] }, input: null });
     expect(second.clientTools).toEqual([]);
     expect(messages(bodies[1]!).slice(-3)).toMatchObject([
       { role: "tool", tool_call_id: "call_a", content: "Blue." },
@@ -272,20 +280,28 @@ describe("client tools", () => {
     expect(task(bodies[1]!)).toContain(ANSWERED);
   });
 
-  it("judges a message sent with the results by the agent's input schema, and results alone not", async () => {
+  it("asks for nothing beside the results, and takes no parameter with them", async () => {
+    const required = { message: { required: true } };
+    const agent = await seedAssistant("strict", {
+      _meta: { "dev.appstrate/interaction": required },
+    });
     serve(calls(["call_a", ASK]));
-    const first = await handOver();
+    const opening = { message: { text: "Hello" }, input: { question: "Paint it." } };
+    const first = await turn({ body: opening, tools: [ASK] }, agent);
     const results = [{ callId: "call_a", output: "Blue." }];
-    const settings = await app.request(`/api/agents/${agentId}/input-settings`, {
+    const settings = await app.request(`/api/agents/${agent}/input-settings`, {
       method: "PUT",
       headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
       body: JSON.stringify({ values: { tone: "dry" }, locked_fields: [] }),
     });
     expect(settings.status, await settings.text()).toBe(200);
     const body = { previous_response_id: first.id };
-    const res = await launch({ body: { ...body, input: { tone: "kind" } }, results });
-    expect(res.status).toBe(400);
-    expect((await turn({ body, results })).input).toBeNull();
+    for (const beside of [{ input: opening.input }, opening]) {
+      expect(await refusal(await launch({ body: { ...body, ...beside }, results }, agent))).toEqual(
+        noParameters,
+      );
+    }
+    expect(await turn({ body, results }, agent)).toMatchObject({ message: null, input: null });
   });
 
   it("refuses results that do not answer exactly the calls handed over, and launches nothing", async () => {
@@ -301,7 +317,7 @@ describe("client tools", () => {
     for (const [launched, expected] of [
       [{ body, results: [a] }, missing("call_b")],
       // A message does not stand for the results.
-      [{ body: { ...body, input: { question: "Well?" } } }, missing("call_a")],
+      [{ body: { ...body, message: { text: "Well?" } } }, missing("call_a")],
       [{ body, results: [a, b, { callId: "call_x", output: "" }] }, unknown("call_x")],
       [{ body, results: [a, b, b] }, unknown("call_b")],
       // Without a run to continue, no call waits for a result.
@@ -330,15 +346,18 @@ describe("client tools", () => {
     await turn({ body });
   });
 
-  it("lets another door continue the run without a result", async () => {
+  it("lets another door continue the run without a result, by a new request", async () => {
     serve(calls(["call_a", ASK]));
     const first = await handOver();
-    const second = await ended(
-      await post(`/api/agents/${agentId}/run`, {
-        previous_response_id: first.id,
-        input: { question: "Never mind?" },
-      }),
-    );
+    const from = (body: LaunchBody) =>
+      post(`/api/agents/${agentId}/run`, { previous_response_id: first.id, ...body });
+    for (const body of [{}, { message: { text: "Go on." } }]) {
+      expect(await refusal(await from(body))).toMatchObject({
+        status: 400,
+        body: { code: "validation_failed", errors: [{ field: "input.question" }] },
+      });
+    }
+    const second = await ended(await from({ input: { question: "Never mind?" } }));
     expect(second.clientTools).toBeNull();
     expect(offered(bodies[1]!)).not.toContain(ASK.name);
     expect(task(bodies[1]!)).not.toContain(ANSWERED);
@@ -366,37 +385,50 @@ describe("client tools", () => {
     expect(second.result).toMatchObject({ output: { n: 1 } });
   });
 
-  it("answers the calls and the question of a run that ended on both, by results and a message", async () => {
-    const platform = { [PLATFORM]: { tools: ["ask_user"] } };
-    const agent = await seedAssistant("asker", { integrations_configuration: platform });
-    const questions = [{ question: "Which country?" }];
-    serve({
-      calls: [
-        { id: "call_a", name: ASK.name, arguments: { question: "Which?" } },
-        { id: "call_q", name: "ask_user", arguments: { questions } },
-      ],
-    });
-    const first = await runEnded(
-      (
-        (await (
-          await launch({ body: { input: { question: "Paint it." } }, tools: [ASK] }, agent)
-        ).json()) as { id: string }
-      ).id,
-    );
-    expect(first).toMatchObject({ status: "input_required", error: null });
-    const body = { previous_response_id: first.id };
-    const results = [{ callId: "call_a", output: "Blue." }];
-    const message = { ...body, input: { question: "France" } };
+  /** A run of a new agent that asks its question, beside a call of the application's when `painting`. */
+  async function asks(name: string, painting: boolean) {
+    const agent = await seedAssistant(name, ASKER);
+    const paint = { id: "call_a", name: ASK.name, arguments: { question: "Which?" } };
+    const question = { id: "call_q", name: "ask_user", arguments: COUNTRY };
+    serve({ calls: painting ? [paint, question] : [question] });
+    const tools = painting ? [ASK] : [];
+    const res = await launch({ body: { input: { question: "Paint it." } }, tools }, agent);
+    expect(res.status, await res.clone().text()).toBe(201);
+    const run = await runEnded(((await res.json()) as { id: string }).id);
+    expect(run).toMatchObject({ status: "input_required", error: null });
+    return { agent, id: run.id };
+  }
+  const PAINTED = { callId: "call_a", output: "Blue." };
+  const REPLIED = { callId: "call_q", output: "France" };
+  const FRANCE = { message: { text: "France" } };
 
-    const alone = await refusal(await launch({ body, results }, agent));
-    expect(alone).toMatchObject({ status: 400, body: { code: "invalid_request", param: "input" } });
-    expect(alone.body.detail).toContain("also asked a question");
-    expect(await refusal(await launch({ body: message }, agent))).toMatchObject(
-      refused("input", "No tool output found for function call call_a."),
-    );
+  it("answers the calls and the question of a run that ended on both, by results and a message", async () => {
+    const { agent, id } = await asks("asker", true);
+    const body = { previous_response_id: id };
+    const input = { question: "Paint it twice." };
+
+    // The results of the calls answer no question, and parameters answer nothing.
+    for (const beside of [{}, { input }]) {
+      const alone = await launch({ body: { ...body, ...beside }, results: [PAINTED] }, agent);
+      expect(await refusal(alone)).toMatchObject({
+        status: 400,
+        body: { code: "answer_required", param: "message" },
+      });
+    }
+    for (const launched of [
+      { body: { ...body, ...FRANCE, input }, results: [PAINTED] },
+      { body: { ...body, input }, results: [PAINTED, REPLIED] },
+    ]) {
+      expect(await refusal(await launch(launched, agent))).toEqual(noParameters);
+    }
+    for (const launched of [{ body: { ...body, ...FRANCE } }, { body, results: [REPLIED] }]) {
+      expect(await refusal(await launch(launched, agent))).toMatchObject(
+        refused("input", "No tool output found for function call call_a."),
+      );
+    }
     expect(await db.$count(runs)).toBe(1);
 
-    await turn({ body: message, results }, agent);
+    await turn({ body: { ...body, ...FRANCE }, results: [PAINTED] }, agent);
     expect(messages(bodies[1]!).slice(-3)).toMatchObject([
       { role: "tool", tool_call_id: "call_a", content: "Blue." },
       {
@@ -412,41 +444,88 @@ describe("client tools", () => {
 
     // Another door owes no result, and answers the question all the same: the first answer gone, the
     // run waits again.
-    await db.delete(runs).where(eq(runs.previousRunId, first.id));
-    await ended(await post(`/api/agents/${agent}/run`, message));
+    await db.delete(runs).where(eq(runs.previousRunId, id));
+    await ended(await post(`/api/agents/${agent}/run`, { ...body, ...FRANCE }));
     expect(task(bodies[2]!)).toContain("where you asked the question this message answers");
     expect(task(bodies[2]!)).not.toContain(ANSWERED);
   });
 
+  it("takes the output of the question for its reply, a message with it or not, and no parameter", async () => {
+    const { agent, id } = await asks("asker", false);
+    const body = { previous_response_id: id };
+    const input = { question: "Paint it twice." };
+    const withInput = await launch({ body: { ...body, input }, results: [REPLIED] }, agent);
+    expect(await refusal(withInput)).toEqual(noParameters);
+    const said = { ...body, message: { text: "In June." } };
+    expect(await turn({ body: said, results: [REPLIED] }, agent)).toMatchObject({
+      message: { text: "In June." },
+      input: null,
+    });
+    const [reply, request] = messages(bodies[1]!).slice(-2);
+    expect(reply).toMatchObject({ role: "tool", tool_call_id: "call_q" });
+    expect(reply!.content).toContain("Written: France");
+    expect(JSON.stringify(request!.content)).toContain("In June.");
+  });
+
   it("says on the run that asked how its question was answered beside results", async () => {
-    const platform = { [PLATFORM]: { tools: ["ask_user"] } };
-    const agent = await seedAssistant("asker", { integrations_configuration: platform });
-    const asks = {
-      id: "call_q",
-      name: "ask_user",
-      arguments: { questions: [{ question: "Where?" }] },
-    };
-    serve({ calls: [{ id: "call_a", name: ASK.name, arguments: {} }, asks] });
-    const asked = await launch({ body: { input: { question: "Paint it." } }, tools: [ASK] }, agent);
-    const { id } = (await asked.json()) as { id: string };
-    await runEnded(id);
-    const painted = { callId: "call_a", output: "Blue." };
-    for (const [input, results, answer] of [
-      [
-        undefined,
-        [painted, { callId: "call_q", output: "France" }],
-        { answers: [{ text: "France" }] },
-      ],
-      [{ question: "France" }, [painted], { in_message: true }],
+    const { agent, id } = await asks("asker", true);
+    for (const [said, results, answer] of [
+      [{}, [PAINTED, REPLIED], { answers: [{ text: "France" }] }],
+      [FRANCE, [PAINTED], { in_message: true }],
     ] as const) {
       // The run that answered gone, the one that asked waits again.
       await db.delete(runs).where(eq(runs.previousRunId, id));
-      const body = { previous_response_id: id, ...(input ? { input } : {}) };
-      await turn({ body, results: [...results] }, agent);
+      await turn({ body: { previous_response_id: id, ...said }, results: [...results] }, agent);
       const res = await app.request(`/api/runs/${id}`, { headers: authHeaders(ctx) });
       const { question } = (await res.json()) as { question: { answer: unknown } };
       expect(question.answer).toEqual(answer);
     }
+  });
+
+  it("takes an answer sent again after a failure, its files by name and content", async () => {
+    const { agent, id } = await asks("asker", true);
+    const upload = (name = "map.txt", text = "France") => seedUpload(ctx, { name, text });
+    const send = async (
+      { text = "This country", files: uris = [] }: { text?: string; files?: string[] },
+      output = PAINTED.output,
+    ) =>
+      launch(
+        {
+          body: { previous_response_id: id, message: { text, files: uris } },
+          results: [{ ...PAINTED, output }],
+        },
+        agent,
+      );
+    scriptModel(async () => Response.json({ error: { message: "Down" } }, { status: 400 }));
+    const fails = async (res: Response) => {
+      expect(res.status, await res.clone().text()).toBe(201);
+      const run = await runEnded(((await res.json()) as { id: string }).id);
+      expect(run.status).toBe("failed");
+      return run.id;
+    };
+    const first = await fails(await send({ files: [await upload()] }));
+    const another = [
+      await send({ files: [await upload("map.txt", "Spain")] }),
+      await send({ files: [await upload("plan.txt")] }),
+      await send({ files: [await upload(), await upload()] }),
+      await send({}),
+      await send({ text: "That country", files: [await upload()] }),
+      await send({ files: [await upload()] }, "Red."),
+    ];
+    for (const res of another) {
+      expect(await refusal(res)).toMatchObject({
+        status: 409,
+        body: { code: "run_already_answered", answered_by_run_id: first },
+      });
+    }
+    // An upload sent again is another one, stored under another address.
+    await fails(await send({ files: [await upload()] }));
+    // What the first one held is not known any more: nothing says that it is the same.
+    await db.delete(files).where(eq(files.runId, first));
+    expect(await refusal(await send({ files: [await upload()] }))).toMatchObject({
+      status: 409,
+      body: { code: "run_already_answered" },
+    });
   });
 
   it("gives the tools to no child run", async () => {

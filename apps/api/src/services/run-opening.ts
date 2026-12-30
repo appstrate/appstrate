@@ -44,7 +44,7 @@ export function readOpening(
 }
 
 /** The outcome `entry` records, when it is the response to a question. */
-function recordedOutcome(entry: TranscriptEntryBody): QuestionOutcome | undefined {
+export function recordedOutcome(entry: TranscriptEntryBody): QuestionOutcome | undefined {
   const part = entry.kind === "message" && entry.role === "tool" ? entry.parts[0] : undefined;
   return part?.name === ASK_USER_TOOL_NAME ? questionOutcome(part.response) : undefined;
 }

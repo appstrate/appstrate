@@ -3,11 +3,11 @@
 /** In which spaces a person may open a conversation with an agent by writing it a first message. */
 
 import { and, eq, inArray, not, or, sql } from "drizzle-orm";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import { chatActsIn } from "@appstrate/core/chat-contract";
 import { asJSONSchemaObject } from "@appstrate/core/form";
 import { canRunAgents } from "@appstrate/core/permissions";
 import { asRecord } from "@appstrate/core/safe-json";
-import { readAgentMessageField } from "@appstrate/core/validation";
 import { db } from "@appstrate/db/client";
 import { packageDistTags, packages, packageVersions } from "@appstrate/db/schema";
 import type { AgentManifest } from "../types/index.ts";
@@ -21,7 +21,8 @@ import {
   refusedWhateverConnected,
 } from "./integration-connection-resolver.ts";
 import { skillsAvailable } from "./package-catalog.ts";
-import { inputInForce, settingLevelsIn, type SettingLevels } from "./package-settings.ts";
+import { resolvePackageSettings, settingLevelsIn, type SettingLevels } from "./package-settings.ts";
+import type { RequestedAgent } from "./request-resolution.ts";
 import { agentTakesMessage } from "./run-message.ts";
 import { activePackagesBySpace } from "./space-packages.ts";
 
@@ -80,7 +81,7 @@ export async function agentMessageSpaces(
         .get(agent.id)!
         .filter(
           (spaceId) =>
-            takesFirstMessage(agent.manifest, settings(agent.id, spaceId)) &&
+            takesFirstMessage(agent, settings(agent.id, spaceId)) &&
             skills(agent, spaceId) &&
             !refusedWhateverConnected(integrations[i]!, spaceId, active.get(spaceId)!),
         ),
@@ -88,21 +89,23 @@ export async function agentMessageSpaces(
   );
 }
 
-/** The message goes in, and each value the settings impose beside it is still valid. */
-function takesFirstMessage(manifest: AgentManifest, settings: SettingLevels): boolean {
-  if (!agentTakesMessage(manifest, settings)) return false;
-  const { values } = inputInForce(settings.space, settings.organization);
-  return imposedInputFits(
-    asJSONSchemaObject(manifest.input!.schema),
-    settings.space.locked,
-    values,
+/** The agent takes it, and each value the settings impose beside it is still valid. */
+function takesFirstMessage(
+  agent: RequestedAgent["agent"],
+  { space, organization }: SettingLevels,
+): boolean {
+  const settings = resolvePackageSettings(space, organization);
+  const schema = asJSONSchemaObject(agent.manifest.input?.schema ?? {});
+  return (
+    agentTakesMessage({ agent, settings }, { newRequest: true }) &&
+    imposedInputFits(schema, settings.locked, settings.values)
   );
 }
 
 /**
  * What a launch from the agent's page runs of each of `ids`: its draft for who may write it and for
- * a system agent, else its latest published version. Left out: an agent with none, one with no
- * message field or no instructions, and a personal assistant. Only a draft's instructions are read:
+ * a system agent, else its latest published version. Left out: an agent with none, one that takes no
+ * message or has no instructions, and a personal assistant. Only a draft's instructions are read:
  * no version is published without.
  */
 async function launchedDefinitions(
@@ -140,8 +143,6 @@ async function launchedDefinitions(
     const manifest = draft
       ? (asRecord(draft) as AgentManifest)
       : parseVersionAgentManifest(id, published);
-    return manifest && readAgentMessageField(manifest) !== null
-      ? [{ id, homeSpaceId, manifest }]
-      : [];
+    return manifest && readAgentMessage(manifest) ? [{ id, homeSpaceId, manifest }] : [];
   });
 }

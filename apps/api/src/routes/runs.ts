@@ -172,18 +172,24 @@ const inlineRunBodySchema = z
   .strict();
 
 /**
- * Body of `POST /runs/{id}/answer`: the reply, the connections to launch with instead, and the agent
- * conversation it is a message of.
+ * Body of `POST /runs/{id}/answer`: the reply, the message that goes with it, the connections to
+ * launch with instead, and the agent conversation it is a message of.
  */
 export const runAnswerBodySchema = questionReplyShape
   .extend({
+    message: runMessageSchema.optional(),
     connection_overrides: connectionOverridesSchema.optional(),
     agent_conversation_id: agentConversationIdSchema.optional(),
   })
   .transform((body, ctx) => {
-    const { connection_overrides, agent_conversation_id: agentConversationId, ...fields } = body;
+    const {
+      message,
+      connection_overrides: connectionOverrides,
+      agent_conversation_id: agentConversationId,
+      ...fields
+    } = body;
     const { data: reply, error } = questionReplySchema.safeParse(fields);
-    if (reply) return { reply, connectionOverrides: connection_overrides, agentConversationId };
+    if (reply) return { reply, message, connectionOverrides, agentConversationId };
     ctx.addIssue({ code: "custom", message: error.issues[0]!.message });
     return z.NEVER;
   });

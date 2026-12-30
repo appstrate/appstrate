@@ -7,8 +7,8 @@
  *   1. Manifest shape (AFPS + inline caps)
  *   1b. Integration tool/scope selections against each integration's PINNED catalog
  *   1c. `connection_overrides` keys against the integrations the manifest declares
- *   2. input against the manifest's own AJV schema, and in a dry run the message against what the
- *      manifest declares: a launch judges it once it knows whether the run needs one
+ *   2. input against the manifest's own AJV schema, unless the run answers a question and takes none;
+ *      in a dry run, the message too, which a launch judges with the rest of its request
  *   3. Agent readiness (prompt, skills, tools, integrations — a `[]` override on a `required`
  *      integration nothing imposes a set on is judged here, as `required_integration_unbound`)
  *
@@ -43,6 +43,7 @@ import { parsePathMessage } from "../lib/field-errors.ts";
 import { logger } from "../lib/logger.ts";
 import { messageRefusal } from "./message-refusal.ts";
 import { inputFieldErrors, resolveParameters } from "./request-resolution.ts";
+import { continuedTurn, type RunContinuation } from "./run-continuation.ts";
 import { validateInlineManifest } from "./inline-manifest-validation.ts";
 import { validateAgentIntegrationSelections } from "./integration-scope-validation.ts";
 import type { IntegrationManifestCache } from "./integration-service.ts";
@@ -88,6 +89,8 @@ export async function runInlinePreflight(params: {
   actor: Actor;
   body: InlineRunBody;
   mode?: Mode;
+  /** The conversation the run joins. */
+  continuation?: RunContinuation | undefined;
   /** The transport must authorize caller-selected sources before readiness reads their metadata. */
   authorizeDependencies: (manifest: AgentManifest) => Promise<void>;
   /**
@@ -227,8 +230,10 @@ export async function runInlinePreflight(params: {
   // stays `null` so the runner records "no input" rather than an empty map.
   let effectiveInput = callerInput;
 
+  const { continuation } = params;
+  const answers = !!continuation && continuedTurn(continuation).status === "input_required";
   const inputSchema = manifest?.input?.schema;
-  if (inputSchema) {
+  if (inputSchema && !answers) {
     const parameters = resolveParameters({
       inputSchema,
       overlay: { origin: "input", values: callerInput ?? undefined },
@@ -244,7 +249,8 @@ export async function runInlinePreflight(params: {
 
   const agent = manifest && buildShadowLoadedPackage(manifest, prompt);
   if (agent && mode === "accumulate") {
-    const refusal = messageRefusal({ agent }, { message: body.message, newRequest: true });
+    const { message, input } = body;
+    const refusal = messageRefusal({ agent }, { message, input, newRequest: !answers });
     if (refusal) {
       const { param = "message", code, title, message } = refusal;
       push([{ field: param, code, title, message }]);

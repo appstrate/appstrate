@@ -167,14 +167,13 @@ export interface UploadMeta {
 /**
  * Sink the upload bytes are streamed through. Receives the upload's content as
  * a stream and reports how many bytes it observed, the magic-byte sniffed MIME
- * (undefined for formats `file-type` cannot identify), and optionally the
- * SHA-256 of the streamed bytes (lowercase hex — supplied by sinks that hash;
- * consume compares it against the row's client-declared `sha256` when both are
- * present). The caller (consume) validates these against the declared upload row.
+ * (undefined for formats `file-type` cannot identify), and the SHA-256 of the
+ * streamed bytes (lowercase hex). The caller (consume) validates these against
+ * the declared upload row.
  */
 export type UploadStreamSink = (
   stream: ReadableStream<Uint8Array>,
-) => Promise<{ bytes: number; sniffedMime: string | undefined; sha256?: string }>;
+) => Promise<{ bytes: number; sniffedMime: string | undefined; sha256: string }>;
 
 // ---------------------------------------------------------------------------
 // Utilities
@@ -478,6 +477,8 @@ export async function peekUploads(
  * here — the caller owns the destination namespace (e.g. the run workspace)
  * and rolls it back en bloc.
  *
+ * Returns the upload with the SHA-256 of the bytes that streamed.
+ *
  * Throws `invalidRequest` / `notFound` / `gone` with stable codes — callers
  * map them back to RFC 9457 problem responses.
  */
@@ -485,7 +486,7 @@ export async function consumeUploadStream(
   uploadId: string,
   ctx: UploadAccessContext,
   sink: UploadStreamSink,
-): Promise<UploadMeta> {
+): Promise<UploadMeta & { sha256: string }> {
   // Atomic first-consume claim that also reads the row: the caller whose
   // UPDATE flips NULL → claimedAt owns the destructive failure path below,
   // and the same statement hands back the row data (storageKey, size, mime,
@@ -554,17 +555,16 @@ export async function consumeUploadStream(
 
     // Stream the bytes through the caller's sink (which pipes them to their
     // destination). The sink reports the observed byte count, the MIME sniffed
-    // from the head, and (when it hashes) the SHA-256 of the streamed bytes —
-    // all only known once the stream drains.
+    // from the head, and the SHA-256 of the streamed bytes — all only known once
+    // the stream drains.
     const { bytes, sniffedMime, sha256: streamedSha } = await sink(source);
 
-    // Client-integrity check: when the row carries a client-declared sha256 AND
-    // the sink hashed the bytes, the streamed hash MUST match. Covers the
-    // S3-proxy path (S3/MinIO verify their own checksum on PUT, but a re-consume
-    // re-validates here) and the FS path. Throwing here triggers the same
-    // first-consume rollback as a size/MIME mismatch (bytes dropped, claim
-    // released) so a clean re-PUT is possible.
-    if (row.sha256 && streamedSha && row.sha256 !== streamedSha) {
+    // Client-integrity check: when the row carries a client-declared sha256, the
+    // streamed hash MUST match. Covers the S3-proxy path (S3/MinIO verify their
+    // own checksum on PUT, but a re-consume re-validates here) and the FS path.
+    // Throwing here triggers the same first-consume rollback as a size/MIME
+    // mismatch (bytes dropped, claim released) so a clean re-PUT is possible.
+    if (row.sha256 && row.sha256 !== streamedSha) {
       logger.warn("upload sha256 mismatch on consume", {
         uploadId,
         declared: row.sha256,
@@ -628,7 +628,7 @@ export async function consumeUploadStream(
       name: row.name,
       mime: row.mime,
       size: bytes,
-      sha256: row.sha256,
+      sha256: streamedSha,
     };
   } catch (err) {
     // A failed RE-consume must not destroy state that other consumers (and

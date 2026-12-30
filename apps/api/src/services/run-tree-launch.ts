@@ -687,6 +687,7 @@ async function launchComposedChild(
   const definition = await inlineDefinition(
     {
       body,
+      continuation,
       dependencyOverrides: scope.dependencyOverrides,
       orgId,
       spaceId: place.spaceId,

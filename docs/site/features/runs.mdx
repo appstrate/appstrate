@@ -48,7 +48,7 @@ The body is closed (an unknown field is a `400`) and every field is optional. Th
 | `message`               | What you say to an agent that [takes a message](/features/agents#message) (Preview): `{ "text": "...", "files": ["upload://upl_..."] }`, a text, files or both. Its files are uploads or stored files (see [Files](/features/files#files-sent-with-a-message)). |
 | `input`                 | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                                                                                                             |
 | `rerun_from`            | A previous run id to replay, under its recorded message and input. A `message` or an `input` sent beside it takes the place of its own (Preview). The run must belong to the same agent (`409 rerun_agent_mismatch`).                                           |
-| `previous_response_id`  | A finished run of the same agent to [continue](/features/continuing-runs) (Preview), with the `message` and the `input` of the new turn. Mutually exclusive with `rerun_from`.                                                                                  |
+| `previous_response_id`  | A finished run of the same agent to [continue](/features/continuing-runs) (Preview), with the `message` and the `input` of the new turn, or the answer to its question. Mutually exclusive with `rerun_from`.                                                   |
 | `agent_conversation_id` | Alone, or beside one of the two above, while signed in: the new run is a message of [a conversation of your chat](/features/continuing-runs#discuss-a-run-in-the-chat) (Preview).                                                                               |
 | `modelId`               | Model for this run only (system model key or organization model id).                                                                                                                                                                                            |
 | `generation`            | Per-run `temperature` and `reasoning_level`.                                                                                                                                                                                                                    |
@@ -61,18 +61,19 @@ Headers worth knowing: `X-Space-Id` (browser sessions), `Appstrate-User` ([imper
 
 A refused launch creates **no run**. The common refusals:
 
-| Refusal                                                       | Cause                                                                   |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `400 message_required`                                        | The agent needs a message and the launch brings none (Preview).         |
-| `400 agent_takes_no_message`, `400 agent_takes_no_attachment` | The agent takes no message, or a text without files (Preview).          |
-| `400 model_not_configured`, `400 model_credential_missing`    | No usable model is configured.                                          |
-| `402`                                                         | The optional billing module refuses usage.                              |
-| `404 agent_not_active_in_space`                               | The agent is switched off in the space.                                 |
-| `404 no_published_version`                                    | The agent has no published version.                                     |
-| `409 missing_integration_connection`                          | A required integration has no connection.                               |
-| `409 model_credential_required`                               | The model is left to each member's own credential, and you have none.   |
-| `413`                                                         | Input files exceed their caps.                                          |
-| `422 dependency_unresolved`, `422 bundle_invalid`             | A dependency has no matching version, or the stored package is invalid. |
+| Refusal                                                       | Cause                                                                                                                                                                     |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400 message_required`                                        | The agent needs a message and the launch brings none (Preview).                                                                                                           |
+| `400 agent_takes_no_message`, `400 agent_takes_no_attachment` | The agent takes no message, or a text without files (Preview).                                                                                                            |
+| `400 answer_required`, `400 answer_takes_no_parameters`       | The run it continues [asked a question](/features/continuing-runs#answer-a-run-that-asked): the launch does not answer it, or sends an `input` with the answer (Preview). |
+| `400 model_not_configured`, `400 model_credential_missing`    | No usable model is configured.                                                                                                                                            |
+| `402`                                                         | The optional billing module refuses usage.                                                                                                                                |
+| `404 agent_not_active_in_space`                               | The agent is switched off in the space.                                                                                                                                   |
+| `404 no_published_version`                                    | The agent has no published version.                                                                                                                                       |
+| `409 missing_integration_connection`                          | A required integration has no connection.                                                                                                                                 |
+| `409 model_credential_required`                               | The model is left to each member's own credential, and you have none.                                                                                                     |
+| `413`                                                         | Input files exceed their caps.                                                                                                                                            |
+| `422 dependency_unresolved`, `422 bundle_invalid`             | A dependency has no matching version, or the stored package is invalid.                                                                                                   |
 
 ### Waiting for the result
 

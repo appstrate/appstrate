@@ -63,7 +63,7 @@ describe("an agent that asks a question", () => {
   });
   afterEach(clearTranscriptFault);
 
-  /** An agent whose prompt says `You are <name>.`, taking a `message`. */
+  /** An agent whose prompt says `You are <name>.`, taking a message. */
   const seedAsker = (
     name: string,
     tools: Parameters<typeof seedActingAgent>[0]["tools"] = TOOLS,
@@ -75,10 +75,7 @@ describe("an agent that asks a question", () => {
       homeSpaceId: ctx.defaultSpaceId,
       createdBy: ctx.user.id,
       tools,
-      manifest: {
-        input: { schema: { type: "object", properties: { message: { type: "string" } } } },
-        ...manifest,
-      },
+      manifest: { _meta: { "dev.appstrate/interaction": { message: {} } }, ...manifest },
     });
 
   const post = async (path: string, body: unknown) =>
@@ -398,12 +395,12 @@ describe("an agent that asks a question", () => {
     expect((await expectAsked(first)).result).toBeNull();
     const next = await launch(agentId, {
       previous_response_id: first,
-      input: { message: "France" },
+      message: { text: "France" },
     });
     expect(await runEnded(next)).toMatchObject({ status: "success", result: { output: { n: 1 } } });
   });
 
-  describe("continued with an ordinary input", () => {
+  describe("continued by a message", () => {
     const opening = (entries: readonly TranscriptEntryBody[]) =>
       entries.filter((entry) => entry.kind === "message").slice(0, 3);
     const IN_MESSAGE = {
@@ -428,7 +425,7 @@ describe("an agent that asks a question", () => {
       const call = callIn(await runTranscript((await expectAsked(first)).id));
       const next = await launch(agentId, {
         previous_response_id: first,
-        input: { message: "France, of course" },
+        message: { text: "France, of course" },
       });
       expect((await runEnded(next)).status).toBe("success");
       const [answer, ...task] = opening(await runTranscript(next));
