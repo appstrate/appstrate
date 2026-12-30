@@ -1,0 +1,221 @@
+{
+  "name": "@appstrate/calendly-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Calendly",
+  "icon": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cpath d='M32 16C32 28.0702 26.5636 32 16 32C5.43644 32 0 28.0498 0 16C0 3.95022 5.43644 0 16 0C26.5636 0 32 3.95022 32 16Z' fill='url(%23paint0_linear_38184_90)'/%3E%3Cpath d='M16.0001 28.5779C7.69694 28.5779 3.42236 25.488 3.42236 16.0004C3.42236 6.51285 7.69614 3.42236 16.0001 3.42236C24.3041 3.42236 28.5779 6.51187 28.5779 16.0004C28.5779 25.4889 24.3037 28.5779 16.0001 28.5779ZM22.8505 9.18627C18.4643 4.79925 11.8407 4.31045 8.05747 8.09356C4.27392 11.8771 4.76316 18.5005 9.14974 22.8866C13.5364 27.2737 20.1593 27.762 23.9425 23.9788C27.726 20.1953 27.2371 13.5723 22.8506 9.18619L22.8505 9.18627ZM16.0001 20.3382C17.7685 20.3382 19.2715 19.1249 19.8168 17.4368C19.865 17.2862 20.0042 17.184 20.162 17.184H22.0489C22.2106 17.184 22.3353 17.3251 22.3169 17.4859C21.9008 21.1848 19.7653 22.4363 16.0001 22.4363C11.7797 22.4363 9.60761 20.8641 9.60761 16.0361C9.60761 11.2082 11.7793 9.63632 16.0001 9.63632C19.7656 9.63632 21.9008 10.8875 22.3169 14.5868C22.3353 14.7475 22.2105 14.8888 22.0489 14.8888H20.162C20.0041 14.8888 19.865 14.7865 19.8168 14.6359C19.2715 12.9478 17.7689 11.7345 16.0001 11.7345C13.7715 11.7345 11.9649 13.6601 11.9649 16.0361C11.9649 18.412 13.7715 20.338 16.0001 20.338V20.3382Z' fill='white'/%3E%3Cdefs%3E%3ClinearGradient id='paint0_linear_38184_90' x1='16' y1='0' x2='16' y2='32' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%236AB0FF'/%3E%3Cstop offset='1' stop-color='%234793EB'/%3E%3C/linearGradient%3E%3C/defs%3E%3C/svg%3E",
+  "description": "Calendly's hosted MCP server (mcp.calendly.com): the event types, meetings, availability and organization of the connected user. OAuth, whose client the platform registers itself. Calendly grants no read-only access: every connection may also change the scheduling, and the default selection only reads it. The other tools are selected per agent: routing forms (Calendly Teams plan or higher), contacts, meeting recaps (Notetaker), Calendly's own skills, and the tools that create or change something. `meetings-create_invitee` books a real meeting, `meetings-cancel_event` cancels one, and `contacts-delete_contact` is permanent.",
+  "keywords": ["calendar", "scheduling"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.calendly.com",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://calendly.com/",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "required_scopes": ["mcp:scheduling:read", "mcp:scheduling:write"],
+      "scope_catalog": [
+        {
+          "value": "mcp:scheduling:read",
+          "label": "Read scheduling",
+          "description": "Read event types, meetings, invitees, availability, routing forms and the organization."
+        },
+        {
+          "value": "mcp:scheduling:write",
+          "label": "Manage scheduling",
+          "description": "Create and change event types and scheduling links, book and cancel meetings, and invite users."
+        },
+        {
+          "value": "mcp:contacts:read",
+          "label": "Read contacts",
+          "description": "Read contacts, their custom fields, lists and notes."
+        },
+        {
+          "value": "mcp:contacts:write",
+          "label": "Manage contacts",
+          "description": "Create, change and delete contacts, and write their lists and notes."
+        },
+        {
+          "value": "mcp:notetaker:read",
+          "label": "Read meeting recaps",
+          "description": "Read the recaps and transcripts of Calendly Notetaker."
+        }
+      ],
+      "authorized_uris": ["https://mcp.calendly.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "availability-get_user_availability_schedule",
+    "availability-list_user_availability_schedules",
+    "availability-list_user_busy_times",
+    "event_types-get_event_type",
+    "event_types-list_event_type_availability_schedule",
+    "event_types-list_event_type_available_times",
+    "event_types-list_event_types",
+    "locations-list_user_meeting_locations",
+    "meetings-get_event",
+    "meetings-get_event_invitee",
+    "meetings-get_invitee_no_show",
+    "meetings-list_event_invitees",
+    "meetings-list_events",
+    "organizations-get_organization",
+    "organizations-get_organization_membership",
+    "organizations-list_organization_invitations",
+    "organizations-list_organization_memberships",
+    "users-get_current_user",
+    "users-get_user"
+  ],
+  "tools_policy": {
+    "availability-get_user_availability_schedule": {},
+    "availability-list_user_availability_schedules": {},
+    "availability-list_user_busy_times": {},
+    "contact_lists-add_contacts_to_list": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "contact_lists-create_contact_list": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "contact_lists-get_contact_lists": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:read"]
+      }
+    },
+    "contact_lists-remove_contacts_from_list": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "contact_lists-update_contact_list": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "contacts-create_contact": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "contacts-create_custom_field": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "contacts-delete_contact": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "contacts-get_contact": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:read"]
+      }
+    },
+    "contacts-list_contacts": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:read"]
+      }
+    },
+    "contacts-list_custom_fields": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:read"]
+      }
+    },
+    "contacts-update_contact": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "event_types-create_event_type": {},
+    "event_types-get_event_type": {},
+    "event_types-list_event_type_availability_schedule": {},
+    "event_types-list_event_type_available_times": {},
+    "event_types-list_event_types": {},
+    "event_types-update_event_type": {},
+    "event_types-update_event_type_availability_schedule": {},
+    "list_calendly_skills": {},
+    "load_calendly_skill": {},
+    "locations-list_user_meeting_locations": {},
+    "meetings-cancel_event": {},
+    "meetings-create_invitee": {},
+    "meetings-create_invitee_no_show": {},
+    "meetings-delete_invitee_no_show": {},
+    "meetings-get_event": {},
+    "meetings-get_event_invitee": {},
+    "meetings-get_invitee_no_show": {},
+    "meetings-list_event_invitees": {},
+    "meetings-list_events": {},
+    "notes-create_note": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:write"]
+      }
+    },
+    "notes-get_notes": {
+      "required_scopes": {
+        "oauth": ["mcp:contacts:read"]
+      }
+    },
+    "notetaker-get_recap": {
+      "required_scopes": {
+        "oauth": ["mcp:notetaker:read"]
+      }
+    },
+    "notetaker-get_recap_transcript": {
+      "required_scopes": {
+        "oauth": ["mcp:notetaker:read"]
+      }
+    },
+    "notetaker-list_recaps": {
+      "required_scopes": {
+        "oauth": ["mcp:notetaker:read"]
+      }
+    },
+    "organizations-create_organization_invitation": {},
+    "organizations-get_organization": {},
+    "organizations-get_organization_membership": {},
+    "organizations-list_organization_invitations": {},
+    "organizations-list_organization_memberships": {},
+    "organizations-revoke_organization_invitation": {},
+    "routing_forms-get_routing_form": {},
+    "routing_forms-get_routing_form_submission": {},
+    "routing_forms-list_routing_form_submissions": {},
+    "routing_forms-list_routing_forms": {},
+    "scheduling_links-create_single_use_scheduling_link": {},
+    "shares-create_share": {},
+    "users-get_current_user": {},
+    "users-get_user": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

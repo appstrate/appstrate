@@ -291,6 +291,44 @@ describe("published catalogs", () => {
     expect(names("@appstrate/fathom-mcp", fathom)).toEqual(["find_person"]);
   });
 
+  it("reads Jira's own sections of Atlassian's page, several names to a row", () => {
+    const page = [
+      "| `intro` | Before the sections |",
+      "## Common tools",
+      "| `executeRead`, `executeWrite` *(Primary)* | Run what `discover` found |",
+      "## Jira",
+      "### read_jira",
+      "| Tool | Description |",
+      "| `getJiraIssue` *(Primary)* | Get an issue, as `getIssue` did |",
+      "## Jira Align",
+      "| `getAlignItem` | Another app |",
+    ].join("\n");
+    expect(names("@appstrate/jira-mcp", page)).toEqual([
+      "executeRead",
+      "executeWrite",
+      "getJiraIssue",
+    ]);
+  });
+
+  it("reads the tables of Calendly, Mailchimp and Dropbox", () => {
+    const calendly =
+      "| **Category** | **Tool Name** | **Description** |\n| --- | --- | --- |\n| **Users** | users-get_user | Get a user |\n| | load_calendly_skill | Load `old_tool` |";
+    expect(names("@appstrate/calendly-mcp", calendly)).toEqual([
+      "users-get_user",
+      "load_calendly_skill",
+    ]);
+    expect(
+      names(
+        "@appstrate/mailchimp-mcp",
+        "| Tool | Permission |\n| `mailchimp_get_lists` | See `mailchimp_old` | Read |",
+        "Use `mailchimp_search_tools` first.",
+      ),
+    ).toEqual(["mailchimp_get_lists", "mailchimp_search_tools"]);
+    const dropbox =
+      '<tr><td style="x"><b>Tools</b></td><td><b>What</b></td></tr><tr><td><b>WhoAmI</b></td><td><ul><li>Account</li></ul></td></tr><tr><td><b>Search</b></td><td><ul></ul></td></tr>';
+    expect(names("@appstrate/dropbox-mcp", dropbox)).toEqual(["who_am_i", "search"]);
+  });
+
   it("reads the tables of Notion, Canva and Composio, not the names in their text", () => {
     expect(
       names("@appstrate/notion-mcp", "Use `notion-old`.\n| [`notion-fetch`](x) | Read |"),

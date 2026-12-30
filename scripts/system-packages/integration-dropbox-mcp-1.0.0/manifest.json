@@ -1,0 +1,224 @@
+{
+  "name": "@appstrate/dropbox-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Dropbox",
+  "icon": "logos:dropbox",
+  "description": "Dropbox's hosted MCP server (mcp.dropbox.com, in beta): the files the connected user can open. OAuth through a Dropbox app an administrator creates, since Dropbox registers only a few AI clients by itself; the app of `@appstrate/dropbox` can serve, with the permissions the setup guide lists. The default selection reads: account, folders, search, file text and revisions. The others are selected per agent: shared links, file requests, download links, and the tools that create, copy, move, delete or restore. A deleted file stays recoverable as long as the Dropbox plan allows.",
+  "keywords": ["storage", "productivity"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.dropbox.com/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "setup_guide": {
+    "steps": [
+      {
+        "label": "Créer une app dans la Dropbox App Console : « Scoped access », puis « Full Dropbox »",
+        "url": "https://www.dropbox.com/developers/apps"
+      },
+      {
+        "label": "Dans l'onglet « Permissions » de l'app, cocher account_info.read, files.metadata.read, files.content.read, files.content.write, sharing.read, sharing.write, file_requests.read et file_requests.write"
+      }
+    ]
+  },
+  "auths": {
+    "primary": {
+      "type": "oauth2",
+      "issuer": "https://www.dropbox.com",
+      "authorization_endpoint": "https://www.dropbox.com/oauth2/authorize",
+      "token_endpoint": "https://api.dropboxapi.com/oauth2/token",
+      "token_endpoint_auth_method": "client_secret_post",
+      "authorization_params": {
+        "token_access_type": "offline"
+      },
+      "required_scopes": ["account_info.read"],
+      "scope_catalog": [
+        {
+          "value": "account_info.read",
+          "label": "Read account info",
+          "description": "The connected user's identity, team and storage quota."
+        },
+        {
+          "value": "files.metadata.read",
+          "label": "Read file and folder metadata",
+          "description": "List and search files and folders, and read their history."
+        },
+        {
+          "value": "files.content.read",
+          "label": "Read file content",
+          "description": "Read and download files."
+        },
+        {
+          "value": "files.content.write",
+          "label": "Write file content",
+          "description": "Create, copy, move, delete and restore files and folders."
+        },
+        {
+          "value": "sharing.read",
+          "label": "Read shared links",
+          "description": "List shared links and read their settings."
+        },
+        {
+          "value": "sharing.write",
+          "label": "Create shared links",
+          "description": "Share a file or a folder by link."
+        },
+        {
+          "value": "file_requests.read",
+          "label": "Read file requests",
+          "description": "List and read file requests."
+        },
+        {
+          "value": "file_requests.write",
+          "label": "Create file requests",
+          "description": "Ask others to upload files to a folder."
+        }
+      ],
+      "authorized_uris": ["https://mcp.dropbox.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " "
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "get_file_content",
+    "get_file_metadata",
+    "get_usage_and_quota",
+    "list_file_revisions",
+    "list_folder",
+    "search",
+    "who_am_i"
+  ],
+  "tools_policy": {
+    "check_job_status": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "copy": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "create_file": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "create_file_request": {
+      "required_scopes": {
+        "primary": ["file_requests.write"]
+      }
+    },
+    "create_folder": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "create_shared_link": {
+      "required_scopes": {
+        "primary": ["sharing.write"]
+      }
+    },
+    "delete": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "download_link": {
+      "required_scopes": {
+        "primary": ["files.content.read"]
+      }
+    },
+    "get_file_content": {
+      "required_scopes": {
+        "primary": ["files.content.read"]
+      }
+    },
+    "get_file_metadata": {
+      "required_scopes": {
+        "primary": ["files.metadata.read"]
+      }
+    },
+    "get_file_request": {
+      "required_scopes": {
+        "primary": ["file_requests.read"]
+      }
+    },
+    "get_shared_link_metadata": {
+      "required_scopes": {
+        "primary": ["sharing.read"]
+      }
+    },
+    "get_usage_and_quota": {},
+    "list_file_requests": {
+      "required_scopes": {
+        "primary": ["file_requests.read"]
+      }
+    },
+    "list_file_revisions": {
+      "required_scopes": {
+        "primary": ["files.metadata.read"]
+      }
+    },
+    "list_folder": {
+      "required_scopes": {
+        "primary": ["files.metadata.read"]
+      }
+    },
+    "list_restore_events": {
+      "required_scopes": {
+        "primary": ["files.metadata.read"]
+      }
+    },
+    "list_shared_links": {
+      "required_scopes": {
+        "primary": ["sharing.read"]
+      }
+    },
+    "move": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "restore_file_revision": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "restore_folder": {
+      "required_scopes": {
+        "primary": ["files.content.write"]
+      }
+    },
+    "search": {
+      "required_scopes": {
+        "primary": ["files.metadata.read"]
+      }
+    },
+    "who_am_i": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
