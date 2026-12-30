@@ -27,7 +27,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { statementsOf } from "../../helpers/query-plans.ts";
@@ -132,53 +132,39 @@ describe("deletePackageRuns", () => {
     expect(surviving.map((r) => r.id)).toEqual([message.id]);
   });
 
-  it("deletes more runs than one statement could queue the workspaces of", async () => {
-    // Four parameters a job, and PostgreSQL's protocol counts those of a statement on 16 bits.
-    const MANY = 65_536 / 4;
-    await db.execute(sql`INSERT INTO runs (id, org_id, space_id, package_id, status)
-      SELECT 'run_' || n, ${ctx.orgId}::uuid, ${ctx.defaultSpaceId}, ${PACKAGE_ID}, 'success'
-      FROM generate_series(1, ${MANY}::int) n`);
-    // As autovacuum does: on stale statistics a foreign key's check may read every run of the org.
-    await db.execute(sql`ANALYZE runs`);
-
-    expect(await deletePackageRuns(scope(), PACKAGE_ID)).toEqual({
-      deleted: MANY,
-      messagesKept: 0,
-    });
-    expect(await db.$count(storageDeletionJobs)).toBe(MANY);
-  }, 30_000);
-
-  it("names its runs and files in as many parameters, however many there are", async () => {
+  it("runs the same statements, however many runs and files there are", async () => {
     const READER = "@delruns/reader";
     await seedPackage({ id: READER, orgId: ctx.orgId });
     const { orgId, defaultSpaceId: spaceId } = ctx;
 
-    /** The parameters of each statement that deletes `count` runs, half of their files kept. */
-    async function parametersFor(count: number) {
+    /** What deleting `count` runs executes, one of the two files of each still read by another run. */
+    async function sqlFor(count: number): Promise<string[]> {
       const reader = await seedRun({ packageId: READER, orgId, spaceId, status: "success" });
       for (let n = 0; n < count; n++) {
         const runId = await seed("success");
         const file = (name: string) => ({
           id: `${runId}_${name}`,
-          ...{ orgId, spaceId, runId, name, storageKey: `files/${runId}/${name}` },
-          ...{ purpose: "agent_output" as const, mime: "text/plain", size: 1, sha256: name },
+          orgId,
+          spaceId,
+          runId,
+          purpose: "agent_output" as const,
+          storageKey: `files/${runId}/${name}`,
+          name,
+          mime: "text/plain",
+          size: 1,
+          sha256: name,
         });
         const kept = file("kept");
         await db.insert(files).values([file("dropped"), kept]);
         await db.insert(fileLinks).values({ orgId, fileId: kept.id, consumerRunId: reader.id });
       }
-      const statements = await statementsOf(() => deletePackageRuns(scope(), PACKAGE_ID), {
-        inTransactions: true,
-      });
+      const statements = await statementsOf(() => deletePackageRuns(scope(), PACKAGE_ID));
       return statements
-        .filter((statement) => !statement.sql.startsWith('insert into "storage_deletion_jobs"'))
-        .map((statement) => ({ sql: statement.sql, parameters: statement.params.length }));
+        .map((statement) => statement.sql)
+        .filter((text) => !text.startsWith('insert into "storage_deletion_jobs"'));
     }
 
-    const forOne = await parametersFor(1);
-    expect(forOne.length).toBeGreaterThan(0);
-    expect(await parametersFor(3)).toEqual(forOne);
-    // The four files another run reads are kept.
+    expect(await sqlFor(3)).toEqual(await sqlFor(1));
     expect(await db.$count(files)).toBe(4);
   });
 

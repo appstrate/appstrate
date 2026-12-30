@@ -1899,10 +1899,10 @@ export const protectingLink = and(
  */
 export async function detachOrDeleteContainedFiles(
   container:
-    | { runIds: string[]; orgId: string }
+    | { runIds: readonly string[]; orgId: string }
     | { chatSessionId: string; orgId: string }
     | { endUserId: string; orgId: string }
-    | { detachedIds: string[]; orgId: string },
+    | { detachedIds: readonly string[]; orgId: string },
   tx?: DbOrTx,
 ): Promise<void> {
   const runIds = "runIds" in container ? container.runIds : null;

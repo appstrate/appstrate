@@ -210,7 +210,7 @@ async function eraseRuns(tx: Tx, orgId: string, runIds: readonly string[]): Prom
   );
   const deleted = await tx
     .delete(runs)
-    .where(inIds(runs.id, runIds))
+    .where(and(eq(runs.orgId, orgId), inIds(runs.id, runIds)))
     .returning({ packageId: runs.packageId });
   const shadows = new Set(
     deleted.flatMap(({ packageId }) => (isInlineShadowPackageId(packageId) ? [packageId!] : [])),

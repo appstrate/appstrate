@@ -12,14 +12,10 @@ it("statementsOf records what `run` asks, never what the process asks meanwhile"
     await db.execute(sql`SELECT 'first'`);
     started.resolve();
     await elsewhere;
-    await db.execute(sql`SELECT 'last'`);
+    await db.transaction((tx) => tx.execute(sql`SELECT 'in a transaction'`));
   });
-  expect(statements.map((statement) => statement.sql)).toEqual(["SELECT 'first'", "SELECT 'last'"]);
-});
-
-it("statementsOf records the statements of a transaction when asked to", async () => {
-  const run = () => db.transaction((tx) => tx.execute(sql`SELECT 'inside'`));
-  expect(await statementsOf(run)).toEqual([]);
-  const statements = await statementsOf(run, { inTransactions: true });
-  expect(statements.map((statement) => statement.sql)).toEqual(["SELECT 'inside'"]);
+  expect(statements.map((statement) => statement.sql)).toEqual([
+    "SELECT 'first'",
+    "SELECT 'in a transaction'",
+  ]);
 });
