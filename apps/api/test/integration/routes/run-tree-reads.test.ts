@@ -537,6 +537,20 @@ describe("run tree reads", () => {
       });
       expect(below(page, ids.root)).toEqual({ ...BELOW_ROOT, cost: 0.625, tool_call_count: null });
     });
+
+    it("cost a page one read, and none when the fields leave them out", async () => {
+      const reads = async (query: string) => {
+        const statements = spyOn(db, "execute");
+        try {
+          await list(owner, `/api/runs?${query}`);
+          return statements.mock.calls.length;
+        } finally {
+          statements.mockRestore();
+        }
+      };
+      const none = await reads("fields=status");
+      expect(await reads("fields=status,sub_runs")).toBe(none + 1);
+    });
   });
 
   describe("origin_run", () => {

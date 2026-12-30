@@ -2,7 +2,7 @@
 
 import type { Context } from "hono";
 import { z } from "zod";
-import { eq, ilike, inArray, not, or, type SQL } from "drizzle-orm";
+import { eq, ilike, inArray, or, type SQL } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { likeContains } from "@appstrate/db/like-pattern";
 import { runStatusValues, type RunStatus } from "@appstrate/core/run-status";
@@ -19,7 +19,7 @@ import {
   parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
-import { inConversation, runsOfConversation } from "./run-conversation.ts";
+import { runsOfConversation } from "./run-conversation.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;
@@ -96,7 +96,6 @@ const RUN_LIST_FIELD_FLAGS = {
   answered: true,
   answered_by_run_id: true,
   sub_runs: true,
-  conversation: true,
   package_ephemeral: true,
 } satisfies Record<
   Exclude<
@@ -133,8 +132,6 @@ export interface RunListFilters {
    * (`runSearchCondition`). A substring match, unindexed.
    */
   search?: string;
-  /** Only the messages of conversations, or only the other runs (`inConversation`). */
-  inConversation?: boolean;
   /** Only the runs of this conversation, named by the run that opened it. */
   conversationId?: string;
   /** Only the runs that wait for the actor's answer (`awaitsAnswerOf`, which each list asks). */
@@ -145,29 +142,22 @@ export const runListFilterParams = {
   // Checked by `parseRunListFilters`.
   status: z.string().optional(),
   q: z.string().optional(),
-  in_conversation: closedSet(["true", "false"]),
   conversation_id: z.string().optional(),
   awaiting_answer: closedSet(["me"]),
 };
 
-/** `?fold=conversation`: one row per conversation, the latest run the filters keep of it. */
-const RUN_FOLDS = ["conversation"] as const;
-export type RunFold = (typeof RUN_FOLDS)[number];
-
-/** How every run list is cut: its page, its projection, and what one row stands for. */
+/** How every run list is cut: its page and its projection. */
 export const runListPageParams = {
   // Checked by `parseListLimit` (anything but 1..100 is a 400).
   limit: z.string().optional(),
   startingAfter: z.string().optional(),
   fields: z.string().optional(),
-  fold: closedSet(RUN_FOLDS),
 };
 
 /** What {@link runListPageParams} ask, as the state layer takes it. */
 export interface RunListPageOptions {
   limit: number;
   startingAfter?: string;
-  fold?: RunFold;
   /** `null`: whole rows. */
   fields: ReadonlySet<string> | null;
 }
@@ -180,7 +170,6 @@ export function parseRunListPage(
     limit: parseListLimit(c, { defaultLimit: 20 }),
     startingAfter: query.startingAfter || undefined,
     fields: parseRunListFields(c),
-    fold: query.fold,
   };
 }
 
@@ -195,7 +184,6 @@ export function parseRunListFilters(
   return {
     status: parseClosedSetFilter(query.status, runStatusValues, "status"),
     search: query.q?.trim() || undefined,
-    inConversation: query.in_conversation && query.in_conversation === "true",
     conversationId: query.conversation_id || undefined,
     awaitingAnswer: query.awaiting_answer === "me" || undefined,
   };
@@ -219,15 +207,11 @@ export function runSearchCondition(search: string): SQL {
 }
 
 /** The conditions of `parseRunListFilters`' result; an absent filter adds none. */
-export function runListConditions(filters: RunListFilters, readable: SQL): SQL[] {
+export function runListConditions(filters: RunListFilters): SQL[] {
   const conditions: SQL[] = [];
   // An empty list would be `IN ()`, SQL for "nothing", where the caller meant no filter.
   if (filters.status?.length) conditions.push(inArray(runs.status, filters.status));
   if (filters.search) conditions.push(runSearchCondition(filters.search));
-  if (filters.inConversation !== undefined) {
-    const message = inConversation(readable);
-    conditions.push(filters.inConversation ? message : not(message));
-  }
   if (filters.conversationId) conditions.push(runsOfConversation(filters.conversationId));
   return conditions;
 }

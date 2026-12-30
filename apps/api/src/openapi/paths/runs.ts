@@ -185,7 +185,6 @@ const runFilterQueryParameters = [
   spaceIdFilterParameter("runs", "the page is empty (`total: 0`). Composes with `space_kind`"),
   packageIdFilterParameter("runs", "page"),
   { $ref: "#/components/parameters/RunSearch" },
-  { $ref: "#/components/parameters/RunInConversation" },
   { $ref: "#/components/parameters/RunConversationId" },
   { $ref: "#/components/parameters/RunAwaitingAnswer" },
   {
@@ -212,7 +211,6 @@ const runListQueryParameters = [
     description:
       'Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it.',
   },
-  { $ref: "#/components/parameters/RunFold" },
   { $ref: "#/components/parameters/RunFields" },
 ];
 
@@ -327,7 +325,6 @@ const runReadResponses = {
           answered: false,
           answered_by_run_id: null,
           sub_runs: null,
-          conversation: null,
         },
       },
     },
@@ -556,7 +553,6 @@ const canonicalRunsPaths = {
                 answered: false,
                 answered_by_run_id: null,
                 sub_runs: null,
-                conversation: null,
                 warnings: [],
               },
             },
@@ -673,7 +669,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs for an agent",
       description:
-        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation`, `conversation_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `conversation_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -695,10 +691,8 @@ const canonicalRunsPaths = {
         },
         { $ref: "#/components/parameters/RunStatusFilter" },
         { $ref: "#/components/parameters/RunSearch" },
-        { $ref: "#/components/parameters/RunInConversation" },
         { $ref: "#/components/parameters/RunConversationId" },
         { $ref: "#/components/parameters/RunAwaitingAnswer" },
-        { $ref: "#/components/parameters/RunFold" },
         { $ref: "#/components/parameters/RunFields" },
       ],
       responses: {
@@ -973,7 +967,6 @@ const canonicalRunsPaths = {
                 answered: false,
                 answered_by_run_id: null,
                 sub_runs: null,
-                conversation: null,
                 inline_manifest: {
                   $schema: "https://schemas.afps.dev/v0/agent.schema.json",
                   name: "@inline/summarize-attached-file",
@@ -1840,7 +1833,6 @@ const canonicalRunsPaths = {
                 answered: false,
                 answered_by_run_id: null,
                 sub_runs: null,
-                conversation: null,
               },
             },
           },

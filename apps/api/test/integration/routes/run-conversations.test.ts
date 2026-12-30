@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The conversations held with runs (`previous_response_id`), as the run lists tell them: one row per
- * conversation (`fold`), the runs of one or of all (`conversation_id`, `in_conversation`), and what a
- * row says of its own (`conversation`). A chat session is another thing (`chat_session_id`).
+ * The exchanges held with runs (`previous_response_id`), as the run lists tell them: one row per run,
+ * and the runs of one exchange (`conversation_id`). A chat session is another thing
+ * (`chat_session_id`).
  */
 
-import { describe, it, expect, beforeEach, spyOn } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
-import { runReads, runs } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -17,7 +17,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAgent, seedRun, seedSchedule, seedSpace } from "../../helpers/seed.ts";
+import { seedAgent, seedRun, seedSchedule } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
@@ -60,20 +60,9 @@ describe("run conversations", () => {
         ...row,
       })
     ).id;
-  /** A run that continues `previous`, in the conversation `opener` opened. */
+  /** A run that continues `opener`, or another run of its exchange. */
   const reply = (opener: string, row: RunRow = {}) =>
     seed({ conversationId: opener, previousRunId: opener, ...row });
-  /** A sub-run of `parent`, in the tree of `root`. */
-  const under = (root: string, parent: string, row: RunRow = {}) =>
-    seed({ rootRunId: root, originRunId: parent, ...row });
-  const unread = (runId: string, userId = member.user.id) =>
-    db.insert(runReads).values({
-      runId,
-      orgId: owner.orgId,
-      spaceId: owner.defaultSpaceId,
-      recipientType: "user",
-      recipientId: userId,
-    });
 
   async function list(ctx: TestContext, path: string): Promise<Page> {
     const res = await app.request(path, { headers: authHeaders(ctx) });
@@ -82,305 +71,108 @@ describe("run conversations", () => {
   }
   const idsOf = (page: Page) => page.data.map((row) => row.id);
 
-  /** The same query on the two lists that take every filter. */
-  const bothLists = (query: string) => [
-    `/api/runs${query}`,
-    `/api/orgs/${owner.orgId}/runs${query}`,
-  ];
+  const orgRuns = () => `/api/orgs/${owner.orgId}/runs`;
 
-  async function conversationOf(ctx: TestContext, id: string) {
-    const res = await app.request(`/api/runs/${id}`, { headers: authHeaders(ctx) });
-    expect(res.status).toBe(200);
-    return ((await res.json()) as Row).conversation;
+  /** The four run lists, that of a schedule of the member's among them. */
+  async function everyList() {
+    const { id: scheduleId } = await seedSchedule({
+      packageId: AGENT,
+      orgId: owner.orgId,
+      spaceId: owner.defaultSpaceId,
+      userId: member.user.id,
+    });
+    return {
+      scheduleId,
+      paths: ["/api/runs", orgRuns(), AGENT_RUNS, `/api/schedules/${scheduleId}/runs`],
+    };
   }
 
-  async function pagesOf(ctx: TestContext, path: string, limit: number): Promise<Page[]> {
-    const pages: Page[] = [];
-    let after = "";
-    do {
-      const page = await list(ctx, `${path}&limit=${limit}${after}`);
-      pages.push(page);
-      after = `&startingAfter=${page.data.at(-1)?.id}`;
-    } while (pages.at(-1)!.hasMore);
-    return pages;
-  }
+  describe("one row per run", () => {
+    it("lists and counts every run of an exchange, on every list, page after page", async () => {
+      const { scheduleId, paths } = await everyList();
+      const opener = await seed({ scheduleId });
+      const alone = await seed({ scheduleId });
+      const left = await reply(opener, { scheduleId, status: "failed" });
+      const right = await reply(opener, { scheduleId });
+      const last = await reply(opener, { scheduleId, previousRunId: left });
+      for (const path of paths) {
+        const whole = await list(owner, path);
+        expect(idsOf(whole)).toEqual([last, right, left, alone, opener]);
+        expect(whole.total).toBe(5);
 
-  describe("fold=conversation", () => {
-    it("keeps the latest run of each conversation, and every other run", async () => {
-      const opener = await seed();
-      const alone = await seed();
-      await reply(opener);
-      const latest = await reply(opener);
-      const talk = await seed({ messageField: "request" });
-      for (const path of [...bothLists("?fold=conversation"), `${AGENT_RUNS}?fold=conversation`]) {
-        const page = await list(owner, path);
-        expect(idsOf(page)).toEqual([talk, latest, alone]);
-        expect(page.total).toBe(3);
-        expect(page.hasMore).toBe(false);
+        const ids: string[] = [];
+        let page: Page | undefined;
+        do {
+          const after: string = page ? `&startingAfter=${ids.at(-1)}` : "";
+          page = await list(owner, `${path}?limit=2${after}`);
+          expect(page.total).toBe(5);
+          ids.push(...idsOf(page));
+        } while (page.hasMore);
+        expect(ids).toEqual(idsOf(whole));
       }
     });
 
-    it("lists one row per run when absent or empty", async () => {
-      const opener = await seed();
-      const latest = await reply(opener);
-      for (const path of [...bothLists(""), ...bothLists("?fold="), AGENT_RUNS]) {
-        const page = await list(owner, path);
-        expect(idsOf(page)).toEqual([latest, opener]);
-        expect(page.total).toBe(2);
-      }
-    });
-
-    it("folds the branches of a fork into one row", async () => {
-      const opener = await seed();
-      const left = await reply(opener);
-      await reply(opener);
-      const latest = await reply(opener, { previousRunId: left });
-      expect(idsOf(await list(owner, "/api/runs?fold=conversation"))).toEqual([latest]);
-    });
-
-    it("folds a conversation whose opener is deleted", async () => {
-      const opener = await seed();
-      await reply(opener);
-      const latest = await reply(opener);
-      await db.delete(runs).where(eq(runs.id, opener));
-      const page = await list(owner, "/api/runs?fold=conversation");
-      expect(idsOf(page)).toEqual([latest]);
-      expect(page.total).toBe(1);
-    });
-
-    it("represents a conversation by the latest run the filters keep", async () => {
-      const opener = await seed({ status: "failed", error: "quota exhausted" });
-      const matching = await reply(opener, { status: "failed", error: "quota exhausted" });
-      await reply(opener);
-      for (const query of ["status=failed", "q=quota", "status=failed&q=quota"]) {
-        for (const path of [
-          ...bothLists(`?fold=conversation&${query}`),
-          `${AGENT_RUNS}?fold=conversation&${query}`,
-        ]) {
-          const page = await list(owner, path);
-          expect(idsOf(page)).toEqual([matching]);
-          expect(page.total).toBe(1);
-        }
-      }
-    });
-
-    it("folds with a filter on the source package", async () => {
-      const opener = await seed();
-      const latest = await reply(opener);
-      for (const [kind, kept] of [
-        ["package", [latest]],
-        ["inline", []],
-      ] as const) {
-        const page = await list(owner, `/api/runs?fold=conversation&kind=${kind}`);
-        expect(idsOf(page)).toEqual([...kept]);
-        expect(page.total).toBe(kept.length);
-      }
-    });
-
-    it("folds the unread messages of a conversation into its latest unread one", async () => {
-      const opener = await seed();
-      const second = await reply(opener);
-      await reply(opener);
-      await unread(opener);
-      await unread(second);
-      expect(idsOf(await list(member, "/api/runs?fold=conversation&unread=true"))).toEqual([
-        second,
-      ]);
-    });
-
-    it("folds each level apart when a conversation holds roots and sub-runs", async () => {
-      const lead = await seed();
-      const child = await under(lead, lead);
-      const resumedByParent = await under(lead, lead, { conversationId: child });
-      const continued = await reply(child);
-      const folded = async (query: string) =>
-        idsOf(await list(owner, `/api/runs?fold=conversation${query}`));
-      expect(await folded("&level=root")).toEqual([continued, lead]);
-      expect(await folded("&level=sub")).toEqual([resumedByParent]);
-      expect(await folded("")).toEqual([continued, lead]);
-    });
-
-    it("does not hide a caller's run behind a later one they may not read", async () => {
-      const opener = await seed();
-      const own = await reply(opener);
-      const others = await reply(opener, { userId: owner.user.id });
-      expect(idsOf(await list(member, "/api/runs?fold=conversation"))).toEqual([own]);
-      expect(idsOf(await list(owner, "/api/runs?fold=conversation"))).toEqual([others]);
-      expect(idsOf(await list(owner, "/api/runs?fold=conversation&user=me"))).toEqual([others]);
-    });
-
-    it("pages through the folded rows, each conversation once", async () => {
-      const first = await seed();
-      const second = await seed();
-      const alone = await seed();
-      await reply(first);
-      const secondLatest = await reply(second);
-      const firstLatest = await reply(first);
-      for (const path of [...bothLists("?fold=conversation"), `${AGENT_RUNS}?fold=conversation`]) {
-        for (const limit of [1, 2]) {
-          const pages = await pagesOf(owner, path, limit);
-          expect(pages.flatMap(idsOf)).toEqual([firstLatest, secondLatest, alone]);
-          expect(pages.map((page) => page.total)).toEqual(pages.map(() => 3));
-          expect(pages).toHaveLength(Math.ceil(3 / limit));
-        }
-      }
-    });
-
-    it("counts the rows it pages, the latest of each conversation, whatever the filters", async () => {
-      const inline = "@convruns/inline";
-      await seedAgent({ id: inline, orgId: owner.orgId, ephemeral: true });
-      const failed = { status: "failed", error: "quota exhausted" } as const;
-      const first = await seed(failed);
-      const second = await seed({ messageField: "request" });
-      await seed(failed);
-      const left = await reply(first);
-      await reply(first, { ...failed, userId: owner.user.id });
-      await under(second, second, { conversationId: first });
-      const sub = await under(second, second, failed);
-      await reply(second, { packageId: inline });
-      await reply(sub, { userId: owner.user.id });
-      await reply("run_deleted_opener", { previousRunId: null, ...failed });
-      const middle = await reply("run_deleted_opener", { previousRunId: null });
-      await reply(first, { previousRunId: left });
-      for (const id of [first, second, left, middle]) await unread(id);
-
-      const filters = [
-        "",
-        "&q=quota",
-        "&in_conversation=true",
-        "&in_conversation=false",
-        `&conversation_id=${first}`,
-        `&previous_response_id=${first}`,
-        "&level=root",
-        "&level=sub",
-        "&user=me",
-        "&unread=true",
-        "&kind=package",
-        "&kind=inline",
-        "&start_date=2026-12-01T10:04:00Z",
-        "&end_date=2026-12-01T10:08:00Z",
-      ];
-      let folded = 0;
-      for (const ctx of [owner, member]) {
-        for (const query of filters.flatMap((one) => [one, `${one}&status=failed`])) {
-          const every = await list(ctx, `/api/runs?limit=100${query}`);
-          const latest = new Map<unknown, string>();
-          for (const row of every.data) {
-            const key = row.conversation_id ?? row.id;
-            if (!latest.has(key)) latest.set(key, row.id);
-          }
-          const pages = await pagesOf(ctx, `/api/runs?fold=conversation${query}`, 3);
-          expect({
-            query,
-            ids: pages.flatMap(idsOf),
-            totals: pages.map((page) => page.total),
-          }).toEqual({
-            query,
-            ids: [...latest.values()],
-            totals: pages.map(() => latest.size),
-          });
-          if (latest.size < every.total) folded++;
-        }
-      }
-      expect(folded).toBeGreaterThan(0);
-    });
-
-    it("breaks a tie on the start as the list orders it", async () => {
-      const opener = await seed();
-      const startedAt = new Date(Date.UTC(2026, 11, 2));
-      await reply(opener, { id: "run_tie_a", startedAt });
-      await reply(opener, { id: "run_tie_b", startedAt });
-      expect(idsOf(await list(owner, "/api/runs"))[0]).toBe("run_tie_b");
-      const page = await list(owner, "/api/runs?fold=conversation");
-      expect(idsOf(page)).toEqual(["run_tie_b"]);
-      expect(page.total).toBe(1);
-    });
-
-    it("folds a schedule's history over its own runs", async () => {
-      const schedule = await seedSchedule({
-        packageId: AGENT,
-        orgId: owner.orgId,
-        spaceId: owner.defaultSpaceId,
-        userId: member.user.id,
+    it("leaves a reply out of the history of the schedule that fired the run it continues", async () => {
+      const { scheduleId, paths } = await everyList();
+      const fired = await seed({ scheduleId, cost: 1 });
+      await reply(fired, { cost: 2, status: "failed" });
+      const history = await list(member, paths[3]!);
+      expect(history).toMatchObject({
+        data: [{ id: fired, status: "success", cost: 1 }],
+        total: 1,
       });
-      const path = `/api/schedules/${schedule.id}/runs`;
-      const opener = await seed({ scheduleId: schedule.id });
-      const other = await seed({ scheduleId: schedule.id });
-      await reply(opener);
-      const page = await list(member, `${path}?fold=conversation`);
-      expect(idsOf(page)).toEqual([other, opener]);
-      expect(page.data[1]!.conversation).toMatchObject({ total: 2 });
-      expect(idsOf(await list(member, `${path}?in_conversation=true`))).toEqual([opener]);
-      expect(idsOf(await list(member, `${path}?in_conversation=false`))).toEqual([other]);
-      expect(idsOf(await list(member, `${path}?conversation_id=${opener}`))).toEqual([opener]);
     });
 
-    it("folds the conversations of every space of the organization", async () => {
-      const space = await seedSpace({ orgId: owner.orgId, name: "Second" });
-      const here = await seed();
-      const there = await seed({ spaceId: space.id });
-      const hereLatest = await reply(here);
-      const thereLatest = await reply(there, { spaceId: space.id });
-      const page = await list(owner, `/api/orgs/${owner.orgId}/runs?fold=conversation`);
-      expect(idsOf(page)).toEqual([thereLatest, hereLatest]);
-      expect(page.total).toBe(2);
-      expect(page.data.map((row) => row.conversation)).toMatchObject([{ total: 2 }, { total: 2 }]);
+    it("lists a reply at the level of its own run", async () => {
+      const lead = await seed();
+      const child = await seed({ rootRunId: lead, originRunId: lead });
+      const resumedByParent = await reply(child, { rootRunId: lead, originRunId: lead });
+      const continued = await reply(child);
+      expect(idsOf(await list(owner, "/api/runs?level=root"))).toEqual([continued, lead]);
+      expect(idsOf(await list(owner, "/api/runs?level=sub"))).toEqual([resumedByParent, child]);
     });
   });
 
-  describe("in_conversation", () => {
-    it("tells the messages of conversations from the other runs, and splits the list in two", async () => {
-      const opener = await seed();
-      const alone = await seed();
-      const second = await reply(opener);
-      const talk = await seed({ messageField: "request" });
-      const orphan = await reply("run_deleted_opener", { previousRunId: null });
-      const messages = [orphan, talk, second, opener];
-      for (const [value, kept] of [
-        ["true", messages],
-        ["false", [alone]],
-        ["", [orphan, talk, second, alone, opener]],
-      ] as const) {
-        for (const path of [
-          ...bothLists(`?in_conversation=${value}`),
-          `${AGENT_RUNS}?in_conversation=${value}`,
-        ]) {
-          const page = await list(owner, path);
-          expect(idsOf(page)).toEqual([...kept]);
-          expect(page.total).toBe(kept.length);
-        }
-      }
-      expect(idsOf(await list(owner, "/api/runs?in_conversation=true&fold=conversation"))).toEqual([
-        orphan,
-        talk,
-        second,
-      ]);
-      expect(idsOf(await list(owner, "/api/runs?in_conversation=false&fold=conversation"))).toEqual(
-        [alone],
-      );
-    });
+  it("refuses `fold`, `in_conversation` and the field `conversation`, on every list and the summary", async () => {
+    const { paths } = await everyList();
+    const summary = `${orgRuns()}/summary`;
+    for (const [path, query, param] of [
+      ...[...paths, summary].flatMap((path) =>
+        [
+          ["fold=conversation", "fold"],
+          ["fold=", "fold"],
+          ["in_conversation=true", "in_conversation"],
+          ["in_conversation=", "in_conversation"],
+        ].map(([query, param]) => [path, query, param]),
+      ),
+      ...paths.map((path) => [path, "fields=id,conversation", "fields"]),
+    ]) {
+      const res = await app.request(`${path}?${query}`, { headers: authHeaders(owner) });
+      expect({ path, query, status: res.status }).toEqual({ path, query, status: 400 });
+      expect(await res.json()).toMatchObject({ code: "invalid_request", param });
+    }
+  });
 
-    it("does not tell a caller that a run they may not read continues theirs", async () => {
-      const opener = await seed();
-      await reply(opener, { userId: owner.user.id });
-      expect(idsOf(await list(member, "/api/runs?in_conversation=true"))).toEqual([]);
-      const page = await list(member, "/api/runs?in_conversation=false");
-      expect(idsOf(page)).toEqual([opener]);
-      expect(page.data[0]!.conversation).toBeNull();
-    });
+  it("says nothing of a run's whole exchange on its row or its detail", async () => {
+    const opener = await seed();
+    await reply(opener);
+    const [row] = (await list(owner, `/api/runs?id=${opener}`)).data;
+    const res = await app.request(`/api/runs/${opener}`, { headers: authHeaders(owner) });
+    for (const run of [row, await res.json()]) {
+      expect(run).toMatchObject({ id: opener });
+      expect(run).not.toHaveProperty("conversation");
+    }
   });
 
   describe("conversation_id", () => {
     it("keeps the opener and all that continue it", async () => {
-      const opener = await seed();
-      await seed();
-      const second = await reply(opener);
-      const third = await reply(opener, { previousRunId: second });
-      for (const path of [
-        ...bothLists(`?conversation_id=${opener}`),
-        `${AGENT_RUNS}?conversation_id=${opener}`,
-      ]) {
-        const page = await list(owner, path);
+      const { scheduleId, paths } = await everyList();
+      const opener = await seed({ scheduleId });
+      await seed({ scheduleId });
+      const second = await reply(opener, { scheduleId });
+      const third = await reply(opener, { scheduleId, previousRunId: second });
+      for (const path of paths) {
+        const page = await list(owner, `${path}?conversation_id=${opener}`);
         expect(idsOf(page)).toEqual([third, second, opener]);
         expect(page.total).toBe(3);
       }
@@ -391,7 +183,21 @@ describe("run conversations", () => {
       ]);
     });
 
-    it("matches nothing for a later message, an unknown id or an unreadable conversation", async () => {
+    it("keeps, for a caller who may not read all of it, the runs they may", async () => {
+      const opener = await seed();
+      const others = await reply(opener, { userId: owner.user.id });
+      const own = await reply(opener, { previousRunId: others });
+      const query = `?conversation_id=${opener}`;
+      for (const path of ["/api/runs", orgRuns(), AGENT_RUNS]) {
+        expect(await list(member, path + query)).toMatchObject({
+          data: [{ id: own, previous_response_id: others, previous_run: null }, { id: opener }],
+          total: 2,
+        });
+        expect(idsOf(await list(owner, path + query))).toEqual([own, others, opener]);
+      }
+    });
+
+    it("matches nothing for a later message, an unknown id or an unreadable exchange", async () => {
       const opener = await seed({ userId: owner.user.id });
       const second = await reply(opener, { userId: owner.user.id });
       const stranger = await createTestContext({ orgSlug: "stranger" });
@@ -405,163 +211,17 @@ describe("run conversations", () => {
         expect(page).toMatchObject({ data: [], total: 0 });
       }
     });
-  });
 
-  it("filters the summary, which takes no fold", async () => {
-    const opener = await seed({ cost: 1 });
-    await reply(opener, { cost: 2, status: "failed" });
-    await seed({ cost: 4 });
-    const summary = async (query: string) => {
-      const res = await app.request(`/api/orgs/${owner.orgId}/runs/summary?${query}`, {
+    it("sums an exchange in the summary, its sub-runs left out", async () => {
+      const opener = await seed({ cost: 1 });
+      await seed({ rootRunId: opener, originRunId: opener, cost: 8 });
+      await reply(opener, { cost: 2, status: "failed" });
+      await seed({ cost: 4 });
+      const res = await app.request(`${orgRuns()}/summary?conversation_id=${opener}`, {
         headers: authHeaders(owner),
       });
-      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-    };
-    expect((await summary("in_conversation=true")).body).toMatchObject({ total: 2, cost: 3 });
-    expect((await summary("in_conversation=false")).body).toMatchObject({ total: 1, cost: 4 });
-    expect((await summary(`conversation_id=${opener}`)).body).toMatchObject({
-      total: 2,
-      failed: 1,
-    });
-    expect(await summary("fold=conversation")).toMatchObject({
-      status: 400,
-      body: { code: "invalid_request", param: "fold" },
-    });
-  });
-
-  it("refuses an unknown value", async () => {
-    const schedule = await seedSchedule({
-      packageId: AGENT,
-      orgId: owner.orgId,
-      spaceId: owner.defaultSpaceId,
-      userId: member.user.id,
-    });
-    for (const list of ["/api/runs", `/api/orgs/${owner.orgId}/runs`, AGENT_RUNS].concat(
-      `/api/schedules/${schedule.id}/runs`,
-    )) {
-      for (const [param, value] of [
-        ["fold", "agent"],
-        ["in_conversation", "yes"],
-      ]) {
-        const res = await app.request(`${list}?${param}=${value}`, { headers: authHeaders(owner) });
-        expect(res.status).toBe(400);
-        expect(await res.json()).toMatchObject({ code: "invalid_request", param });
-      }
-    }
-  });
-
-  describe("conversation", () => {
-    it("is null for a run in none, and counts one message of an agent that names a message field", async () => {
-      const alone = await seed({ cost: 1 });
-      const talk = await seed({ messageField: "request", cost: 2 });
-      expect(await conversationOf(owner, alone)).toBeNull();
-      expect(await conversationOf(owner, talk)).toEqual({
-        total: 1,
-        active: 0,
-        failed: 0,
-        unread: false,
-        cost: 2,
-        cost_pricing_status: null,
-      });
-    });
-
-    it("adds up every message, whatever the list keeps, on each of its rows", async () => {
-      const opener = await seed({ status: "failed", cost: 1, costPricingStatus: "priced" });
-      await reply(opener, { status: "timeout", cost: 2, costPricingStatus: "partial" });
-      await reply(opener, { status: "running" });
-      const latest = await reply(opener, { status: "pending" });
-      const whole = {
-        total: 4,
-        active: 2,
-        failed: 2,
-        unread: false,
-        cost: 3,
-        cost_pricing_status: "partial",
-      };
-      const page = await list(owner, "/api/runs?status=failed,pending");
-      expect(idsOf(page)).toEqual([latest, opener]);
-      expect(page.data.map((row) => row.conversation)).toEqual([whole, whole]);
-      expect(await conversationOf(owner, opener)).toEqual(whole);
-    });
-
-    it("counts only what the caller may read", async () => {
-      const opener = await seed({ cost: 1 });
-      const own = await reply(opener, { cost: 2 });
-      await reply(opener, { cost: 4, userId: owner.user.id, status: "failed" });
-      expect(await conversationOf(member, own)).toMatchObject({ total: 2, failed: 0, cost: 3 });
-      expect(await conversationOf(owner, own)).toMatchObject({ total: 3, failed: 1, cost: 7 });
-    });
-
-    it("says whether the caller has not read one of its messages", async () => {
-      const opener = await seed();
-      const latest = await reply(opener);
-      await unread(opener);
-      expect(await conversationOf(member, latest)).toMatchObject({ unread: true });
-      expect(await conversationOf(owner, latest)).toMatchObject({ unread: false });
-    });
-
-    it("costs one message what the run and its sub-runs cost", async () => {
-      const root = await seed({
-        messageField: "request",
-        cost: 8,
-        costPricingStatus: "priced",
-      });
-      const middle = await under(root, root, { cost: 0.5, costPricingStatus: "partial" });
-      await under(root, middle, { cost: 0.25, status: "failed" });
-      const deleted = await under(root, root, { cost: 16 });
-      await under(root, deleted, { cost: 0.125 });
-      await db.delete(runs).where(eq(runs.id, deleted));
-      await seed({ originRunId: root, cost: 32 });
-      const [row] = (await list(owner, `/api/runs?id=${root}`)).data;
-      expect(row!.sub_runs).toMatchObject({ total: 3, cost: 0.875 });
-      expect(row!.conversation).toEqual({
-        total: 1,
-        active: 0,
-        failed: 0,
-        unread: false,
-        cost: 8.875,
-        cost_pricing_status: "partial",
-      });
-    });
-
-    it("counts once a run that is below one message and another message itself", async () => {
-      const lead = await seed({ cost: 1 });
-      const second = await under(lead, lead, { conversationId: lead, cost: 2 });
-      await under(lead, second, { cost: 4 });
-      expect(await conversationOf(owner, lead)).toMatchObject({ total: 2, cost: 7 });
-      expect(await conversationOf(owner, second)).toMatchObject({ total: 2, cost: 7 });
-    });
-
-    it("has no cost when none is known, and skips an unknown one", async () => {
-      const opener = await seed({ costPricingStatus: "unpriced" });
-      await reply(opener);
-      expect(await conversationOf(owner, opener)).toMatchObject({
-        cost: null,
-        cost_pricing_status: "unpriced",
-      });
-      await reply(opener, { cost: 0.5, costPricingStatus: "priced" });
-      expect(await conversationOf(owner, opener)).toMatchObject({
-        cost: 0.5,
-        cost_pricing_status: "unpriced",
-      });
-    });
-
-    it("costs a page one read, and none when the fields leave it out", async () => {
-      const opener = await seed();
-      await reply(opener);
-      await seed({ messageField: "request" });
-      const reads = async (query: string) => {
-        const statements = spyOn(db, "execute");
-        try {
-          await list(owner, `/api/runs?${query}`);
-          return statements.mock.calls.length;
-        } finally {
-          statements.mockRestore();
-        }
-      };
-      const none = await reads("fields=status");
-      expect(await reads("fields=status,sub_runs")).toBe(none + 1);
-      expect(await reads("fields=status,conversation")).toBe(none + 1);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ total: 2, failed: 1, cost: 3 });
     });
   });
 });

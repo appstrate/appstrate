@@ -2070,7 +2070,6 @@ export const schemas = {
       "answered",
       "answered_by_run_id",
       "sub_runs",
-      "conversation",
     ],
     properties: {
       id: { type: "string" },
@@ -2526,37 +2525,6 @@ export const schemas = {
         properties: {
           ...RUN_SUMS_PROPERTIES,
           total: { ...RUN_SUMS_PROPERTIES.total, minimum: 1 },
-        },
-      },
-      conversation: {
-        type: ["object", "null"],
-        description:
-          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
-        required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
-        properties: {
-          total: {
-            ...RUN_SUMS_PROPERTIES.total,
-            minimum: 1,
-            description: "How many messages: the runs of the conversation, without their sub-runs.",
-          },
-          active: { ...RUN_SUMS_PROPERTIES.active, description: "The messages not terminal yet." },
-          failed: {
-            ...RUN_SUMS_PROPERTIES.failed,
-            description: "The messages that ended `failed` or `timeout`.",
-          },
-          unread: {
-            type: "boolean",
-            description: "Whether the caller has not read one of the messages.",
-          },
-          cost: {
-            ...RUN_SUMS_PROPERTIES.cost,
-            description:
-              "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost.",
-          },
-          cost_pricing_status: {
-            ...RUN_SUMS_PROPERTIES.cost_pricing_status,
-            description: "The worst `cost_pricing_status` among the runs `cost` adds up.",
-          },
         },
       },
       connections_used: {

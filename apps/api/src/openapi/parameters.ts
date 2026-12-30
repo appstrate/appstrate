@@ -98,14 +98,6 @@ export const parameters = {
       "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
     schema: { type: "string", maxLength: 200 },
   },
-  RunInConversation: {
-    name: "in_conversation",
-    in: "query" as const,
-    required: false,
-    description:
-      "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
-    schema: { type: "boolean" },
-  },
   RunConversationId: {
     name: "conversation_id",
     in: "query" as const,
@@ -121,15 +113,6 @@ export const parameters = {
     description:
       "`me`: only the runs that wait for the caller's answer (`awaiting` is `user` or `end_user` in their `question`): the caller launched them, they ended `input_required`, and no run answers them yet. A run launched by another run, by a chat conversation, or for somebody else is never among them, whatever the caller reads. Combined with every other filter. Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
     schema: { type: "string", enum: ["me"] },
-  },
-  RunFold: {
-    name: "fold",
-    in: "query" as const,
-    required: false,
-    description:
-      "`conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.\n\n" +
-      "A conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.",
-    schema: { type: "string", enum: ["conversation"] },
   },
   RunFields: {
     name: "fields",
