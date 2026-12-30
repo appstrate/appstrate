@@ -170,6 +170,16 @@ const expectAtEnd = (page: Page) =>
     .poll(() => threadOf(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThanOrEqual(1);
 
+/** Goes up to each run, which is read only once near the screen, then back to the end. */
+async function readAll(page: Page) {
+  for (const part of (await parts(page).all()).reverse()) {
+    await part.scrollIntoViewIfNeeded();
+    await expect(part.getByText("Paragraphe 30.", { exact: true })).toBeAttached();
+  }
+  await threadOf(page).evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await expectAtEnd(page);
+}
+
 /** The first line that starts in view: whose it is, its words, and how far down the thread it stands. */
 const lineRead = (page: Page) =>
   threadOf(page).evaluate((el) => {
@@ -597,6 +607,7 @@ test("a long conversation opens at its end in the chat, and stays where its read
       // Nothing of the assistant's is asked for it.
       expect(chatReads.filter((path) => !path.endsWith(id))).toEqual([]);
 
+      await readAll(page);
       // Read from above, the next message leaves the reader where they are until they send it.
       await threadOf(page).hover();
       await page.mouse.wheel(0, -2000);
@@ -764,6 +775,7 @@ test("who leaves the end while an answer is written is not taken back to it", as
       await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
       await expectAtEnd(page);
+      await readAll(page);
       await say(page, "Demande trois lentement");
       await expect(parts(page)).toHaveCount(3);
       await expect(parts(page).last()).toContainText("Paragraphe 2.");
