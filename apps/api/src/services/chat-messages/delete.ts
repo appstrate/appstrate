@@ -7,7 +7,7 @@ import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
 import { lockOrganizationRow, type Tx } from "../../lib/db-helpers.ts";
-import { chunks, inIds } from "../../lib/sql-lists.ts";
+import { inIds } from "../../lib/sql-lists.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
 import { abortRun } from "../run-tracker.ts";
 
@@ -47,9 +47,7 @@ export async function releaseRunFiles(
     .selectDistinct({ id: files.runId })
     .from(files)
     .where(inIds(files.runId, runIds));
-  for (const some of chunks(holding.map((row) => row.id!))) {
-    await detachOrDeleteContainedFiles({ runIds: some, orgId }, tx);
-  }
+  await detachOrDeleteContainedFiles({ runIds: holding.map((row) => row.id!), orgId }, tx);
 }
 
 /**

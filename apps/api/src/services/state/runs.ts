@@ -2197,10 +2197,7 @@ export async function deletePackageRuns(
     // its files having gone through detach-or-delete. Admission is held above,
     // so a run cannot appear between the SELECT and this DELETE — the scoping
     // is what makes that independent of the lock rather than reliant on it.
-    const deleted = await tx
-      .delete(runs)
-      .where(inArray(runs.id, runIds))
-      .returning({ id: runs.id });
+    const deleted = await tx.delete(runs).where(inIds(runs.id, runIds)).returning({ id: runs.id });
     return { deleted: deleted.length, messagesKept };
   });
 }

@@ -27,11 +27,11 @@
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
-import { runs, storageDeletionJobs } from "@appstrate/db/schema";
+import { files, runs, storageDeletionJobs } from "@appstrate/db/schema";
 import { deletePackageRuns } from "../../../src/services/state/runs.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import {
@@ -130,6 +130,31 @@ describe("deletePackageRuns", () => {
     const surviving = await db.select({ id: runs.id }).from(runs).where(eq(runs.orgId, ctx.orgId));
     expect(surviving.map((r) => r.id)).toEqual([message.id]);
   });
+
+  it("deletes more runs and files than one statement takes parameters", async () => {
+    // PostgreSQL's protocol counts the parameters of a statement on 16 bits.
+    const MANY = 65_536;
+    const { orgId, defaultSpaceId: spaceId } = ctx;
+    await db.execute(sql`INSERT INTO runs (id, org_id, space_id, package_id, status)
+      SELECT 'run_' || n, ${orgId}::uuid, ${spaceId}, ${PACKAGE_ID}, 'success'
+      FROM generate_series(1, ${MANY}::int) n`);
+    // As autovacuum does: on stale statistics a foreign key's check may read every row of the org.
+    await db.execute(sql`ANALYZE runs`);
+    await db.execute(sql`INSERT INTO files
+        (id, org_id, space_id, purpose, run_id, storage_key, name, mime, size, sha256)
+      SELECT 'file_' || n, ${orgId}::uuid, ${spaceId}, 'agent_output', 'run_' || n,
+        'files/' || n, 'out.txt', 'text/plain', 1, 'sha'
+      FROM generate_series(1, ${MANY}::int) n`);
+    await db.execute(sql`ANALYZE files`);
+
+    expect(await deletePackageRuns(scope(), PACKAGE_ID)).toEqual({
+      deleted: MANY,
+      messagesKept: 0,
+    });
+    expect(await db.$count(files)).toBe(0);
+    // One job per run's workspace, one per file.
+    expect(await db.$count(storageDeletionJobs)).toBe(2 * MANY);
+  }, 60_000);
 
   it("deletes runs of the requested package only", async () => {
     const OTHER = "@delruns/other";

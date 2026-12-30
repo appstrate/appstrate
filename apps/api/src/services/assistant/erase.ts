@@ -28,7 +28,7 @@ import { activeRunStatusValues } from "@appstrate/core/run-status";
 import type { Tx } from "../../lib/db-helpers.ts";
 import { conflict } from "../../lib/errors.ts";
 import { logger } from "../../lib/logger.ts";
-import { chunks, inIds } from "../../lib/sql-lists.ts";
+import { inIds } from "../../lib/sql-lists.ts";
 import { forgetLaunchers, lockConversations, releaseRunFiles } from "../chat-messages/delete.ts";
 import { detachOrDeleteContainedFiles, protectingLink } from "../files.ts";
 import { isInlineShadowPackageId } from "../inline-shadow-package.ts";
@@ -203,15 +203,11 @@ async function eraseRuns(tx: Tx, orgId: string, runIds: readonly string[]): Prom
       and(inIds(fileLinks.consumerRunId, runIds), isNull(files.runId), isNull(files.chatSessionId)),
     );
   await releaseRunFiles(tx, orgId, runIds);
-  for (const some of chunks(detached.map((row) => row.id))) {
-    await detachOrDeleteContainedFiles({ detachedIds: some, orgId }, tx);
-  }
-  for (const some of chunks(runIds)) {
-    await enqueueStorageDeletion(
-      tx,
-      some.flatMap((id) => runWorkspaceDeletionJobs(id, REASON)),
-    );
-  }
+  await detachOrDeleteContainedFiles({ detachedIds: detached.map((row) => row.id), orgId }, tx);
+  await enqueueStorageDeletion(
+    tx,
+    runIds.flatMap((id) => runWorkspaceDeletionJobs(id, REASON)),
+  );
   const deleted = await tx
     .delete(runs)
     .where(inIds(runs.id, runIds))
