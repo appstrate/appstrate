@@ -48,10 +48,10 @@ describe("detail page header controls", () => {
     }
   });
 
-  it("folds a run's deeds to their icons where there is no room, each still named", () => {
+  it("folds a run's deeds to their icons where there is no room, the way to the chat first, each still named", () => {
     const html = render(
       <RunHeaderActions
-        conversationHref="/o/acme/chat/cs_1"
+        toChat={{ href: "/o/acme/chat/cs_1", label: "Discuter dans le Chat" }}
         onReply={() => {}}
         replyPending={false}
         canRerun
@@ -64,7 +64,10 @@ describe("detail page header controls", () => {
     );
     expect(html).toContain('href="/o/acme/chat/cs_1"');
     expect(html.match(/<svg/g)).toHaveLength(4);
-    expect(html.match(/class="max-sm:sr-only @max-xl\/bar:sr-only"/g)).toHaveLength(4);
+    expect(html.match(/class="max-sm:sr-only @max-xl\/bar:sr-only"/g)).toHaveLength(3);
+    expect(html).toContain(
+      '<span class="max-sm:sr-only @max-3xl/bar:sr-only">Discuter dans le Chat</span>',
+    );
   });
 
   it("keeps the filled button at the same height, with the variant's own fill", () => {

@@ -55,13 +55,13 @@ const space = (id: string, permissions: string[], studio = true) =>
 
 /**
  * A loaded conversation list of `unread` conversations with the assistant, `chs_0` onwards, each with
- * an unread reply, after `named` ones with an agent, unread too.
+ * an unread reply, after `withAgents` ones with an agent, unread too.
  */
-const unreadList = (unread: number, { named = 0 } = {}) => ({
+const unreadList = (unread: number, { withAgents = 0 } = {}) => ({
   pages: [
     {
       data: [
-        ...Array.from({ length: named }, (_, i) => ({
+        ...Array.from({ length: withAgents }, (_, i) => ({
           object: "agent_conversation",
           id: `run_${i}`,
           unread: true,
@@ -161,7 +161,7 @@ describe("the products toggle", () => {
         seed: (queryClient) =>
           queryClient.setQueryData(
             ["chat", "sessions", "org_1", "spc_a"],
-            unreadList(unread, { named: 3 }),
+            unreadList(unread, { withAgents: 3 }),
           ),
       });
     expect(tabs(2)).toContain('aria-label="2 conversations non lues"');
@@ -176,7 +176,7 @@ describe("the products toggle", () => {
           queryClient.setQueryData(["chat", "sessions", "org_1", "spc_a"], list),
       }).includes("/chat");
     expect(offered(unreadList(1))).toBe(true);
-    expect(offered(unreadList(0, { named: 1 }))).toBe(true);
+    expect(offered(unreadList(0, { withAgents: 1 }))).toBe(true);
     expect(offered(unreadList(0))).toBe(false);
   });
 

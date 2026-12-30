@@ -84,6 +84,13 @@ export function CrumbName({ crumb: { agent, label } }: { crumb: BreadcrumbEntry 
   );
 }
 
+/** Where the parent `i` leaves a header with no room for it: sooner before an agent, for its name to be read. */
+const leavesClass = (entries: readonly BreadcrumbEntry[], i: number) =>
+  entries[i]!.agent === undefined &&
+  (entries[i + 1]?.agent === undefined
+    ? "max-md:hidden @max-xl/bar:hidden"
+    : "max-md:hidden @max-3xl/bar:hidden");
+
 /** The trail, in every shell's header; it titles the browser tab too. */
 export function ShellBreadcrumb() {
   const { t } = useTranslation("common");
@@ -103,10 +110,7 @@ export function ShellBreadcrumb() {
           <Fragment key={i}>
             {i > 0 && (
               <BreadcrumbSeparator
-                className={cn(
-                  "text-border shrink-0 select-none",
-                  entries[i - 1]!.agent === undefined && "max-md:hidden @max-xl/bar:hidden",
-                )}
+                className={cn("text-border shrink-0 select-none", leavesClass(entries, i - 1))}
               >
                 /
               </BreadcrumbSeparator>
@@ -117,7 +121,7 @@ export function ShellBreadcrumb() {
                 i === entries.length - 1
                   ? "min-w-0"
                   : crumb.agent === undefined
-                    ? "min-w-8 shrink-[999999] max-md:hidden @max-xl/bar:hidden"
+                    ? cn("min-w-8 shrink-[999999]", leavesClass(entries, i))
                     : "min-w-14 shrink-[999999] max-md:min-w-7 @max-xl/bar:min-w-7",
               )}
             >

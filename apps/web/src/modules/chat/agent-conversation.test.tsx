@@ -5,12 +5,13 @@
  * from a run's page, and what leads from one to the other. Mounted for real over a fake API.
  */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
-import { nameOf } from "../../test/mount-node.tsx";
+import { mountNode, nameOf } from "../../test/mount-node.tsx";
+import { testSpace } from "../../test/space-context.ts";
 
 const container = installPlainDocument();
 /** The window is wide enough for the panel beside the thread. */
@@ -30,6 +31,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { Modal } = await import("../../components/modal.tsx");
 const { RenameModal, RenameBody } = await import("../../components/rename-modal.tsx");
 const { DocumentListPanel } = await import("../../components/document-list-panel.tsx");
+const { AgentConversationSkeleton } = await import("../../components/loading-skeletons.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
@@ -54,6 +56,18 @@ const WRITER = ["runs:read", "agents:read", "agents:run", "chat:read", "chat:wri
 /** Of who reads the runs of their colleagues too. */
 const ALL = [...WRITER, "runs:read-all"];
 const EXCHANGE = [message(1, null), message(2, 1), message(3, 2)];
+/** Run `n`, which stops on a question of its reader's to answer. */
+const asking = (n: number, after: number | null) =>
+  message(n, after, {
+    status: "input_required",
+    question: {
+      asked: { call_id: "c1", questions: [{ question: "Quel format ?", choices: [] }] },
+      answer: null,
+      awaiting: "user",
+      can_answer: true,
+      can_abandon: false,
+    },
+  });
 
 /** The chat on `runs`, whose last one its reader sent. */
 const chat = (runs: EnrichedRun[] = EXCHANGE, over: Parameters<typeof view>[1] = {}) =>
@@ -240,11 +254,47 @@ describe("a message sent from the chat", () => {
     ]);
   });
 
-  it("is not sent by who may not write in the chat: there is no box", async () => {
-    const readsChat = WRITER.filter((permission) => permission !== "chat:write");
-    const page = await chat(EXCHANGE, { permissions: readsChat });
-    expect(page.questions()).toHaveLength(3);
-    expect(page.area()).toBeUndefined();
+  it.each(["chat:write", "mcp:read"])(
+    "is not sent without %s: no box is drawn, nor announced while its runs are read",
+    async (denied) => {
+      const permissions = WRITER.filter((permission) => permission !== denied);
+      const page = await chat(EXCHANGE, { permissions });
+      expect(page.questions()).toHaveLength(3);
+      expect(page.area()).toBeUndefined();
+      const waiting = async (granted: string[]) => {
+        const skeleton = <AgentConversationSkeleton spaceId="spc_a" deleted={false} />;
+        const drawn = await mountNode(container(), skeleton, [testSpace("spc_a", granted)]);
+        const text = drawn.text();
+        drawn.unmount();
+        return text;
+      };
+      expect(await waiting(WRITER)).toContain("Visible par les membres autorisés");
+      expect(await waiting(permissions)).toBe("");
+    },
+  );
+
+  it("is followed to its end, unlike one that comes from elsewhere", async () => {
+    const runs = [...EXCHANGE];
+    const list = [chatOn(3)];
+    const page = await chat(runs, {
+      chat: list,
+      post: () => {
+        runs.push(message(5, 4));
+        return { ...structuredClone(runs[4]!), warnings: [] };
+      },
+    });
+    const { scroll } = page.propsOf(ThreadScroller)[0]!;
+    const follow = spyOn(scroll, "follow");
+    runs.push(message(4, 3));
+    list[0] = chatOn(4);
+    await signalled(page);
+    expect(page.questions()).toHaveLength(4);
+    expect(follow).not.toHaveBeenCalled();
+    await page.type("Question 5", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.questions()).toHaveLength(5);
+    expect(follow.mock.calls).toEqual([[true]]);
   });
 
   it("stays written when the conversation moved elsewhere, and leaves by a click alone", async () => {
@@ -266,7 +316,8 @@ describe("a message sent from the chat", () => {
     await page.settle();
     expect(page.questions()).toHaveLength(4);
     expect(page.written()).toEqual(["Et là ?"]);
-    expect(page.text()).toContain("La conversation a changé pendant que vous écriviez.");
+    const heard = page.elements().find(({ attributes }) => attributes.get("role") === "status");
+    expect(heard?.textContent).toBe("La conversation a changé pendant que vous écriviez.");
     expect(page.text()).toContain("Envoyer après le run #4");
     await enter(page);
     expect(sent).toEqual(["run_3"]);
@@ -275,16 +326,8 @@ describe("a message sent from the chat", () => {
   });
 
   it("answers the question it ends on, as a message of the same conversation", async () => {
-    const question = {
-      asked: { call_id: "c1", questions: [{ question: "Quel format ?", choices: [] }] },
-      answer: null,
-      awaiting: "user",
-      can_answer: true,
-      can_abandon: false,
-    };
-    const asks = message(3, 2, { status: "input_required", question } as Partial<EnrichedRun>);
     const sent: unknown[] = [];
-    const page = await chat([message(1, null), message(2, 1), asks], {
+    const page = await chat([message(1, null), message(2, 1), asking(3, 2)], {
       post: (path, { body }) => {
         sent.push([path, body.agent_conversation_id]);
         return new Promise(() => {});
@@ -293,6 +336,98 @@ describe("a message sent from the chat", () => {
     await page.type("PDF", page.area());
     await page.submit();
     expect(sent).toEqual([["/api/runs/{id}/answer", "chs_1"]]);
+  });
+
+  it("answers no question for who may not write in the chat, and says why", async () => {
+    const permissions = WRITER.filter((permission) => permission !== "mcp:read");
+    const runs = [message(1, null), message(2, 1), asking(3, 2)];
+    const page = await chat(runs, { permissions });
+    const disabled = () =>
+      within(() => page.byTestId("run-question")[0]!)
+        .elements()
+        .filter(({ tagName }) => tagName === "TEXTAREA" || tagName === "INPUT")
+        .map((field) => (propsOf(field) as { disabled?: boolean }).disabled);
+    expect(disabled()).toEqual([true]);
+    expect(page.said()).toContain("Votre rôle permet de relire vos conversations");
+    const ofRuns = await view(runs, { permissions });
+    expect(ofRuns.said()).not.toContain("Votre rôle permet de relire vos conversations");
+  });
+
+  it("says where its question was answered, when that is not in the conversation", async () => {
+    const asks = asking(3, 2);
+    const runs = [message(1, null), message(2, 1), asks];
+    const page = await chat(runs);
+    await page.moves(() => {
+      Object.assign(asks, { answered: true, answered_by_run_id: "run_4" });
+      runs.push(message(4, 3));
+    });
+    expect(page.questions()).toHaveLength(3);
+    expect(page.text()).not.toContain("L’agent travaille");
+    expect(linkOf(page, "Répondu dans le Run #4")).toBe(
+      "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_4",
+    );
+    await page.moves(() => void Object.assign(asks, { answered_by_run_id: null }));
+    const box = within(() => page.byTestId("exchange-message")[0]!);
+    expect(box.text()).toContain("Répondu dans un run que vous ne pouvez pas lire");
+  });
+});
+
+describe("the focus", () => {
+  /** How many times the box took it since the call. */
+  const taken = () => {
+    const create = document.createElement;
+    let times = 0;
+    const spy = spyOn(document, "createElement").mockImplementation((name: string) => {
+      const element = create(name);
+      if (name === "textarea") element.focus = () => void (times += 1);
+      return element;
+    });
+    return { times: () => times, [Symbol.dispose]: () => spy.mockRestore() };
+  };
+
+  it("goes to the box as a conversation opens, and never again", async () => {
+    docks = true;
+    using focus = taken();
+    const runs = [...EXCHANGE];
+    const list = [chatOn(3)];
+    const page = await chat(runs, { chat: list });
+    expect(focus.times()).toBe(1);
+    runs.push(message(4, 3));
+    list[0] = chatOn(4);
+    await signalled(page);
+    expect(page.questions()).toHaveLength(4);
+    expect(focus.times()).toBe(1);
+  });
+
+  it("goes to it as one starts, which its first message stored takes nothing from", async () => {
+    docks = true;
+    using focus = taken();
+    const runs = [...EXCHANGE];
+    const list: ReturnType<typeof chatOn>[] = [];
+    const page = await view(runs, {
+      permissions: WRITER,
+      chat: list,
+      startsFrom: "run_3",
+      post: (_path, { body }) => {
+        runs.push(message(4, 3));
+        list[0] = chatOn(4, { id: String(body.agent_conversation_id) });
+        return { ...structuredClone(runs[3]!), warnings: [] };
+      },
+    });
+    expect(focus.times()).toBe(1);
+    await page.type("Question 4", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.address()).toMatch(/^REPLACE chs_/);
+    expect(focus.times()).toBe(1);
+  });
+
+  it("is left where it is on a touch screen, and on the page of a run", async () => {
+    using focus = taken();
+    await chat();
+    docks = true;
+    await view(EXCHANGE, { permissions: WRITER });
+    expect(focus.times()).toBe(0);
   });
 });
 
@@ -407,6 +542,31 @@ describe("a conversation about to start from a run", () => {
     expect(page.text()).toContain("Envoyer après le run #4");
   });
 
+  it("opens the conversation its first answer made, once the list holds it, when it was lost", async () => {
+    const asks = asking(2, 1);
+    const runs = [message(1, null), asks];
+    const list: ReturnType<typeof chatOn>[] = [];
+    let id = "";
+    const page = await start(runs, {
+      chat: list,
+      post: (_path, { body }) => {
+        id = String(body.agent_conversation_id);
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await page.type("PDF", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.address()).toBe("POP chat");
+    Object.assign(asks, { answered: true, answered_by_run_id: "run_3" });
+    runs.push(message(3, 2));
+    list[0] = chatOn(3, { id });
+    await signalled(page, id);
+    expect(page.address()).toBe(`REPLACE ${id}`);
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+    expect(menuOf(page)).toEqual(["Renommer", "Retirer du chat"]);
+  });
+
   it("leaves its reader where they went while its first message was on its way", async () => {
     const launch = Promise.withResolvers<unknown>();
     const page = await start(EXCHANGE, { post: () => launch.promise });
@@ -442,6 +602,11 @@ describe("a conversation about to start from a run", () => {
       "may discuss nowhere, for want of writing in the chat",
       EXCHANGE,
       { permissions: WRITER.filter((permission) => permission !== "chat:write") },
+    ],
+    [
+      "may discuss nowhere, for want of the chat's tools",
+      EXCHANGE,
+      { permissions: WRITER.filter((permission) => permission !== "mcp:read") },
     ],
   ])("is unknown for a run its reader %s", async (_why, runs, over) => {
     const page = await start(runs, over);
@@ -562,7 +727,7 @@ describe("the way between the chat and the runs", () => {
   });
 
   const DISCUSS = "Discuter dans le Chat";
-  const OPEN = "Ouvrir dans le chat";
+  const OPEN = "Ouvrir dans le Chat";
   const without = (denied: string) => WRITER.filter((permission) => permission !== denied);
   const inConversation = { agent_conversation_id: "chs_1" };
   it.each<[string, Partial<EnrichedRun>, string[], string | undefined, string | undefined]>([
@@ -579,6 +744,7 @@ describe("the way between the chat and the runs", () => {
     ],
     ["one, without the chat", {}, without("chat:read"), undefined, undefined],
     ["one, without writing in the chat", {}, without("chat:write"), undefined, undefined],
+    ["one, without the tools of the chat", {}, without("mcp:read"), undefined, undefined],
     [
       "a message of theirs, without the chat",
       inConversation,

@@ -30,4 +30,18 @@ describe("ShellBreadcrumb", () => {
     expect(html).toContain("Runs-page-trail");
     expect(html).not.toContain("Earlier-page-trail");
   });
+
+  it("drops the parent of an agent sooner than another, for the agent's name to be read", () => {
+    const { publish } = breadcrumbStore.getState();
+    const agent = { id: "@acme/veille", name: "Veille", icon: null, color: null };
+    const parentOf = (next: object) => {
+      publish("runs", [{ label: "Parent" }, { label: "Veille", ...next }, { label: "Run #1" }]);
+      spyOn(breadcrumbStore, "getInitialState").mockReturnValue(breadcrumbStore.getState());
+      return render(<ShellBreadcrumb />).match(
+        /<li[^>]*class="([^"]*)"[^>]*><span[^>]*>Parent/,
+      )![1];
+    };
+    expect(parentOf({ agent })).toContain("@max-3xl/bar:hidden");
+    expect(parentOf({})).toContain("@max-xl/bar:hidden");
+  });
 });

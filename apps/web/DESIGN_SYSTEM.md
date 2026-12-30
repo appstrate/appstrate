@@ -212,8 +212,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
   - Then the trail (the last segment alone on a phone, or once a docked panel leaves the header
-    under 576 px, after the tile of a run's agent; where it lacks room, the parents are cut first,
-    never below 32 px), the page's controls and, from `md` up, the notification bell.
+    under 576 px, after the tile of a run's agent, whose own parent leaves under 768 px for its name
+    to be read; where it lacks room, the parents are cut first, never below 32 px), the page's
+    controls and, from `md` up, the notification bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
     44 px on touch.
@@ -407,7 +408,8 @@ leads back to the sheet.
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
     its own `className` (`text-primary`, `text-destructive`). Where the header has no
     room for words, a control is its icon alone (`TOOLBAR_PHONE_ICON`, `TOOLBAR_PHONE_LABEL`), its
-    label still its accessible name.
+    label still its accessible name. A run's way to the chat, beside its deeds, gives its words up
+    first (`TOOLBAR_YIELDING_ICON`), as the space's name does: its agent, number and status stay read.
   - `DetailBarSkeleton` holds the same places: a tile, the title when a cached row names it, a block
     per pill (`badges`) and per control (`actions`).
 - `PageHeading` with `variant="collection"` titles a level-one page: a list, the dashboard, a
@@ -1026,7 +1028,8 @@ picks a model uses this component.
     over it: it comes and goes without moving a line.
   - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
     with an exchange of theirs, whichever of its runs the page is of: the message follows the last one.
-    Its note has its row, said or not. A question that waits takes the message as its answer. The page
+    Its note has its row, said or not. A question that waits takes the message as its answer; one
+    answered by a run that is not in the thread has the note link to that run. The page
     then moves to the new run: what is drawn stays.
     - It takes what the agent's input declares at that run's version (`messageFields`): `＋` names the
       file fields, « Paramètres » holds the others in the launch form's own fields, and a required one
@@ -1641,12 +1644,15 @@ A conversation with an agent is one thread in two places: the chat page draws it
 | Versions                      | None: it is one branch                                   | « 1 / 2 »                                                                  |
 | Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                               |
 | « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                                 |
-| The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat » on a message of it, else « Discuter dans le Chat » |
+| The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le Chat » on a message of it, else « Discuter dans le Chat » |
 
 « Discuter dans le Chat » leads to `chat?run=<id>` (`agent-conversation-start.tsx`): the same page, on the
 branch that ends on that run, titled by the agent's name, with nothing in its « … » but its space. Nothing
 is stored before its first message is accepted; the conversation's own address then takes the place of
 that one, and nothing on screen is drawn again.
+
+In the chat, the box takes the focus as the assistant's does, once, when a conversation opens or starts.
+The thread goes to its end for what its reader sends; a run that comes from elsewhere moves nothing.
 
 ### The thread
 

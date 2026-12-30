@@ -13,7 +13,7 @@ import {
 import { ResourceErrorState } from "../../components/page-states";
 import { ResourceReadSpace } from "../../components/resource-read-space";
 import { useAgents } from "../../hooks/use-packages";
-import { usePermissions } from "../../hooks/use-permissions";
+import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useRun } from "../../hooks/use-runs";
 import { useChatPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import { isQueryInFlight } from "../../lib/query-state";
@@ -42,9 +42,10 @@ function RunToStartFrom({ runId, onStart, unknown }: Start) {
   const run = query.isPlaceholderData ? undefined : query.data;
   const agents = useAgents();
   const { can, ready: permissionsReady } = usePermissions();
+  const writesInChat = useWritesInChat();
   const chat = useChatPath();
   const [id] = useState(mintSessionId);
-  const starts = !!run && !run.agent_conversation_id && can("chat:write") && mayDiscuss(run);
+  const starts = !!run && !run.agent_conversation_id && writesInChat && mayDiscuss(run);
   const ready = starts && !isQueryInFlight(agents);
   useEffect(() => {
     if (!ready) return;

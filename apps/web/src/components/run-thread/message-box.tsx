@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import type RjsfForm from "@rjsf/core";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { useStore } from "zustand";
@@ -12,12 +13,15 @@ import { FieldError } from "@appstrate/ui/components/field";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Textarea } from "@appstrate/ui/components/textarea";
 import { cn } from "@appstrate/ui/cn";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import { isFocusInSidePanel, shouldAutofocusComposer } from "@appstrate/module-chat/composer-focus";
 import { COMPOSER_FRAME_CLASS, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useSendMessage } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
-import { usePermissions } from "../../hooks/use-permissions";
+import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
+import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
 import {
   fieldTitle,
@@ -27,6 +31,7 @@ import {
   takenByInput,
 } from "../../lib/agent-input";
 import { isAtRest, isTalkedTo } from "../../lib/exchange-message";
+import { answeredUnseen } from "../../lib/run-answer";
 import { errorMessage } from "../../lib/mutation-error";
 import { pendingQuestion } from "../../lib/pending-question";
 import { VERSION_DRAFT } from "../../lib/version-selector";
@@ -37,7 +42,12 @@ import { RunLaunchRecovery } from "../run-launch-recovery";
 import { SpaceReadersNote } from "../space-readers";
 import { AttachButton, MessageAttachments } from "./message-attachments";
 import { useAttach, useSettings } from "./message-fields";
-import { ThreadConversationContext, useMessageDraft, writesMessage } from "./thread-drafts";
+import {
+  ThreadConversationContext,
+  useMessageDraft,
+  useThreadDrafts,
+  writesMessage,
+} from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 const NONE: string[] = [];
@@ -53,7 +63,10 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const { t } = useTranslation(["agents", "chat"]);
   const { can } = usePermissions();
   const inChat = useContext(ThreadConversationContext) !== null;
-  const mayLaunch = can("agents:run") && (!inChat || can("chat:write"));
+  const writesInChat = useWritesInChat();
+  const mayLaunch = can("agents:run") && (!inChat || writesInChat);
+  const runPage = useRunPageLink();
+  const launched = useStore(useThreadDrafts(), (held) => held.launched);
   const viewerId = useStore(authStore, (s) => s.user?.id);
   const { last: row, known } = thread;
   const query = useRun(mayLaunch ? row.id : undefined);
@@ -89,6 +102,14 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const [dropped, setDropped] = useState<File[] | null>(null);
   const [over, setOver] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const area = useRef<HTMLTextAreaElement>(null);
+  // As the assistant's composer, when a conversation opens; what follows takes the focus from no one.
+  const onOpen = useEffectEvent(() => {
+    if (inChat && shouldAutofocusComposer() && !isFocusInSidePanel()) {
+      area.current?.focus({ preventScroll: true });
+    }
+  });
+  useEffect(() => onOpen(), []);
   const askedForm = useRef<RjsfForm>(null);
   const settingsForm = useRef<RjsfForm>(null);
   const { send, error, ...launcher } = useSendMessage(last, {
@@ -128,11 +149,25 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
     return true;
   };
 
+  /** Where the question of `run` has its answer; the run this page launched for it is about to be drawn. */
+  const answeredElsewhere = (run: EnrichedRun) => {
+    if (!run.answered_by_run_id) return answeredUnseen(run, t);
+    const by = thread.runs.find(({ id }) => id === run.answered_by_run_id);
+    const href = by && by.id !== launched && runPage(by);
+    if (!href) return t("run.message.wait");
+    return (
+      <Link to={href} className="underline underline-offset-2">
+        {t("run.answer.inRun", { number: by.runNumber })}
+      </Link>
+    );
+  };
   const waits = thread.failure
     ? t("run.thread.exchangeError")
-    : read && (!isTerminalRunStatus(read.status) || (known && read.answered))
+    : read && !isTerminalRunStatus(read.status)
       ? t("run.message.wait")
-      : null;
+      : known && read?.answered
+        ? answeredElsewhere(read)
+        : null;
   const says = [
     moved && t("run.message.moved"),
     missing.length > 0 &&
@@ -191,6 +226,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
       >
         <MessageAttachments input={input} fields={fields?.files} disabled={launcher.isPending} />
         <Textarea
+          ref={area}
           aria-label={t("run.message.label", { agent: agentName })}
           placeholder={
             pending === "answer"
@@ -272,6 +308,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
             </Popover>
           )}
           <p
+            role="status"
             className={cn(
               "text-muted-foreground mr-auto line-clamp-2 min-w-0 pl-2 text-xs max-sm:line-clamp-3",
               moved && "grow basis-60",

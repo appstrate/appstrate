@@ -175,6 +175,15 @@ export function ChatModulePage() {
       : null;
   const conversation = session === undefined ? unread?.conversation : session;
   const unstored = conversation === unread?.conversation && !!unread?.startsFrom;
+  // Stored by a first message whose answer never came: the list alone says so.
+  const listed = useActiveSessionRead(
+    transport,
+    (!conversationId && unread?.conversation.id) || "",
+    false,
+  ).session;
+  useEffect(() => {
+    if (listed) navigate(chat(listed.id), { replace: true });
+  }, [listed, navigate, chat]);
   const onStart = useCallback(
     (started: AgentConversationRow) => setHeld({ conversation: started, startsFrom }),
     [startsFrom],

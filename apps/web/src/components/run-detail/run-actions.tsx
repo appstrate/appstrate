@@ -7,7 +7,7 @@ import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
-import { usePermissions } from "../../hooks/use-permissions";
+import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { useChatPath, useCurrentSpaceId, useStudioPath } from "../../hooks/use-scope";
@@ -51,11 +51,20 @@ export function RunActions({
   const chat = useChatPath();
   const studio = useStudioPath();
   const canReach = useCanReach();
-  // The conversation of the reader's it is a message of, else the one it may start.
-  const inChat = run.agent_conversation_id
-    ? { href: chat(run.agent_conversation_id), starts: false }
-    : can("chat:write") && mayDiscuss(run)
-      ? { href: studio(chatStartRest(run.id), run.spaceId as SpaceId), starts: true }
+  const writesInChat = useWritesInChat();
+  // The reader's conversation with its agent it is a message of, else the one it may start.
+  const withAgent = run.agent_conversation_id
+    ? { href: chat(run.agent_conversation_id), label: t("run.openInChat") }
+    : writesInChat && mayDiscuss(run)
+      ? {
+          href: studio(chatStartRest(run.id), run.spaceId as SpaceId),
+          label: t("run.discussInChat"),
+        }
+      : undefined;
+  const toChat = run.message_session_id
+    ? { href: chat(run.message_session_id, "all"), label: t("run.openConversation") }
+    : withAgent && canReach(withAgent.href)
+      ? withAgent
       : undefined;
   const isRunning = !isTerminalRunStatus(run.status);
   const reviewsInput = canReadAgent && !gaveAnswer(run);
@@ -82,8 +91,7 @@ export function RunActions({
   return (
     <>
       <RunHeaderActions
-        inChat={inChat && canReach(inChat.href) ? inChat : undefined}
-        conversationHref={run.message_session_id ? chat(run.message_session_id, "all") : undefined}
+        toChat={toChat}
         onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}
         canRerun={canRerun}

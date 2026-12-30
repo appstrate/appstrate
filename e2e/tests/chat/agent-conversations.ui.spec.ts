@@ -10,6 +10,13 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../../fixtures/browser.fixture.ts";
 import { ALL_SPACES, addressesOf, atPath, runRest } from "../../helpers/addresses.ts";
 import type { ApiClient } from "../../helpers/api-client.ts";
+import {
+  createAskingAgent,
+  FOLDER,
+  launchUntilAsked,
+  NAME,
+  withAskingModel,
+} from "../../helpers/asking-agent.ts";
 import { withLocalChatModel } from "../../helpers/chat-model.ts";
 import { completionFrame } from "../../helpers/completion-stream.ts";
 import { menuItem } from "../../helpers/menu.ts";
@@ -146,6 +153,11 @@ async function say(page: Page, text: string) {
   await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toBeEnabled();
   await page.keyboard.press("Enter");
 }
+/** From the page of a run, whose box has the same name and stays until the chat is there. */
+async function discuss(page: Page) {
+  await page.getByRole("link", { name: "Discuter dans le Chat", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Ouvrir dans Runs", exact: true })).toBeVisible();
+}
 const rowOf = (page: Page, name: string) =>
   page.locator('[data-sidebar="menu-item"]', { hasText: name });
 const threadOf = (page: Page) => page.getByRole("main").getByRole("log");
@@ -187,23 +199,24 @@ test("a scheduled report opens two conversations, each with its own thread", asy
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
     const report = await scheduledReport(apiClient, agent);
     const reportPage = at.studio(runRest(agent, report));
-    const toChat = page.getByRole("link", { name: "Discuter dans le Chat", exact: true });
     const rows = page.locator('[data-sidebar="menu-item"]', { hasText: "Demande" });
 
     // Left without a message, it stores nothing.
     await page.goto(reportPage);
-    await toChat.click();
+    await discuss(page);
     await expect(page).toHaveURL(new RegExp(`/chat\\?run=${report}$`));
     await expect(parts(page)).toHaveCount(1);
     await expect(parts(page).last()).toContainText("Réponse rapport");
-    await expect(page.getByRole("link", { name: "Ouvrir dans Runs", exact: true })).toBeVisible();
-    await box(page).fill("Demande perdue");
+    // One types at once.
+    await expect(box(page)).toBeFocused();
+    await page.keyboard.type("Demande perdue");
+    await expect(box(page)).toHaveValue("Demande perdue");
     await page.goto(at.chat(org.defaultSpaceId));
     await expect(page.getByText("Aucune conversation pour l’instant")).toBeVisible();
 
     // Its first message stores it, under an address of its own.
     await page.goto(reportPage);
-    await toChat.click();
+    await discuss(page);
     await say(page, "Demande retards");
     await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
     const late = page.url();
@@ -216,7 +229,7 @@ test("a scheduled report opens two conversations, each with its own thread", asy
 
     // The report is no message of it: another one starts there.
     await page.goto(reportPage);
-    await toChat.click();
+    await discuss(page);
     await expect(parts(page)).toHaveCount(1);
     await say(page, "Demande tresorerie");
     await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
@@ -231,8 +244,9 @@ test("a scheduled report opens two conversations, each with its own thread", asy
     await expect(parts(page).last()).toHaveAttribute("aria-current", "true");
     await say(page, "Demande janvier");
     await expect(parts(page).last()).toContainText("Réponse janvier");
-    await page.getByRole("link", { name: "Ouvrir dans le chat", exact: true }).click();
+    await page.getByRole("link", { name: "Ouvrir dans le Chat", exact: true }).click();
     await expect(page).toHaveURL(cash);
+    await expect(page.getByRole("link", { name: "Ouvrir dans Runs", exact: true })).toBeVisible();
     await expect(parts(page)).toHaveCount(3);
     await expect(parts(page).last()).toContainText("Réponse janvier");
     await expect(threadOf(page)).not.toContainText("Demande retards");
@@ -240,6 +254,8 @@ test("a scheduled report opens two conversations, each with its own thread", asy
     // The other one is as it was, and goes on by itself at its address.
     await rowOf(page, "Demande retards").getByText("Demande retards").click();
     await expect(page).toHaveURL(late);
+    // The address changes before the thread does.
+    await expect(threadOf(page)).toContainText("Demande retards");
     await expect(parts(page)).toHaveCount(2);
     await say(page, "Demande relances");
     await expect(parts(page)).toHaveCount(3);
@@ -247,6 +263,26 @@ test("a scheduled report opens two conversations, each with its own thread", asy
     await expect(threadOf(page)).not.toContainText("Demande tresorerie");
     await expect(page).toHaveURL(late);
     await expect(rows).toHaveCount(2);
+  });
+});
+
+test("a question skipped in the chat is followed by the reply, in view", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  const message = Array.from({ length: 20 }, (_, i) => `Range la facture ${i + 1}`).join("\n");
+  await withAskingModel(apiClient, [FOLDER, NAME], async () => {
+    const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement");
+    const asking = await launchUntilAsked(apiClient, agent, message);
+    await page.goto(addressesOf(org).studio(runRest(agent, asking)));
+    await discuss(page);
+    await page.getByTestId("run-question").getByRole("button", { name: "Passer" }).click();
+    await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
+    await expect(parts(page)).toHaveCount(2);
+    await expect(parts(page).last().getByText("C'est noté.", { exact: true })).toBeInViewport();
+    await expectAtEnd(page);
   });
 });
 
@@ -263,7 +299,18 @@ test("a reply on the page of a run stores nothing in the chat", async ({
     await say(page, "Demande deux");
     await expect(parts(page).last()).toContainText("Réponse deux");
     await expect(page.getByRole("link", { name: "Discuter dans le Chat" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Ouvrir dans le chat" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Ouvrir dans le Chat" })).toHaveCount(0);
+    // Beside the open panel, the agent, the run's number and its status are read whole.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
+    for (const read of [
+      trail.getByText("Contrats", { exact: true }),
+      trail.getByRole("heading", { level: 1 }),
+      trail.locator("div", { hasText: /^succès$/ }),
+    ]) {
+      expect(await read.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await expect(read).toBeInViewport({ ratio: 1 });
+    }
     await page.goto(at.chat(ALL_SPACES));
     await expect(page.getByText("Aucune conversation pour l’instant")).toBeVisible();
   });
@@ -457,8 +504,7 @@ test("a file and a required setting go with one message, and the next one starts
     );
     const first = await runOnce(apiClient, agent, { message: "Demande un", periode: "T1" });
     await page.goto(at.studio(runRest(agent, first)));
-    await page.getByRole("link", { name: "Discuter dans le Chat", exact: true }).click();
-    await expect(page).toHaveURL(/\/chat\?run=/);
+    await discuss(page);
 
     const form = page.getByTestId("exchange-message");
     const period = form.getByRole("textbox", { name: /^Période/ });
@@ -680,6 +726,7 @@ test("who leaves the end while an answer is written is not taken back to it", as
       await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
       await expectAtEnd(page);
       await say(page, "Demande trois lentement");
+      await expect(parts(page)).toHaveCount(3);
       await expect(parts(page).last()).toContainText("Paragraphe 2.");
       // Without a gesture, and often enough to fall between a word drawn and its frame.
       const stood = await threadOf(page).evaluate(async (el) => {

@@ -100,8 +100,7 @@ function OpenedConversation({ conversation, onStored }: Opened) {
               setSent({ after: runId, runId: run.id });
               onStored?.();
             },
-            // One not known as stored is: a first message was accepted whose answer never came.
-            onMoved: () => (onStored ? onStored() : refreshChatSession(qc, id)),
+            onMoved: () => refreshChatSession(qc, id),
           }}
         >
           <ConversationThread conversation={conversation} last={last} panel={panel} />

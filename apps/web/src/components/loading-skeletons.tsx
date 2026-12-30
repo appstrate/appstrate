@@ -59,7 +59,7 @@ import { agentConfigurationSections } from "../lib/agent-configuration-sections"
 import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
-import { usePermissions } from "../hooks/use-permissions";
+import { usePermissions, useWritesInChat } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -1581,7 +1581,7 @@ export function ChatConversationSkeleton({ panelOpen }: { panelOpen?: boolean })
 
 /**
  * A conversation with an agent in the chat, below its own header, while its runs are read: its last
- * one and, for who may launch its agent (`deleted`: no one), the box to go on with it.
+ * one and, for who may go on with it (`deleted`, its agent: no one), the box.
  */
 export function AgentConversationSkeleton({
   spaceId,
@@ -1590,7 +1590,8 @@ export function AgentConversationSkeleton({
   spaceId: string | null;
   deleted: boolean;
 }) {
-  const box = usePermissions().can("agents:run") && !deleted;
+  const { can } = usePermissions();
+  const box = useWritesInChat() && can("agents:run") && !deleted;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ThreadSkeleton numbered={false} />

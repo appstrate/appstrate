@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStore } from "zustand";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
@@ -12,6 +13,7 @@ import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
 import { createThreadScroll } from "../../lib/thread-scroll";
 import { ThreadSkeleton } from "../loading-skeletons";
 import { RunsReadError } from "../runs-read-error";
+import { useThreadDrafts } from "./thread-drafts";
 import { ThreadPart, type ChooseVersion, type PartPanel } from "./thread-part";
 import { ThreadScroller } from "./thread-scroller";
 import type { Thread } from "./use-thread";
@@ -54,6 +56,11 @@ export function RunThread({
   const runPage = useRunPageLink();
   const words = useTranscriptWords("runs");
   const [scroll] = useState(createThreadScroll);
+  // A run that comes from elsewhere leaves the reader where they are: the one they sent does not.
+  const launched = useStore(useThreadDrafts(), (held) => held.launched);
+  useLayoutEffect(() => {
+    if (launched && !selected) scroll.follow(true);
+  }, [launched, selected, scroll]);
 
   const { runs, loading, failure, known, followed, turns, last } = thread;
   const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;

@@ -126,12 +126,12 @@ describe("the open conversation's read outcome", () => {
   });
 
   it("is of either kind: one with an agent is no conversation of the assistant's", () => {
-    const named = agentConversationRow({ id: "chs_1" });
+    const withAgent = agentConversationRow({ id: "chs_1" });
     for (const listed of [true, false]) {
       const qc = new QueryClient();
-      qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list(listed ? [named] : []));
-      qc.setQueryData(sessionQueryKey("org_1", "chs_1"), named);
-      expect(activeRead(qc)).toEqual({ session: named, error: null });
+      qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list(listed ? [withAgent] : []));
+      qc.setQueryData(sessionQueryKey("org_1", "chs_1"), withAgent);
+      expect(activeRead(qc)).toEqual({ session: withAgent, error: null });
       expect(activeRow(qc)).toBeUndefined();
     }
   });
