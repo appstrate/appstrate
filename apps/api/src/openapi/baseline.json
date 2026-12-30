@@ -5840,6 +5840,17 @@
                     "type": "string",
                     "minLength": 1
                   },
+                  "message": {
+                    "type": "object",
+                    "description": "What is said to the agent for this run, recorded with it: a text alone. `files` are refused (`400 validation_failed`), because the run executes on the caller's host, whose workspace the platform never provisions. Otherwise judged and refused as on `POST /api/agents/{scope}/{name}/run`: `agent_takes_no_message`, `message_required`, `message_too_large`, `agent_requires_parameters`.",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "At most 256 KiB in UTF-8."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "input": {
                     "type": "object",
                     "description": "Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions."
@@ -6974,7 +6985,7 @@
                     "description": "The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version."
                   },
                   "input": {
-                    "description": "What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.\n\nIt goes to the field the agent names as its message field. An agent that names none gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).\n\nThe messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none, or names it as its message field (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
+                    "description": "What the user says: a text, or a list of messages, whose last user messages are then the text, joined by a blank line. What the agent declares decides how it is read.\n\n**The agent takes a message** (`message` of `getAgentPackage`): the text is its message, as it is. Its parameters keep their default or stored values; when a required one has none, the call is refused (`400 agent_requires_parameters`): launch the agent with `runAgent`. The messages before are given to the agent as what the application reports, and recorded as the run's `reported_history`.\n\n**It takes none**: the text is the JSON object of its parameters, `{}` included, which its input schema judges. Any other text, or earlier messages, are refused (`400 agent_takes_no_message`, which names the parameters).\n\nTexts only; tool calls and reasoning items are accepted and dropped.\n\nWith `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).",
                     "anyOf": [
                       {
                         "type": "string"
@@ -7292,7 +7303,7 @@
             }
           },
           "400": {
-            "description": "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read or that does not fill the agent's fields, a function call left without its output or an output no call waits for, no space named, earlier messages for an agent that takes no `history`, or an input its schema refuses.",
+            "description": "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, or a text the agent cannot be given: it takes no message (`agent_takes_no_message`), needs one that is not blank (`message_required`), at most 256 KiB with the earlier messages (`message_too_large`), or requires a parameter that has no value (`agent_requires_parameters`); or parameters its schema refuses (`validation_failed`).",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -53034,7 +53045,7 @@
           },
           "message_withheld": {
             "type": "boolean",
-            "description": "Whether this run was given a message that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run."
+            "description": "Whether this run was given a message, or without one a history (`reported_history`), that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run."
           },
           "reported_history": {
             "type": ["array", "null"],
@@ -53513,7 +53524,7 @@
           },
           "message_field": {
             "type": ["string", "null"],
-            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
+            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
           },
           "of_assistant": {
             "type": "boolean",
@@ -61908,7 +61919,7 @@
           },
           "message_withheld": {
             "type": "boolean",
-            "description": "Whether this run was given a message that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run."
+            "description": "Whether this run was given a message, or without one a history (`reported_history`), that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run."
           },
           "reported_history": {
             "type": ["array", "null"],
@@ -62282,7 +62293,7 @@
           },
           "message_field": {
             "type": ["string", "null"],
-            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
+            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
           },
           "of_assistant": {
             "type": "boolean",

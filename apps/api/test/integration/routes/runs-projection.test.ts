@@ -319,13 +319,17 @@ describe("Enriched run projection", () => {
       expect(row).toEqual({ id: runId, file_counts: { input: 2, output: 0 } });
     });
 
-    it("reads result, input and client_tools from the database only when a selected field needs them", () => {
+    it("reads the unbounded columns from the database only when a selected field needs them", () => {
       const columnsRead = (fields: string[]) =>
         db
           .select(runColumnsFor(new Set(fields)))
           .from(runs)
           .toSQL().sql;
-      expect(columnsRead(["status"])).not.toMatch(/"(result|input|client_tools)"/);
+      const unbounded = /"(result|input|message|reported_history|client_tools)"/;
+      expect(columnsRead(["status"])).not.toMatch(unbounded);
+      expect(columnsRead(["message_withheld"])).not.toMatch(unbounded);
+      expect(columnsRead(["message"])).toContain('"message"');
+      expect(columnsRead(["reported_history"])).toContain('"reported_history"');
       expect(columnsRead(["client_tools"])).toContain('"client_tools"');
       expect(columnsRead(["file_counts"])).toContain('"input"');
       expect(columnsRead(["result"])).toContain('"result"');

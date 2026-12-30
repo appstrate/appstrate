@@ -58,7 +58,7 @@ import {
 } from "../../helpers/message-fixtures.ts";
 import { runEnded, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import { completionResponse } from "../../../../../e2e/helpers/completion-stream.ts";
-import { seedAgent, seedRun, seedSpace, seedSpacePackage } from "../../helpers/seed.ts";
+import { seedAgent, seedRun, seedSpace, seedSpacePackage, seedUpload } from "../../helpers/seed.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 import { clearTranscriptFault, failTranscriptInsert } from "../../helpers/transcript-fault.ts";
@@ -113,7 +113,10 @@ describe("a conversation and its author's assistant", () => {
     async function assistantRun(
       who: TestContext,
       entries = task,
-      overrides: Partial<Parameters<typeof seedRun>[0]> = {},
+      {
+        message = { text: "Résume ma semaine.", files: [] },
+        ...overrides
+      }: Partial<Parameters<typeof seedRun>[0]> = {},
     ) {
       const { packageId, scope } = await assistantOf(who);
       const run = await seedRun({
@@ -123,7 +126,8 @@ describe("a conversation and its author's assistant", () => {
         spaceId: scope.spaceId,
         userId: who.user.id,
         status: "success",
-        input: { message: "Résume ma semaine." },
+        message,
+        messageAuthored: message && true,
         ...overrides,
       });
       if (entries.length > 0) {
@@ -154,12 +158,15 @@ describe("a conversation and its author's assistant", () => {
         return (await response.json()) as Record<string, unknown>;
       };
       const runsOf = `/api/orgs/${ctx.orgId}/runs`;
-      expect(await read(`${runsOf}?fields=id,input,message_field,of_assistant`)).toMatchObject({
+      expect(
+        await read(`${runsOf}?fields=id,input,message,message_field,of_assistant`),
+      ).toMatchObject({
         data: [
           {
             id,
-            input: { message: "Résume ma semaine." },
-            message_field: "message",
+            input: null,
+            message: { text: "Résume ma semaine.", files: [] },
+            message_field: null,
             of_assistant: true,
           },
         ],
@@ -214,6 +221,33 @@ describe("a conversation and its author's assistant", () => {
       await chat.request(`/sessions/${id}`, "DELETE");
       const [left] = await db.select().from(runs).where(eq(runs.id, run.id));
       expect(left).toMatchObject({ status: "success", messageSessionId: null });
+    });
+
+    it("shows the files of what was asked as those of a message, whether or not a text came with them", async () => {
+      const { packageId, scope } = await assistantOf(ctx);
+      const upload = { name: "notes.txt", text: "Kiwi" };
+      for (const text of ["Lis ça.", " ", undefined]) {
+        script(() => "Lu.");
+        const files = [await seedUpload({ ...ctx, defaultSpaceId: scope.spaceId }, upload)];
+        const response = await app.request(`/api/agents/${packageId}/run`, {
+          method: "POST",
+          headers: {
+            ...authHeaders(ctx),
+            "X-Space-Id": scope.spaceId,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ message: { text, files } }),
+        });
+        expect(response.status, await response.clone().text()).toBe(201);
+        const run = await runEnded(((await response.json()) as { id: string }).id);
+        const [entry] = await chat.transcript(String((await reply(run.id)).body.id));
+        expect(entry).toMatchObject({ turn_id: run.id, role: "user" });
+        const { parts } = entry as Extract<PublicTranscriptEntry, { kind: "message" }>;
+        expect(parts as unknown[]).toEqual([
+          ...(text?.trim() ? [{ type: "text", content: text }] : []),
+          { type: "file", ...run.message!.files[0]!, spaceId: scope.spaceId },
+        ]);
+      }
     });
 
     it("gives the reasoning of the run back to the model that wrote it", async () => {
@@ -272,7 +306,7 @@ describe("a conversation and its author's assistant", () => {
             END,
           ] as TranscriptEntryBody[],
           {
-            input: n === 1 ? null : { message: `Demande ${name}` },
+            message: n === 1 ? null : { text: `Demande ${name}`, files: [] },
             previousRunId: ids.at(-1) ?? null,
             exchangeId: ids[0] ?? null,
           },
@@ -377,7 +411,7 @@ describe("a conversation and its author's assistant", () => {
     });
 
     it("opens on the answer of a run that was asked nothing, page after page", async () => {
-      const run = await assistantRun(ctx, task, { input: null });
+      const run = await assistantRun(ctx, task, { message: null });
       const { body } = await reply(run.id);
       const id = String(body.id);
       const page = async (query: string) => {
@@ -728,7 +762,7 @@ describe("a conversation and its author's assistant", () => {
             "X-Space-Id": scope.spaceId,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ input: { message: "Fais-le" } }),
+          body: JSON.stringify({ message: { text: "Fais-le" } }),
         });
         expect(response.status).toBe(201);
         const run = await runEnded(((await response.json()) as { id: string }).id);

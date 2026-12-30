@@ -326,6 +326,46 @@ describe("the readers of the message of a run", () => {
     expect(await seen(owner, id)).toMatchObject({ message: WORDS, reported_history: HISTORY });
   });
 
+  it("are told of a history reported without a message", async () => {
+    const { id } = await launch(authHeaders(runner), {});
+    await db.update(runs).set({ reportedHistory: HISTORY }).where(eq(runs.id, id));
+    expect(await seen(runner, id)).toEqual(WITHHELD);
+    expect(await seen(owner, id)).toMatchObject({
+      message: null,
+      message_withheld: false,
+      reported_history: HISTORY,
+    });
+  });
+
+  it("are told the same of what is withheld, whatever the fields they ask for", async () => {
+    const message = { message: WORDS, messageAuthored: false };
+    const history = { reportedHistory: HISTORY };
+    const given = { nothing: {}, message, history, both: { ...message, ...history } };
+    const { orgId, defaultSpaceId: spaceId } = owner;
+    for (const [what, columns] of Object.entries(given)) {
+      const { id } = await seedRun({
+        packageId: agent,
+        orgId,
+        spaceId,
+        userId: runner.user.id,
+        status: "success",
+        ...columns,
+      });
+      for (const reader of [supervisor, owner]) {
+        const withheld = reader === supervisor && what !== "nothing";
+        for (const beside of ["", "message,", "reported_history,", "message,reported_history,"]) {
+          const fields = `id,${beside}message_withheld`;
+          const res = await app.request(`/api/runs?fields=${fields}`, {
+            headers: authHeaders(reader),
+          });
+          const { data } = (await res.json()) as { data: EnrichedRun[] };
+          const flag = data.find((run) => run.id === id)?.message_withheld;
+          expect(flag, `${what}, ${fields}`).toBe(withheld);
+        }
+      }
+    }
+  });
+
   describe("after a re-run", () => {
     const again = (rerun_from: string, headers: Record<string, string>, body = {}) =>
       launch(headers, { rerun_from, ...body });

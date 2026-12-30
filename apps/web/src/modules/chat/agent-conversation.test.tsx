@@ -605,7 +605,7 @@ describe("« Relancer » under the last message of a conversation", () => {
     page.queryClient.getMutationCache().config = appClient.getMutationCache().config;
     await page.press();
     expect(toasted.mock.calls.map(([words]) => words)).toEqual([
-      "Cet agent ne reçoit pas de message : rien n’a été lancé.",
+      "Cet agent ne reçoit pas de message.",
     ]);
     toasted.mockRestore();
     expect(shown(page)).toBe("Question 1 Question 2 Question 3");

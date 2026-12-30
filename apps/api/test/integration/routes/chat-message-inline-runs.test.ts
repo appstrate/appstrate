@@ -129,6 +129,8 @@ describe("the inline runs of a chat message", () => {
         id: runs.id,
         status: runs.status,
         manifest: packages.draftManifest,
+        prompt: packages.draftContent,
+        message: runs.message,
         resolvedConnections: runs.resolvedConnections,
       })
       .from(runs)
@@ -269,6 +271,38 @@ describe("the inline runs of a chat message", () => {
     expect(refused).toContain("run_tree_integration_not_held");
     expect(await launchedRuns()).toHaveLength(3);
     expect(refused).toContain("To continue that run composed otherwise");
+  });
+
+  const TAKING = { "dev.appstrate/interaction": { message: { required: true } } };
+  it.each<[string, Record<string, unknown>, (text: string) => Record<string, unknown>]>([
+    [
+      "their message, when they take one",
+      { _meta: TAKING },
+      (text) => ({ prompt: TASK, message: { text } }),
+    ],
+    ["their prompt, when they take none", {}, (text) => ({ prompt: text, message: null })],
+  ])("continued twice, are told what is new in %s", async (_, declared, told) => {
+    const words = ["Les rouges.", "Les bleues.", "Les vertes."].map((text) => `${TASK} ${text}`);
+    const { manifest } = inline({});
+    const { message, prompt } = told(words[0]!);
+    const first = {
+      manifest: { ...manifest, ...declared },
+      prompt,
+      ...(message ? { message } : {}),
+    };
+    await say([start(inline({}, first)), "Fait."]);
+    for (const text of words.slice(1)) {
+      await say([
+        {
+          name: "appstrate_platform__continue_run",
+          arguments: { agent: "Tri", answer_to: "you", message: text },
+        },
+        "Fait.",
+      ]);
+    }
+    expect(await launchedRuns()).toMatchObject(
+      words.map((text) => ({ status: "success", manifest: declared, ...told(text) })),
+    );
   });
 
   it("continued, go on with the connection the call names in place of theirs", async () => {

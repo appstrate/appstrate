@@ -2021,6 +2021,12 @@ const canonicalRunsPaths = {
                   ],
                 },
                 spaceId: { type: "string", minLength: 1 },
+                message: {
+                  ...launchMessage,
+                  description:
+                    "What is said to the agent for this run, recorded with it: a text alone. `files` are refused (`400 validation_failed`), because the run executes on the caller's host, whose workspace the platform never provisions. Otherwise judged and refused as on `POST /api/agents/{scope}/{name}/run`: `agent_takes_no_message`, `message_required`, `message_too_large`, `agent_requires_parameters`.",
+                  properties: { text: launchMessage.properties.text },
+                },
                 input: {
                   type: "object",
                   description:

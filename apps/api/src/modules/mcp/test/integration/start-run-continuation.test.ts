@@ -23,6 +23,7 @@ import {
   type JsonRpcEnvelope,
 } from "../../../../../test/helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../../../../test/helpers/platform-app.ts";
+import { seedServedAgent } from "../../../../../test/helpers/responses-api.ts";
 import { inlineAgentManifest } from "../../../../../test/helpers/run-connection-fixtures.ts";
 import { installRuntimeBoundSystemPackages } from "../../../../../test/helpers/runtime-bound-system-packages.ts";
 import {
@@ -30,9 +31,7 @@ import {
   scriptModel,
   seedScriptedModel,
 } from "../../../../../test/helpers/scripted-model.ts";
-import { seedAgent, seedPublishedVersion } from "../../../../../test/helpers/seed.ts";
 import { setDefaultModel } from "../../../../services/org-models.ts";
-import { activatePackage } from "../../../../services/space-packages.ts";
 
 const app = getTestApp();
 await registerTestPlatformApp();
@@ -63,9 +62,7 @@ describe("MCP start_run with previous_response_id", () => {
     operator = await memberContext(owner, "member", "operator");
     await setDefaultModel(owner.orgId, await seedScriptedModel(owner.orgId));
     agentId = `@${owner.org.slug}/assistant`;
-    await seedAgent({ id: agentId, orgId: owner.orgId, createdBy: owner.user.id });
-    await seedPublishedVersion(agentId, "1.0.0");
-    await activatePackage({ orgId: owner.orgId, spaceId: owner.defaultSpaceId }, agentId);
+    await seedServedAgent(owner, "assistant");
     scriptModel(async () => "Done.");
   });
 
@@ -121,7 +118,7 @@ describe("MCP start_run with previous_response_id", () => {
           kind: "agent",
           scope,
           name: agent,
-          input: { message: "Et ensuite ?" },
+          message: { text: "Et ensuite ?" },
           previous_response_id: previous,
         });
       const own = await seedTurn(owner, agentId, { userId: operator.user.id });
@@ -134,6 +131,7 @@ describe("MCP start_run with previous_response_id", () => {
         previousRunId: own.id,
         exchangeId: own.id,
         userId: operator.user.id,
+        message: { text: "Et ensuite ?", files: [] },
       });
 
       const before = await db.$count(runs);

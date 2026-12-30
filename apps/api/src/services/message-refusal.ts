@@ -31,18 +31,22 @@ function openFields(requested: RequestedAgent, kept: (field: JSONSchema7) => boo
   );
 }
 
+/** A door that takes no file, or no parameter, says so: no refusal then asks its caller for one. */
+export interface DoorLimits {
+  sendsFiles?: boolean | undefined;
+  sendsParameters?: boolean | undefined;
+}
+
 /** What a launch says to its agent, through its door. */
-interface Said extends Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
+interface Said extends DoorLimits, Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
   /** The parameters it sends. */
   input?: Record<string, unknown> | undefined;
-  /** A door that takes no file, or no parameter, says so: no refusal then asks its caller for one. */
-  sendsFiles?: boolean;
-  sendsParameters?: boolean;
 }
 
 /**
  * Why an agent cannot be given what a launch says, if it cannot. What it declares decides of the
- * message. Then, a new request with one is refused for a required parameter that has no value and
+ * message: one that takes none is not started by a door that sends nothing else, even a blank one.
+ * Then, a new request with one is refused for a required parameter that has no value and
  * that this launch could not give (one its caller can still send is refused with the rest of the
  * parameters), and any other, which goes on with a request, for the parameters it sends.
  */
@@ -52,7 +56,8 @@ export function messageRefusal(
 ): ApiError | null {
   const declaration = readAgentMessage(requested.agent.manifest);
   const agent = nameOf(requested.agent);
-  switch (judgeMessage({ ...said, declaration })) {
+  const takesNothing = !declaration && !sendsParameters && said.newRequest;
+  switch (takesNothing ? "agent_takes_no_message" : judgeMessage({ ...said, declaration })) {
     case null:
       if (!said.newRequest) {
         return presentOrUndefined(input) ? answerTakesNoParameters(requested) : null;
@@ -88,8 +93,8 @@ export function messageRefusal(
         code: "message_required",
         title: "Message Required",
         detail:
-          `${agent} needs a message to start: send \`message\`, with ` +
-          (declaration?.attachments && sendsFiles ? "a `text`, `files` or both." : "a `text`."),
+          `${agent} needs a message to start, with ` +
+          (declaration?.attachments && sendsFiles ? "a text, files or both." : "a text."),
         param: "message",
       });
     case "message_too_large":
@@ -112,8 +117,8 @@ function withoutMessage(requested: RequestedAgent, newRequest: boolean): string 
   }
   const fields = openFields(requested, () => true);
   return fields.length > 0
-    ? `It is launched by its parameters, sent in \`input\`: ${named(fields)}.`
-    : "It is launched with nothing: it has no parameter to send either.";
+    ? `It is launched by its parameters, sent in \`input\` as a JSON object: ${named(fields)}.`
+    : "It has no parameter to send either: launch it with `{}` as `input`.";
 }
 
 function parametersRefusal(requested: RequestedAgent, sendsParameters: boolean): ApiError | null {
@@ -151,7 +156,7 @@ export function answerRequired({ agent }: RequestedAgent, runId: string): ApiErr
     detail:
       `${nameOf(agent)} waits for the answer to the question of run '${runId}': send a reply (` +
       '`POST /api/runs/{id}/answer`, `start_run` with `kind: "answer"`, or the output of its ' +
-      `\`${ASK_USER_TOOL_NAME}\` call)${readAgentMessage(agent.manifest) ? ", or a `message`" : ""}.`,
+      `\`${ASK_USER_TOOL_NAME}\` call)${readAgentMessage(agent.manifest) ? ", or a message" : ""}.`,
     param: "message",
   });
 }

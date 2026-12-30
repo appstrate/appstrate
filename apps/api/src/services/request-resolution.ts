@@ -36,7 +36,7 @@ import {
 } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
-import { answerRequired, messageRefusal } from "./message-refusal.ts";
+import { answerRequired, messageRefusal, type DoorLimits } from "./message-refusal.ts";
 import type { PackageSettingsInForce } from "./package-settings.ts";
 import type { ReplayedRun } from "./replayed-run.ts";
 import {
@@ -233,7 +233,7 @@ function withAddresses(
 }
 
 /** What the caller of a launch brings its run. */
-export interface LaunchRequest {
+export interface LaunchRequest extends DoorLimits {
   message?: LaunchMessage | undefined;
   /** What was said before, as the application that launches it reports it, oldest first. */
   reportedHistory?: readonly ReportedMessage[] | undefined;
@@ -330,7 +330,14 @@ export async function resolveRequest(
   const history = request.reportedHistory ?? replayed?.reportedHistory ?? [];
   const message = messageOf(request);
   const { answers, response } = await answerOf(caller.orgId, requested, request, !!message);
-  const refusal = messageRefusal(requested, { message, history, input, newRequest: !answers });
+  const refusal = messageRefusal(requested, {
+    message,
+    history,
+    input,
+    newRequest: !answers,
+    sendsFiles: request.sendsFiles,
+    sendsParameters: request.sendsParameters,
+  });
   if (refusal) throw refusal;
 
   const { agent, ...layers } = requested;

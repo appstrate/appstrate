@@ -70,8 +70,7 @@ describe("the application's tools on the Responses API", () => {
     bodies = [];
     agent = await seedServedAgent(api.ctx, "painter", {
       ...NOTE_TOOL,
-      fields: {},
-      _meta: { "dev.appstrate/interaction": { message: {} } },
+      message: {},
     });
   });
 

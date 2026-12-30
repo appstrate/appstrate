@@ -87,19 +87,34 @@ describe("messageRefusal", () => {
       injected: { _context_files: ["appfile://file_1"] },
     };
     expect(messageRefusal(inline, SAID)?.message).toBe(
-      "The inline agent takes no message. It is launched by its parameters, sent in `input`: `topic`.",
+      "The inline agent takes no message. It is launched by its parameters, sent in `input` as a JSON object: `topic`.",
     );
   });
 
   it("asks for a message in the forms the agent and the door take", () => {
-    const NEEDS = "Agent '@acme/agent' needs a message to start: send `message`, with";
+    const NEEDS = "Agent '@acme/agent' needs a message to start, with";
     const { agent } = requiring({}, { required: true, attachments: true });
     const nothing = { newRequest: true };
-    expect(messageRefusal({ agent }, nothing)?.message).toBe(
-      `${NEEDS} a \`text\`, \`files\` or both.`,
-    );
+    expect(messageRefusal({ agent }, nothing)?.message).toBe(`${NEEDS} a text, files or both.`);
     expect(messageRefusal({ agent }, { ...nothing, sendsFiles: false })?.message).toBe(
-      `${NEEDS} a \`text\`.`,
+      `${NEEDS} a text.`,
+    );
+  });
+
+  it("refuses to start an agent that takes no message by a door that sends nothing else", () => {
+    const silent = requiring({ topic: TEXT });
+    const blank = { newRequest: true, message: { text: " " } };
+    expect(messageRefusal(silent, blank)).toBeNull();
+    expect(messageRefusal(silent, { ...blank, sendsParameters: false })).toMatchObject({
+      code: "agent_takes_no_message",
+      message: expect.stringContaining("`topic`"),
+    });
+    // It goes on by the results of its calls.
+    const results = { newRequest: false, sendsParameters: false };
+    expect(messageRefusal(silent, results)).toBeNull();
+    expect(messageRefusal(requiring({}), { ...blank, sendsParameters: false })?.message).toBe(
+      "Agent '@acme/agent' takes no message. It has no parameter to send either: launch it with " +
+        "`{}` as `input`.",
     );
   });
 

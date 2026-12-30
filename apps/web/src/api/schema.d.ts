@@ -11617,7 +11617,7 @@ export interface components {
                     size: number;
                 }[];
             } | null;
-            /** @description Whether this run was given a message that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run. */
+            /** @description Whether this run was given a message, or without one a history (`reported_history`), that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run. */
             message_withheld: boolean;
             /** @description The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`. */
             reported_history: {
@@ -11838,7 +11838,7 @@ export interface components {
             exchange_id: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id: string | null;
-            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
+            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
             message_field: string | null;
             /** @description Whether the agent was its owner's personal assistant when the run was launched. */
             of_assistant: boolean;
@@ -11961,7 +11961,7 @@ export interface components {
                     size: number;
                 }[];
             } | null;
-            /** @description Whether this run was given a message that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run. */
+            /** @description Whether this run was given a message, or without one a history (`reported_history`), that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run. */
             message_withheld?: boolean;
             /** @description The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`. */
             reported_history?: {
@@ -12134,7 +12134,7 @@ export interface components {
             exchange_id?: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id?: string | null;
-            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
+            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
             message_field?: string | null;
             /** @description Whether the agent was its owner's personal assistant when the run was launched. */
             of_assistant?: boolean;
@@ -33261,6 +33261,7 @@ export interface operations {
                         metadata?: {
                             [key: string]: unknown;
                         };
+                        /** @description At most 256 KiB of text in UTF-8, all `text` parts together. */
                         parts: (({
                             /** @constant */
                             type: "text";
@@ -33372,7 +33373,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No configured model the chat can use, a model that cannot serve, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No configured model the chat can use, a model that cannot serve, or invalid body — including a message that is not a valid user message, a message whose text is too long (`message_too_large`), a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */
@@ -39674,11 +39675,13 @@ export interface operations {
                     /** @description The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. */
                     model: string;
                     /**
-                     * @description What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.
+                     * @description What the user says: a text, or a list of messages, whose last user messages are then the text, joined by a blank line. What the agent declares decides how it is read.
                      *
-                     *     It goes to the field the agent names as its message field. An agent that names none gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).
+                     *     **The agent takes a message** (`message` of `getAgentPackage`): the text is its message, as it is. Its parameters keep their default or stored values; when a required one has none, the call is refused (`400 agent_requires_parameters`): launch the agent with `runAgent`. The messages before are given to the agent as what the application reports, and recorded as the run's `reported_history`.
                      *
-                     *     The messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none, or names it as its message field (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.
+                     *     **It takes none**: the text is the JSON object of its parameters, `{}` included, which its input schema judges. Any other text, or earlier messages, are refused (`400 agent_takes_no_message`, which names the parameters).
+                     *
+                     *     Texts only; tool calls and reasoning items are accepted and dropped.
                      *
                      *     With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).
                      */
@@ -39840,7 +39843,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read or that does not fill the agent's fields, a function call left without its output or an output no call waits for, no space named, earlier messages for an agent that takes no `history`, or an input its schema refuses. */
+            /** @description An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, or a text the agent cannot be given: it takes no message (`agent_takes_no_message`), needs one that is not blank (`message_required`), at most 256 KiB with the earlier messages (`message_too_large`), or requires a parameter that has no value (`agent_requires_parameters`); or parameters its schema refuses (`validation_failed`). */
             400: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -41145,6 +41148,11 @@ export interface operations {
                         integrity?: string;
                     };
                     spaceId: string;
+                    /** @description What is said to the agent for this run, recorded with it: a text alone. `files` are refused (`400 validation_failed`), because the run executes on the caller's host, whose workspace the platform never provisions. Otherwise judged and refused as on `POST /api/agents/{scope}/{name}/run`: `agent_takes_no_message`, `message_required`, `message_too_large`, `agent_requires_parameters`. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text?: string;
+                    };
                     /** @description Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. */
                     input?: Record<string, never>;
                     /** @description Per-run dependency version overrides. Flat map `{ "@scope/dep": "draft" | "<semver|dist-tag>" }`; keys may name a declared skill OR integration. `"draft"` opts that dependency into its working copy and needs WRITE authority on THAT dependency — `403 draft_not_writable` naming it otherwise, since running an unpublished definition answers to its author whichever package declared it. Any other value replaces the manifest pin; an unsatisfiable pin aborts the run with `dependency_unresolved` (422). A key that names no declared skill or integration of the effective manifest is a `400 validation_failed` with an `errors[]` item `undeclared_dependency_override` on `dependency_overrides.<id>`, and it is raised BEFORE the authority gate — a typo is a malformed request, not a missing grant. */

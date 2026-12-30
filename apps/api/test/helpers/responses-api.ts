@@ -67,16 +67,6 @@ export async function applicationClient(
   return new OpenAI({ baseURL: served.baseURL, apiKey: key.rawKey, ...options });
 }
 
-const TEXT = { type: "string" };
-const MESSAGE_FIELD = { message: TEXT };
-export const CONVERSATION_FIELDS = {
-  ...MESSAGE_FIELD,
-  history: {
-    type: "array",
-    items: { type: "object", properties: { role: TEXT, text: TEXT } },
-  },
-};
-
 /** What an agent's manifest declares to have the platform's `note` tool. */
 export const NOTE_TOOL = {
   dependencies: { integrations: { "@appstrate/platform": "^1.0.0" } },
@@ -84,17 +74,22 @@ export const NOTE_TOOL = {
 };
 
 /**
- * A published agent, active in the context's default space; `fields` are its input's, `message` its
- * message field when it is among them.
+ * A published agent, active in the context's default space; `fields` are its input's, `message` the
+ * one it declares, which it requires by default, `null` for an agent that takes none.
  */
 export async function seedServedAgent(
   ctx: TestContext,
   name: string,
   {
-    fields = MESSAGE_FIELD,
+    fields = {},
+    message = { required: true },
     spaceId = ctx.defaultSpaceId,
     ...manifest
-  }: { fields?: Record<string, unknown>; spaceId?: string } & Record<string, unknown> = {},
+  }: {
+    fields?: Record<string, unknown>;
+    message?: { required?: boolean; attachments?: boolean } | null;
+    spaceId?: string;
+  } & Record<string, unknown> = {},
 ): Promise<string> {
   const id = `@${ctx.org.slug}/${name}`;
   await seedAgent({
@@ -108,9 +103,7 @@ export async function seedServedAgent(
       type: "agent",
       schema_version: "0.2",
       input: { schema: { type: "object", properties: fields } },
-      ...("message" in fields && !manifest.input
-        ? { _meta: { "dev.appstrate/interaction": { message_field: "message" } } }
-        : {}),
+      ...(message ? { _meta: { "dev.appstrate/interaction": { message } } } : {}),
       ...manifest,
     },
   });
@@ -122,7 +115,7 @@ export async function seedServedAgent(
 interface ResponsesSuite {
   served: ServedApp;
   ctx: TestContext;
-  /** An agent taking a `message`, whose model answers "Hello there." unless a test scripts it. */
+  /** An agent that needs a message to start, whose model answers "Hello there." unless a test scripts it. */
   agent: string;
   /** The client of an application of `ctx`'s own. */
   client: OpenAI;

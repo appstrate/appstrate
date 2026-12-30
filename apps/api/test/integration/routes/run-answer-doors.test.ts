@@ -119,8 +119,7 @@ describe("a run that asked", () => {
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     scriptModel(async () => "Done.");
     agentId = await seedServedAgent(ctx, "assistant", {
-      fields: {},
-      _meta: { "dev.appstrate/interaction": { message: {} } },
+      message: {},
     });
     shadowId = await seedInlineAgent({
       orgId: ctx.orgId,

@@ -45,12 +45,12 @@ You can talk to one of your agents directly, without the assistant in between (P
 
 - Until you send, you can pick another agent, or your assistant again. Your text and your files stay in the box; what you filled in the agent's other fields does not. Once your message is accepted, the conversation keeps its agent: to talk to another one, start another conversation.
 - The box asks for the fields the agent requires, a file included. **Settings** holds its other fields. The `/` menu, the model and the tools are the assistant's: the box of an agent has none of them.
-- If the agent does not take a file you attached, or if you still have to choose its field, the box says that the file will not be sent.
+- If the agent does not take a file you attached, or if you still have to say where it goes, the box says that the file will not be sent.
 - Nothing is saved before your message is accepted. If it is refused, everything stays in the box. If an account is missing, a window lets you connect it: click **Re-run** there, and your message is sent as you wrote it.
 
-**Which agents are listed.** Those you can run and that take a text as their [message](/features/agents#an-agent-people-talk-to), in the version **Run** would launch: your draft if you can edit the agent, else its latest published version. When you can write to none, the **To:** line is not shown. The usual reasons why an agent is not in the list:
+**Which agents are listed.** Those you can run and that take a [message](/features/agents#message), in the version **Run** would launch: your draft if you can edit the agent, else its latest published version. When you can write to none, the **To:** line is not shown. The usual reasons why an agent is not in the list:
 
-- it names no message field, its message field is not a text, or the space locks that field;
+- it takes no message, or a field the space locks has no value although the agent requires one, or a value the agent no longer accepts;
 - it is switched off in the space, or you cannot edit it and it has no published version;
 - something it needs is not there: its instructions, one of its skills, or an integration it requires that is switched off in the space. Its author or an administrator can repair it.
 
@@ -115,7 +115,7 @@ The assistant never changes its own settings: it proposes a change on a card. Th
 
 Once you select **Apply** or **Decline**, the card stays as it was, its buttons out of use, and the assistant goes on by itself with what you asked. It waits for your next message instead when you stop the message it was writing as you answered. If it cannot go on, a notice in the conversation says that your answer is taken into account and, when known, what prevented it: send a message to continue.
 
-**After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked and what it did, after the earlier runs it continued, and the assistant goes on from there.
+**After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked, files included (Preview), and what it did, after the earlier runs it continued, and the assistant goes on from there.
 
 While you preview a role, your assistant's settings and the cards are hidden, and the assistant has none of your integrations.
 
@@ -182,6 +182,7 @@ The conversation shows each run on one line with its status, then the files it p
 
 **What the model receives.** Text files and images go to the model. A model declared without vision gets no image and no PDF. PDFs are read natively by the OpenAI, Anthropic, Google Gemini (Preview) and OpenAI-compatible Chat Completions APIs. The Mistral Conversations adapter cannot send PDFs.
 
+- One message holds at most 256 KiB of text and fewer than 200 files. Past that it is refused, never cut (Preview).
 - One message sends at most 4 images and 4 PDFs, and one turn at most 700 KiB of PDFs.
 - Images are sent again for your three most recent messages. After that, the assistant opens an image of up to 700 KiB again when it needs to (Preview). A PDF is sent only on the turn it is attached or read.
 - The text of a text file is part of the conversation until a summary replaces it.
@@ -273,7 +274,7 @@ A skill the assistant loads by itself serves that message and shows as a chip wi
 Type `/` in the composer to list the skills the conversation can read and the agents you can launch. The list covers the spaces the conversation acts in, and shows skills even when automatic discovery is off.
 
 - **A skill** is added to your message as a chip. It is loaded in full with that message, and stays loaded while the message is in the history. It is not pinned.
-- **An agent** asks the assistant to run it. Type what you want after the command. The assistant builds the input, asks for what is missing, then launches the run. One message takes one agent. This needs the `start_run` tool of Appstrate on your assistant, which a new assistant has (Preview).
+- **An agent** asks the assistant to run it. Type what you want after the command: an agent that takes a [message](/features/agents#message) gets it in your own words (Preview). The assistant fills in the inputs, asks for what is missing, then launches the run. One message takes one agent. This needs the `start_run` tool of Appstrate on your assistant, which a new assistant has (Preview).
 
 If the list of launch instructions cannot be fetched, the launch fails with a gateway error (502) and nothing is sent. Later turns replay recent launch instructions within 64,000 characters. Older ones become a short note: launch the agent again.
 

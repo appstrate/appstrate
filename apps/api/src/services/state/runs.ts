@@ -150,7 +150,6 @@ import type {
 import { readAnsweringRuns, readRelatedRuns } from "./related-runs.ts";
 import { readSubRuns, runSums, summedRunColumns } from "./sub-runs.ts";
 import { ofAssistantSql } from "../assistant/lock.ts";
-import { REQUEST_FIELD } from "../assistant/request-field.ts";
 import type { extractRunAgentDenorm } from "../../lib/package-helpers.ts";
 
 export const RUN_HISTORY_FIELDS = ["checkpoint", "result"] as const;
@@ -309,6 +308,8 @@ function enrichedRunSelect(actor: Actor | null, fields: ReadonlySet<string> | nu
     apiKeyName: apiKeys.name,
     scheduleName: schedules.name,
     packageEphemeral: packages.ephemeral,
+    // Beside the history, which a read may leave out: `message_withheld` depends on it all the same.
+    hasReportedHistory: sql<boolean>`${runs.reportedHistory} is not null`,
     unread: unreadRunCondition(actor),
     // OUTPUT file count — correlated scalar subquery over `files`,
     // served by the `idx_files_run` (run_id-leading) index so the list
@@ -339,6 +340,7 @@ type EnrichedRunRow = {
   apiKeyName: string | null;
   scheduleName: string | null;
   packageEphemeral: boolean | null;
+  hasReportedHistory: boolean;
   unread: boolean;
   outputFileCount: number;
 };
@@ -425,15 +427,11 @@ function runRowToWireDto(row: RunProjection): Omit<RunWireDto, keyof ReadMessage
     previous_response_id: row.previousRunId,
     exchange_id: row.exchangeId,
     message_session_id: row.messageSessionId,
-    message_field: runMessageField(row),
+    message_field: row.messageField,
     of_assistant: row.ofAssistant,
     tool_call_count: row.toolCallCount,
   };
 }
-
-/** `message_field` of a run. An assistant takes a person's words too, in a field its manifest need not name. */
-const runMessageField = (row: Pick<RunProjection, "messageField" | "ofAssistant">): string | null =>
-  row.messageField ?? (row.ofAssistant ? REQUEST_FIELD : null);
 
 /**
  * Project the internal `runs.resolved_connections` snapshot into the
@@ -533,7 +531,8 @@ function mapEnrichedRun(
 ): EnrichedRun {
   const snapshot = readResolvedConnections(r.run.resolvedConnections);
   const readsAgent = canReadAgentInput || r.packageEphemeral === true;
-  const said = readRunMessage(r.run, actor, readsAgent, chatMessages);
+  const { hasReportedHistory } = r;
+  const said = readRunMessage({ ...r.run, hasReportedHistory }, actor, readsAgent, chatMessages);
   return {
     ...runRowToWireDto(r.run),
     input: readableInput(r.run, actor, readsAgent),

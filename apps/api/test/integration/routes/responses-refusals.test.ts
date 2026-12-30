@@ -10,19 +10,14 @@ import { describe, expect, it } from "bun:test";
 import OpenAI from "openai";
 import type { ResponseCreateParamsBase, ResponseInput } from "openai/resources/responses/responses";
 import { eq } from "drizzle-orm";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { runs } from "@appstrate/db/schema";
-import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { MAX_REFERENCED_RESPONSES } from "../../../src/services/responses/references.ts";
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { db } from "../../helpers/db.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
-import {
-  applicationClient,
-  CONVERSATION_FIELDS,
-  responsesSuite,
-  seedServedAgent,
-} from "../../helpers/responses-api.ts";
+import { applicationClient, responsesSuite, seedServedAgent } from "../../helpers/responses-api.ts";
 import {
   seedAgent,
   seedApiKey,
@@ -103,7 +98,6 @@ describe("what the Responses API refuses", () => {
 
     const said = (role: "user" | "assistant" | "system", content: string) => ({ role, content });
     const cases: [string, ResponseInput | string, { code: string; param: string }][] = [
-      ["an empty text", " ", { code: "invalid_request", param: "input" }],
       ["no message", [], { code: "invalid_request", param: "input" }],
       [
         "a conversation the assistant ends",
@@ -167,10 +161,9 @@ describe("what the Responses API refuses", () => {
         code: "invalid_request",
         param: `input[${MAX_REFERENCED_RESPONSES}]`,
       });
-      // One fewer is read, and refused for what the agent takes.
-      expect(await create({ input: input.slice(1) })).toMatchObject({
-        code: "agent_has_no_history_input",
-      });
+      // One fewer is read, as what was said before.
+      const read = await api.client.responses.create({ model: api.agent, input: input.slice(1) });
+      expect(read.status).toBe("completed");
     });
 
     it("earlier messages beside `previous_response_id`", async () => {
@@ -266,154 +259,120 @@ describe("what the Responses API refuses", () => {
 
     const TEXT = { type: "string" };
 
-    it("one without a `history` left for them, whatever takes the message, when there is some", async () => {
-      const input: ResponseInput = [
-        { role: "user", content: "Hi" },
-        { role: "assistant", content: "Hello" },
-        { role: "user", content: "Again" },
-      ];
-      const reader = await seedServedAgent(api.ctx, "reader", { fields: { question: TEXT } });
-      const listener = await seedServedAgent(api.ctx, "listener", {
-        fields: { history: CONVERSATION_FIELDS.history },
-        _meta: { "dev.appstrate/interaction": { message_field: "history" } },
-      });
-      for (const model of [api.agent, reader, listener]) {
-        expect(await create({ model, input })).toMatchObject({
-          status: 400,
-          code: "agent_has_no_history_input",
-          param: "input",
-          message: expect.stringContaining(
-            "declare a list named `history`, of objects with `role` and `text`, beside its message field",
-          ),
-        });
-      }
-    });
-
-    it("a text, for one that declares `history` alone", async () => {
-      const { history } = CONVERSATION_FIELDS;
-      const model = await seedServedAgent(api.ctx, "archivist", { fields: { history } });
-      expect(await create({ model })).toMatchObject({
-        status: 400,
-        code: "invalid_request",
-        param: "input",
-        message: expect.stringContaining("`history`"),
-      });
-    });
-
-    it("a text, for one that declares no field and refuses the others", async () => {
-      const model = await seedServedAgent(api.ctx, "closed", {
-        input: { schema: { type: "object", properties: {}, additionalProperties: false } },
-      });
-      expect(await create({ model })).toMatchObject({ status: 400, code: "validation_failed" });
-    });
-
-    describe("one that takes several fields", () => {
-      const NAMED = /(?=.*`topic` \(required\))(?=.*`tone` \(required\)).*`depth`(?! \()/;
-      const seedForm = () =>
-        seedServedAgent(api.ctx, "form", {
-          input: {
-            schema: {
-              type: "object",
-              properties: { topic: TEXT, tone: { ...TEXT, default: "warm" }, depth: TEXT },
-              required: ["topic", "tone"],
-            },
-          },
-        });
-
-      it("a text that is no JSON object, by the names of the fields", async () => {
-        const form = await seedForm();
-        for (const input of ["Hi", '["rain"]', "null"]) {
-          expect(await create({ model: form, input })).toMatchObject({
-            status: 400,
-            code: "invalid_request",
-            param: "input",
-            message: expect.stringMatching(NAMED),
-          });
-        }
-      });
-
-      it("a text, by the name of a required field that `properties` do not list", async () => {
-        const model = await seedServedAgent(api.ctx, "loose", {
-          input: {
-            schema: { type: "object", properties: { q: TEXT }, required: ["q", "extra"] },
-          },
-        });
-        expect(await create({ model, input: "Hi" })).toMatchObject({
-          status: 400,
-          code: "invalid_request",
-          message: expect.stringContaining("`q` (required), `extra` (required)"),
-        });
-      });
-
-      it("the same text once the space holds a value for one and locks it", async () => {
-        const form = await seedForm();
-        const stored = await getTestApp().request(`/api/agents/${form}/input-settings`, {
-          method: "PUT",
-          headers: { ...authHeaders(api.ctx), "Content-Type": "application/json" },
-          body: JSON.stringify({ values: { tone: "cold" }, locked_fields: ["tone"] }),
-        });
-        expect(stored.status).toBe(200);
-        expect(await create({ model: form, input: "Hi" })).toMatchObject({
-          code: "invalid_request",
-          message: expect.stringMatching(NAMED),
-        });
-      });
-    });
-
-    const FILE = { ...TEXT, format: "uri", contentMediaType: "application/pdf" };
-    const unfit: [string, object, string, string][] = [
-      ["a text too long", { ...TEXT, maxLength: 3 }, "Hello", "more than 3 characters"],
-      ["digits too long for a text", { ...TEXT, maxLength: 3 }, "12345", "more than 3 characters"],
-      ["quotes, which count", { ...TEXT, maxLength: 3 }, '"Hi"', "more than 3 characters"],
-      ["a word for a number", { type: "number" }, "many", "must be number"],
-      ["a number too large", { type: "number", maximum: 10 }, "42", "must be <= 10"],
-      ["a word for a list", { type: "array" }, "rain", "must be array"],
-      ["a list too short", { type: "array", minItems: 2 }, '["a"]', "fewer than 2 items"],
-      [
-        "a list too short, where nothing would do too",
-        { anyOf: [{ type: "array", minItems: 2 }, { type: "null" }] },
-        '["a"]',
-        "fewer than 2 items",
-      ],
-      ["an object that lacks a key", { type: "object", required: ["city"] }, "{}", "'city'"],
-      ["a word for a file", FILE, "report", "must be an 'upload://<id>' URI"],
-      [
-        "a list of words for files",
-        { type: "array", items: FILE },
-        '["report"]',
-        "'upload://<id>'",
-      ],
-      ["what a broken schema cannot judge", { enum: [] }, "42", "enum must have non-empty array"],
+    /** The refusal of what `input` says, whose `param` is always the parameter of this API it is in. */
+    const createOn = async (model: string, input: ResponseInput | string) => {
+      const refused = await create({ model, input });
+      expect(refused).toMatchObject({ status: 400, param: "input" });
+      // The client writes the status first.
+      return { code: refused.code, message: refused.message.replace(/^400 /, "") };
+    };
+    const history: ResponseInput = [
+      { role: "user", content: "Hi" },
+      { role: "assistant", content: "Hello" },
     ];
-    it.each(unfit)(
-      "%s, in the only field, by what is wrong with it",
-      async (_, q, input, reason) => {
-        const strict = await seedServedAgent(api.ctx, "strict", { fields: { q } });
-        expect(await create({ model: strict, input })).toMatchObject({
-          status: 400,
-          message: expect.stringContaining(reason),
-        });
-      },
-    );
 
-    it("an input its own schema refuses, whatever its message field took", async () => {
-      const strict = await seedServedAgent(api.ctx, "strict", {
+    it.each<[string, ResponseInput | string]>([
+      ["a text", "Hi"],
+      ["a blank text", " "],
+      ["a list in JSON", '["rain"]'],
+      ["a value in JSON", "null"],
+      ["an object cut short", '{"topic":'],
+      ["earlier messages", [...history, { role: "user", content: "Again" }]],
+      ["earlier messages before its parameters", [...history, { role: "user", content: "{}" }]],
+    ])("one that takes no message, sent %s: its fields are named", async (_, input) => {
+      const silent = await seedServedAgent(api.ctx, "silent", {
+        fields: { topic: TEXT, message: TEXT, history: { type: "array" } },
+        message: null,
+      });
+      expect(await createOn(silent, input)).toEqual({
+        code: "agent_takes_no_message",
+        message:
+          `Agent '${silent}' takes no message. It is launched by its parameters, sent in \`input\` ` +
+          "as a JSON object: `topic`, `history`, `message`.",
+      });
+    });
+
+    it("one that takes no message and no parameter, sent a text, until it is sent `{}`", async () => {
+      const mute = await seedServedAgent(api.ctx, "mute", { message: null });
+      const { code, message } = await createOn(mute, "Hi");
+      expect(code).toBe("agent_takes_no_message");
+      expect(message).toEndWith(
+        "It has no parameter to send either: launch it with `{}` as `input`.",
+      );
+      const response = await api.client.responses.create({ model: mute, input: "{}" });
+      expect(response.status).toBe("completed");
+    });
+
+    it("one whose schema refuses the parameters it is sent, a file among them", async () => {
+      const form = await seedServedAgent(api.ctx, "form", {
         input: {
           schema: {
             type: "object",
-            properties: { message: { ...TEXT, maxLength: 20 }, topic: TEXT },
-            required: ["message", "topic"],
+            properties: { topic: TEXT, count: { type: "number" } },
+            required: ["topic"],
           },
         },
-        _meta: { "dev.appstrate/interaction": { message_field: "message" } },
+        message: null,
+      });
+      for (const [input, reason] of [
+        ["{}", "input.topic"],
+        ['{"topic":"rain","count":"many"}', "input.count: must be number"],
+      ] as const) {
+        const { code, message } = await createOn(form, input);
+        expect(code).toBe("validation_failed");
+        expect(message).toContain(reason);
+      }
+      const reader = await seedServedAgent(api.ctx, "reader", {
+        fields: { doc: { ...TEXT, format: "uri", contentMediaType: "application/pdf" } },
+        message: null,
+      });
+      expect(await create({ model: reader, input: '{"doc":"report"}' })).toMatchObject({
+        status: 400,
+        code: "invalid_request",
+        message: expect.stringContaining("must be an 'upload://<id>' URI"),
+      });
+    });
+
+    it("one that requires a parameter no message can give, by its name and the launch that can", async () => {
+      const mixed = await seedServedAgent(api.ctx, "mixed", {
+        input: {
+          schema: {
+            type: "object",
+            properties: { topic: TEXT, tone: { ...TEXT, default: "warm" } },
+            required: ["topic", "tone"],
+          },
+        },
       });
       for (const input of ["Hi", '{"topic":"rain"}']) {
-        expect(await create({ model: strict, input })).toMatchObject({
-          status: 400,
-          code: "validation_failed",
-          message: expect.stringContaining("input.topic"),
+        expect(await createOn(mixed, input)).toEqual({
+          code: "agent_requires_parameters",
+          message:
+            `Agent '${mixed}' cannot start on a message alone. It requires \`topic\`, with no default ` +
+            "value, which only a launch that takes parameters can give " +
+            "(`input` of `POST /api/agents/{scope}/{name}/run`).",
         });
       }
+    });
+
+    it("one that needs a message, sent a blank one", async () => {
+      for (const input of ["", " ", [...history, { role: "user" as const, content: "\n" }]]) {
+        expect(await createOn(api.agent, input)).toEqual({
+          code: "message_required",
+          message: `Agent '${api.agent}' needs a message to start, with a text.`,
+        });
+      }
+    });
+
+    it("a message and what was said before it, longer than 256 KiB together", async () => {
+      const long = "é".repeat(AGENT_MESSAGE_MAX_BYTES / 2 - 1);
+      expect(await createOn(api.agent, `${long}abc`)).toMatchObject({ code: "message_too_large" });
+      const told: ResponseInput = [...history, { role: "user", content: long }];
+      expect(await createOn(api.agent, told)).toEqual({
+        code: "message_too_large",
+        message: expect.stringContaining("the history reported with it included"),
+      });
+      const alone = await api.client.responses.create({ model: api.agent, input: long });
+      expect(alone.status).toBe("completed");
     });
   });
 

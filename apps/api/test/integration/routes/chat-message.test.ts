@@ -23,9 +23,6 @@ import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
-import { authorNow } from "../../../src/services/chat-messages/author.ts";
-import { openSession } from "../../../src/services/chat-messages/conversation.ts";
-import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { acquirePiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -257,22 +254,14 @@ describe("a message of the chat", () => {
     ["line breaks", "\n"],
     ["quotes", '"'],
     ["control characters", "\u0001"],
+    ["accented letters", "é"],
   ])("is stored and read whole at the limit of a message, made of %s", async (_name, character) => {
     const { requests } = script(() => "Lu.");
     const id = chat.newId();
     await chat.say(id, "Bonjour");
-    const text = `a${character.repeat(AGENT_MESSAGE_MAX_BYTES - 2)}z`;
-    // The route counts the JSON of a message: it is launched past it.
-    const launched = await launchMessage({
-      author: (await authorNow(ctx.orgId, ctx.user.id, undefined))!,
-      chatSessionId: id,
-      conversation: openSession(id, ctx.orgId, ctx.user.id, [ctx.defaultSpaceId]),
-      choices: {},
-      model: {},
-      opening: { message: { id: "msg_long", role: "user", parts: [{ type: "text", text }] } },
-    });
-    if (!("started" in launched)) throw new Error("The message was refused");
-    await launched.started.ended;
+    const repeated = (AGENT_MESSAGE_MAX_BYTES - 2) / Buffer.byteLength(character);
+    const text = `a${character.repeat(repeated)}z`;
+    await chat.say(id, text);
 
     const stored = (await chat.transcript(id)).findLast(
       (entry) => entry.kind === "message" && entry.role === "user",
@@ -295,9 +284,9 @@ describe("a message of the chat", () => {
       ],
       ["a message carrying nothing", { message: message([{ type: "text", text: "" }]) }, "message"],
       [
-        "a message over the size cap",
-        { message: message([{ ...text, text: "a".repeat(300_000) }]) },
-        /message/,
+        "a message of too many parts",
+        { message: message(Array(201).fill(text)) },
+        /message\.parts/,
       ],
       [
         "the browser's own history",
@@ -326,6 +315,23 @@ describe("a message of the chat", () => {
       await expectNothingWritten();
       // The conversation is free, if it was created at all.
       if (await chat.row(id)) expect(await chat.session(id)).toMatchObject({ generating: false });
+    });
+
+    it.each([
+      ["one byte over the limit", ["a".repeat(AGENT_MESSAGE_MAX_BYTES + 1)]],
+      ["over it in bytes, not in letters", [`a${"é".repeat(AGENT_MESSAGE_MAX_BYTES / 2)}`]],
+      ["over it by its parts together", ["a".repeat(AGENT_MESSAGE_MAX_BYTES), "a"]],
+      ["over it, all of it blank", [" ".repeat(AGENT_MESSAGE_MAX_BYTES + 1)]],
+    ])("a text %s", async (_name, texts) => {
+      const id = chat.newId();
+      const parts = texts.map((each) => ({ type: "text", text: each }));
+      expect(await problemOf(await chat.post(id, { message: message(parts) }))).toMatchObject({
+        status: 400,
+        code: "message_too_large",
+        param: "message",
+      });
+      expect(await chat.row(id)).toBeUndefined();
+      await expectNothingWritten();
     });
 
     it("an organization without a model", async () => {

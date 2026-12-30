@@ -28,6 +28,7 @@ import { runs } from "@appstrate/db/schema";
 import { prefixedId } from "@appstrate/db/ids";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getEnv } from "@appstrate/env";
+import { isBlankMessage, type RecordedMessage } from "@appstrate/core/agent-message";
 import { FILE_URI_PREFIX, UPLOAD_URI_PREFIX } from "@appstrate/core/file-uri";
 import { logger } from "../lib/logger.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -59,12 +60,18 @@ import {
 } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import type { IntegrationManifestCache } from "../services/integration-service.ts";
-import { collectFileRefs, resolveParameters } from "../services/request-resolution.ts";
+import {
+  collectFileRefs,
+  resolveParameters,
+  type RequestedAgent,
+} from "../services/request-resolution.ts";
+import { messageRefusal } from "../services/message-refusal.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
   dependencyOverridesSchema,
   runInputSchema,
+  runMessageSchema,
 } from "../lib/launch-schemas.ts";
 import {
   insertShadowPackage,
@@ -118,6 +125,10 @@ async function assertSandboxEgressEnforceable(
  */
 const CONTEXT_SNAPSHOT_MAX_BYTES = 16 * 1024;
 
+/** Why the platform's files never reach a remote run. */
+const NOT_PROVISIONED =
+  "the run executes on the caller's host, whose workspace the platform does not provision";
+
 export const CreateRemoteRunBodySchema = z
   .object({
     // Two source shapes:
@@ -167,6 +178,13 @@ export const CreateRemoteRunBodySchema = z
         .strict(),
     ]),
     spaceId: z.string().min(1),
+    message: runMessageSchema
+      .extend({
+        files: z
+          .never(`A remote run takes a \`text\` alone, without files: ${NOT_PROVISIONED}.`)
+          .optional(),
+      })
+      .optional(),
     input: runInputSchema.optional().default({}),
     // Per-run dependency version overrides — run-level, applies to
     // both source shapes. `"draft"` opts a declared skill/integration into its
@@ -228,13 +246,27 @@ function assertNoPlatformFileRefs(
       const scheme = ref.kind === "upload" ? UPLOAD_URI_PREFIX : FILE_URI_PREFIX;
       throw invalidRequest(
         `Field '${ref.member}' references a platform-stored file (${scheme}) which is ` +
-          "not supported on remote runs — the run executes on the caller's host, whose workspace " +
-          "the platform does not provision. Inline the content as a " +
+          `not supported on remote runs — ${NOT_PROVISIONED}. Inline the content as a ` +
           "'data:<mime>;name=<file>;base64,<payload>' URI instead.",
         ref.member,
       );
     }
   }
+}
+
+/** The message its run records, judged as on every door that launches one. */
+function judgedMessage(
+  requested: RequestedAgent,
+  { message, input }: Pick<z.infer<typeof CreateRemoteRunBodySchema>, "message" | "input">,
+): RecordedMessage | null {
+  const refusal = messageRefusal(requested, {
+    message,
+    input,
+    newRequest: true,
+    sendsFiles: false,
+  });
+  if (refusal) throw refusal;
+  return message?.text && !isBlankMessage(message) ? { text: message.text, files: [] } : null;
 }
 
 export function createRunsRemoteRouter() {
@@ -285,6 +317,7 @@ export function createRunsRemoteRouter() {
 
       let agentForRun: LoadedPackage;
       let overrideVersionLabel: string | undefined;
+      let message: RecordedMessage | null;
       let effectiveInput: Record<string, unknown> | null;
       // Attribution path counter — emitted once per request so we can
       // track the inline-vs-registry split over time.
@@ -355,6 +388,7 @@ export function createRunsRemoteRouter() {
         // refused (400 `locked_input_field`). There is no schedule layer here.
         const settings = await getPackageSettingsInForce({ orgId, spaceId }, agentForRun.id);
         inheritedModelIds = settings.modelIds;
+        message = judgedMessage({ agent: agentForRun, settings }, body);
         // The manifest is server-authored (came from our own catalog), so
         // structural validation is unnecessary — only the AJV schema check.
         const parameters = resolveParameters({
@@ -442,6 +476,7 @@ export function createRunsRemoteRouter() {
           },
         });
 
+        message = judgedMessage({ agent: preflight.agent }, body);
         await assertSandboxEgressEnforceable(
           preflight.agent.manifest as unknown as Record<string, unknown>,
           preflight.manifestCache,
@@ -481,6 +516,7 @@ export function createRunsRemoteRouter() {
           actor,
           agent: agentForRun,
           ...(overrideVersionLabel ? { overrideVersionLabel } : {}),
+          message,
           input: effectiveInput,
           dependencyOverrides,
           launchOverrides,

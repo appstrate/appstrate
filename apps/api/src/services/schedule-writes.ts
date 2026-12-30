@@ -38,6 +38,7 @@ import { isUserPrincipal } from "../lib/principal.ts";
 import { getSpaceScope, type SpaceScope } from "../lib/scope.ts";
 import { callerOrgRole } from "../lib/view-as.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
+import { assertAssistantActor } from "./assistant/launch.ts";
 import { auditDiff, type ContextAuditInput } from "./audit.ts";
 import { getEndUser } from "./end-users.ts";
 import {
@@ -326,6 +327,12 @@ export async function prepareScheduleCreate(
   // Request-local refusals first — no lookup needed to answer them.
   assertFirable(data.cron_expression, data.timezone);
 
+  // Who it acts for, then what it asks. Before resolving the actor, so a refused caller cannot
+  // probe who is a member.
+  assertMayGovern(c, selectedActor(data.actor), "name");
+  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : getActor(c);
+  await assertScheduleActorValid(actor, scope.orgId, scope.spaceId);
+
   const packageSettings =
     firing?.packageSettings ?? (await getPackageSettingsInForce(scope, agent.id));
   // A creation chooses every selector it carries, so each is judged.
@@ -348,10 +355,6 @@ export async function prepareScheduleCreate(
     effectiveAgent.manifest as unknown as Record<string, unknown>,
   );
 
-  // Before resolving the actor, so a refused caller cannot probe who is a member.
-  assertMayGovern(c, selectedActor(data.actor), "name");
-  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : getActor(c);
-
   // For its 404: the cascade below falls through silently on an unknown id.
   await assertExplicitModelExists(scope.orgId, data.model_id_override);
   // A schedule has no payer: its EFFECTIVE model (override, else the agent's model here,
@@ -372,9 +375,8 @@ export async function prepareScheduleCreate(
     );
   }
 
-  // Armed: its actor must be able to fire it, and its connection choice is made now — under
-  // the governance read here, which the insert re-checks.
-  await assertScheduleActorValid(actor, scope.orgId, scope.spaceId);
+  // Armed: its connection choice is made now — under the governance read here, which the insert
+  // re-checks.
   const judgedGovernance = await readScheduleGovernance(
     scope.spaceId,
     agent.id,
@@ -474,6 +476,18 @@ export async function prepareScheduleUpdate(
       data.timezone ?? existing.timezone,
     );
   }
+
+  // Who it acts for, then what it asks.
+  assertMayGovern(c, selectedActor(data.actor), "name");
+  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : undefined;
+  // `package_schedules_exactly_one_actor` guarantees exactly one of the two ids.
+  const existingActor = actorFromIds(existing.userId, existing.endUserId)!;
+  const actorChanged =
+    !!actor && (actor.type !== existingActor.type || actor.id !== existingActor.id);
+  const nextActor = actor ?? existingActor;
+  const armed = data.enabled ?? existing.enabled;
+  if (armed) await assertScheduleActorValid(nextActor, scope.orgId, scope.spaceId);
+  if (actor) await assertAssistantActor(existing.packageId, actor);
 
   const packageSettings =
     firing?.packageSettings ?? (await getPackageSettingsInForce(scope, existing.packageId));
@@ -576,19 +590,10 @@ export async function prepareScheduleUpdate(
     }
   }
 
-  assertMayGovern(c, selectedActor(data.actor), "name");
-  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : undefined;
-
-  // `package_schedules_exactly_one_actor` guarantees exactly one of the two ids.
-  const existingActor = actorFromIds(existing.userId, existing.endUserId)!;
-  const actorChanged =
-    !!actor && (actor.type !== existingActor.type || actor.id !== existingActor.id);
-
   // The stored picks are the previous identity's connections: dropped unless the patch brings its own.
   let connectionOverrides =
     actorChanged && data.connection_overrides === undefined ? null : data.connection_overrides;
 
-  const nextActor = actor ?? existingActor;
   let nextOverrides =
     connectionOverrides !== undefined ? connectionOverrides : existing.connection_overrides;
   // Form, on the same trigger as the dependency map above.
@@ -626,8 +631,7 @@ export async function prepareScheduleUpdate(
     !sameRecord(nextOverrides, existing.connection_overrides, sameSet) ||
     !sameRecord(effectiveDependencyOverrides, existing.dependency_overrides, (x, y) => x === y);
   let warnings: ResolutionFieldError[] | null = null;
-  if (data.enabled ?? existing.enabled) {
-    await assertScheduleActorValid(nextActor, scope.orgId, scope.spaceId);
+  if (armed) {
     // A version that cannot resolve already fails every tick; it must not block a rename.
     const definition = await firedDefinition().catch((err: unknown) => {
       if (err instanceof ApiError) return null;

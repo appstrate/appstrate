@@ -25,6 +25,7 @@ function view(overrides: Partial<AgentLaunchView> = {}): AgentLaunchView {
     version: "1.2.0",
     title: "Weekly report",
     description: "Summarizes the week.",
+    message: null,
     input: {
       schema: {
         type: "object",
@@ -89,25 +90,24 @@ describe("renderAgentPrompt", () => {
     expect(text).not.toContain("STORED-VALUE");
   });
 
-  it("names the field of the user's words where the agent names one", () => {
-    expect(renderAgentPrompt(view())).not.toContain("message_field");
-    const { input } = view();
-    const text = renderAgentPrompt(view({ input: { ...input, message_field: "topic" } }));
-    expect(text).toContain('"message_field": "topic"');
-    expect(text).toContain("- `message_field`: the field that holds what the user says");
-  });
+  it("makes the request the message of an agent that takes one, and of no other", () => {
+    const silent = renderAgentPrompt(view(), "Last week");
+    expect(callOf(silent)).not.toHaveProperty("message");
+    expect(silent).not.toMatch(/"message"|`message\./);
+    expect(silent).toContain("Build `input` from the request");
 
-  it("leaves out a message field that takes no words of a launch", () => {
-    const { input } = view();
-    const locked = { ...input, message_field: "topic", locked_fields: ["topic"] };
-    expect(renderAgentPrompt(view({ input: locked }))).not.toContain("message_field");
-    const file = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
-    const schema = { type: "object", properties: { document: file } } as const;
-    const text = renderAgentPrompt(
-      view({ input: { ...input, schema, message_field: "document" } }),
-    );
-    expect(text).not.toContain("message_field");
-    expect(text).toContain("File fields");
+    const optional = renderAgentPrompt(view({ message: { required: false, attachments: false } }));
+    expect(callOf(optional)).toMatchObject({ message: {}, input: {} });
+    expect(optional).toContain('"message": {\n    "required": false,\n    "attachments": false');
+    expect(optional).toContain("- `message.text`: the request in the user's own words, whole.");
+    expect(optional).toContain("When it is empty, send none.");
+    expect(optional).not.toContain("message.files");
+
+    const required = renderAgentPrompt(view({ message: { required: true, attachments: true } }));
+    expect(required).toContain("When it is empty and brings no file, ask for it");
+    expect(required).toContain("- `message.files`: the URI of each file that comes");
+    expect(required).toContain("Files go in `message.files`, as URIs");
+    expect(required).toContain("`createUpload`");
   });
 
   it("names this server's tools bare and the agent's space in every call", () => {

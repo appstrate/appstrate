@@ -178,8 +178,7 @@ describe("chat_session_update SSE fan-out", () => {
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     script(() => "Done.");
     const agent = await seedServedAgent(ctx, "agent", {
-      fields: {},
-      _meta: { "dev.appstrate/interaction": { message: {} } },
+      message: {},
     });
     const reader = await memberContext(ctx, "admin");
     const recipient = (runId: string, who: TestContext) => ({

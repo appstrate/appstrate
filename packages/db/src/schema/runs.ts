@@ -292,7 +292,6 @@ export const runs = pgTable(
     exchangeId: text("exchange_id"),
     // The input field that holds what the person says, named by the manifest the run executes
     // (`readAgentMessageField`). NULL when it names none, or for a run created before the column.
-    // An assistant's may name none: `ofAssistant` tells its runs (`runRowToWireDto`, apps/api).
     messageField: text("message_field"),
     // The top-level fields of `input` that the person gave from the dashboard, a value other than the
     // one each had without them: they read them back whatever their role. Never one that the author,

@@ -49,7 +49,6 @@ import {
 import type { Assistant } from "./assistant.ts";
 import { listToolsToPropose } from "./remote-listing.ts";
 import { touchedThing, type ChangeRequest, type RequestOf } from "./change-requests.ts";
-import { REQUEST_FIELD } from "./request-field.ts";
 import {
   fitModel,
   readAssistantState,
@@ -468,8 +467,7 @@ function assertWritingAsked(
 
 const scheduleShown = (schedule: ScheduleWireDto): ScheduleShown => ({
   name: schedule.name,
-  request:
-    typeof schedule.input?.[REQUEST_FIELD] === "string" ? schedule.input[REQUEST_FIELD] : null,
+  request: schedule.message?.text ?? null,
   cron_expression: schedule.cron_expression,
   timezone: schedule.timezone,
   enabled: schedule.enabled,
@@ -496,7 +494,8 @@ async function planSchedule(
         name,
         cron_expression,
         timezone,
-        input: { [REQUEST_FIELD]: request },
+        message: { text: request },
+        input: {},
         ...(connections ? { connection_overrides: connections } : {}),
       },
     });
@@ -523,7 +522,7 @@ async function planSchedule(
     ...(name !== undefined ? { name } : {}),
     ...(cron_expression !== undefined ? { cron_expression } : {}),
     ...(timezone !== undefined ? { timezone } : {}),
-    ...(request !== undefined ? { input: { ...existing.input, [REQUEST_FIELD]: request } } : {}),
+    ...(request !== undefined ? { message: { text: request } } : {}),
     ...(enabled !== undefined ? { enabled } : {}),
   };
   if (Object.keys(data).length === 0) {

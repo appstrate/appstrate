@@ -729,7 +729,7 @@ const typedTexts = (entries: readonly TranscriptEntryBody[]): string[] =>
       : [],
   );
 
-const sentTexts = (message: SubmittedChatMessage | undefined): string[] =>
+export const sentTexts = (message: SubmittedChatMessage | undefined): string[] =>
   (message?.parts ?? []).flatMap((part) =>
     part.type === "text" && typeof part.text === "string" ? [part.text] : [],
   );

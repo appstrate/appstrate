@@ -1193,6 +1193,77 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(res.status).toBe(201);
   });
 
+  describe.each(["registry", "inline"])("message (%s source)", (kind) => {
+    const declaring = (message: object | null, input?: object) => ({
+      ...publishedManifest("4.0.0"),
+      ...(message && { _meta: { "dev.appstrate/interaction": { message } } }),
+      ...(input && { input: { schema: { type: "object", ...input } } }),
+    });
+    async function launch(manifest: Record<string, unknown>, body: object) {
+      if (kind === "registry") await seedRegistryAgent(ctx, manifest, "4.0.0");
+      const source =
+        kind === "registry"
+          ? { kind, packageId: "@acme/briefing" }
+          : { kind, manifest, prompt: PROMPT };
+      return post({ source, spaceId: ctx.defaultSpaceId, ...body });
+    }
+    const TOPIC = { properties: { topic: { type: "string" } }, required: ["topic"] };
+
+    it.each([
+      ["a text, to the letter", { text: " Résume le document \n" }],
+      ["a text that reads as the parameters", { text: '{"topic":"Autre"}' }],
+    ])("records %s, apart from the parameters", async (_, message) => {
+      const input = { topic: "Mars" };
+      const res = await launch(declaring({ required: true }, TOPIC), { message, input });
+      expect(res.status).toBe(201);
+      const [run] = await db.select().from(runs);
+      expect(run).toMatchObject({
+        id: ((await res.json()) as { id: string }).id,
+        message: { ...message, files: [] },
+        messageAuthored: false,
+        input,
+      });
+    });
+
+    it.each([{ text: " \n" }, {}])("takes %j for no message", async (message) => {
+      expect((await launch(declaring(null), { message })).status).toBe(201);
+      expect(await db.select().from(runs)).toMatchObject([
+        { message: null, messageAuthored: null },
+      ]);
+    });
+
+    it.each<[string, object | null, object, string, string | undefined]>([
+      ["agent_takes_no_message", null, { message: { text: "Go" } }, "message", "`topic`"],
+      ["message_required", { required: true, attachments: true }, {}, "message", "with a text."],
+      ["message_required", { required: true }, { message: { text: " " } }, "message", undefined],
+      [
+        "message_too_large",
+        {},
+        { message: { text: "a".repeat(256 * 1024 + 1) } },
+        "message",
+        "262144",
+      ],
+    ])("answers %s, and leaves nothing behind", async (code, message, body, param, detail) => {
+      const res = await launch(declaring(message, { properties: TOPIC.properties }), body);
+      expect(await expectProblem(res, 400)).toMatchObject({
+        code,
+        param,
+        detail: expect.stringContaining(detail ?? ""),
+      });
+      expect(await db.select().from(runs)).toEqual([]);
+      expect(await db.select().from(packages).where(eq(packages.ephemeral, true))).toEqual([]);
+    });
+
+    it("refuses its files, which would never reach the caller's host", async () => {
+      const res = await launch(declaring({ attachments: true }), {
+        message: { text: "Go", files: ["appfile://file_abc123"] },
+      });
+      expect(await res.clone().text()).toContain("workspace the platform does not provision");
+      await expectRejectedField(res, "message.files");
+      expect(await db.select().from(runs)).toEqual([]);
+    });
+  });
+
   // Both source variants are `.strict()`: a model pin this route does not
   // read is a 400, never a pin silently dropped from the run.
   it("rejects `source.modelId` on the registry shape with 400", async () => {

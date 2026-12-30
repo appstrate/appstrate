@@ -45,7 +45,7 @@ const withGenericFiles = ({ text, files }: RecordedMessage): RecordedMessage => 
 
 /** `chatMessages`: those of the chat among the runs being read ({@link readChatMessages}). */
 export function readRunMessage(
-  run: MessagedRun,
+  run: MessagedRun & { hasReportedHistory: boolean },
   actor: Actor | null,
   readsAgent: boolean,
   chatMessages: ReadonlyMap<string, RecordedMessage>,
@@ -54,7 +54,7 @@ export function readRunMessage(
   const said = chatMessages.get(run.id) ?? (reads ? run.message : null);
   return {
     message: said && !actorOwns(actor, run) ? withGenericFiles(said) : said,
-    message_withheld: !reads && run.messageAuthored !== null,
+    message_withheld: !reads && (run.messageAuthored !== null || run.hasReportedHistory),
     // An application writes it, never the person.
     reported_history: readsAgent ? run.reportedHistory : null,
   };

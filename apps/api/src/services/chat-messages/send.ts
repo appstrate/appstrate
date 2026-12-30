@@ -9,6 +9,7 @@
 
 import type { Context } from "hono";
 import type { RunMessageChoices } from "@appstrate/db/schema";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { ApiError } from "@appstrate/core/api-errors";
 import type { ChatSendBody } from "@appstrate/core/chat-contract";
 import type {
@@ -25,7 +26,7 @@ import type { AppEnv } from "../../types/index.ts";
 import { trackAudit } from "../audit.ts";
 import { authorOfRequest } from "./author.ts";
 import { ensureSession, titleFromText } from "./conversation.ts";
-import { launchMessage, type MessageRequest, type StartedMessage } from "./launch.ts";
+import { launchMessage, sentTexts, type MessageRequest, type StartedMessage } from "./launch.ts";
 import { normalizeChatLocale } from "./prompt.ts";
 import { titleFirstTurn } from "./title.ts";
 import { messageEnded } from "./wake.ts";
@@ -45,12 +46,25 @@ function sentChoices(c: Context<AppEnv>, body: ChatSendBody): Omit<RunMessageCho
   };
 }
 
+/** All of it is kept, blank or not: its size alone is judged, before anything is read or written. */
+function assertMessageSize(message: ChatSendBody["message"]): void {
+  if (Buffer.byteLength(sentTexts(message).join("")) <= AGENT_MESSAGE_MAX_BYTES) return;
+  throw new ApiError({
+    status: 400,
+    code: "message_too_large",
+    title: "Message Too Large",
+    detail: `A message takes a text of ${AGENT_MESSAGE_MAX_BYTES} bytes at most in UTF-8.`,
+    param: "message",
+  });
+}
+
 export async function sendMessage(
   c: Context<AppEnv>,
   body: ChatSendBody,
   runLoop?: MessageRequest["runLoop"],
 ): Promise<Response> {
   const author = await authorOfRequest(c);
+  assertMessageSize(body.message);
   const { reachable, user, org } = author;
   const conversation = { orgId: org.id, sessionId: body.id };
   const asksOrigin = body.spaceId !== undefined || body.restricted === true;

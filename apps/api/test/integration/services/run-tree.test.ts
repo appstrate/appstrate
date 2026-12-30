@@ -36,6 +36,7 @@ import { fileUri } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { MAX_SOURCE_BYTES } from "@appstrate/runner-pi/large-result";
 import { getTestApp } from "../../helpers/app.ts";
+import { assistantOf } from "../../helpers/assistant.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberHolding, type TestContext } from "../../helpers/auth.ts";
 import {
@@ -48,6 +49,7 @@ import {
   seedPublishedVersion,
   seedRun,
   seedSpace,
+  seedUpload,
 } from "../../helpers/seed.ts";
 import { useFakeSandboxBackend } from "../../helpers/fake-sandbox.ts";
 import { apiIntegrationManifest, httpHeaderDelivery } from "../../helpers/integration-manifests.ts";
@@ -63,6 +65,7 @@ import {
 import { hang, scriptedRuns, scriptModel } from "../../helpers/scripted-model.ts";
 import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { appendAsking, askedCall, seedConversation } from "../../helpers/message-fixtures.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { runFilePublisher } from "../../../src/services/run-loop/run-file-publisher.ts";
@@ -402,6 +405,31 @@ describe("run trees", () => {
       expect(await refusalCode(launch(parent.id, { kind: "agent", packageId: agentId }))).toBe(
         "forbidden",
       );
+    });
+
+    it("refuses its own person's assistant, whatever it asks of it", async () => {
+      const { packageId, scope } = await assistantOf(ctx);
+      const parent = await hostedParent({ spaceId: scope.spaceId });
+      const files = [
+        await seedUpload(
+          { ...ctx, defaultSpaceId: scope.spaceId },
+          { name: "notes.txt", text: "Mine" },
+        ),
+      ];
+      const text = "Sum up my day";
+      for (const asked of [
+        {},
+        { message: { text: " " } },
+        { message: { text } },
+        { message: { text, files } },
+        { input: { city: "Paris" } },
+        { message: { text }, input: { city: "Paris" } },
+      ]) {
+        expect(await refusalCode(launch(parent.id, { kind: "agent", packageId, ...asked }))).toBe(
+          "assistant_not_launchable_here",
+        );
+      }
+      expect(await childrenOf(parent.id)).toEqual([]);
     });
 
     it("a named child carries its parent's API key too", async () => {
@@ -773,6 +801,28 @@ describe("run trees", () => {
           expect(await refusalCode(launch(parent.id, how(id)))).toBe("run_answer_not_yours");
         }
       }
+    });
+
+    it("answers by a message the question of an agent that takes one, under the same rule", async () => {
+      const taker = await seedServedAgent(ctx, "taker");
+      const parent = await hostedParent();
+      const say = (previousResponseId: string) =>
+        launch(parent.id, {
+          kind: "agent",
+          packageId: taker,
+          message: { text: "Monthly, since January" },
+          previousResponseId,
+        });
+      const by = { originRunId: parent.id, rootRunId: parent.id };
+      const asked = await seedAskingTurn(ctx, taker, by);
+      expect(await rowOf((await say(asked.id)).runId)).toMatchObject({
+        previousRunId: asked.id,
+        message: { text: "Monthly, since January", files: [] },
+        messageAuthored: false,
+      });
+      expect(await refusalCode(say(asked.id))).toBe("run_already_answered");
+      const another = await seedAskingTurn(ctx, taker);
+      expect(await refusalCode(say(another.id))).toBe("run_answer_not_yours");
     });
 
     it("answers for whoever may continue the run that asked, any other being a missing one", async () => {

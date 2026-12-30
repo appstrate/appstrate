@@ -273,12 +273,12 @@ describe("the message of a launch", () => {
         status: 400,
         code: "agent_takes_no_message",
         param: "message",
-        detail: `Agent '${agent}' takes no message. It is launched by its parameters, sent in \`input\`: \`folder\`.`,
+        detail: `Agent '${agent}' takes no message. It is launched by its parameters, sent in \`input\` as a JSON object: \`folder\`.`,
       });
       const bare = await seedAgent({}, "bare");
       expect(await refusal(bare, { message: { files: [await upload()] } })).toMatchObject({
         code: "agent_takes_no_message",
-        detail: `Agent '${bare}' takes no message. It is launched with nothing: it has no parameter to send either.`,
+        detail: `Agent '${bare}' takes no message. It has no parameter to send either: launch it with \`{}\` as \`input\`.`,
       });
     });
 
@@ -300,7 +300,7 @@ describe("the message of a launch", () => {
           status: 400,
           code: "message_required",
           param: "message",
-          detail: `Agent '${agent}' needs a message to start: send \`message\`, with a \`text\`.`,
+          detail: `Agent '${agent}' needs a message to start, with a text.`,
         });
       }
     });

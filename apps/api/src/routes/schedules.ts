@@ -18,7 +18,7 @@ import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { requireActiveAgent, requireAgent } from "../middleware/guards.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
-import { agentWriter } from "../services/assistant/lock.ts";
+import { agentWriter, assertAssistantWrite } from "../services/assistant/lock.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import {
   assertMayGovern,
@@ -142,6 +142,8 @@ export function createSchedulesRouter() {
     requireActiveAgent(inactiveScheduleAlternatives),
     async (c) => {
       const agent = c.get("package");
+      // Before the body: whoever may not schedule it has nothing to fix there.
+      await assertAssistantWrite(agentWriter(c), agent.id);
 
       const data = await readJsonBody(c, createScheduleSchema);
 
@@ -167,6 +169,7 @@ export function createSchedulesRouter() {
     const scope = getSpaceScope(c);
     const existing = await loadScheduleOr404(id, scope);
     assertMayGovern(c, actorFromIds(existing.userId, existing.endUserId), "write");
+    await assertAssistantWrite(agentWriter(c), existing.packageId);
     // Optional: a client holding the row's ETag refuses to overwrite a write it has not seen.
     // The compare-and-set in `updateSchedule` still guards the window inside this request.
     assertIfMatch(c, scheduleVersion(existing));

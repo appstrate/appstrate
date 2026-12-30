@@ -44,7 +44,7 @@ import { assertExplicitModelExists } from "./org-models.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
 import { resolveReplayedRun } from "./replayed-run.ts";
 import { requestInputCaller } from "./request-files.ts";
-import { sentMessage } from "./request-resolution.ts";
+import { sentMessage, type LaunchRequest } from "./request-resolution.ts";
 import { assertAwaits, type AnswerDoor } from "./run-answer.ts";
 import {
   previousContextUnavailable,
@@ -105,6 +105,11 @@ interface RunRequestBody {
   dependency_overrides?: Record<string, string> | undefined;
 }
 
+/** What a launch asks of its agent, and what its door cannot send. */
+export type AskedOfAgent = Partial<
+  Pick<LaunchRequest, "message" | "reportedHistory" | "input" | "sendsFiles" | "sendsParameters">
+>;
+
 interface AgentRunLaunch {
   /** The agent the route's guards loaded and found active in the space. */
   agent: LoadedPackage;
@@ -116,7 +121,7 @@ interface AgentRunLaunch {
     agent_conversation_id?: string | undefined;
   };
   /** What `body` asks, for a route that writes it from what the launched version takes. */
-  requestFor?: (agent: LoadedPackage) => Pick<RunRequestBody, "message" | "input">;
+  requestFor?: (agent: LoadedPackage) => AskedOfAgent;
   /** Who receives the run's result, when the launching route knows it. */
   launchedBy?: RunLauncher;
   /**
@@ -206,7 +211,9 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     agent,
     version,
   );
-  const { message, input } = requestFor ? requestFor(effectiveAgent) : body;
+  const { message, input, reportedHistory, sendsFiles, sendsParameters }: AskedOfAgent = requestFor
+    ? requestFor(effectiveAgent)
+    : body;
 
   // Same-agent gate for `rerun_from` — replaying another agent's run
   // input is rejected with 409 `rerun_agent_mismatch`.
@@ -266,7 +273,10 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     application && !from.byLoop ? { byLoop: false, ceiling: null } : from;
   return launchForRequest(c, launchedFrom, definition, {
     message,
+    reportedHistory,
     input,
+    sendsFiles,
+    sendsParameters,
     replayed,
     continuation,
     answer: answer ?? opening.answer ?? replayed?.answer,

@@ -112,7 +112,7 @@ describe("a question of an agent the assistant launched", () => {
       scope: `@${ctx.org.slug}`,
       name: "comptable",
       space_id: ctx.defaultSpaceId,
-      input: { message: "Fais le bilan" },
+      message: { text: "Fais le bilan" },
       answer_to: answerTo,
       ...over,
     },
@@ -454,7 +454,7 @@ describe("a question of an agent the assistant launched", () => {
         expect(await goOnWith(third)).toContain("may only name the connection: write `message`");
         expect(await goOnWith(third, { message: "Et en mars ?" })).toMatchObject({
           previousRunId: (answering as { id: string }).id,
-          input: { message: "Et en mars ?" },
+          message: { text: "Et en mars ?", files: [] },
           resolvedConnections: { [INTEGRATION]: [{ connectionId: third }] },
         });
       });
@@ -736,7 +736,7 @@ describe("a question of an agent the assistant launched", () => {
       expect([first, last].map((run) => run?.status)).toEqual(["input_required", "input_required"]);
       return { ...models, first: first!, last: last! };
     }
-    const twoSaved = () => [start("user"), start("user", { input: { message: "Et l'autre" } })];
+    const twoSaved = () => [start("user"), start("user", { message: { text: "Et l'autre" } })];
 
     for (const [kind, calls] of [
       ["saved", twoSaved],
@@ -767,7 +767,9 @@ describe("a question of an agent the assistant launched", () => {
           : goOn({ message: "et en PDF ?" });
       });
       await chat.say(id, "et en PDF ?");
-      expect(await answersTo(answering!)).toMatchObject([{ input: { message: "et en PDF ?" } }]);
+      expect(await answersTo(answering!)).toMatchObject([
+        { message: { text: "et en PDF ?", files: [] } },
+      ]);
       expect(await answersTo(last)).toEqual([]);
     });
 
@@ -923,10 +925,10 @@ describe("a question of an agent the assistant launched", () => {
     });
 
     it("asks the model for `answer` when the agent takes no message", async () => {
-      agentId = await seedServedAgent(ctx, "muet", { ...ASKS, fields: {} });
+      agentId = await seedServedAgent(ctx, "muet", { ...ASKS, message: null });
       const { assistant } = converse(
         [PERIOD, FORMAT],
-        start("user", { name: "muet", input: undefined }),
+        start("user", { name: "muet", message: undefined }),
         goOn({ agent: "muet" }),
       );
       await chat.say(id, "fais le bilan");

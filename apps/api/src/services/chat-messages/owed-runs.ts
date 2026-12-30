@@ -239,6 +239,7 @@ export interface AgentRun {
 export interface InlineComposition {
   /** Empty once the run's details were purged. */
   manifest: Record<string, unknown>;
+  prompt: string;
   modelId: string | null;
   generation: ModelGenerationSettings | null;
   connectionOverrides: Record<string, string[]> | null;
@@ -279,6 +280,7 @@ export async function lastAgentRuns(
       ephemeral: packages.ephemeral,
       inline: {
         manifest: sql<Record<string, unknown>>`${packages.draftManifest}`,
+        prompt: sql<string>`${packages.draftContent}`,
         modelId: runs.modelId,
         generation: runs.generationConfigOverride,
         connectionOverrides: runs.connectionOverrides,

@@ -23,13 +23,15 @@ import {
 } from "drizzle-orm";
 import { alias, unionAll } from "drizzle-orm/pg-core";
 import { db } from "@appstrate/db/client";
-import { chatSessions, packages, runs, transcriptEntries } from "@appstrate/db/schema";
+import { chatSessions, files, packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { toPgSafe } from "@appstrate/db/pg-safe";
+import type { RecordedMessage } from "@appstrate/core/agent-message";
 import {
   boundToolResult,
   DEFAULT_TOOL_RESULT_BYTE_LIMIT,
   isTruncationMarker,
 } from "@appstrate/core/bounded-content";
+import { extractFileIds, fileUri } from "@appstrate/core/file-uri";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   boundTranscriptEntry,
@@ -44,7 +46,6 @@ import { runNamed, sendTogether, failureMessage, type DbOrTx } from "../../lib/d
 import { readsAgentContent } from "../../lib/permissions.ts";
 import type { OrgScope, SpaceScope } from "../../lib/scope.ts";
 import { logger } from "../../lib/logger.ts";
-import { REQUEST_FIELD } from "../assistant/request-field.ts";
 import { isChatMessage } from "../chat-messages/is-chat-message.ts";
 import { entryOnPath, headMoved, headOf, onPath, pathTo } from "../chat-messages/path.ts";
 
@@ -337,7 +338,7 @@ export async function listTranscriptEntries(
       : (held === undefined ? gt : gte)(transcriptEntries.id, page.afterId),
     page.toolCallId === undefined ? undefined : holdsToolCall(page.toolCallId),
   ];
-  const select = (question: SQL<string | null>, ...of: (SQL | undefined)[]) =>
+  const select = (question: SQL<RecordedMessage | null>, ...of: (SQL | undefined)[]) =>
     db
       .select({
         id: transcriptEntries.id,
@@ -382,20 +383,47 @@ export async function listTranscriptEntries(
   const served = unionAll(replied, own).as("page");
   const rows = await db.select().from(served).orderBy(served.id).limit(limit);
   if (held !== undefined && rows.shift()?.id !== held) throw headMoved();
+  const spaceOf = await spacesOfFiles(
+    scope,
+    rows.map((row) => row.question),
+  );
   return rows.map((row) => {
     const entry = toEntry(row);
     if (row.question === null || entry.kind !== "message" || entry.role !== "user") return entry;
-    return { ...entry, parts: [{ type: "text", content: row.question }] };
+    const { text, files } = row.question;
+    return {
+      ...entry,
+      parts: [
+        ...(text.trim() ? [{ type: "text" as const, content: text }] : []),
+        ...files.map((file) => {
+          const spaceId = spaceOf.get(file.uri);
+          return { type: "file" as const, ...file, ...(spaceId ? { spaceId } : {}) };
+        }),
+      ],
+    };
   });
 }
 
 const roleOf = sql<string | null>`(${transcriptEntries.entry} ->> 'role')`;
-const noQuestion = sql<string | null>`NULL::text`;
-/** What the person asked of the entry's run (its input's `REQUEST_FIELD`), when the entry is its task message. */
-const askedOfRun = sql<string | null>`CASE WHEN ${roleOf} = 'user' THEN (
-  SELECT nullif(btrim(launched.input ->> ${REQUEST_FIELD}::text), '') FROM ${runs} launched
-  WHERE launched.id = ${transcriptEntries.runId}
+const noQuestion = sql<RecordedMessage | null>`NULL::jsonb`;
+/** The message of the entry's run, when the entry is its task message. */
+const askedOfRun = sql<RecordedMessage | null>`CASE WHEN ${roleOf} = 'user' THEN (
+  SELECT launched.message FROM ${runs} launched WHERE launched.id = ${transcriptEntries.runId}
 ) END`;
+
+/** The space of each stored file of `messages`, by the file's address: a reader opens it there. */
+async function spacesOfFiles(
+  { orgId }: OrgScope,
+  messages: readonly (RecordedMessage | null)[],
+): Promise<ReadonlyMap<string, string>> {
+  const ids = extractFileIds(messages.map((message) => message?.files.map(({ uri }) => uri)));
+  if (ids.length === 0) return new Map();
+  const stored = await db
+    .select({ id: files.id, spaceId: files.spaceId })
+    .from(files)
+    .where(and(eq(files.orgId, orgId), inArray(files.id, ids)));
+  return new Map(stored.map(({ id, spaceId }) => [fileUri(id), spaceId]));
+}
 
 /**
  * The run a conversation replies to, which its first message goes on from: none for most. `= ANY` of

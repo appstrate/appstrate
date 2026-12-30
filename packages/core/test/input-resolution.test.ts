@@ -13,10 +13,8 @@ import {
   assertFieldsUnlocked,
   missingRequiredFields,
   partitionInputFields,
-  rawTextField,
   resolveEffectiveInput,
   resolvedInputDefaults,
-  textField,
   withoutLockedFields,
   type AgentInputSettings,
   type AgentLaunchInput,
@@ -286,42 +284,6 @@ describe("a message to an agent", () => {
       in_force: { values, sources: Object.fromEntries(given.map((field) => [field, "space"])) },
     };
   }
-
-  describe("textField and rawTextField", () => {
-    it.each<[string, JSONSchema7, { text: boolean; raw: boolean }]>([
-      ["a string", TEXT, { text: true, raw: true }],
-      ["a number", { type: "number" }, { text: true, raw: true }],
-      ["of any type", {}, { text: true, raw: true }],
-      ["a string or null", { type: ["string", "null"] }, { text: true, raw: true }],
-      ["an object or a string", { type: ["object", "string"] }, { text: true, raw: true }],
-      ["an object", { type: "object" }, { text: true, raw: false }],
-      ["a list", { type: "array" }, { text: true, raw: false }],
-      ["null", { type: "null" }, { text: true, raw: false }],
-      [
-        "an object, a list or null",
-        { type: ["object", "array", "null"] },
-        { text: true, raw: false },
-      ],
-      ["a file", FILE, { text: false, raw: false }],
-      ["a list of files", FILES, { text: false, raw: false }],
-    ])("a message field that is %s", (_, property, { text, raw }) => {
-      const input = served({ request: property }, { message_field: "request" });
-      expect(textField(input)).toBe(text ? "request" : undefined);
-      expect(rawTextField(input)).toBe(raw ? "request" : undefined);
-    });
-
-    it.each<[string, Partial<SchemaWrapper> & { locked_fields: string[] }]>([
-      ["names no field, whatever its fields are called", served({ message: TEXT })],
-      ["names a field it does not declare", served({ other: TEXT }, { message_field: "message" })],
-      [
-        "has its field locked",
-        served({ message: TEXT }, { message_field: "message", locked: ["message"] }),
-      ],
-      ["has no schema", { message_field: "message", locked_fields: [] }],
-    ])("none for an input that %s", (_, input) => {
-      expect([textField(input), rawTextField(input)]).toEqual([undefined, undefined]);
-    });
-  });
 
   describe("missingRequiredFields", () => {
     const required = ["topic"];

@@ -2,22 +2,18 @@
 
 /**
  * A request of the Responses API as the launch of a saved agent: which fields the platform honours,
- * what it answers to the others, and how `model` and `input` become an agent and its input.
+ * what it answers to the others, and how `model` and `input` become an agent and what it is asked.
  */
 
 import { z } from "zod";
-import type { ErrorObject } from "ajv";
-import { readAgentMessage, type LaunchMessage } from "@appstrate/core/agent-message";
-import { asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
+import { readAgentMessage, type ReportedMessage } from "@appstrate/core/agent-message";
 import { isPlainObject } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
-import { compileCached } from "@appstrate/core/schema-validation";
-import { readAgentMessageField } from "@appstrate/core/validation";
-import { toPgSafe } from "@appstrate/db/pg-safe";
 import { ApiError, invalidRequest, parseBody } from "../../lib/errors.ts";
 import { runInputSchema } from "../../lib/launch-schemas.ts";
 import type { LoadedPackage } from "../../types/index.ts";
 import type { ClientToolResult } from "../client-tool-results.ts";
+import type { AskedOfAgent } from "../request-run-launch.ts";
 import { functionToolsSchema } from "./tools.ts";
 
 /**
@@ -162,18 +158,13 @@ export function parseModel(model: string): { agentId: string; version: string | 
   return { agentId, version };
 }
 
-interface Message {
-  role: "user" | "assistant";
-  text: string;
-}
-
 export interface ConversationInput {
   /** The application's results of the calls the continued response handed over to it. */
   results: ClientToolResult[];
   /** What the caller says now: the messages that end `input`. Absent beside results alone. */
   message?: string;
   /** What was said before it. */
-  earlier: Message[];
+  earlier: ReportedMessage[];
 }
 
 /** The items a response of this API holds besides its messages, and those that answer them. */
@@ -273,9 +264,9 @@ export function readInput(
   continues: boolean,
 ): ConversationInput {
   const results = typeof input === "string" ? [] : readResults(input, continues);
-  const messages: Message[] =
+  const messages: ReportedMessage[] =
     typeof input === "string"
-      ? [{ role: "user", text: input }]
+      ? [{ role: "user", content: input }]
       : input.flatMap((item, position) => {
           const param = `input[${position}]`;
           const { type = "message", role, content } = item;
@@ -292,109 +283,43 @@ export function readInput(
               `${param}.role`,
             );
           }
-          return [{ role, text: messageText(content, `${param}.content`) }];
+          return [{ role, content: messageText(content, `${param}.content`) }];
         });
   const lastAnswer = messages.findLastIndex(({ role }) => role === "assistant");
   const said = messages.slice(lastAnswer + 1);
   const earlier = messages.slice(0, lastAnswer + 1);
-  if (results.length > 0 && said.length === 0) return { results, earlier };
-  const message = said.map(({ text }) => text).join("\n\n");
-  if (!message.trim()) throw invalidRequest("`input` must end with a message of the user", "input");
-  return { results, message, earlier };
+  if (said.length === 0) {
+    if (results.length > 0) return { results, earlier };
+    throw invalidRequest("`input` must end with a message of the user", "input");
+  }
+  return { results, message: said.map(({ content }) => content).join("\n\n"), earlier };
 }
 
-/**
- * What `schema` holds against a value of its field `name`, whatever it says of the other fields.
- * Without the coercion of a launch, which would take `"42"` for a number.
- */
-function fieldJudge(schema: JSONSchemaObject, name: string): (value: unknown) => ErrorObject[] {
-  const validate = compileCached(schema, { coerceTypes: false });
-  return (value) => {
-    if (validate({ [name]: value })) return [];
-    return (validate.errors ?? []).filter(({ instancePath }) => instancePath !== "");
-  };
-}
-
-/** The JSON `text` holds, made storable: an escaped NUL is none in the text the body was cleaned of. */
-function parseJson(text: string): unknown {
+/** The JSON object `text` holds, if it holds one, read as the `input` of a launch. */
+function readParameters(text: string): Record<string, unknown> | undefined {
   try {
-    return toPgSafe(JSON.parse(text));
+    return runInputSchema.safeParse(JSON.parse(text)).data;
   } catch {
     return undefined;
   }
 }
 
 /**
- * `text` as the value of the field `name`: the JSON it holds where the field takes that and not the
- * text. A field that takes neither is given the one of its type, for the launch to refuse.
+ * What `agent` is asked by a conversation that ends on `message`. What it declares decides, never the
+ * text: an agent that takes a message is given it as it is, any other the parameters it holds.
  */
-export function fieldValue(schema: JSONSchemaObject, name: string, text: string): unknown {
-  const value = parseJson(text);
-  if (value === undefined) return text;
-  let errorsOf: ReturnType<typeof fieldJudge>;
-  try {
-    errorsOf = fieldJudge(schema, name);
-  } catch {
-    // A schema that cannot be compiled: the launch says so.
-    return text;
-  }
-  const errors = errorsOf(text);
-  if (errors.length === 0) return text;
-  const takesNoText = errors.every(({ keyword }) => ["type", "anyOf", "oneOf"].includes(keyword));
-  const takesValue = typeof value !== "string" && errorsOf(value).length === 0;
-  return takesNoText || takesValue ? value : text;
-}
-
-/** The fields `schema` declares: a required one counts even where `properties` do not list it. */
-const declaredFields = (schema: JSONSchemaObject): string[] => [
-  ...new Set([...Object.keys(schema.properties ?? {}), ...(schema.required ?? [])]),
-];
-
-/**
- * The input a text makes for an agent that names no message field. Only what the schema declares
- * counts: a value or a lock stored for a field later must not change how a client's text is read.
- */
-function readText(agentId: string, schema: JSONSchemaObject, text: string) {
-  const declared = declaredFields(schema);
-  if (declared.length === 0) return { message: text };
-  const isRequired = (name: string) => !!schema.required?.includes(name);
-  // The request fills `history` itself.
-  const open = declared.filter((name) => name !== "history");
-  const required = open.filter(isRequired);
-  const [only, ...others] = required.length > 0 ? required : open;
-  if (only !== undefined && others.length === 0) return { [only]: fieldValue(schema, only, text) };
-  const values = runInputSchema.safeParse(parseJson(text));
-  if (values.success) return values.data;
-  const names = declared.map((name) => `\`${name}\`${isRequired(name) ? " (required)" : ""}`);
-  throw invalidRequest(
-    `The text of \`input\` must be a JSON object of the fields agent '${agentId}' takes: ${names.join(", ")}`,
-    "input",
-  );
-}
-
-/** What `agent` is asked by a conversation that ends on `message`; its schema judges an input as at any launch. */
 export function toAgentRequest(
   agent: LoadedPackage,
   { message, earlier }: ConversationInput,
-): { message?: LaunchMessage; input?: Record<string, unknown> } {
+): AskedOfAgent {
   if (message === undefined) return {};
-  if (readAgentMessage(agent.manifest) && earlier.length === 0)
-    return { message: { text: message } };
-  const schema = asJSONSchemaObject(agent.manifest.input?.schema ?? {});
-  const declared = declaredFields(schema);
-  const named = readAgentMessageField(agent.manifest);
-  if (earlier.length > 0 && (!declared.includes("history") || named === "history")) {
-    throw new ApiError({
-      status: 400,
-      code: "agent_has_no_history_input",
-      title: "Agent Takes No History",
-      detail: `Agent '${agent.id}' takes no earlier message: send the last message alone, continue a response with \`previous_response_id\`, or declare a list named \`history\`, of objects with \`role\` and \`text\`, beside its message field`,
-      param: "input",
-    });
-  }
-  const said =
-    named !== null
-      ? { [named]: fieldValue(schema, named, message) }
-      : readText(agent.id, schema, message);
-  return { input: earlier.length > 0 ? { ...said, history: earlier } : said };
+  const input = readAgentMessage(agent.manifest) ? undefined : readParameters(message);
+  return input
+    ? { input, reportedHistory: earlier }
+    : {
+        message: { text: message },
+        reportedHistory: earlier,
+        sendsFiles: false,
+        sendsParameters: false,
+      };
 }

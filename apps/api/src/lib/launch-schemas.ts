@@ -13,9 +13,10 @@
  *     {@link dependencyOverridesSchema}; an inline run declares none, its
  *     manifest stating its own versions.
  *   - `message`: the agent run and the inline run take {@link runMessageSchema};
- *     a schedule, which sends no file, takes a text alone.
+ *     a schedule and the remote run, which send no file, take a text alone.
  *   - `input`: the agent run, the inline run and the remote run take
- *     {@link runInputSchema}; the Responses API reads its JSON text with it.
+ *     {@link runInputSchema}; the Responses API reads with it the JSON text sent to an agent that
+ *     takes no message.
  */
 
 import { z } from "zod";

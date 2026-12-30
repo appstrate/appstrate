@@ -67,6 +67,18 @@ const ARGUMENT_TYPES: Record<StartRunArgument, Record<string, unknown>> = {
   scope: { type: "string" },
   name: { type: "string" },
   version: { type: "string" },
+  message: {
+    type: "object",
+    properties: {
+      text: { type: "string" },
+      files: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "For an agent that takes attachments: `appfile://` and `upload://` URIs, verbatim",
+      },
+    },
+  },
   input: { type: "object", additionalProperties: true },
   previous_response_id: { type: "string" },
   manifest: { type: "object", additionalProperties: true },
@@ -77,6 +89,11 @@ const ARGUMENT_TYPES: Record<StartRunArgument, Record<string, unknown>> = {
   reasoning_level: { type: "string", enum: [...MODEL_REASONING_LEVELS] },
   answer: { anyOf: [replySchema, { type: "string" }] },
 };
+
+/** `message`, as every caller is told. */
+const MESSAGE_ARGUMENT =
+  "What you say to an agent that takes a message: a `text`, `files` or both. Beside " +
+  "`previous_response_id` it answers a run that asked, which `input` alone never does.";
 
 /** `answer`, and what `previous_response_id` names beside it, as every caller is told. */
 const ANSWER_ARGUMENT = `REQUIRED for kind:answer: ${QUESTION_REPLY_FORMS}`;
@@ -148,8 +165,8 @@ const CHAT_PREVIOUS_RUN =
   "The `id` of a finished run to continue, when `continue_run` cannot: its refusal gives the `id`, " +
   "the run is not of this conversation, or an inline run needs another `manifest`. A saved agent " +
   "continues its own runs, an inline run other inline runs. The new run knows that run's whole " +
-  "exchange, and the files of the earlier runs come back by themselves, so `input`, or an inline " +
-  "run's `prompt`, says only what is new.";
+  "exchange, and the files of the earlier runs come back by themselves, so `message`, `input` " +
+  "or an inline run's `prompt` says only what is new.";
 
 /** What only an inline run takes, as the MCP server tells it. */
 const INLINE_ARGUMENTS: Record<InlineArgument, ArgumentText> = {
@@ -203,8 +220,8 @@ const INLINE_ARGUMENTS: Record<InlineArgument, ArgumentText> = {
     "to report each meaningful step whenever it is selected — the chat shows only those " +
     "lines, live.",
   context_files:
-    "kind:inline ONLY. `appfile://` URIs only (an `upload://` one goes in a declared file " +
-    "field of `input`) — typically straight from a previous run's " +
+    "kind:inline ONLY. `appfile://` URIs only (an `upload://` one goes in `message.files` or " +
+    "a declared file field of `input`) — typically straight from a previous run's " +
     "`files` result — mounted read-only into this run's `files/` directory and " +
     "listed in its prompt. This is how you chain runs: to give a run the output of " +
     "earlier runs, pass their `appfile://` URIs here VERBATIM. Never copy a previous " +
@@ -214,7 +231,7 @@ const INLINE_ARGUMENTS: Record<InlineArgument, ArgumentText> = {
     "URI in `prompt` mounts nothing: a prompt naming a file the input does not mount is " +
     "refused (400). For " +
     "kind:agent this argument is rejected — a published agent's input schema is a " +
-    "versioned contract, so pass the URI through one of its declared file fields instead.",
+    "versioned contract, so pass the URI in `message.files` or one of its declared file fields.",
 };
 
 function serverArguments({
@@ -237,8 +254,13 @@ function serverArguments({
       "404 `no_published_version` when the agent has none. `draft` runs the author's " +
       "working copy and is reserved to callers who may write the agent " +
       "(403 `draft_not_writable` otherwise).",
+    message:
+      `${MESSAGE_ARGUMENT} \`describe\` says which agent takes one, as \`message\`.` +
+      (inline
+        ? " An inline run is told its task in `prompt`, and takes one only when `manifest` declares it."
+        : ""),
     input:
-      "Run input, validated against the agent's input schema" +
+      "The run's parameters, validated against the agent's input schema" +
       (inline ? " (either kind — for kind:inline, against `manifest.input.schema`)" : "") +
       ". File fields (typed `format: uri` " +
       "with a `contentMediaType`) accept `appfile://` and `upload://` URIs directly — " +
@@ -364,7 +386,8 @@ function runArguments({
     scope: 'Required for kind "agent": its scope, e.g. "@acme"',
     name: 'Required for kind "agent": its name',
     version: 'kind "agent": a published version; omitted, the latest',
-    input: "The child run's input",
+    message: MESSAGE_ARGUMENT,
+    input: "The child run's parameters, by its input schema",
     previous_response_id: continueRunRule(true) + ASKED_RUN,
     answer: ANSWER_ARGUMENT,
     manifest: 'Required for kind "inline": the partial AFPS manifest',

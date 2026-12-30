@@ -18,6 +18,7 @@ import {
 import { mcpModernRpc } from "../../helpers/mcp.ts";
 import { everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
 import {
   seedPackage,
   seedPackageVersion,
@@ -80,6 +81,22 @@ describe("agent prompts over the agent routes", () => {
       ["@prompts/writer", "home", "draft"],
       ["@prompts/writer", "team", "1.0.0"],
     ]);
+  });
+
+  it("has what follows the command sent as the message of an agent that takes one", async () => {
+    await seedServedAgent(owner, "talker", { message: { attachments: true } });
+    const headers = { Cookie: owner.cookie, "X-Org-Id": owner.orgId };
+    const promptOf = async (name: string) => {
+      const args = { name, arguments: { request: "Where is my order?" } };
+      const { envelope } = await rpc(headers, "prompts/get", args);
+      const [message] = envelope.result!.messages as { content: { text: string } }[];
+      return message!.content.text;
+    };
+    const talker = await promptOf("run-talker");
+    expect(talker).toContain('"message":{}');
+    expect(talker).toContain("- `message.files`: the URI of each file");
+    expect(talker).toContain("Where is my order?");
+    expect(await promptOf("run-writer")).not.toMatch(/"message"\s*:/);
   });
 
   it("launches the published version for who may only run the agent, and no beta", async () => {

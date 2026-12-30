@@ -285,6 +285,7 @@ describe("runs owed to a conversation", () => {
         id: `@inline/r-${crypto.randomUUID()}`,
         ephemeral: true,
         draftManifest: { display_name },
+        draftContent: `Write ${display_name}.`,
       });
       const opening = previous
         ? (await db.select().from(runs).where(eq(runs.id, previous)))[0]!
@@ -320,6 +321,7 @@ describe("runs owed to a conversation", () => {
             status: "success",
             inline: {
               manifest: { display_name: "Relevé de juin" },
+              prompt: "Write Relevé de juin.",
               modelId: "model_a",
               generation: { reasoning_level: "high" },
               connectionOverrides: { "@acme/gmail": ["conn_1"] },

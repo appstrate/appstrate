@@ -8,6 +8,7 @@
 
 import { catalogueSources } from "@appstrate/shared-types/chat/commands";
 import { SESSION_ID_PATTERN } from "@appstrate/shared-types/chat/session-id";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { scopedNameRegex } from "@appstrate/core/validation";
 import { CHAT_SKILLS_CONTENT_BUDGET_CHARS } from "@appstrate/shared-types/chat/skills";
 import { chatSkillStatusValues } from "@appstrate/db/schema";
@@ -62,6 +63,8 @@ const submittedMessage = {
     },
     parts: {
       type: "array",
+      maxItems: 200,
+      description: `At most ${AGENT_MESSAGE_MAX_BYTES / 1024} KiB of text in UTF-8, all \`text\` parts together.`,
       items: {
         oneOf: [
           {
@@ -1195,7 +1198,7 @@ export const chatPaths = {
         "400": {
           $ref: "#/components/responses/ValidationError",
           description:
-            "No configured model the chat can use, a model that cannot serve, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
+            "No configured model the chat can use, a model that cannot serve, or invalid body — including a message that is not a valid user message, a message whose text is too long (`message_too_large`), a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB.",
         },
         "402": {
           description:

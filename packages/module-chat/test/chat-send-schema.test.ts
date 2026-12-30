@@ -107,6 +107,15 @@ describe("chatSendSchema message and conversation", () => {
     ).toBe(false);
   });
 
+  it("takes 200 parts at most", () => {
+    const takes = (count: number) =>
+      chatSendSchema.safeParse({
+        id: SESSION_ID,
+        message: { id: "m", role: "user", parts: Array(count).fill(text) },
+      }).success;
+    expect([takes(200), takes(201)]).toEqual([true, false]);
+  });
+
   it("requires the conversation id", () => {
     expect(
       chatSendSchema.safeParse({ message: { id: "m", role: "user", parts: [text] } }).success,
@@ -197,6 +206,7 @@ describe("chatSendSchema user message metadata", () => {
     ["a resume with an empty package id", { resume: { packageId: "" } }],
     ["an unknown field beside the resume", { resume: { packageId: "@a/b" }, other: true }],
     ["a value that is no object", "resume"],
+    ["a resume package id past its bound", { resume: { packageId: `@a/${"b".repeat(253)}` } }],
     ["a resume name past its bound", { resume: { name: "n".repeat(201) } }],
     ["a resume icon past its bound", { resume: { icon: `https://a.test/${"i".repeat(2048)}` } }],
     ["a resume icon no surface can draw", { resume: { icon: "not an icon" } }],

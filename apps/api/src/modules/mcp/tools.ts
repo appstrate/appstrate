@@ -389,7 +389,7 @@ function fileResourceLink(doc: StartRunFile): {
     name: doc.name,
     mimeType: doc.mime,
     size: doc.size,
-    description: `File published by this run — read it with read or pass its URI to a follow-up start_run input file field.`,
+    description: `File published by this run — read it with read or pass its URI to a follow-up start_run, in \`message.files\` or an input file field.`,
   };
 }
 
@@ -1087,9 +1087,8 @@ function buildDescribeTool(
       "can still be refused on the record it acts on; that refusal names its reason." +
       (kinds.includes("agent")
         ? " An `agent`: its launch contract at the definition a launch by you runs (the `message` it " +
-          "takes, `null` for none, input " +
-          "schema and, in `message_field`, the name of the input field that holds what the user says to " +
-          "it, stored values, locked fields, output, declared integrations)" +
+          "takes, `null` for none, its input schema, stored values and locked fields, its output, " +
+          "declared integrations)" +
           (surface.runs ? " and the `run_with` call that launches it." : ".")
         : "") +
       (kinds.includes("skill")
@@ -2178,7 +2177,8 @@ function buildListFilesTool(ctx: McpToolContext): AppstrateToolDefinition {
       "List the files visible to you — files you attached to this conversation " +
       "(`user_upload`) and deliverables agents published from runs (`agent_output`). Filter by " +
       "`runId`, `chat_session_id`, or `purpose`. Each row carries an `appfile://` URI you can " +
-      "pass verbatim into a start_run input file field (to feed a file to another agent) " +
+      "pass verbatim to start_run, in `message.files` or an input file field (to feed a file to " +
+      "another agent) " +
       "or read with read. Each row's `capabilities` says what you may do with it: with " +
       "`download` false (a file someone else attached), read returns its metadata only and " +
       "start_run refuses its URI; with `metadata` false, its name and type are placeholders. " +

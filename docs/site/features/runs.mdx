@@ -126,7 +126,7 @@ An inline run can select the `note` and `pin` tools of the `@appstrate/platform`
 
 ### Remote runs
 
-A **remote run** (`runOrigin: "remote"`) executes the agent on the caller's host, for example `appstrate run --local` or a GitHub Action, and streams signed events back to the platform. The platform still tracks its status, logs, files, cost and liveness. In the web app it carries a **Remote** badge and has no **Cancel** button, because the platform cannot signal the caller's host. A silent runner is finished by the [watchdog](/features/run-liveness). How to start one, the scopes its key needs, and how it reaches the organization's models and the space's connections through the LLM proxy and the credential proxy are in [Headless and CI runs](/using-appstrate/headless-runs).
+A **remote run** (`runOrigin: "remote"`) executes the agent on the caller's host, for example `appstrate run --local` or a GitHub Action, and streams signed events back to the platform. The platform still tracks its status, logs, files, cost and liveness. In the web app it carries a **Remote** badge and has no **Cancel** button, because the platform cannot signal the caller's host. A silent runner is finished by the [watchdog](/features/run-liveness). Its [message](/features/agents#message) is a text alone, without files (Preview): the platform places nothing on the caller's host. How to start one, the scopes its key needs, and how it reaches the organization's models and the space's connections through the LLM proxy and the credential proxy are in [Headless and CI runs](/using-appstrate/headless-runs).
 
 ## Results
 

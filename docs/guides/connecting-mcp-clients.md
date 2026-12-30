@@ -346,15 +346,16 @@ space alone.
   with the same name is `run-<scope>-<name>`; both continue with `-2`, `-3`, …
   Spaces are taken in the order of `GET /api/spaces`, agents by package id.
 - **Argument.** One optional string, `request`: what you want, in your own
-  words. The model builds the run's `input` from it against the agent's schema,
-  and asks only for a missing required field.
+  words. They are the `message` of an agent that takes one. The model builds the
+  run's `input` from them against the agent's schema, and asks only for what is
+  missing and required.
 - **Text.** `prompts/get` returns one `user` message: the steps to launch the
   agent with this server's `start_run`, at its draft when you can write the
   agent, else at its latest published version
   (in the agent's space, `space_id`), to follow a run still going with
   `getRun`, to upload a file input, and to handle warnings and errors, followed
-  by the agent's input contract (its JSON Schema and which fields are prompted,
-  prefilled or locked; never a stored value) and the request. An agent with no
+  by the agent's contract (the message it takes, its input's JSON Schema and
+  which fields are prompted, prefilled or locked; never a stored value) and the request. An agent with no
   published version has a prompt in its home space only, for who can write it.
 - **Errors.** A name `prompts/list` would not return you — unknown, in a space
   you cannot launch from, or unpublished and not yours to write — is answered `-32602`

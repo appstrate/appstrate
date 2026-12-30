@@ -2,7 +2,6 @@
 
 import { z } from "zod";
 import { isAttachmentUri } from "./file-uri.ts";
-import { withByteCap } from "./safe-json.ts";
 import { appstrateResumeSchema } from "./chat-turn-metadata.ts";
 
 export const AGENT_PROMPT_PART_TYPE = "data-agent-prompt";
@@ -18,8 +17,8 @@ export const agentPromptDataSchema = clientAgentPromptDataSchema.extend({
   text: z.string().optional(),
 });
 
-/** Ceiling on the turn's last (persisted) message; attachments ride as references. */
-export const CHAT_MESSAGE_MAX_BYTES = 256 * 1024;
+/** Of one message, each of them stored. The platform bounds the size of its text (`message_too_large`). */
+const MAX_PARTS = 200;
 
 /** The `metadata.appstrate` a user message may carry. */
 const userAppstrateMetadataSchema = z.strictObject({ resume: appstrateResumeSchema });
@@ -27,7 +26,7 @@ const userAppstrateMetadataSchema = z.strictObject({ resume: appstrateResumeSche
 const messageShape = z.looseObject({
   id: z.string().optional(),
   role: z.enum(["user", "assistant"]),
-  parts: z.array(z.looseObject({ type: z.string() })),
+  parts: z.array(z.looseObject({ type: z.string() })).max(MAX_PARTS),
 });
 
 function validateMessage(
@@ -74,7 +73,6 @@ export const submittedChatMessageSchema = messageShape.superRefine((message, ctx
     ctx.addIssue({ code: "custom", path, message: reason });
   if (message.role !== "user") issue(["role"], "The message sent is a user message.");
   validateMessage(message, issue);
-  withByteCap(CHAT_MESSAGE_MAX_BYTES)(message, ctx);
 });
 
 export type SubmittedChatMessage = z.infer<typeof submittedChatMessageSchema>;

@@ -383,7 +383,7 @@ describe("message_space_ids", () => {
       expect(await offered()).toEqual([]);
       expect(await offered(agent, reader)).toEqual([ctx.defaultSpaceId]);
 
-      const silent = await seedServedAgent(ctx, "silent", { fields: {} });
+      const silent = await seedServedAgent(ctx, "silent", { message: null });
       await redraft(MESSAGE, silent);
       expect(await offered(silent)).toEqual([ctx.defaultSpaceId]);
       expect(await offered(silent, reader)).toEqual([]);
@@ -482,7 +482,7 @@ describe("message_space_ids", () => {
     "costs the index one query when no agent takes a message, none for who may not write one",
     async () => {
       await redraft({ _meta: {} });
-      await seedServedAgent(ctx, "silent", { fields: {} });
+      await seedServedAgent(ctx, "silent", { message: null });
       const costFor = async (permissions: string[]) => {
         const reader = await memberHolding(ctx, permissions);
         const index = () => read(`/api/orgs/${ctx.orgId}/agents`, orgOnlyHeaders(reader));

@@ -33,7 +33,7 @@ const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
 const NOTHING = { object: "list", data: [], total: 0, hasMore: false };
 const MESSAGE = "launch-message";
 const FILES = "launch-message_files";
-const NEEDS = "Cet agent a besoin d’un message pour démarrer : écrivez-en un avant de le lancer.";
+const NEEDS = "Cet agent a besoin d’un message pour démarrer : écrivez-en un.";
 
 const TOPIC: JSONSchema7 = { type: "string", title: "Sujet", default: "hebdo" };
 const LETTER: JSONSchema7 = { type: "string", title: "Lettre type", default: "Bonjour" };

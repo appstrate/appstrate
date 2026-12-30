@@ -61,8 +61,6 @@ describe("a question of an agent on the Responses API", () => {
     agent = await seedServedAgent(api.ctx, "asker", {
       dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "^1.0.0" } },
       integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ["ask_user"] } },
-      fields: {},
-      _meta: { "dev.appstrate/interaction": { message: { required: true } } },
     });
   });
 
@@ -272,7 +270,7 @@ describe("a question of an agent on the Responses API", () => {
     expect(await refusal(goOn(asked, painted))).toMatchObject({
       status: 400,
       code: "answer_required",
-      param: "message",
+      param: "input",
       message: expect.stringContaining("output of its `ask_user` call"),
     });
 
