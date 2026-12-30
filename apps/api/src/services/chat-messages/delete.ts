@@ -6,9 +6,9 @@ import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { assistantConversation } from "@appstrate/db/conversation-spaces";
-import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
+import { chatSessions, fileLinks, runs } from "@appstrate/db/schema";
 import { lockOrganizationRow, type Tx } from "../../lib/db-helpers.ts";
-import { chunks, inIds } from "../../lib/sql-lists.ts";
+import { inIds } from "../../lib/sql-lists.ts";
 import { detachOrDeleteContainedFiles } from "../files.ts";
 import { abortRun } from "../run-tracker.ts";
 
@@ -44,13 +44,7 @@ export async function releaseRunFiles(
 ): Promise<void> {
   // Before the files: what a deleted run read is kept for no one.
   await tx.delete(fileLinks).where(inIds(fileLinks.consumerRunId, runIds));
-  const holding = await tx
-    .selectDistinct({ id: files.runId })
-    .from(files)
-    .where(inIds(files.runId, runIds));
-  for (const some of chunks(holding.map((row) => row.id!))) {
-    await detachOrDeleteContainedFiles({ runIds: some, orgId }, tx);
-  }
+  await detachOrDeleteContainedFiles({ runIds, orgId }, tx);
 }
 
 /**

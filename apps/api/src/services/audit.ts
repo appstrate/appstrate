@@ -21,6 +21,7 @@ import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { auditEvents } from "@appstrate/db/schema";
 import { logger } from "../lib/logger.ts";
+import { chunks } from "../lib/sql-lists.ts";
 import type { AppEnv } from "../types/index.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { getOAuthClientId } from "../lib/actor.ts";
@@ -50,17 +51,11 @@ export type ContextAuditInput = Omit<
   "orgId" | "spaceId" | "actorType" | "actorId" | "ip" | "userAgent" | "requestId"
 >;
 
-/** Rows per insert: 12 binds each stays far below Postgres's 65,535 parameters. */
-const AUDIT_INSERT_CHUNK = 1000;
-
 /** Record one event, or several in as few inserts as the parameter limit allows. */
 export async function recordAudit(events: RecordAuditInput | RecordAuditInput[]): Promise<void> {
   const inputs = Array.isArray(events) ? events : [events];
-  if (inputs.length === 0) return;
   try {
-    for (let start = 0; start < inputs.length; start += AUDIT_INSERT_CHUNK) {
-      await insertAuditRows(inputs.slice(start, start + AUDIT_INSERT_CHUNK));
-    }
+    for (const some of chunks(inputs)) await insertAuditRows(some);
   } catch (err) {
     logger.error("recordAudit failed (state change is unaffected)", {
       action: inputs[0]!.action,
