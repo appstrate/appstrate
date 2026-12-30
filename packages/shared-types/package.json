@@ -14,7 +14,7 @@
   "dependencies": {
     "@appstrate/core": "workspace:*",
     "@appstrate/db": "workspace:*",
-    "@assistant-ui/core": "^0.3.43",
+    "@assistant-ui/core": "^0.3.47",
     "mdast-util-from-markdown": "2.1.0",
     "zod": "^4.6.7"
   }

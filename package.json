@@ -22,13 +22,13 @@
     "@commitlint/config-conventional": "^21.3.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
-    "@readme/openapi-parser": "^12.0.2",
-    "@redocly/openapi-core": "^2.97.0",
+    "@readme/openapi-parser": "^12.0.3",
+    "@redocly/openapi-core": "^2.99.0",
     "@types/bun": "latest",
     "drizzle-orm": "^0.45.4",
     "husky": "^9.1.7",
-    "knip": "^6.57.0",
-    "lint-staged": "^17.7.0",
+    "knip": "^6.59.0",
+    "lint-staged": "^17.7.1",
     "openapi-typescript": "^7.13.0",
     "oxlint": "1.99.0",
     "oxlint-tsgolint": "7.1.2000",
@@ -145,7 +145,7 @@
     "@appstrate/core": "workspace:*",
     "@appstrate/db": "workspace:*",
     "@appstrate/mcp-transport": "workspace:*",
-    "@electric-sql/pglite": "^0.6.3"
+    "@electric-sql/pglite": "^0.6.4"
   },
   "overrides": {
     "zod": "4.6.7",
