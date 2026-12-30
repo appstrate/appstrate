@@ -24,9 +24,7 @@
  *   - **delivery**: A must differ from C (status + body, JSON compared with
  *     sorted keys). A provider that answers "invalid key" to A and "no key" to
  *     C has read the header or query parameter the manifest declares. If they are identical it
- *     never saw it — a wrong name or prefix in the manifest → FAIL,
- *     unless the probe records `sameResponseWithoutCredential` (the provider
- *     answers both alike; then it is reported as unconfirmable).
+ *     never saw it — a wrong name or prefix in the manifest → FAIL.
  *   - **path**: if B is 404/405/410 while A is 401/403, the probe path itself
  *     is verified. If B is also refused, the provider authenticates before
  *     routing and only the host is verified — said in the report, not implied.
@@ -142,12 +140,7 @@ export async function checkAuthRejection(
 
   const { credential } = request;
   const carrier = `\`${credential.name}\` ${credential.in === "query" ? "query parameter" : "header"}`;
-  let delivery: string;
-  if (a.fingerprint !== c.fingerprint) {
-    delivery = `${carrier} read by the provider (answer differs from no credential)`;
-  } else if (probe.sameResponseWithoutCredential) {
-    delivery = `${carrier} unconfirmable (provider answers alike without a credential)`;
-  } else {
+  if (a.fingerprint === c.fingerprint) {
     return finding(
       "fail",
       `HTTP ${a.status}, but the response is identical to a request with no credential — the provider never read the ${carrier} the manifest delivers (wrong name or prefix?)`,
@@ -158,6 +151,6 @@ export async function checkAuthRejection(
     : `host only — the provider authenticates before routing (a sibling path answers ${b.status}), so a retired path would not show`;
   return finding(
     "info",
-    `live, invalid credential refused (HTTP ${a.status}); ${delivery}; ${path}`,
+    `live, invalid credential refused (HTTP ${a.status}); ${carrier} read by the provider (answer differs from no credential); ${path}`,
   );
 }

@@ -1,11 +1,11 @@
 {
   "name": "@appstrate/dropbox-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Dropbox",
   "icon": "logos:dropbox",
-  "description": "Dropbox's hosted MCP server (mcp.dropbox.com, in beta): the files the connected user can open. OAuth through a Dropbox app an administrator creates, since Dropbox registers only a few AI clients by itself; the app of `@appstrate/dropbox` can serve, with the permissions the setup guide lists. The default selection reads: account, folders, search, file text and revisions. The others are selected per agent: shared links, file requests, download links, and the tools that create, copy, move, delete or restore. A deleted file stays recoverable as long as the Dropbox plan allows.",
+  "description": "Dropbox's hosted MCP server (mcp.dropbox.com, in beta): the files the connected user can open. OAuth through a Dropbox app an administrator creates, since Dropbox registers only a few AI clients by itself, with the permissions the setup guide lists. The default selection reads: account, folders, search, file text and revisions. The others are selected per agent: shared links, file requests, download links, and the tools that create, copy, move, delete or restore. The server's tools create text files only and replace none: `api_call`, selected per agent too, calls the Dropbox API (api.dropboxapi.com, content.dropboxapi.com) with the same connection, to upload any file, replace the content of one or download it as it is. A deleted file stays recoverable as long as the Dropbox plan allows.",
   "keywords": ["storage", "productivity"],
   "license": "Apache-2.0",
   "source": {
@@ -79,7 +79,11 @@
           "description": "Ask others to upload files to a folder."
         }
       ],
-      "authorized_uris": ["https://mcp.dropbox.com/**"],
+      "authorized_uris": [
+        "https://mcp.dropbox.com/**",
+        "https://api.dropboxapi.com/**",
+        "https://content.dropboxapi.com/**"
+      ],
       "delivery": {
         "http": {
           "in": "header",
@@ -108,6 +112,11 @@
     "who_am_i"
   ],
   "tools_policy": {
+    "api_call": {
+      "required_scopes": {
+        "primary": ["files.content.read", "files.content.write", "files.metadata.read"]
+      }
+    },
     "check_job_status": {
       "required_scopes": {
         "primary": ["files.content.write"]
@@ -219,6 +228,11 @@
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/api": {
+      "auths": {
+        "primary": {}
+      }
     }
   }
 }

@@ -40,13 +40,6 @@ interface AuthProbe {
    * cannot tell that apart from success. Defaults to `true`.
    */
   rejectsInvalid?: boolean;
-  /**
-   * The provider answers an invalid credential byte-for-byte like a missing
-   * one (Fathom: an empty 401 either way), so `auth-reject` cannot confirm the
-   * manifest's delivery header was read and reports it as unconfirmable
-   * instead of failing. Set only after checking both responses by hand.
-   */
-  sameResponseWithoutCredential?: boolean;
 }
 
 /** package id → probe. Each invalid-credential status was checked by hand. */
@@ -58,11 +51,6 @@ export const AUTH_PROBES: Record<string, AuthProbe> = {
   },
   "@appstrate/stripe": { url: "https://api.stripe.com/v1/account", expectStatus: [200] },
   "@appstrate/brevo": { url: "https://api.brevo.com/v3/account", expectStatus: [200] },
-  "@appstrate/fathom": {
-    url: "https://api.fathom.ai/external/v1/meetings",
-    expectStatus: [200],
-    sameResponseWithoutCredential: true,
-  },
   "@appstrate/shortcut": { url: "https://api.app.shortcut.com/api/v3/member", expectStatus: [200] },
   // Basic auth over `account_sid:auth_token` — two credential fields, so
   // `auth-live` cannot take it from a single-string `CONFORMANCE_TOKENS` entry.

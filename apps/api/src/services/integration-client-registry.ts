@@ -16,8 +16,8 @@
  *       "clients": [{ "id": "gmail-sys", "auth_key": "google",
  *                     "client_id": "…", "client_secret": "…" }] },
  *     // shared PUBLIC client — DECLARED, never inferred from a missing secret:
- *     { "id": "@appstrate/dropbox",
- *       "clients": [{ "id": "dropbox-sys", "auth_key": "dropbox",
+ *     { "id": "@appstrate/dropbox-mcp",
+ *       "clients": [{ "id": "dropbox-sys", "auth_key": "primary",
  *                     "client_id": "…", "token_endpoint_auth_method": "none" }] }
  *   ]
  *

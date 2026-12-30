@@ -757,27 +757,6 @@ describe("checkAuthRejection", () => {
     expect(f[0]!.message).toContain("never read the `api-key` header");
   });
 
-  it("reports delivery as unconfirmable for a probe marked sameResponseWithoutCredential", async () => {
-    const fathom = entry({
-      packageId: "@appstrate/fathom",
-      manifest: {
-        auths: {
-          primary: {
-            type: "api_key",
-            delivery: { http: { name: "X-Api-Key", value: "{$credential.api_key}" } },
-          },
-        },
-      },
-    });
-    const same = (async (url: string) =>
-      new Response(null, {
-        status: url.includes("canary") ? 404 : 401,
-      })) as unknown as typeof fetch;
-    const f = await checkAuthRejection(fathom, { fetchImpl: same });
-    expect(f[0]!.severity).toBe("info");
-    expect(f[0]!.message).toContain("unconfirmable");
-  });
-
   it("compares JSON bodies regardless of key order", async () => {
     let n = 0;
     // Same no-credential body twice, keys reordered — must not read as "differs".
@@ -1489,8 +1468,7 @@ describe("refresh-strategy", () => {
     expect(finding!.message).toContain(`UNVERIFIED_CEILING = ${UNVERIFIED_CEILING - 1}`);
   });
 
-  // The whole point: a manifest that says nothing about offline access is the
-  // @appstrate/dropbox / @appstrate/youtube shape, and it must not pass.
+  // The whole point: a manifest that says nothing about offline access must not pass.
   it("fails an auth that declares no refresh strategy at all", () => {
     const [finding] = checkRefreshStrategy(oauth({ required_scopes: ["files.read"] }));
     expect(finding!.severity).toBe("fail");
