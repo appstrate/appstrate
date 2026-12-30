@@ -18,7 +18,11 @@ export function useOpeningFocus() {
     if (!inChat || !shouldAutofocusComposer() || isFocusInSidePanel()) return;
     const { activeElement, body } = document;
     if (replaces && activeElement && activeElement !== body) return;
-    area.current?.focus({ preventScroll: true });
+    const field = area.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    // Its text may come from another box: the caret goes after it.
+    field.setSelectionRange(field.value.length, field.value.length);
   });
   useEffect(() => onOpen(), []);
   return area;

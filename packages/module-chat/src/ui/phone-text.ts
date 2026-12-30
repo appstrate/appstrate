@@ -24,6 +24,12 @@ export const READING_TEXT_DENSE_CLASS = "text-base md:text-xs";
 export const NOTE_TEXT_CLASS = "text-sm md:text-xs";
 
 /**
+ * What a host draws at the composer's head (`RecipientSlot`): a control that pads its text by 2, which
+ * the field does not. Hidden while it draws nothing, for the frame's gap.
+ */
+export const COMPOSER_HEAD_CLASS = "-ml-2 flex flex-col empty:hidden";
+
+/**
  * The composer's row, below the field's own text. From `md` up the field takes a line to itself
  * with the tools and send on the line under it. On a phone it is ONE line, always: the "+" (all
  * the tools), the field, send. The row keeps its bottom edge when the field grows to several lines.

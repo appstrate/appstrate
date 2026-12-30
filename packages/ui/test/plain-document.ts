@@ -18,6 +18,9 @@ class PlainNode {
   parentNode: PlainNode | null = null;
   scrollHeight = 0;
   scrollWidth = 0;
+  /** A field's text, and its caret, which stays at the start until it is moved. */
+  value = "";
+  selectionStart = 0;
   constructor(
     readonly ownerDocument: PlainDocument,
     readonly nodeType: number,
@@ -44,6 +47,15 @@ class PlainNode {
   set textContent(text: string) {
     this.childNodes.length = 0;
     if (text) this.appendChild(this.ownerDocument.createTextNode(text));
+  }
+  get defaultValue() {
+    return this.value;
+  }
+  set defaultValue(text: string) {
+    this.value = text;
+  }
+  setSelectionRange(start: number) {
+    this.selectionStart = start;
   }
   setAttribute(name: string, value: string) {
     this.attributes.set(name, String(value));

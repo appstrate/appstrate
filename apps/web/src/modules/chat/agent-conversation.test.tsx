@@ -1120,6 +1120,7 @@ describe("a new conversation with an agent, at its address", () => {
   });
 
   it("opens the conversation its first message made when its answer was lost, the box as it was", async () => {
+    docks = true;
     const page = await open({
       launch: (sent) => {
         page.accept(sent);
@@ -1130,6 +1131,7 @@ describe("a new conversation with an agent, at its address", () => {
     expect(page.address()).toBe(`REPLACE ${page.sent[0]!.id}`);
     expect(page.questions()).toEqual(["Question 1"]);
     expect(page.written()).toEqual(["Question 1"]);
+    expect(page.area()!.selectionStart).toBe("Question 1".length);
     expect(page.text()).toContain("Envoyer après le run #1");
     expect(page.sent).toHaveLength(1);
   });

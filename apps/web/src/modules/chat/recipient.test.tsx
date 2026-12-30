@@ -301,6 +301,17 @@ describe("another recipient", () => {
     expect(composer!.initialDraft).toEqual({ text: "Bonjour", files: [] });
   });
 
+  it("has the caret after the text it is given, from the assistant as from an agent", async () => {
+    desktop = true;
+    const page = await open();
+    written = { text: "Bonjour", files: [] };
+    await choose(page, "Veille");
+    expect(page.area()!.selectionStart).toBe("Bonjour".length);
+    await page.type("Bonjour à tous", page.area());
+    await choose(page, "Bilan");
+    expect(page.area()!.selectionStart).toBe("Bonjour à tous".length);
+  });
+
   it.each([
     ["the field, with a mouse", true, "TEXTAREA"],
     ["the line, on touch: no keyboard comes up", false, "BUTTON"],
@@ -351,10 +362,11 @@ describe("the files another recipient is given", () => {
     expect(chips(page)).toHaveLength(1);
   });
 
-  it("stay, said not to be sent, when the agent takes none", async () => {
-    const page = await given({}, pdf("mars.pdf"));
+  it("stay, said once not to be sent, when the agent takes none", async () => {
+    const page = await given({}, pdf("mars.pdf"), pdf("avril.pdf"));
     expect(chips(page)[0]).toContain("mars.pdf");
-    expect(box(page).textContent).toContain("L’agent ne prend pas de fichier");
+    expect(box(page).textContent?.split("L’agent ne prend pas de fichier")).toHaveLength(2);
+    expect(box(page).textContent).toContain("ceux-ci ne seront pas envoyés");
     await page.submit();
     await page.settle();
     expect(page.sent.map(({ input }) => input)).toEqual([{ message: "Bonjour" }]);

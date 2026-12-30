@@ -86,6 +86,7 @@ import { takesDraft, type NewMessage } from "./composer-draft.ts";
 import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
+  COMPOSER_HEAD_CLASS,
   COMPOSER_PLACEHOLDER_CLASS,
   COMPOSER_ROW_CLASS,
   COMPOSER_SEND_CLASS,
@@ -675,7 +676,7 @@ function Composer({
       <DraftSkillsProvider value={draftSkills}>
         <ComposerPanelProvider>
           <CommandTriggers>
-            {head}
+            <div className={COMPOSER_HEAD_CLASS}>{head}</div>
             <QueuedMessages
               queue={queue}
               running={running}

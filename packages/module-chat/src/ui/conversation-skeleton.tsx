@@ -16,6 +16,7 @@ import {
 import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
+  COMPOSER_HEAD_CLASS,
   COMPOSER_ROW_CLASS,
   COMPOSER_SEND_CLASS,
   COMPOSER_TOOLS_CLASS,
@@ -92,7 +93,7 @@ export function ComposerSkeleton({
 }) {
   return (
     <div className={cn(COMPOSER_FRAME_CLASS, "gap-1")}>
-      {head}
+      <div className={COMPOSER_HEAD_CLASS}>{head}</div>
       <div className={COMPOSER_ROW_CLASS}>
         <div className={COMPOSER_TOOLS_CLASS}>
           <div className="flex items-center gap-1.5">
