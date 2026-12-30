@@ -4,20 +4,26 @@ The words this project gives one meaning to, in code, documents and issues.
 
 ## Runs and conversations
 
-**Exchange**: runs of one saved agent that continue each other (`previous_response_id`). Its key is
-the id of the run that opened it.
+**Message**: what someone says to an agent for this run: a text, files, or both. It is not a parameter.
 
-**Conversation**: an exchange in which a run continues another. A run nobody continued yet is none,
-unless a person opened an agent conversation on it.
+**Parameters** (`input`): the values the agent's work needs, under the names its author gave them.
 
-**Branch**: the runs that lead from the one that opened an exchange to one of its runs. An exchange has
+**Run**: one execution of an agent. It can have a message and belong to no conversation.
+
+**Exchange**: runs of one saved agent that continue each other (`previous_response_id`) and share a
+context. Its key is the id of the run that opened it. Nobody opens an exchange: runs can follow each
+other without a conversation.
+
+**Branch**: one path in an exchange, from the run that opened it to one of its runs. An exchange has
 several once a run was continued more than once.
 
-**Assistant conversation**: a conversation with a person's own assistant, held in the chat.
+**Conversation**: what a person opened in the chat, with their assistant or with an agent. It has a name,
+follows one branch, and exists from its first message. It can hold a single run.
 
-**Agent conversation**: a conversation with an agent, which a person opened in the chat, from a run or by
-writing to the agent. It follows one branch, by its last message, and has a name; everything else it
-shows is read from its runs. It may hold a single run.
+**Assistant conversation**: a conversation with a person's own assistant.
+
+**Agent conversation**: a conversation with an agent, opened from a run or by writing to the agent. All it
+shows but its name is read from its runs.
 
 **Recipient**: who a new conversation is written to, the person's assistant or one agent in one space. It
 can change until the first message is accepted, never after.

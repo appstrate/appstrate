@@ -33,7 +33,7 @@ import { AgentIntegrationsBlock } from "./package-detail/agent-integrations-bloc
 import { InputFieldRow } from "./settings/input-field-row";
 import { ScheduleActorConnectionChoice } from "./schedule-actor-connection-choice";
 import { ScheduleConnectionAnswer } from "./schedule-connection-answer";
-import { ScheduleMessageField } from "./schedule-message-field";
+import { ScheduleMessageControl } from "./schedule-message-control";
 import { useAgentConnectionReadiness } from "../hooks/use-integrations";
 import { useActorName } from "../hooks/use-actor-name";
 import { useStudioPath } from "../hooks/use-scope";
@@ -575,7 +575,7 @@ function InputsSection({
   return (
     <div className="flex flex-col gap-4">
       {messageShown && (
-        <ScheduleMessageField
+        <ScheduleMessageControl
           takes={takes}
           agentName={facts.agentName}
           text={message}

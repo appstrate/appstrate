@@ -91,11 +91,10 @@ continue a run of any tree, or of none.
 - **The run it continues says what the launch is, never its caller** (`resolveRequest`,
   `services/request-resolution.ts`). When it waits for nothing, the launch is a new request,
   judged in full. When it asked a question, or handed calls over to the application that launches, the
-  launch is its answer: a reply, the results, a message. An answer goes on with a request, so nothing the
-  agent requires of a new one is asked, it takes no `input` (`400 answer_takes_no_parameters`), and the
-  new run records no parameter. A launch that leaves the question open is refused (`400 answer_required`).
-  The message and the parameters are judged by one call at every door (`messageRefusal`,
-  `services/message-refusal.ts`).
+  launch is its answer: a reply, the results, a message. What each must bring is in
+  [AGENT_MESSAGE.md](./AGENT_MESSAGE.md#what-a-launch-must-bring): an answer takes no `input`
+  (`400 answer_takes_no_parameters`) and its run records no parameter, and a launch that leaves the
+  question open is refused (`400 answer_required`).
 - **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
   Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was

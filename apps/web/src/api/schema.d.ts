@@ -8613,8 +8613,6 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
-            /** @description The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version. */
-            message_field: string | null;
             /** @description The agent's name: its DRAFT manifest's `display_name`, like its `icon` and `color` — the identity the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
             display_name?: string;
             description?: string;
@@ -8653,8 +8651,6 @@ export interface components {
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
                 schema: Record<string, never>;
-                /** @description The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's. */
-                message_field?: string;
                 /** @description The values a launch starts from: per field the space's value, else the organization's (`values` merged with `organization.values`), and the level each field comes from. A summary read omits the fields the space locked from `values`, as it does above. */
                 in_force: {
                     values: {
@@ -8743,7 +8739,7 @@ export interface components {
             /**
              * @description The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.
              *
-             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
+             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
              *
              *     Present for a dashboard session only.
              */
@@ -8767,7 +8763,7 @@ export interface components {
             /**
              * @description The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.
              *
-             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
+             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
              *
              *     Present for a dashboard session only.
              */
@@ -8780,8 +8776,6 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
-            /** @description The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version. */
-            message_field: string | null;
             /** @description The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta["dev.appstrate/interaction"].message`. */
             message: {
                 /** @description Whether a launch without a message is refused. */
@@ -11838,8 +11832,6 @@ export interface components {
             exchange_id: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id: string | null;
-            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
-            message_field: string | null;
             /** @description Whether the agent was its owner's personal assistant when the run was launched. */
             of_assistant: boolean;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
@@ -12134,8 +12126,6 @@ export interface components {
             exchange_id?: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id?: string | null;
-            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
-            message_field?: string | null;
             /** @description Whether the agent was its owner's personal assistant when the run was launched. */
             of_assistant?: boolean;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
@@ -14187,7 +14177,6 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
-                     *           "message_field": null,
                      *           "message": {
                      *             "required": false,
                      *             "attachments": true
@@ -14222,7 +14211,6 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": null,
                      *           "color": null,
-                     *           "message_field": null,
                      *           "message": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
@@ -15009,7 +14997,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
@@ -26537,7 +26524,6 @@ export interface operations {
                      *             "display_name": "Inbox Triage",
                      *             "description": "Sorts and labels incoming email.",
                      *             "takes_input": false,
-                     *             "message_field": null,
                      *             "message": null,
                      *             "inactive_required_integrations": [],
                      *             "published": true,
@@ -26702,8 +26688,6 @@ export interface operations {
                                 description: string;
                                 /** @description Whether the agent, at the version a launch without `version` runs, declares an input schema with properties. */
                                 takes_input: boolean;
-                                /** @description The input field of that version that holds what a person says to the agent; null when it names none. */
-                                message_field: string | null;
                                 /** @description The message that version takes, beside its input; null when it takes none. */
                                 message: {
                                     /** @description Whether a launch without a message is refused. */
@@ -32703,7 +32687,6 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
-                     *           "message_field": null,
                      *           "message": {
                      *             "required": false,
                      *             "attachments": true
@@ -32738,7 +32721,6 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": null,
                      *           "color": null,
-                     *           "message_field": null,
                      *           "message": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
@@ -36354,7 +36336,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
@@ -40825,7 +40806,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
@@ -41367,7 +41347,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
@@ -41653,7 +41632,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",

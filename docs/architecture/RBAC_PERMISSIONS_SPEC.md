@@ -218,13 +218,12 @@ run or records none. It is no oracle on a default, which the form shows, nor on 
 no launch may send. A replay of one's own run confirms a guess: a field they are not shown, sent with
 the value it had there, reads as not theirs. Continuing that run can tell more (`RUN_TREES.md`).
 
-**The message of a run follows its own rule** (`readRunMessage`, `services/state/run-messages.ts`):
-whoever reads the agent reads it, as every reader of an inline run does. Anyone else reads only the one
-they wrote themselves, from the dashboard (`runs.message_authored`), since launching is not writing: a
-schedule, an application or another agent may have written it to an agent they cannot read. They are told
-that there is one (`message_withheld`) and given nothing drawn from it: its text, the history reported
-with it, its files, in the gallery and in the counts too. The names of its files are given to who
-launched the run only, an upload's name being its creator's alone (`FILES.md`, "Capability matrix").
+**The message of a run follows its own rule**
+([AGENT_MESSAGE.md](./AGENT_MESSAGE.md#who-reads-what)): without `agents:read`, a person reads only the
+one they wrote themselves, from the dashboard. Of any other, they are told that there is one
+(`message_withheld`), and its files are missing from their gallery and counts too. The names of its files
+are given to who launched the run only, an upload's name being its creator's alone (`FILES.md`,
+"Capability matrix").
 
 The transcript's `user` message stays withheld: it mixes those words with the rest. Inline inputs stay
 visible, and execution and server-side reruns keep the full stored input. `rerun_from` hands that input

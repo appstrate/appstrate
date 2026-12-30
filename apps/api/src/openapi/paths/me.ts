@@ -1361,7 +1361,6 @@ export const mePaths = {
                         "display_name",
                         "description",
                         "takes_input",
-                        "message_field",
                         "message",
                         "inactive_required_integrations",
                         "published",
@@ -1379,11 +1378,6 @@ export const mePaths = {
                           type: "boolean",
                           description:
                             "Whether the agent, at the version a launch without `version` runs, declares an input schema with properties.",
-                        },
-                        message_field: {
-                          type: ["string", "null"],
-                          description:
-                            "The input field of that version that holds what a person says to the agent; null when it names none.",
                         },
                         message: {
                           ...AGENT_MESSAGE,
@@ -1543,7 +1537,6 @@ export const mePaths = {
                       display_name: "Inbox Triage",
                       description: "Sorts and labels incoming email.",
                       takes_input: false,
-                      message_field: null,
                       message: null,
                       inactive_required_integrations: [],
                       published: true,

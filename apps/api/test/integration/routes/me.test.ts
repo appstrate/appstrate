@@ -882,18 +882,17 @@ describe("Me API (/api/me)", () => {
     });
 
     it("says what each listed agent takes at the version a launch runs, not in its draft", async () => {
-      const definition = (field: string) => ({
+      const definition = (takes: Record<string, unknown>) => ({
         name: "@ctx/talker",
         version: "1.0.0",
         type: "agent",
-        input: { schema: { type: "object", properties: { [field]: { type: "string" } } } },
-        _meta: { "dev.appstrate/interaction": { message_field: field } },
+        ...takes,
       });
       await seedPackage({
         id: "@ctx/talker",
         orgId: ctx.orgId,
         homeSpaceId: ctx.defaultSpaceId,
-        draftManifest: definition("renamed"),
+        draftManifest: definition({ _meta: { "dev.appstrate/interaction": { message: {} } } }),
       });
       await seedSpacePackage(ctx.defaultSpaceId, "@ctx/talker");
       const listed = async () => {
@@ -901,10 +900,14 @@ describe("Me API (/api/me)", () => {
         const body = (await res.json()) as { agents: { data: { packageId: string }[] } };
         return body.agents.data.find(({ packageId }) => packageId === "@ctx/talker");
       };
-      expect(await listed()).toMatchObject({ takes_input: true, message_field: "renamed" });
+      expect(await listed()).toMatchObject({
+        takes_input: false,
+        message: { required: false, attachments: false },
+      });
 
-      await seedPublishedVersion("@ctx/talker", "1.0.0", { manifest: definition("request") });
-      expect(await listed()).toMatchObject({ takes_input: true, message_field: "request" });
+      const input = { schema: { type: "object", properties: { topic: { type: "string" } } } };
+      await seedPublishedVersion("@ctx/talker", "1.0.0", { manifest: definition({ input }) });
+      expect(await listed()).toMatchObject({ takes_input: true, message: null });
     });
 
     it("names each listed agent's required integrations not active in the space", async () => {

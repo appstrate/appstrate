@@ -26,7 +26,7 @@ import { AgentVersionField } from "./package-version-select";
 import { RunOverridesPanel } from "./run-overrides-panel";
 import { ScheduleActorConnectionChoice } from "./schedule-actor-connection-choice";
 import { ScheduleConnectionAnswer } from "./schedule-connection-answer";
-import { ScheduleMessageField } from "./schedule-message-field";
+import { ScheduleMessageControl } from "./schedule-message-control";
 import { ErrorState } from "./page-states";
 import { SettingsSkeleton } from "./loading-skeletons";
 import { NoAccessState } from "./route-gate";
@@ -285,7 +285,7 @@ export function ScheduleFieldsReady({
         onTimezoneChange={setTimezone}
       />
       {takes && (
-        <ScheduleMessageField
+        <ScheduleMessageControl
           takes={takes}
           agentName={agentName}
           text={message}

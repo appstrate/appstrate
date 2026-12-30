@@ -354,6 +354,19 @@ describe("what the Responses API refuses", () => {
       }
     });
 
+    it("one that lacks an integration, which no parameter of the request can give", async () => {
+      const id = `@${api.ctx.org.slug}/nowhere`;
+      const lacking = await seedServedAgent(api.ctx, "lacking", {
+        dependencies: { integrations: { [id]: "^1.0.0" } },
+      });
+      expect(await create({ model: lacking })).toMatchObject({
+        status: 409,
+        code: "missing_integration_connection",
+        param: null,
+        message: expect.stringContaining(`integrations.${id}: `),
+      });
+    });
+
     it("one that needs a message, sent a blank one", async () => {
       for (const input of ["", " ", [...history, { role: "user" as const, content: "\n" }]]) {
         expect(await createOn(api.agent, input)).toEqual({

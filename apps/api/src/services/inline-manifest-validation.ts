@@ -21,7 +21,7 @@ import {
   findInvalidInteractionMeta,
   findUnknownInteractionMembers,
 } from "@appstrate/core/agent-message";
-import { findUndeclaredMessageField, validateManifest } from "@appstrate/core/validation";
+import { validateManifest } from "@appstrate/core/validation";
 import type { Manifest } from "@appstrate/core/validation";
 import { extractSkillIdsFromManifest } from "./../lib/manifest-utils.ts";
 import type { InlineRunLimits } from "./run-limits.ts";
@@ -96,7 +96,6 @@ export function validateInlineManifest(
     for (const e of structural.errors) errors.push(`manifest.${e}`);
   }
   for (const { path, message } of [
-    ...findUndeclaredMessageField(input.manifest),
     ...findInvalidInteractionMeta(input.manifest),
     ...findUnknownInteractionMembers(input.manifest),
   ]) {

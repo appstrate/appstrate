@@ -158,15 +158,12 @@ describe("a conversation and its author's assistant", () => {
         return (await response.json()) as Record<string, unknown>;
       };
       const runsOf = `/api/orgs/${ctx.orgId}/runs`;
-      expect(
-        await read(`${runsOf}?fields=id,input,message,message_field,of_assistant`),
-      ).toMatchObject({
+      expect(await read(`${runsOf}?fields=id,input,message,of_assistant`)).toMatchObject({
         data: [
           {
             id,
             input: null,
             message: { text: "Résume ma semaine.", files: [] },
-            message_field: null,
             of_assistant: true,
           },
         ],

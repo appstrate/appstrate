@@ -652,7 +652,6 @@ export async function prepareAndExecuteRun(
         conversation: params.conversation,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
-        messageField: agentDenorm.messageField,
         dependencyOverrides: params.dependencyOverrides ?? null,
         runOrigin: "platform",
         connectionOverrides: params.launchOverrides?.ids ?? null,

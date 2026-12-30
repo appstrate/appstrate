@@ -839,8 +839,8 @@ picks a model uses this component.
   A re-run's form is read at the version it launches and opens on what the run was given; what its
   reader did not touch is not sent.
 - **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold
-  the same control over the parameters, as the version it runs declares it: `ScheduleMessageField`
-  (`components/schedule-message-field.tsx`), a text alone, with a sentence saying that no file is
+  the same control over the parameters, as the version it runs declares it: `ScheduleMessageControl`
+  (`components/schedule-message-control.tsx`), a text alone, with a sentence saying that no file is
   sent when the agent takes some. A required message holds « Créer » or « Enregistrer ». The text
   stays when the agent or the version changes. In Paramètres, one the version no longer takes stays
   in its box until its person clears it, and a section that cannot show the message says why the save

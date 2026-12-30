@@ -110,7 +110,6 @@ describe("findUnknownInteractionMembers", () => {
       null,
       { _meta: { "com.example/chat": { require: true } } },
       agent({ message: { required: true, attachments: true } }),
-      agent({ message_field: "request" }),
     ]) {
       expect(findUnknownInteractionMembers(manifest)).toEqual([]);
     }
@@ -126,8 +125,7 @@ describe("findUnknownInteractionMembers", () => {
       `\`require\` is unknown here: \`message\` takes \`required\`, \`attachments\`. ${FORM}`,
     );
     expect(own).toMatchObject({ path: ["_meta", KEY, "tone"], value: { style: "formal" } });
-    expect(own!.message).toStartWith(`\`tone\` is unknown here: \`${KEY}\` takes \`message\``);
-    expect(own!.message).toEndWith(FORM);
+    expect(own!.message).toBe(`\`tone\` is unknown here: \`${KEY}\` takes \`message\`. ${FORM}`);
   });
 
   it("finds them beside a known member whose value is wrong", () => {

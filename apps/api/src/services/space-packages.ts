@@ -48,7 +48,7 @@ import {
   type IntegrationSourceKind,
 } from "@appstrate/core/integration";
 import { readAgentMessage, type AgentMessageDeclaration } from "@appstrate/core/agent-message";
-import { readAgentMessageField, type PackageType } from "@appstrate/core/validation";
+import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { spaceListingOrder } from "./space-lookup.ts";
@@ -884,8 +884,6 @@ async function listActivePackageHints<T extends PackageHint>(
 interface ActiveAgentHint extends PackageHint {
   /** Whether the selector-less launch's definition declares an input schema with at least one property. */
   takes_input: boolean;
-  /** The field of that input that holds what a person says to the agent (`readAgentMessageField`). */
-  message_field: string | null;
   /** The message that definition takes; null when it takes none. */
   message: AgentMessageDeclaration | null;
   /** Required integrations not active here, in the selector-less launch's definition. */
@@ -923,7 +921,6 @@ export async function listActiveAgentHints(
     ...item,
     takes_input:
       Object.keys(asRecord(asRecord(asRecord(launched[i]!.input).schema).properties)).length > 0,
-    message_field: readAgentMessageField(launched[i]),
     message: readAgentMessage(launched[i]),
     inactive_required_integrations: inactive[i]!,
   }));

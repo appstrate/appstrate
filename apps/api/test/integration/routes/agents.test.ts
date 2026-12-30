@@ -507,23 +507,6 @@ describe("Agents API", () => {
         expect(body).toHaveProperty("color", null);
       }
     });
-
-    it("carries message_field: the input field the agent names, null for one that names none", async () => {
-      const naming = (message_field?: string) => ({
-        input: { schema: { type: "object", properties: { message: { type: "string" } } } },
-        _meta: { "dev.appstrate/interaction": { message_field } },
-      });
-      for (const [name, extra, expected] of [
-        ["talked-to-agent", naming("message"), "message"],
-        // Declaring `message` is not naming it.
-        ["task-agent", naming(), null],
-        ["undeclared-field-agent", naming("topic"), null],
-      ] as const) {
-        for (const body of await readIdentity(name, extra)) {
-          expect(body).toHaveProperty("message_field", expected);
-        }
-      }
-    });
   });
 
   describe("GET /api/packages/agents/:scope/:name (agent detail)", () => {

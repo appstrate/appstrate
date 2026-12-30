@@ -6,11 +6,11 @@
 // ---------------------------------------------------------------------------
 // AFPS agent manifests carry a wrapper around a pure JSON Schema 2020-12
 // document plus three pieces of UI metadata (file constraints, UI hints,
-// property order); the platform adds a fourth, the message field. This
-// module owns the wrapper types, a handful of narrow detection helpers,
-// the author-default reader every input resolver builds on, and the
-// single transformation that bridges the AFPS wrapper to a React JSON
-// Schema Form `<Form>` input shape (`schema` + `uiSchema`).
+// property order). This module owns the wrapper types, a handful of
+// narrow detection helpers, the author-default reader every input
+// resolver builds on, and the single transformation that bridges the
+// AFPS wrapper to a React JSON Schema Form `<Form>` input shape
+// (`schema` + `uiSchema`).
 //
 // Client-side form rendering is fully delegated to RJSF — this file no
 // longer contains field descriptors, form value initializers, or
@@ -57,7 +57,7 @@ export interface UIHint {
   placeholder?: string;
 }
 
-/** A JSON Schema object with its form metadata: AFPS's (file constraints, UI hints, ordering) and the platform's. */
+/** Wrapper combining a JSON Schema object with AFPS-specific metadata (file constraints, UI hints, ordering). */
 export interface SchemaWrapper {
   /** The JSON Schema object defining the form structure. */
   schema: JSONSchemaObject;
@@ -67,8 +67,6 @@ export interface SchemaWrapper {
   ui_hints?: Record<string, UIHint>;
   /** Ordered list of property names controlling form field display order. */
   property_order?: string[];
-  /** The platform's own: the property that holds what a person says to the agent. */
-  message_field?: string;
 }
 
 // ─── File Field Detection ────────────────────────────────────────────────────
@@ -217,20 +215,11 @@ export interface RjsfUiSchemaField {
   [key: string]: unknown;
 }
 
-/** A string whose schema asks for no input of its own (a date, an email, a list of choices). */
-function isPlainString(prop: JSONSchema7): boolean {
-  return (
-    prop.type === "string" &&
-    !["format", "enum", "const", "oneOf", "anyOf"].some((keyword) => keyword in prop)
-  );
-}
-
 /**
  * Map an AFPS `SchemaWrapper` to the two inputs RJSF needs:
  *   - `schema`: pure JSON Schema 2020-12 (passed through as-is).
  *   - `uiSchema`: derived from `file_constraints`, `ui_hints`, `property_order`,
- *     `message_field` (a plain string is written on several lines) and
- *     file-field detection.
+ *     and file-field detection.
  *
  * File fields are marked `ui:widget = "file"`. The widget implementation on
  * the frontend is responsible for uploading the binary via `POST /api/uploads`
@@ -294,10 +283,7 @@ export function mapAfpsToRjsf(rawWrapper: SchemaWrapper): {
         properties[key] = { ...prop, uniqueItems: true };
       }
       field["ui:widget"] = "multiselect";
-    } else if (
-      (typeof prop.maxLength === "number" && prop.maxLength > 500) ||
-      (key === wrapper.message_field && isPlainString(prop))
-    ) {
+    } else if (typeof prop.maxLength === "number" && prop.maxLength > 500) {
       field["ui:widget"] = "textarea";
     }
 

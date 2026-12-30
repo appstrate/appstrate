@@ -4750,12 +4750,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "message_field": {
-          "name": "message_field",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "authored_fields": {
           "name": "authored_fields",
           "type": "text[]",

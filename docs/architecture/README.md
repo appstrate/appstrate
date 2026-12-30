@@ -6,6 +6,7 @@ duplicating the detail.
 
 ## Run execution
 
+- [**AGENT_MESSAGE.md**](./AGENT_MESSAGE.md) — What is said to an agent (its message) and what it is given (its parameters): the rule every door follows, what a launch must bring, who reads what.
 - [**FIRECRACKER.md**](./FIRECRACKER.md) — Firecracker sandbox backend (`SANDBOX_ADAPTER=firecracker`). One microVM per sandbox behind a KVM hardware boundary; the platform → `appstrate-runner` host-daemon split. Opt-in built-in module.
 - [**SIDECAR.md**](./SIDECAR.md) — Sidecar protocol. The credential-isolating MCP server of a run's sandbox, which injects secrets the agent's code never sees.
 - [**INTEGRATIONS_RUNTIME.md**](./INTEGRATIONS_RUNTIME.md) — AFPS integrations runtime: per-integration runner containers, MITM credential proxy, remote Streamable HTTP MCP transport, and the platform credential proxy (`/api/credential-proxy/*`: who may call it, what a call reaches, its call journal).

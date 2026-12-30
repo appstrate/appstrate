@@ -80,7 +80,6 @@ const RUN_LIST_FIELD_FLAGS = {
   previous_response_id: true,
   exchange_id: true,
   message_session_id: true,
-  message_field: true,
   of_assistant: true,
   tool_call_count: true,
   user_name: true,

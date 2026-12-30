@@ -37,8 +37,8 @@ credential bound to a space, an API key or an end user's token, needs no header;
   the item it names (`references.ts`): the item's id names its run, which is read as
   `GET /api/responses/{id}` reads it, so an item of a run the caller may not read is a missing one.
 
-  What the agent declares decides what becomes of the text (`toAgentRequest`), never the text, the
-  number of its fields, a default, a stored value or a lock:
+  What the agent declares decides what becomes of the text (`toAgentRequest`), by the rule of every door
+  ([AGENT_MESSAGE.md](./AGENT_MESSAGE.md)):
   - An agent that takes a message is given the text as it is, the words of a JSON object included. The
     format has no place for parameters beside it, so a required one with no value in force is refused
     (`agent_requires_parameters`), and the native launch named.

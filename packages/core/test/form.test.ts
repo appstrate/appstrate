@@ -279,36 +279,6 @@ describe("mapAfpsToRjsf", () => {
     expect(uiSchema["ui:order"]).toEqual(["c", "a", "b", "*"]);
   });
 
-  it("writes the message field on several lines, and no other string", () => {
-    const { uiSchema } = mapAfpsToRjsf({
-      schema: {
-        type: "object",
-        properties: { request: { type: "string" }, subject: { type: "string" } },
-      },
-      ui_hints: { request: { placeholder: "Ask…" } },
-      message_field: "request",
-    });
-    expect(uiSchema.request).toEqual({ "ui:widget": "textarea", "ui:placeholder": "Ask…" });
-    expect(uiSchema.subject).toBeUndefined();
-  });
-
-  it("leaves a message field its own input when it is no plain string", () => {
-    const fields: JSONSchema7[] = [
-      { type: "number" },
-      { type: "string", format: "date" },
-      { type: "string", enum: ["a", "b"] },
-      { type: "string", oneOf: [{ const: "a", title: "A" }] },
-      { type: "string", format: "uri", contentMediaType: "application/pdf" },
-    ];
-    for (const request of fields) {
-      const { uiSchema } = mapAfpsToRjsf({
-        schema: { type: "object", properties: { request } },
-        message_field: "request",
-      });
-      expect(uiSchema.request ?? {}).not.toMatchObject({ "ui:widget": "textarea" });
-    }
-  });
-
   it("maps long maxLength strings to textarea", () => {
     const wrapper: SchemaWrapper = {
       schema: {

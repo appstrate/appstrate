@@ -627,7 +627,7 @@ describe("a run's can_message", () => {
     }
   });
 
-  it("is true where the Responses API, which takes a text alone, still refuses it", async () => {
+  it("is true where the Responses API, which sends no parameter beside a message, still refuses it", async () => {
     const { id } = await taking(NEEDS_TOPIC)();
     expect((await read(pathOf(id))).can_message).toBe(true);
     const before = await db.$count(runs);
@@ -642,7 +642,7 @@ describe("a run's can_message", () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
-      error: { code: "validation_failed", message: expect.stringContaining("input.topic") },
+      error: { code: "agent_requires_parameters", message: expect.stringContaining("`topic`") },
     });
     expect(await db.$count(runs)).toBe(before);
   });

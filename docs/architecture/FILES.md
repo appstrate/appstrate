@@ -106,7 +106,7 @@ The S3 write completes **before** the DB commit, so any DB failure deletes the j
 
 An `appfile://` is **durable and chainable**: an `agent_output` from run A can be fed into run B as input, and must outlive A's deletion. Two pieces of machinery deliver that promise — a consumption ledger and a detach-or-delete teardown — so the two user-driven container deletions leave **no orphan storage objects and no counter drift**.
 
-**Consumption ledger (`file_links`).** Every `appfile://` resolved as a run input, in a field or with its message, writes a `(file_id, consumer_run_id)` link — the record of "which _other_ runs still need this file".
+**Consumption ledger (`file_links`).** Every `appfile://` resolved as a run input, in a field or with its [message](./AGENT_MESSAGE.md), writes a `(file_id, consumer_run_id)` link — the record of "which _other_ runs still need this file".
 
 Run creation locks and revalidates every referenced file in the org (an input may live in another space than its run), then inserts the run and its links in **one transaction**. Either all inputs are protected or no run is created (`409 file_unavailable`); there is no resolve/create deletion window. Duplicate ids are deduplicated and link inserts remain idempotent (`onConflictDoNothing`).
 

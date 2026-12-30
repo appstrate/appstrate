@@ -6,7 +6,7 @@ import { FieldDescription } from "@appstrate/ui/components/field";
 import { LaunchMessageControl } from "./launch-message-control";
 
 /** What each run of a schedule is told, over the agent's parameters: a text, never a file. */
-export function ScheduleMessageField({
+export function ScheduleMessageControl({
   takes,
   agentName,
   text,

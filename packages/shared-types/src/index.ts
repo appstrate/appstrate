@@ -235,11 +235,6 @@ export interface RunWireDto {
   exchange_id: string | null;
   /** The chat conversation this run is a message of; null on every other run. */
   message_session_id: string | null;
-  /**
-   * The key of `input` that holds what the person said, as the manifest the run executes names it;
-   * null when it names none, or for a run launched before it was recorded. An assistant's run has one too.
-   */
-  message_field: string | null;
   /** The agent was its owner's personal assistant at launch. */
   of_assistant: boolean;
   /**
@@ -791,8 +786,6 @@ export interface AgentListItem extends BasePackageListItem {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  /** The input field that holds what a person says, named by its saved manifest: it is made to be talked to. */
-  message_field: string | null;
   /** The message its saved manifest declares it takes; `null` when it takes none. */
   message: AgentMessageDeclaration | null;
   display_name?: string;
@@ -844,7 +837,6 @@ export interface AgentDetail {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  message_field: string | null;
   /** Manifest-derived; may be absent (the SPA falls back to the id). */
   display_name?: string;
   description?: string;
@@ -919,8 +911,8 @@ export interface AgentDetail {
    * WHICH definition every manifest-derived field above was projected from:
    * `draft` is the author's working copy, `published` a `package_versions`
    * snapshot (the `latest` one, or the one an explicit `?version=` named).
-   * The identity is apart: `display_name`, `icon`, `color` and
-   * `message_field` are the draft's for every reader, as the index shows them.
+   * The identity is apart: `display_name`, `icon` and `color` are the
+   * draft's for every reader, as the index shows them.
    *
    * `definition: "draft"` with `home_writable: false` is the one pair a reader
    * must act on: nothing is published yet, the page is showing the author's

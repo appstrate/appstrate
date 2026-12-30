@@ -361,10 +361,10 @@ describe("a message to an agent", () => {
       expect(missingRequiredFields(input, typed)).toEqual(missing as never);
     });
 
-    it("counts the message field like any other, and names each field that lacks a value", () => {
+    it("names each field that lacks a value, whatever it is called", () => {
       const input = served(
         { message: TEXT, topic: TEXT, tone: TEXT, note: TEXT },
-        { message_field: "message", required: ["message", "topic", "tone"], locked: ["tone"] },
+        { required: ["message", "topic", "tone"], locked: ["tone"] },
       );
       expect(missingRequiredFields(input)).toEqual({
         open: ["message", "topic"],

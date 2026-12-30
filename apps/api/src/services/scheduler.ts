@@ -502,8 +502,8 @@ export async function triggerScheduledRun(
       await failSchedule(`Package '${packageId}' not found`);
       return row;
     }
-    // No version is resolved yet: only the name is the draft's to give.
-    agentDenorm = { ...extractRunAgentDenorm(draftAgent), messageField: null };
+    // Until its version is resolved, a failed run is named by the draft.
+    agentDenorm = extractRunAgentDenorm(draftAgent);
 
     // EXECUTION gate, at FIRE time — not at create time. Whether a space runs a
     // package is a property of the SPACE and it can change after the schedule

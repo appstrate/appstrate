@@ -290,9 +290,6 @@ export const runs = pgTable(
     // it outlives that run, so a chain that lost a run (this set, `previous_run_id` NULL) is told
     // from a first turn (both NULL). The exchange of any run is this, or its own id.
     exchangeId: text("exchange_id"),
-    // The input field that holds what the person says, named by the manifest the run executes
-    // (`readAgentMessageField`). NULL when it names none, or for a run created before the column.
-    messageField: text("message_field"),
     // The top-level fields of `input` that the person gave from the dashboard, a value other than the
     // one each had without them: they read them back whatever their role. Never one that the author,
     // the space, a schedule or the run they replayed filled in.
@@ -554,6 +551,8 @@ export const runs = pgTable(
       "runs_choices_of_message",
       sql`message_choices IS NULL OR message_session_id IS NOT NULL`,
     ),
+    // This one and the next are `NOT VALID` until a later migration validates them (0156): Drizzle
+    // cannot express it.
     check(
       "runs_chat_message_not_copied",
       sql`message_session_id IS NULL OR (message IS NULL AND reported_history IS NULL)`,

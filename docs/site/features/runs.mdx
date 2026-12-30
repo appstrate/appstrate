@@ -27,7 +27,7 @@ Terminal runs carry `completed_at`, `duration` (milliseconds), `cost` (US dollar
 
 ### From the web app
 
-Open an agent and click **Run**. If the agent declares an input schema, a form generated from it appears, and **Cmd+Enter** or **Ctrl+Enter** submits it from any field (Preview). The run page streams logs and status as the run progresses (see [The run page](#the-run-page)).
+Open an agent and click **Run**. If the agent takes a [message](/features/agents#message) (Preview) or declares an input schema, a form appears: the message first, with its files, then the fields of the schema. **Cmd+Enter** or **Ctrl+Enter** submits it from any field (Preview). The run page streams logs and status as the run progresses (see [The run page](#the-run-page)).
 
 ### From the API
 
@@ -65,6 +65,7 @@ A refused launch creates **no run**. The common refusals:
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `400 message_required`                                        | The agent needs a message and the launch brings none (Preview).                                                                                                           |
 | `400 agent_takes_no_message`, `400 agent_takes_no_attachment` | The agent takes no message, or a text without files (Preview).                                                                                                            |
+| `400 agent_requires_parameters`                               | The launch sends a message, and the space locks a required field with no value (Preview).                                                                                 |
 | `400 answer_required`, `400 answer_takes_no_parameters`       | The run it continues [asked a question](/features/continuing-runs#answer-a-run-that-asked): the launch does not answer it, or sends an `input` with the answer (Preview). |
 | `400 model_not_configured`, `400 model_credential_missing`    | No usable model is configured.                                                                                                                                            |
 | `402`                                                         | The optional billing module refuses usage.                                                                                                                                |
@@ -211,7 +212,7 @@ The page is the run's **Journal**: what the person asked, what the agent did and
 
 Beside the Journal, a panel holds the rest in three tabs (Preview). You can resize it, enlarge it over the whole page or close it, and the page remembers whether you left it open. On a phone it starts closed and opens over the page: the button beside the title opens it. The URL hash (`#results`, `#trace`) opens the panel on a tab:
 
-- **Overview** (the default): why the run failed or was cancelled and what it lost on the way, then its execution (agent, with a **Remote** badge for a remote run, version, trigger, the run that launched it, start, end, duration), activity, results, usage, input, connections used and metadata. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). Without `agents:read`, a saved agent's input shows only [the fields you gave yourself](/features/roles-and-permissions#rules-that-sit-on-top), and says so (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
+- **Overview** (the default): why the run failed or was cancelled and what it lost on the way, then its execution (agent, with a **Remote** badge for a remote run, version, trigger, the run that launched it, start, end, duration), activity, results, usage, message and input, connections used and metadata. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). Without `agents:read`, a saved agent's run shows only [the message you wrote and the fields you gave yourself](/features/roles-and-permissions#rules-that-sit-on-top), and says so (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
 - **Results**: the files, the structured output, the memory the run produced, and the last message of a run that returned no structured output (Preview).
 - **Trace**: everything the run did, line by line, described [below](#the-trace) (Preview).
 

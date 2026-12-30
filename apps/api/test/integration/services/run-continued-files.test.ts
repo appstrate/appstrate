@@ -125,9 +125,7 @@ describe("the files of a continued run", () => {
           },
         },
         dependencies: { integrations },
-        _meta: {
-          "dev.appstrate/interaction": { message_field: "message", message: { attachments: true } },
-        },
+        _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
       },
     });
     await seedPublishedVersion(id, "1.0.0");

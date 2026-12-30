@@ -296,13 +296,6 @@ export const APPEARANCE_PROPERTIES = {
   },
 } as const;
 
-/** The field a person's message goes to, on the surfaces that describe the agent itself. */
-const AGENT_MESSAGE_FIELD = {
-  type: ["string", "null"],
-  description:
-    'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version.',
-};
-
 /** The message an agent's manifest declares, on every surface that describes the agent. */
 export const AGENT_MESSAGE = {
   type: ["object", "null"],
@@ -510,7 +503,7 @@ const MESSAGE_SPACE_IDS = {
   type: "array",
   items: { type: "string", pattern: SPACE_ID_RE.source },
   description:
-    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
+    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
 };
 
 /** An agent's required integrations not active in the space (`AgentListItem`, `GET /api/me/context`). */
@@ -1492,7 +1485,6 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "message_field",
       "message",
       "source",
       "type",
@@ -1514,7 +1506,6 @@ export const schemas = {
       space_ids: INDEX_SPACE_IDS,
       message_space_ids: MESSAGE_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
-      message_field: AGENT_MESSAGE_FIELD,
       message: AGENT_MESSAGE,
       display_name: { type: "string" },
       description: { type: "string" },
@@ -1629,7 +1620,6 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "message_field",
       "source",
       "scope",
       "version",
@@ -1651,7 +1641,6 @@ export const schemas = {
     properties: {
       id: { type: "string" },
       ...APPEARANCE_PROPERTIES,
-      message_field: AGENT_MESSAGE_FIELD,
       display_name: {
         type: "string",
         description:
@@ -1704,11 +1693,6 @@ export const schemas = {
             required: ["schema", "organization", "in_force"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
-              message_field: {
-                type: "string",
-                description:
-                  "The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's.",
-              },
               in_force: {
                 type: "object",
                 required: ["values", "sources"],
@@ -2085,7 +2069,6 @@ export const schemas = {
       "previous_response_id",
       "exchange_id",
       "message_session_id",
-      "message_field",
       "of_assistant",
       "tool_call_count",
       "user_name",
@@ -2560,11 +2543,6 @@ export const schemas = {
         type: ["string", "null"],
         description:
           "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`).",
-      },
-      message_field: {
-        type: ["string", "null"],
-        description:
-          'The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded.',
       },
       of_assistant: {
         type: "boolean",

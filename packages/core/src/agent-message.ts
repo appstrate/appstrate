@@ -23,8 +23,6 @@ export type AgentMessageDeclaration = z.infer<typeof declarationSchema>;
 /** Every member of the extension that this version reads. */
 const interactionSchema = z.strictObject({
   message: declarationSchema.strict().optional(),
-  /** Its value is judged by `findUndeclaredMessageField`. */
-  message_field: z.unknown().optional(),
 });
 
 const interactionOf = (manifest: unknown): unknown =>

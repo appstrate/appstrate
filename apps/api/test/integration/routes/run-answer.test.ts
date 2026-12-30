@@ -467,7 +467,7 @@ describe("a question a run asked", () => {
           ...inlineAgentManifest(),
           input: { schema: { type: "object", properties: { request: { type: "string" } } } },
           _meta: {
-            "dev.appstrate/interaction": { message_field: "request", message: {} },
+            "dev.appstrate/interaction": { tone: "formal", message: {} },
             "dev.appstrate/ui": { color: "blue" },
           },
         } as unknown as AgentManifest,

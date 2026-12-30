@@ -9,8 +9,9 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { zipSync } from "fflate";
-import { packages, packageVersions } from "@appstrate/db/schema";
+import { packages, packageVersions, runs } from "@appstrate/db/schema";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import {
@@ -23,7 +24,13 @@ import { seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { etagVersion, ifMatch } from "../../helpers/etag.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { scriptedRuns, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import {
+  created,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
 import { seedAgent, seedInlineAgent, seedPublishedVersion } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -44,7 +51,7 @@ const manifest = (interaction: unknown, display_name = "Writer") => ({
 /** Each unknown member, where its refusal points and the members it names. */
 const UNKNOWN = [
   [{ message: { require: true } }, "message.require", "`message` takes `required`, `attachments`"],
-  [{ message: {}, tone: "formal" }, "tone", `\`${KEY}\` takes \`message\``],
+  [{ tone: "formal" }, "tone", `\`${KEY}\` takes \`message\`. An agent that takes a message`],
 ] as const;
 
 /** Each known member with a value it cannot have, and where its refusal points. */
@@ -225,7 +232,7 @@ describe("the members of an agent's interaction extension", () => {
     });
   });
 
-  describe("of an inline run", () => {
+  describe("at a launch", () => {
     let restoreSystemPackages: () => void;
     scriptedRuns(() => restoreSystemPackages());
 
@@ -241,7 +248,36 @@ describe("the members of an agent's interaction extension", () => {
       version: "0.0.0",
     });
 
-    it("are judged as a creation's", async () => {
+    it("are without effect when Appstrate does not know them: the agent runs on its parameters", async () => {
+      const properties = { request: { type: "string" } };
+      const input = { request: "Write to Ada." };
+      const imported = await upload("import", {
+        ...manifest({ tone: "request" }),
+        input: { schema: { type: "object", properties } },
+      });
+      expect(imported.status, await imported.text()).toBe(201);
+
+      const door = `/api/agents/${ID}/run`;
+      const first = await created(await send("POST", door, { input }));
+      await waitForRunPipelineSettled();
+      await created(await send("POST", door, { rerun_from: first.id }));
+      await created(await send("POST", `${door}?version=draft`, { input }));
+      const schedule = await created(
+        await send("POST", `/api/agents/${ID}/schedules`, { cron_expression: "0 9 * * *", input }),
+      );
+      await triggerScheduledRun(schedule.id);
+      await waitForRunPipelineSettled();
+      const launched = await db.select().from(runs);
+      expect(launched).toHaveLength(4);
+      for (const run of launched) {
+        expect(run).toMatchObject({ status: "success", input, message: null });
+      }
+
+      const said = await send("POST", door, { message: { text: "Write to Ada." }, input });
+      expect(await said.json()).toMatchObject({ status: 400, code: "agent_takes_no_message" });
+    });
+
+    it("of an inline run are judged as a creation's", async () => {
       const validate = (interaction: unknown) =>
         send("POST", "/api/runs/inline/validate", {
           manifest: inline(interaction),
@@ -261,7 +297,7 @@ describe("the members of an agent's interaction extension", () => {
       expect((await validate({ message: { required: "yes" } })).status).toBe(400);
     });
 
-    it("bring nothing with an answer, which goes on with what the run recorded", async () => {
+    it("of an inline run bring nothing with an answer, which goes on with what it recorded", async () => {
       const shadow = await seedInlineAgent({
         orgId: ctx.orgId,
         createdBy: ctx.user.id,

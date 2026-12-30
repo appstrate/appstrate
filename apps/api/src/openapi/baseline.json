@@ -900,7 +900,6 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
-                      "message_field": null,
                       "message": {
                         "required": false,
                         "attachments": true
@@ -930,7 +929,6 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
-                      "message_field": null,
                       "message": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
@@ -1039,7 +1037,6 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": "lucide:mail",
                       "color": "blue",
-                      "message_field": null,
                       "message": {
                         "required": false,
                         "attachments": true
@@ -1069,7 +1066,6 @@
                       "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                       "icon": null,
                       "color": null,
-                      "message_field": null,
                       "message": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
@@ -2802,7 +2798,6 @@
                   "previous_response_id": null,
                   "exchange_id": null,
                   "message_session_id": null,
-                  "message_field": null,
                   "of_assistant": false,
                   "tool_call_count": 0,
                   "user_name": null,
@@ -3383,7 +3378,6 @@
                   "previous_response_id": null,
                   "exchange_id": null,
                   "message_session_id": null,
-                  "message_field": null,
                   "of_assistant": false,
                   "tool_call_count": 0,
                   "user_name": null,
@@ -4779,7 +4773,6 @@
                   "previous_response_id": null,
                   "exchange_id": null,
                   "message_session_id": null,
-                  "message_field": null,
                   "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
@@ -4964,7 +4957,6 @@
                   "previous_response_id": null,
                   "exchange_id": null,
                   "message_session_id": null,
-                  "message_field": null,
                   "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
@@ -5680,7 +5672,6 @@
                   "previous_response_id": null,
                   "exchange_id": null,
                   "message_session_id": null,
-                  "message_field": null,
                   "of_assistant": false,
                   "tool_call_count": 12,
                   "user_name": "Pierre",
@@ -29587,7 +29578,6 @@
                               "display_name",
                               "description",
                               "takes_input",
-                              "message_field",
                               "message",
                               "inactive_required_integrations",
                               "published",
@@ -29608,10 +29598,6 @@
                               "takes_input": {
                                 "type": "boolean",
                                 "description": "Whether the agent, at the version a launch without `version` runs, declares an input schema with properties."
-                              },
-                              "message_field": {
-                                "type": ["string", "null"],
-                                "description": "The input field of that version that holds what a person says to the agent; null when it names none."
                               },
                               "message": {
                                 "type": ["object", "null"],
@@ -29808,7 +29794,6 @@
                         "display_name": "Inbox Triage",
                         "description": "Sorts and labels incoming email.",
                         "takes_input": false,
-                        "message_field": null,
                         "message": null,
                         "inactive_required_integrations": [],
                         "published": true,
@@ -52144,7 +52129,6 @@
           "id",
           "icon",
           "color",
-          "message_field",
           "message",
           "source",
           "type",
@@ -52183,7 +52167,7 @@
               "type": "string",
               "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             },
-            "description": "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only."
+            "description": "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only."
           },
           "icon": {
             "type": ["string", "null"],
@@ -52192,10 +52176,6 @@
           "color": {
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
-          },
-          "message_field": {
-            "type": ["string", "null"],
-            "description": "The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version."
           },
           "message": {
             "type": ["object", "null"],
@@ -52346,7 +52326,6 @@
           "id",
           "icon",
           "color",
-          "message_field",
           "source",
           "scope",
           "version",
@@ -52376,10 +52355,6 @@
           "color": {
             "type": ["string", "null"],
             "description": "The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta[\"dev.appstrate/ui\"].color`, `null` when that is not a palette key."
-          },
-          "message_field": {
-            "type": ["string", "null"],
-            "description": "The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version."
           },
           "display_name": {
             "type": "string",
@@ -52447,10 +52422,6 @@
                   "schema": {
                     "type": "object",
                     "description": "Pure JSON Schema 2020-12 object"
-                  },
-                  "message_field": {
-                    "type": "string",
-                    "description": "The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's."
                   },
                   "in_force": {
                     "type": "object",
@@ -52691,7 +52662,7 @@
               "type": "string",
               "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             },
-            "description": "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only."
+            "description": "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only."
           }
         }
       },
@@ -52957,7 +52928,6 @@
           "previous_response_id",
           "exchange_id",
           "message_session_id",
-          "message_field",
           "of_assistant",
           "tool_call_count",
           "user_name",
@@ -53521,10 +53491,6 @@
           "message_session_id": {
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
-          },
-          "message_field": {
-            "type": ["string", "null"],
-            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
           },
           "of_assistant": {
             "type": "boolean",
@@ -62290,10 +62256,6 @@
           "message_session_id": {
             "type": ["string", "null"],
             "description": "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`)."
-          },
-          "message_field": {
-            "type": ["string", "null"],
-            "description": "The key of `input` that holds what the person said, as the version the run executes names it (`_meta[\"dev.appstrate/interaction\"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded."
           },
           "of_assistant": {
             "type": "boolean",

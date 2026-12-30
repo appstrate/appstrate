@@ -270,7 +270,6 @@ const enrichedRunColumns = {
   previousRunId: runs.previousRunId,
   exchangeId: runs.exchangeId,
   messageSessionId: runs.messageSessionId,
-  messageField: runs.messageField,
   ofAssistant: runs.ofAssistant,
   toolCallCount: runs.toolCallCount,
 } as const;
@@ -427,7 +426,6 @@ function runRowToWireDto(row: RunProjection): Omit<RunWireDto, keyof ReadMessage
     previous_response_id: row.previousRunId,
     exchange_id: row.exchangeId,
     message_session_id: row.messageSessionId,
-    message_field: row.messageField,
     of_assistant: row.ofAssistant,
     tool_call_count: row.toolCallCount,
   };
@@ -824,8 +822,6 @@ export interface CreateRunParams {
   agentScope?: string | null;
   /** Snapshot of the agent's display name (manifest.display_name ?? name). */
   agentName?: string | null;
-  /** The input field its manifest names as holding what the person says (`readAgentMessageField`). */
-  messageField?: string | null;
   /**
    * Per-run dependency version overrides — the `{ "@scope/name":
    * "draft" | "<spec>" }` map the caller passed on the run trigger (or a
@@ -1218,7 +1214,6 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       runNumber,
       agentScope: params.agentScope ?? null,
       agentName: params.agentName ?? null,
-      messageField: params.messageField ?? null,
       ...(params.dependencyOverrides !== undefined
         ? { dependencyOverrides: params.dependencyOverrides }
         : {}),
@@ -1331,7 +1326,6 @@ export async function createFailedRun(
       runNumber,
       agentScope: agentDenorm?.scope ?? null,
       agentName: agentDenorm?.name ?? null,
-      messageField: agentDenorm?.messageField ?? null,
     });
     // Born terminal, so it never reaches `finalizeRun`: record it here.
     await recordRunFinished(scope, id, tx);
