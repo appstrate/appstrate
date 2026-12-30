@@ -29,7 +29,7 @@ interface Page {
 }
 type RunRow = Partial<typeof runs.$inferInsert>;
 
-const AGENT = "@convruns/agent";
+const AGENT = "@exchanges/agent";
 const AGENT_RUNS = `/api/agents/${AGENT}/runs`;
 
 describe("run exchanges", () => {
@@ -41,7 +41,7 @@ describe("run exchanges", () => {
 
   beforeEach(async () => {
     await truncateAll();
-    owner = await createTestContext({ orgSlug: "convruns" });
+    owner = await createTestContext({ orgSlug: "exchanges" });
     member = await memberContext(owner, "member", "operator");
     await seedAgent({ id: AGENT, orgId: owner.orgId });
     minute = 0;
@@ -73,7 +73,10 @@ describe("run exchanges", () => {
 
   const orgRuns = () => `/api/orgs/${owner.orgId}/runs`;
 
-  /** The four run lists, that of a schedule of the member's among them. */
+  /**
+   * The four run lists, that of a schedule of the member's among them. A real reply carries no
+   * schedule: the tests give it this one only so that the four list the same rows.
+   */
   async function everyList() {
     const { id: scheduleId } = await seedSchedule({
       packageId: AGENT,

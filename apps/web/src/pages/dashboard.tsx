@@ -21,8 +21,10 @@ function byLastRun(
   agents: readonly AgentListItem[],
   runs: readonly Pick<EnrichedRun, "packageId">[],
 ) {
-  const ran = [...new Set(runs.map((run) => run.packageId))];
-  const rank = ({ id }: AgentListItem) => (ran.includes(id) ? ran.indexOf(id) : ran.length);
+  const rank = ({ id }: AgentListItem) => {
+    const last = runs.findIndex((run) => run.packageId === id);
+    return last < 0 ? runs.length : last;
+  };
   return [...agents].sort((a, b) => rank(a) - rank(b));
 }
 

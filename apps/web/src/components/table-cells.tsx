@@ -57,8 +57,8 @@ const IDENTITY_LINES = "col-[1/3] row-[1/3] grid min-w-0 grid-cols-subgrid grid-
  * `detail` pieces joined with « · », then each of `detailNodes` after a « · » of its own. Its
  * loading twin is `<CellPlaceholder icon={the media's size and radius} twoLines />`.
  *
- * `aside` ends the name's line outside the `link`, which holds all the rest and covers the cell: a
- * link of its own.
+ * The `link` holds the two lines alone and covers the whole cell, `media` included. `aside` ends the
+ * name's line outside it: a link of its own.
  */
 export function CellIdentity({
   media,

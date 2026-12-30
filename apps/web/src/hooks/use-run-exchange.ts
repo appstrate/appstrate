@@ -5,7 +5,7 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { totalRunCost, totalSpend, type Spend } from "../components/run-cost";
-import { branchTo } from "../lib/conversation-thread";
+import { branchTo, type ConversationTurn } from "../lib/conversation-thread";
 import { runExchangeKeys } from "../lib/query-keys";
 import { exchangeKey } from "../lib/run-exchange";
 import { readOrgRuns } from "./use-run-tree";
@@ -101,15 +101,20 @@ export function useExchange(run: EnrichedRun, { standIn = false } = {}): Exchang
   };
 }
 
+/** What the runs of a thread cost, each with those below it; `null` when it holds one alone. */
+export const spendOfTurns = (
+  turns: readonly Pick<ConversationTurn<MessageRun>, "message">[],
+): Spend | null =>
+  turns.length > 1 ? totalSpend(turns.map(({ message }) => totalRunCost(message))) : null;
+
 /**
- * What the thread that ends on the run `lastId` cost, `run` being one of its exchange: each of its
- * runs with those below it. `null` while it holds one alone, or is not read: this asks for nothing.
+ * {@link spendOfTurns} for a panel that stands apart from its thread: the one that ends on the run
+ * `lastId`, `run` being one of its exchange. `null` too while it is not read: this asks for nothing.
  */
 export function useThreadSpend(run: EnrichedRun, lastId: string): Spend | null {
   const { data = [] } = useQuery({
     ...runExchangeQuery(useCurrentOrgId(), exchangeKey(run)),
     enabled: false,
   });
-  const turns = branchTo(withRead(data, run), lastId);
-  return turns.length > 1 ? totalSpend(turns.map(({ message }) => totalRunCost(message))) : null;
+  return spendOfTurns(branchTo(withRead(data, run), lastId));
 }

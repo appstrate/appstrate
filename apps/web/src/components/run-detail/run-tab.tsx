@@ -27,7 +27,7 @@ export function RunTab({
 }: {
   tab: RunPanelTab;
   view: RunView;
-  /** What the thread shown beside it cost (`useThreadSpend`). */
+  /** What the thread shown beside it cost (`spendOfTurns`). */
   threadSpend?: Spend | null;
   /** The run's own. */
   title: string;

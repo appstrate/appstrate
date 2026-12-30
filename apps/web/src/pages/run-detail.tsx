@@ -11,7 +11,7 @@ import { useInAppLinks } from "../hooks/use-in-app-links";
 import { useRun } from "../hooks/use-runs";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { ShownRunTabContext, useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
-import { useExchange, useThreadSpend, type MessageRun } from "../hooks/use-run-exchange";
+import { spendOfTurns, useExchange, type MessageRun } from "../hooks/use-run-exchange";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
@@ -126,7 +126,6 @@ function RunDetailBody({
   const view = useRunView(run, { memories: state.open });
   const { run: enrichedRun, ancestors } = view;
   const thread = useThread(useExchange(enrichedRun, { standIn }), runId);
-  const threadSpend = useThreadSpend(enrichedRun, thread.last.id);
   const runHref = useRunPageLink();
   const agentName = useRunAgentName({ enabled: run.root_run_id != null });
   const turns = useUrlModal(TURNS_PARAM);
@@ -251,7 +250,7 @@ function RunDetailBody({
         <RunTab
           tab={panel.tab}
           view={view}
-          threadSpend={threadSpend}
+          threadSpend={spendOfTurns(thread.turns)}
           title={title}
           turnsDetail={{
             open: turns.value !== null,

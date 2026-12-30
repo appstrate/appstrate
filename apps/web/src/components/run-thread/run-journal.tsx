@@ -18,10 +18,10 @@ export function RunJournal({
   ...journal
 }: Parameters<typeof RunThread>[0] & { agentName: string }) {
   const { thread, panel, selected } = journal;
-  const { last, loading, turns } = thread;
-  // In the chat, the last one. Elsewhere, which one is last is known with the exchange.
+  const { last, turns } = thread;
+  // In the chat, the last one.
   const own = selected ?? last.id;
-  const shown = new Set([own, loading ? own : last.id]);
+  const shown = new Set([own, last.id]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {[...shown].map((id) => (

@@ -1891,7 +1891,7 @@ without changing that choice, and once it has slid out the address names none. I
 of the Trace and a file; the address of a line opens its page, unless the link asks for the
 line alone (`RunPageState`). The usage of the Overview says what the run cost, then with its sub-runs,
 then « Coût de la conversation »: every run of the thread shown with its sub-runs, whichever is
-selected, once the thread holds two (`useThreadSpend`). The chat's panel of an agent conversation says
+selected, once the thread holds two (`spendOfTurns`). The chat's panel of an agent conversation says
 the same. A line takes the place of the one shown: the band stays, with the focus.
 `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first frame when it
 will be open, with the blocks of the tab it opens on.

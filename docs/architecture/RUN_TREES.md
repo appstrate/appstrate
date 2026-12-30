@@ -196,7 +196,7 @@ of each run, never here.
 - **The page opens once, after that read**: where it opens depends on whether another run follows, so a
   finished run that others may follow waits for it as one that continues another does, and opens on its
   run when it fails. It is also what says that a run above the one shown is unread, which opening this
-  one then reads, and what the thread cost (`useThreadSpend`): each of its runs with those below it,
+  one then reads, and what the thread cost (`spendOfTurns`): each of its runs with those below it,
   never another branch's.
 - **A transcript is read once for as long as the reader moves along the conversation**
   (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview, the
