@@ -16,7 +16,7 @@ import type { ModelApiShape } from "@appstrate/core/sidecar-types";
  * built for it. Pinned against every manifest in the repo by
  * `test/pi-sdk-version.test.ts`.
  */
-export const PI_SDK_VERSION = "1.10.0";
+export const PI_SDK_VERSION = "1.12.0";
 
 /**
  * Single source of truth for the api→provider translation: the CLI's local-run
