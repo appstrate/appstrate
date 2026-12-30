@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { asc, eq, isNotNull } from "drizzle-orm";
 import { fileUri } from "@appstrate/core/file-uri";
 import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
-import { chatSessions, chatSessionSpaces, runs } from "@appstrate/db/schema";
+import { chatSessions, chatSessionSpaces, runReads, runs } from "@appstrate/db/schema";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import { overrideJwks } from "../../../src/modules/oidc/services/enduser-token.ts";
 import { ensureCliClient } from "../../../src/modules/oidc/services/ensure-cli-client.ts";
@@ -686,6 +686,50 @@ describe("agent conversations", () => {
     await say(first, "Beside", undefined, authHeaders(await memberContext(ctx, "admin")));
     await ended(launch({ rerun_from: (await stored())[0]!.exchangeId! }));
     expect(await unread()).toEqual([[chat, false]]);
+  });
+
+  describe("two opened from one report", () => {
+    const unread = async () => {
+      const res = await call("GET", "/api/runs?unread=true");
+      return new Set(((await res.json()) as { data: Run[] }).data.map(({ id }) => id));
+    };
+    const read = async (run: Run) =>
+      expect((await call("PUT", `/api/runs/${run.id}/read`)).status).toBe(204);
+    const scene = async () => {
+      const report = await ended(launch({ input: { message: "The report" } }));
+      const one = await discuss(report, "One");
+      const two = await discuss(report, "Two");
+      return { report, one, two };
+    };
+
+    it("keep each its unread answer, when the other one's ends or is opened", async () => {
+      const { one, two } = await scene();
+      const dots = async () =>
+        Object.fromEntries((await listed()).map((row) => [row.id, row.unread]));
+      expect(await dots()).toEqual({ [one.chat]: true, [two.chat]: true });
+      const next = await say(two.first, "And then?", two.chat);
+      expect(await dots()).toEqual({ [one.chat]: true, [two.chat]: true });
+      expect(await unread()).toEqual(new Set([one.first.id, next.id]));
+      await read(next);
+      expect(await dots()).toEqual({ [one.chat]: true, [two.chat]: false });
+      await read(one.first);
+      expect(await unread()).toEqual(new Set());
+    });
+
+    it("are read with what they follow: their earlier messages and the report", async () => {
+      const { report, one, two } = await scene();
+      const last = await say(one.first, "And then?", one.chat);
+      await db.update(runReads).set({ readAt: null });
+      expect(await unread()).toEqual(new Set([report.id, one.first.id, last.id, two.first.id]));
+      await read(last);
+      expect(await unread()).toEqual(new Set([two.first.id]));
+    });
+
+    it("are told apart by the end of a run an API key launched too", async () => {
+      const { one, two } = await scene();
+      const byKey = await say(one.first, "And then?", undefined, await apiKey());
+      expect(await unread()).toEqual(new Set([byKey.id, two.first.id]));
+    });
   });
 
   describe("goes", () => {

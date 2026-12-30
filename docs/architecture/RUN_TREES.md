@@ -146,12 +146,13 @@ its conversation, so a later one always carries `conversation_id`. The condition
   them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
   `services/state/run-conversations.ts`), from the keys of its rows, over the trees `sub_runs` reads
   (`subRunsOf`); none when `?fields=` leaves it out.
-- **Read state.** A message reads the ones before it, in the order of the lists
-  (`earlierMessages`, `services/state/run-reads.ts`): when it finishes, for its own recipients, and
-  when its reader opens it. A run launched by a chat session does so though it records no read state
-  of its own; a child run does not, as its parent alone is told its end. No failure notice is
-  acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
-  says so on the folded row.
+- **Read state.** A message reads the ones it follows, its ancestors by `previous_run_id`, and none of
+  another branch (`onBranchOf`, `services/state/run-reads.ts`): when it finishes, for its own
+  recipients, and when its reader opens it. A run launched by a chat session does so though it records
+  no read state of its own; a child run does not, as its parent alone is told its end. No failure notice
+  is acknowledged that way. A branch stays unread until one of its own runs is opened or it goes on:
+  `conversation.unread` says so on the folded row, though its latest run is read. A deletion takes the
+  edge with it: what comes before the deleted run is no longer read with what follows.
 
 ### Agent conversations
 

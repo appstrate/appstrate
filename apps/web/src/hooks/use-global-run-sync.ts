@@ -397,7 +397,7 @@ export function handleSSEMessage(
   }
 
   if (ended && evt.conversationId) {
-    // It has read the messages before it, which any schedule of the space may have launched.
+    // It has read the messages it follows, which any schedule of the space may have launched.
     for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
     broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));
   }

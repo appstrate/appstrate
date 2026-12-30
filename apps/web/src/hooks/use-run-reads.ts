@@ -75,7 +75,7 @@ export function useMarkRunRead() {
 }
 
 /**
- * Showing a run that is over reads it and the messages before it, once it ends when it is shown
+ * Showing a run that is over reads it and the messages it follows, once it ends when it is shown
  * going. This write alone reads a failure's notice: a later message leaves it.
  */
 export function useReadShownRun(run: EnrichedRun | undefined) {

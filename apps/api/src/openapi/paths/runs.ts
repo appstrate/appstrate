@@ -1315,7 +1315,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Mark a run read",
       description:
-        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do its question while it waits (`run_input_required`), a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the runs it follows (its `previous_response_id`, then that run's, and so on), and the failure notice (`run_failed`) it is the latest run of. The notice of a run it follows stays unread, as do its question while it waits (`run_input_required`), a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
