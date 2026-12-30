@@ -9,12 +9,17 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import type { ComponentProps } from "react";
 import { renderToString } from "react-dom/server";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import { ChatConversationMenu } from "../src/ui/thread-list.tsx";
-import { ChatTransportProvider, type ConversationContextViews } from "../src/ui/runtime-context.ts";
+import {
+  ChatTransportProvider,
+  type ConversationContextViews,
+  type RenameModal,
+} from "../src/ui/runtime-context.ts";
 import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
 import { sessionRow } from "./test-host.ts";
@@ -22,8 +27,7 @@ import { sessionRow } from "./test-host.ts";
 const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a" }));
 const budget = sessionRow({ title: "Budget", space_ids: ["spc_a", "spc_b"] });
 
-function render(node: React.ReactElement): string {
-  const qc = new QueryClient();
+function render(node: React.ReactElement, qc = new QueryClient()): string {
   qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {
     pages: [{ data: [budget], hasMore: false }],
     pageParams: [undefined],
@@ -56,6 +60,7 @@ const header = (activeId: string | null, can = writer, views?: ConversationConte
       can={can}
       renderSpaces={renderSpaces}
       contextViews={views}
+      RenameModal={() => null}
     />,
   );
 
@@ -104,5 +109,29 @@ describe("the open conversation's « … » in the header", () => {
   it("renders no trigger on a new conversation, nor for an id absent from the cache", () => {
     expect(header(null)).not.toContain("<button");
     expect(header("chs_unknown")).not.toContain("<button");
+  });
+
+  it("renames in the host's dialog, and leaves a failure to the host's mutations, once", async () => {
+    const failed: Error[] = [];
+    const mutationCache = new MutationCache({ onError: (error) => void failed.push(error) });
+    let dialog: ComponentProps<RenameModal> | undefined;
+    const refusal = new Error("refused");
+    const refusing = { ...transport, request: () => Promise.reject(refusal) };
+    render(
+      <ChatTransportProvider value={refusing}>
+        <ChatConversationMenu
+          activeId="chs_1"
+          t={(key) => key}
+          can={writer}
+          renderSpaces={renderSpaces}
+          RenameModal={(props) => ((dialog = props), null)}
+        />
+      </ChatTransportProvider>,
+      new QueryClient({ mutationCache }),
+    );
+    expect(dialog).toMatchObject({ open: false, value: "Budget", maxLength: 200 });
+    // Rejected: the dialog stays open on it.
+    await expect(dialog!.onSave("Budget 2027")).rejects.toBe(refusal);
+    expect(failed).toEqual([refusal]);
   });
 });

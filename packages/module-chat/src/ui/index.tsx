@@ -70,13 +70,8 @@ export { ChatTransportProvider, SelectConversationProvider } from "./runtime-con
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
 import { fetchModelsEnvelope, selectChatModels, type OrgModelOption } from "./models-data.ts";
-import {
-  assistantOnly,
-  markSessionRead,
-  mintSessionId,
-  patchSession,
-  sessionQuery,
-} from "./sessions.ts";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
+import { assistantOnly, markSessionRead, patchSession, sessionQuery } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
 import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
 import { conversationGate } from "./conversation-gate.ts";

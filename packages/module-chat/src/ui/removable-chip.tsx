@@ -12,7 +12,6 @@ import { badgeVariants } from "@appstrate/ui/components/badge";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { cn } from "@appstrate/ui/cn";
 import { handOverFocusOnRemoval } from "./chip-focus.ts";
-import { CHIP_REMOVE_CLASS } from "./touch-targets.ts";
 
 const ICON = "[&>svg]:size-3.5 [&>svg]:shrink-0";
 
@@ -79,10 +78,8 @@ export function RemovableChip({
             handOverFocusOnRemoval(event.currentTarget);
             onRemove();
           }}
-          className={cn(
-            "hover:bg-foreground/10 desktop-pointer:size-5 rounded-full disabled:pointer-events-none disabled:opacity-50",
-            CHIP_REMOVE_CLASS,
-          )}
+          // Its real box, so a tap cannot remove the chip from its neighboring action.
+          className="hover:bg-foreground/10 desktop-pointer:size-5 flex size-10 shrink-0 items-center justify-center rounded-full disabled:pointer-events-none disabled:opacity-50"
         >
           <XIcon className="size-3" />
         </button>

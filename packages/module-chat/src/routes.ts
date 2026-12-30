@@ -255,22 +255,13 @@ function toSessionDto(
   };
 }
 
-function toNamedDto(row: SessionRow, { agent, ...state }: NamedConversationState) {
+function toNamedDto(row: SessionRow, state: NamedConversationState) {
   return {
     object: "named_conversation" as const,
     id: row.id,
     title: row.title,
-    agent: {
-      packageId: agent.packageId,
-      display_name: agent.name,
-      icon: agent.icon,
-      color: agent.color,
-    },
+    ...state,
     spaceId: row.spaceId,
-    runId: state.runId,
-    runNumber: state.runNumber,
-    generating: state.generating,
-    unread: state.unread,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -519,30 +510,25 @@ function modelChoice(
 
 /** The session handlers — CRUD, transcript page, read marker, stop. */
 function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
-  /** The DTOs of `rows`, sessions of `orgId`: a query for all touched sets, two for all states. */
-  const toSessionDtos = async (orgId: string, rows: SessionRow[]) => {
-    const ids = rows.map((row) => row.id);
-    const [touched, states] = await Promise.all([
+  /**
+   * The DTOs of `rows`, conversations of one person, in one round of queries. A named one whose runs
+   * went since is left out.
+   */
+  const toDtos = async (
+    { orgId, userId }: Pick<SessionRow, "orgId" | "userId">,
+    rows: SessionRow[],
+  ) => {
+    const ids = rows.flatMap((row) => (row.exchangeId === null ? row.id : []));
+    const exchangeIds = rows.flatMap((row) => row.exchangeId ?? []);
+    const [touched, states, named] = await Promise.all([
       touchedSpaceIds(ids),
       messages.states(orgId, ids),
-    ]);
-    return rows.map((row) =>
-      toSessionDto(row, touched.get(row.id) ?? [], states.get(row.id) ?? QUIET),
-    );
-  };
-  /** Those of a list that holds both kinds. A named one whose runs went since is left out. */
-  const toRowDtos = async ({ orgId, userId }: SessionScope, rows: SessionRow[]) => {
-    const exchangeIds = rows.flatMap((row) => row.exchangeId ?? []);
-    const [sessions, named] = await Promise.all([
-      toSessionDtos(
-        orgId,
-        rows.filter((row) => row.exchangeId === null),
-      ),
       messages.namedStates(orgId, userId, exchangeIds),
     ]);
-    const sessionsById = new Map(sessions.map((dto) => [dto.id, dto]));
     return rows.flatMap((row) => {
-      if (row.exchangeId === null) return sessionsById.get(row.id)!;
+      if (row.exchangeId === null) {
+        return toSessionDto(row, touched.get(row.id) ?? [], states.get(row.id) ?? QUIET);
+      }
       const state = named.get(row.exchangeId);
       return state ? toNamedDto(row, state) : [];
     });
@@ -598,7 +584,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         hasMore,
         lastId: page.at(-1)?.id,
       });
-      return c.json(listResponse(await toRowDtos(scope, page), { hasMore }));
+      return c.json(listResponse(await toDtos(scope, page), { hasMore }));
     },
 
     // POST …/sessions — start a new conversation, with its origin space and limit
@@ -622,7 +608,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         replyTo,
       );
       notifySessionUpdate(row.id, row.orgId, row.userId);
-      const [dto] = await toSessionDtos(row.orgId, [row]);
+      const [dto] = await toDtos(row, [row]);
       return c.json(dto, 201);
     },
 
@@ -633,12 +619,12 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
       const session = await findSession(c.req.param("id")!, visibleTo(scope));
       if (!session) throw notFound(SESSION_NOT_FOUND);
       if (session.exchangeId !== null) {
-        const [named] = await toRowDtos(scope, [session]);
+        const [named] = await toDtos(scope, [session]);
         if (!named) throw notFound(SESSION_NOT_FOUND);
         return c.json(named);
       }
       const [[dto], path, spend] = await Promise.all([
-        toSessionDtos(session.orgId, [session]),
+        toDtos(session, [session]),
         messages.path(session.orgId, session.id),
         loadSessionSpend(session.id, session.orgId),
       ]);
@@ -715,7 +701,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
           await tx
             .select({ id: chatSessions.id })
             .from(chatSessions)
-            .where(and(eq(chatSessions.id, session.id), withAssistant))
+            .where(eq(chatSessions.id, session.id))
             .for("update");
           const rows = await tx
             .update(chatSessions)
@@ -724,13 +710,10 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
               ...(restricted === undefined ? {} : { restricted }),
               ...(spaceId === undefined ? {} : { spaceId }),
               ...choice,
-              // Renaming reorders the sidebar; limiting or lifting the limit does not (as pins don't).
-              ...(title === undefined ? {} : { updatedAt: new Date() }),
             })
             .where(
               and(
                 eq(chatSessions.id, session.id),
-                withAssistant,
                 restricted === undefined
                   ? undefined
                   : or(eq(chatSessions.restricted, restricted), idleConversation),
@@ -777,7 +760,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
       );
       if (!row) throw notFound(SESSION_NOT_FOUND);
       notifySessionUpdate(row.id, row.orgId, row.userId);
-      const [dto] = await toSessionDtos(row.orgId, [row]);
+      const [dto] = await toDtos(row, [row]);
       return c.json(dto);
     },
 
@@ -794,7 +777,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         .set({
           lastReadEntryId: sql`GREATEST(coalesce(${chatSessions.lastReadEntryId}, 0), coalesce(${chatSessions.lastAnswerEntryId}, 0))`,
         })
-        .where(and(eq(chatSessions.id, session.id), withAssistant));
+        .where(eq(chatSessions.id, session.id));
       notifySessionUpdate(session.id, session.orgId, session.userId);
       return c.body(null, 204);
     },

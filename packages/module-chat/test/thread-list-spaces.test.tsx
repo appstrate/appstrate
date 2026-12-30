@@ -48,6 +48,7 @@ function render(
             <ChatConversationList
               activeId={null}
               agentConversations={conversations}
+              RenameModal={() => null}
               t={(key) => key}
               can={(permission) => write || permission !== "chat:write"}
               renderSpaces={(ids, options) => (

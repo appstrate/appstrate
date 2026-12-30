@@ -42,6 +42,7 @@ import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text"
 import {
   AgentTurn,
   AgentTurnBody,
+  COMPOSER_FRAME_CLASS,
   THREAD_WIDTH_CLASS,
   UserBubble,
   UserTurn,
@@ -625,7 +626,7 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
   }
   return (
     <ComposerPrimitive.Root
-      className="group/composer bg-card relative flex w-full flex-col gap-1 rounded-xl border px-3 py-2 shadow-sm"
+      className={cn(COMPOSER_FRAME_CLASS, "group/composer relative gap-1")}
       onSubmit={(e) => {
         if (blocked) e.preventDefault();
       }}

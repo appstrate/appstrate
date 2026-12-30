@@ -106,8 +106,8 @@ export function useSessions(transport?: ChatTransport, q = "") {
  */
 export function useSessionDetail(id: string | null, transport?: ChatTransport) {
   const contextTransport = useChatTransport();
-  const { data, ...query } = useSessionDetailQuery(transport ?? contextTransport, id);
-  return { ...query, data: data && assistantOnly(data) };
+  const { data, error } = useSessionDetailQuery(transport ?? contextTransport, id);
+  return { data: data && assistantOnly(data), error };
 }
 
 function useSessionDetailQuery(transport: ChatTransport | undefined | null, id: string | null) {

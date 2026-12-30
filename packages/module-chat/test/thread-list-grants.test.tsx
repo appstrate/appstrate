@@ -42,6 +42,7 @@ function render(granted: string[], hasMore = false): string {
             <ChatConversationList
               activeId={null}
               agentConversations={agentConversations}
+              RenameModal={() => null}
               t={(key) => key}
               can={(permission) => granted.includes(permission)}
               renderSpaces={(ids) => ids.join(", ")}

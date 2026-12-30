@@ -418,7 +418,7 @@ describe("chat sessions", () => {
       expect(row).toMatchObject({ title: "T", restricted: true });
     });
 
-    it("reorders the sidebar for a rename only, never for the limit", async () => {
+    it("leaves the conversation in its place, limited or renamed", async () => {
       const created = await createSession(ctx, { spaceId: spaceB });
       const updatedAtOf = async () =>
         (await db.select().from(chatSessions).where(eq(chatSessions.id, created.id)))[0]!.updatedAt;
@@ -429,9 +429,8 @@ describe("chat sessions", () => {
         .where(eq(chatSessions.id, created.id));
       expect((await patch(ctx, created.id, { restricted: true })).status).toBe(204);
       expect((await patch(ctx, created.id, { restricted: false })).status).toBe(204);
-      expect((await updatedAtOf()).getTime()).toBe(before.getTime());
       expect((await patch(ctx, created.id, { title: "Renamed" })).status).toBe(204);
-      expect((await updatedAtOf()).getTime()).toBeGreaterThan(before.getTime());
+      expect((await updatedAtOf()).getTime()).toBe(before.getTime());
     });
 
     it("refuses a limit without an origin space (400 naming the field), but lifts one always", async () => {

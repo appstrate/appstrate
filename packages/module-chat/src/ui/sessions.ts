@@ -13,7 +13,7 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import type { ChatPath } from "@appstrate/core/chat-contract";
+import type { ChatPath, NamedConversationState } from "@appstrate/core/chat-contract";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
 import type { SkillSettingsPatch, PinnedSkill } from "@appstrate/shared-types/chat/skills";
@@ -21,9 +21,6 @@ import type { StoredSkills } from "./chat-skills.ts";
 import type { ModelChoice, ModelChoiceChange } from "./model-choice.ts";
 import { errorStatus, jsonInit, type ChatTransport } from "./runtime-context.ts";
 import { chatPath } from "./chat-route.ts";
-
-/** Fresh session id, minted client-side (`chs_` shape) — re-exported from the shared module. */
-export { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 
 /** A conversation with the assistant, as the list serves it. */
 export interface SessionSummary extends ModelChoice {
@@ -47,28 +44,13 @@ export interface SessionSummary extends ModelChoice {
 }
 
 /** A conversation with an agent. It is made of runs, which the host reads and draws. */
-export interface NamedConversation {
+export interface NamedConversation extends NamedConversationState {
   object: "named_conversation";
   id: string;
   /** Null when its person wrote no text in it and gave it no name. */
   title: string | null;
-  agent: {
-    /** Null once the agent is deleted. */
-    packageId: string | null;
-    display_name: string | null;
-    icon: string | null;
-    color: string | null;
-  };
   /** The space of its runs. */
   spaceId: string;
-  /** The last run its person sent in it, on whichever branch. */
-  runId: string;
-  runNumber: number | null;
-  /** That run goes. */
-  generating: boolean;
-  /** Its person has an unread run in it, on any branch. */
-  unread: boolean;
-  createdAt: string;
   updatedAt: string;
 }
 

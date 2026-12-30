@@ -23,7 +23,7 @@
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { flushSync } from "react-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
   EllipsisIcon,
@@ -40,7 +40,6 @@ import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
 import { useNowTick } from "@appstrate/ui/use-now-tick";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { Button } from "@appstrate/ui/components/button";
-import { Input } from "@appstrate/ui/components/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,15 +49,6 @@ import {
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
-import { Label } from "@appstrate/ui/components/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@appstrate/ui/components/dialog";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -83,6 +73,7 @@ import {
   type ChatCan,
   type ChatTranslate,
   type ConversationContextViews,
+  type RenameModal,
   type RenderSpaces,
 } from "./runtime-context.ts";
 import {
@@ -166,6 +157,7 @@ export function ChatConversationList({
   renderSpaces,
   contextViews,
   agentConversations,
+  RenameModal,
 }: {
   activeId: string | null;
   t: ChatTranslate;
@@ -175,6 +167,7 @@ export function ChatConversationList({
   /** The host's context panel, which a row's « … » opens the conversation on. */
   contextViews?: ConversationContextViews;
   agentConversations: AgentConversations;
+  RenameModal: RenameModal;
 }) {
   const select = useSelectConversation();
   const [input, setInput] = useState("");
@@ -219,6 +212,7 @@ export function ChatConversationList({
       renderSpaces={renderSpaces}
       contextViews={contextViews}
       agentConversations={agentConversations}
+      RenameModal={RenameModal}
     />
   );
   return (
@@ -411,6 +405,7 @@ function ConversationRow({
   renderSpaces,
   contextViews,
   agentConversations,
+  RenameModal,
 }: {
   session: ListedConversation;
   active: boolean;
@@ -420,6 +415,7 @@ function ConversationRow({
   renderSpaces: RenderSpaces;
   contextViews?: ConversationContextViews;
   agentConversations: AgentConversations;
+  RenameModal: RenameModal;
 }) {
   const select = useSelectConversation();
   const agent = session.object === "named_conversation" ? session.agent : null;
@@ -538,6 +534,7 @@ function ConversationRow({
           canWrite={canWrite}
           renderSpaces={renderSpaces}
           contextViews={contextViews}
+          RenameModal={RenameModal}
         >
           {trigger}
         </ConversationActionsMenu>
@@ -601,6 +598,7 @@ function ConversationActionsMenu({
   canWrite,
   renderSpaces,
   contextViews,
+  RenameModal,
   children,
 }: {
   session: SessionSummary;
@@ -610,16 +608,25 @@ function ConversationActionsMenu({
   canWrite: boolean;
   renderSpaces: RenderSpaces;
   contextViews?: ConversationContextViews;
+  RenameModal: RenameModal;
   children: ReactElement;
 }) {
   const transport = useChatTransport();
   const select = useSelectConversation();
   const queryClient = useQueryClient();
   const [renaming, setRenaming] = useState(false);
+  const rename = useMutation({
+    mutationFn: (next: string) => renameSession(transport!, session.id, next),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(transport!.orgId) }),
+        queryClient.invalidateQueries({ queryKey: sessionQueryKey(transport!.orgId, session.id) }),
+      ]),
+  });
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
-  // Closing a dialog opened from the menu hands the focus back to its trigger. A trigger gone with
+  // Closing the confirmation hands the focus back to the menu's trigger. A trigger gone with
   // its deleted conversation takes nothing: the next conversation's composer keeps its autofocus.
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const restoreDialogFocus = () => (menuTrigger.current?.isConnected ? menuTrigger.current : false);
@@ -669,7 +676,7 @@ function ConversationActionsMenu({
                 {(contextViews?.views.length ?? 0) > 0 && <DropdownMenuSeparator />}
                 <DropdownMenuItem onClick={() => setRenaming(true)}>
                   <PencilIcon />
-                  {t("threads.rename")}
+                  {t("common:btn.rename")}
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   variant="destructive"
@@ -732,12 +739,15 @@ function ConversationActionsMenu({
           </AlertDialogContent>
         </AlertDialog>
       )}
-      {canWrite && renaming && (
-        <ConversationRenameDialog
-          session={session}
-          t={t}
-          finalFocus={restoreDialogFocus}
+      {canWrite && (
+        <RenameModal
+          open={renaming}
           onClose={() => setRenaming(false)}
+          title={t("threads.renameDialog.title")}
+          value={session.title ?? ""}
+          placeholder={t("threads.new")}
+          maxLength={200}
+          onSave={rename.mutateAsync}
         />
       )}
     </>
@@ -756,6 +766,7 @@ export function ChatConversationMenu({
   can,
   renderSpaces,
   contextViews,
+  RenameModal,
 }: {
   activeId: string | null;
   t: ChatTranslate;
@@ -763,6 +774,7 @@ export function ChatConversationMenu({
   renderSpaces: RenderSpaces;
   /** The host's context panel, which the menu opens on one of its views. */
   contextViews?: ConversationContextViews;
+  RenameModal: RenameModal;
 }) {
   const transport = useChatTransport() ?? undefined;
   const session = useActiveSession(transport, activeId ?? "", activeId !== null);
@@ -783,6 +795,7 @@ export function ChatConversationMenu({
       canWrite={canWrite}
       renderSpaces={renderSpaces}
       contextViews={contextViews}
+      RenameModal={RenameModal}
     >
       <Button
         type="button"
@@ -795,91 +808,5 @@ export function ChatConversationMenu({
         <EllipsisIcon className="size-4" />
       </Button>
     </ConversationActionsMenu>
-  );
-}
-
-/**
- * Renaming the conversation: its name, saved explicitly (« Renommer » or Enter),
- * never on blur. The dialog stays open on a refusal and says so: the chat's own
- * fetch is not toasted by the app's mutation cache.
- */
-function ConversationRenameDialog({
-  session,
-  t,
-  onClose,
-  finalFocus,
-}: {
-  session: SessionSummary;
-  t: ChatTranslate;
-  onClose: () => void;
-  finalFocus?: () => HTMLElement | boolean;
-}) {
-  const transport = useChatTransport();
-  const queryClient = useQueryClient();
-  const current = session.title ?? "";
-  const [value, setValue] = useState(current);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const next = value.trim();
-  const dirty = next !== "" && next !== current;
-
-  const save = async () => {
-    if (!transport || saving || !dirty) return;
-    setSaving(true);
-    setFailed(false);
-    try {
-      await renameSession(transport, session.id, next);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(transport.orgId) }),
-        queryClient.invalidateQueries({ queryKey: sessionQueryKey(transport.orgId, session.id) }),
-      ]);
-      onClose();
-    } catch {
-      setFailed(true);
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent finalFocus={finalFocus}>
-        <DialogHeader>
-          <DialogTitle>{t("threads.renameDialog.title")}</DialogTitle>
-          <DialogDescription>{t("threads.renameDialog.description")}</DialogDescription>
-        </DialogHeader>
-        <form
-          id="chat-conversation-rename"
-          className="flex flex-col gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <Label htmlFor="chat-conversation-name">{t("threads.renameDialog.name")}</Label>
-          <Input
-            id="chat-conversation-name"
-            autoFocus
-            value={value}
-            placeholder={t("threads.new")}
-            disabled={saving}
-            onChange={(event) => setValue(event.target.value)}
-          />
-          {failed && (
-            <p role="alert" className="text-destructive text-sm">
-              {t("common:saveFeedback.error")}
-            </p>
-          )}
-        </form>
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-            {t("common:btn.cancel")}
-          </Button>
-          <Button type="submit" form="chat-conversation-rename" disabled={saving || !dirty}>
-            {saving && <Spinner className="mr-1.5 size-3.5" />}
-            {t("threads.rename")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

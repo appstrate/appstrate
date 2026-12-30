@@ -17,8 +17,7 @@ import { useTranscriptText } from "./transcript-text.ts";
 import { Spark, TurnClock } from "./turn-loader.tsx";
 
 /** As tall as the button it may hold: 44 px on touch, a compact one under a mouse. */
-export const ACTION_ROW_CLASS =
-  "@container/turn mt-1 flex h-11 items-center gap-2 desktop-pointer:h-7";
+const ACTION_ROW_CLASS = "@container/turn mt-1 flex h-11 items-center gap-2 desktop-pointer:h-7";
 
 /**
  * Always visible on touch; under a mouse, on hover of the turn, or while one of its buttons is focused
@@ -28,7 +27,11 @@ const ACTION_BAR_CLASS =
   "flex items-center gap-1 transition-opacity desktop-pointer:opacity-0 desktop-pointer:group-hover:opacity-100 desktop-pointer:focus-within:opacity-100 desktop-pointer:has-[[aria-current=true]]:opacity-100";
 
 export function TurnFooter({ children }: { children?: React.ReactNode }) {
-  return <div className={ACTION_ROW_CLASS}>{children}</div>;
+  return (
+    <div data-testid="turn-row" className={ACTION_ROW_CLASS}>
+      {children}
+    </div>
+  );
 }
 
 /** Copies what one side said, read at the click. */

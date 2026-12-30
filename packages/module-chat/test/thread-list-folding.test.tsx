@@ -63,6 +63,7 @@ function render(activeId: string | null = null): string {
             <ChatConversationList
               activeId={activeId}
               agentConversations={agentConversations}
+              RenameModal={() => null}
               t={(key) => key}
               can={() => true}
               renderSpaces={(ids) => ids.join(", ")}

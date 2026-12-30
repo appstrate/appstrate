@@ -44,6 +44,7 @@ function render(granted: string[]): string {
             <ChatConversationList
               activeId={null}
               agentConversations={agentConversations}
+              RenameModal={() => null}
               t={(key) => key}
               can={(permission) => granted.includes(permission)}
               renderSpaces={(ids, options) =>
@@ -168,6 +169,7 @@ describe("the list while it loads", () => {
               <ChatConversationList
                 activeId={null}
                 agentConversations={agentConversations}
+                RenameModal={() => null}
                 t={(key) => key}
                 can={(permission) => granted.includes(permission)}
                 renderSpaces={(ids) => ids.join(", ")}

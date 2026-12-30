@@ -130,6 +130,17 @@ export interface AgentConversations {
   }>;
 }
 
+/** The host's rename dialog. A rejected `onSave` leaves it open. */
+export type RenameModal = ComponentType<{
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  value: string;
+  placeholder: string;
+  maxLength: number;
+  onSave: (next: string) => Promise<void>;
+}>;
+
 const ChatTransportContext = createContext<ChatTransport | null>(null);
 
 export const ChatTransportProvider = ChatTransportContext.Provider;

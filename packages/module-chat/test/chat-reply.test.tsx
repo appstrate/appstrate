@@ -27,7 +27,6 @@ import { Thread } from "../src/ui/thread.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
 import { setActivityAutoOpenEnabled } from "@appstrate/ui/transcript/activity-auto-open";
-import { ACTION_ROW_CLASS } from "@appstrate/ui/transcript/turn-footer";
 import { transportOf } from "./fake-request.ts";
 import { testHost } from "./test-host.ts";
 import {
@@ -91,8 +90,8 @@ function render(
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const statusRegions = (html: string) => count(html, 'data-testid="turn-status"');
-/** A reply's row, by the class that gives it its height. */
-const ROW = new RegExp(`<div class="(${RegExp.escape(ACTION_ROW_CLASS)}[^"]*)">`);
+/** A reply's row, and the class that gives it its height. */
+const ROW = /<div data-testid="turn-row" class="([^"]*)">/;
 /** The pattern's own group comes with each. */
 const rows = (html: string) => (html.split(ROW).length - 1) / 2;
 /** The reply `html` draws: its lines, then its one row, which the thread's own content follows. */

@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { COMPOSER_FRAME_CLASS, THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { PlusIcon, SearchIcon } from "lucide-react";
 import {
@@ -88,7 +88,7 @@ export function ComposerSkeleton({
   limited?: boolean;
 }) {
   return (
-    <div className="bg-card flex w-full flex-col gap-1 rounded-xl border px-3 py-2 shadow-sm">
+    <div className={cn(COMPOSER_FRAME_CLASS, "gap-1")}>
       <div className={COMPOSER_ROW_CLASS}>
         <div className={COMPOSER_TOOLS_CLASS}>
           <div className="flex items-center gap-1.5">

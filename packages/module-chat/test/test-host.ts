@@ -88,7 +88,6 @@ export function namedRow(overrides: Partial<NamedConversation> = {}): NamedConve
     runNumber: 3,
     generating: false,
     unread: false,
-    createdAt: "",
     updatedAt: "",
     ...overrides,
   };
