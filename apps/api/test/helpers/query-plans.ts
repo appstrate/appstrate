@@ -26,19 +26,25 @@ export const sessionOf = (database: object) =>
   (database as { _: { session: PgSession } })._.session;
 
 /**
- * The statements `run` prepares on the root client, in order. Not those of the process's periodic
- * jobs, which come at any moment.
+ * The statements `run` prepares on the root client, in order, and with `inTransactions` those of the
+ * transactions it opens. Not those of the process's periodic jobs, which come at any moment.
  */
 export async function statementsOf(
   run: () => Promise<unknown>,
+  { inTransactions = false } = {},
 ): Promise<{ sql: string; params: unknown[] }[]> {
-  const session = sessionOf(db);
-  const prepare = session.prepareQuery.bind(session);
+  const root = sessionOf(db);
+  // A transaction has a session of its own, of the same class.
+  const session: PgSession = inTransactions ? Object.getPrototypeOf(root) : root;
+  const prepare = session.prepareQuery;
   const within = new AsyncLocalStorage<true>();
   const statements: Parameters<typeof prepare>[0][] = [];
-  const prepared = spyOn(session, "prepareQuery").mockImplementation((...given) => {
+  const prepared = spyOn(session, "prepareQuery").mockImplementation(function (
+    this: PgSession,
+    ...given
+  ) {
     if (within.getStore()) statements.push(given[0]);
-    return prepare(...given);
+    return prepare.apply(this, given) as never;
   });
   try {
     await within.run(true, run);
