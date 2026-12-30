@@ -7,7 +7,8 @@
  * of narrower reach, a manual one, never shadows it.
  *
  * A loopback server plays the remote MCP server and its authorization server
- * (RFC 9728 → RFC 8414 → RFC 7591) and counts the registrations it receives.
+ * (RFC 9728 → RFC 8414 → RFC 7591) and counts the registrations it receives. Like Calendly's, it
+ * refuses a client name holding anything but letters, digits, hyphens and spaces.
  */
 
 import { readCredentialRevision } from "../../helpers/refresh-fixtures.ts";
@@ -22,6 +23,7 @@ import {
   seedSpace,
   seedSpaceClientChoice,
 } from "../../helpers/seed.ts";
+import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { integrationConnections, integrationOauthClients } from "@appstrate/db/schema";
 import { persistCredentialBundle } from "../../../src/services/integration-connections.ts";
 import {
@@ -49,13 +51,26 @@ interface AuthServer {
   registrations: number;
   /** The `scope` of the last registration received. */
   registeredScope?: string;
+  /** The `grant_types` of the last registration received. */
+  registeredGrants?: string[];
+  /** What the registration answer states of the client's authentication. */
+  registeredAs: { token_endpoint_auth_method?: string; client_secret?: string };
+  /** What the metadata lists as `grant_types_supported`; `null`: it lists none. */
+  grantTypes: string[] | null;
   /** The `client_id` of every refresh-token grant received. */
   refreshedBy: string[];
   stop: () => void;
 }
 
 function startAuthServer(): AuthServer {
-  const handle: AuthServer = { base: "", registrations: 0, refreshedBy: [], stop: () => {} };
+  const handle: AuthServer = {
+    base: "",
+    registrations: 0,
+    registeredAs: { token_endpoint_auth_method: "none" },
+    grantTypes: null,
+    refreshedBy: [],
+    stop: () => {},
+  };
   let n = 0;
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), {
@@ -84,19 +99,28 @@ function startAuthServer(): AuthServer {
           authorization_endpoint: `${base}/oauth/authorize`,
           token_endpoint: `${base}/oauth/token`,
           registration_endpoint: `${base}/oauth/register`,
-          grant_types_supported: ["authorization_code", "refresh_token"],
+          ...(handle.grantTypes ? { grant_types_supported: handle.grantTypes } : {}),
           code_challenge_methods_supported: ["S256"],
           authorization_response_iss_parameter_supported: true,
         });
       }
       if (req.method === "POST" && url.pathname === "/oauth/register") {
-        const body = (await req.json()) as { redirect_uris: string[]; scope?: string };
+        const body = (await req.json()) as {
+          redirect_uris: string[];
+          scope?: string;
+          grant_types?: string[];
+          client_name: string;
+        };
+        if (!/^[A-Za-z0-9 -]+$/.test(body.client_name)) {
+          return json({ error: "invalid_client_metadata" }, 400);
+        }
         handle.registrations++;
         handle.registeredScope = body.scope;
+        handle.registeredGrants = body.grant_types;
         return json(
           {
             client_id: `dcr-${++n}`,
-            token_endpoint_auth_method: "none",
+            ...handle.registeredAs,
             redirect_uris: body.redirect_uris,
           },
           201,
@@ -158,6 +182,8 @@ describe("auto-provisioned OAuth clients serving the whole org", () => {
   beforeEach(async () => {
     await truncateAll();
     as.registrations = 0;
+    as.registeredAs = { token_endpoint_auth_method: "none" };
+    as.grantTypes = ["authorization_code", "refresh_token"];
     as.refreshedBy = [];
     ctx = await createTestContext({ orgSlug: "myorg" });
     actor = { type: "user", id: ctx.user.id };
@@ -258,6 +284,47 @@ describe("auto-provisioned OAuth clients serving the whole org", () => {
   it("registers the scopes of the tools beside the required ones", async () => {
     await connectClientRef(spaceA);
     expect(as.registeredScope?.split(" ")).toEqual(expect.arrayContaining(["read", "write"]));
+  });
+
+  it("asks for refresh tokens as the server lists them, else as the manifest says", async () => {
+    const says = (issuance: string) =>
+      ({
+        ...auth,
+        _meta: { "dev.appstrate/oauth": { refresh_token_issuance: issuance } },
+      }) as AfpsManifestAuth;
+    const code = ["authorization_code"];
+    const both = ["authorization_code", "refresh_token"];
+    for (const [listed, declared, asked] of [
+      [both, says("not_supported"), both],
+      [code, says("default"), code],
+      [null, says("default"), both],
+      [null, says("not_supported"), code],
+      [null, auth, code],
+    ] as const) {
+      as.grantTypes = listed ? [...listed] : null;
+      clearAllCachesLocally();
+      await db.delete(integrationOauthClients);
+      await ensureIntegrationOAuthClient(spaceA, REMOTE, AUTH_KEY, manifest, declared);
+      expect(as.registeredGrants).toEqual(asked);
+    }
+  });
+
+  it("takes the server's stated method, not a stray secret, for the client it registered", async () => {
+    const client_secret = "stray";
+    as.registeredAs = { token_endpoint_auth_method: "none", client_secret };
+    await connectClientRef(spaceA);
+    const [client] = await db.select().from(integrationOauthClients);
+    expect(client).toMatchObject({ tokenEndpointAuthMethod: "none", clientSecretEncrypted: "" });
+
+    for (const refused of [
+      { client_secret },
+      { token_endpoint_auth_method: "client_secret_basic", client_secret },
+    ]) {
+      as.registeredAs = refused;
+      await db.delete(integrationOauthClients);
+      await expect(connectClientRef(spaceA)).rejects.toThrow(/although Appstrate requested/);
+      expect(await db.select().from(integrationOauthClients)).toHaveLength(0);
+    }
   });
 
   it("concurrent connects from two spaces leave one client row", async () => {
