@@ -1405,6 +1405,38 @@ describe("the list of conversations, with the assistant and with agents", () => 
     expect(await reads(ctx)).toEqual([404, 0]);
   });
 
+  it.each([
+    ["runs:read", 200],
+    ["runs:read-all", 200],
+    [null, 404],
+  ] as const)("is read as its runs are, with chat:read and %s: %p", async (right, status) => {
+    const reader = await memberHolding(ctx, ["chat:read", ...(right ? [right] : [])]);
+    const mine = { userId: reader.user.id };
+    const run = await sent(null, mine);
+    const { id } = await named(run, mine);
+    const assistant = `chs_${"c".repeat(32)}`;
+    const older = new Date(Date.UTC(2026, 0, 1));
+    await db.insert(chatSessions).values({
+      id: assistant,
+      orgId: ctx.orgId,
+      ...mine,
+      spaceId: ctx.defaultSpaceId,
+      title: "Invoices, how to",
+      updatedAt: older,
+    });
+    const read = await app.request(`/api/runs/${run.id}`, { headers: authHeaders(reader) });
+    const after = await orgCall(reader, `/sessions?startingAfter=${id}`);
+    const seen = status === 200;
+
+    expect([read.status, (await orgCallAs(reader, id)).status]).toEqual([seen ? 200 : 403, status]);
+    expect(await listSessionIds(reader, "?q=Invoices")).toEqual(
+      seen ? [id, assistant] : [assistant],
+    );
+    // The page is not cut short by one it leaves out.
+    expect(await listSessionIds(reader, "?limit=1")).toEqual([seen ? id : assistant]);
+    expect(after.status).toBe(seen ? 200 : 400);
+  });
+
   it("opens on the last run its person sent, whoever acted after them", async () => {
     const opener = await sent(null);
     const { id } = await named(opener);

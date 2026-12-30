@@ -46,7 +46,8 @@ A conversation is not a run, though each of its messages is one. The two share t
 
 `GET /api/orgs/{orgId}/chat/sessions` lists a person's conversations with their assistant (`object: "chat_session"`) and those they hold with agents (`object: "named_conversation"`, [RUN_TREES.md](RUN_TREES.md#the-name-of-a-conversation)). `GET …/chat/sessions/{id}` opens both; every other route of the chat carries `withAssistant`, and answers a named one as an unknown id.
 
-- **One read of one table**: the order, the cursor, the title search, the space filter and the rule of access (`sessionVisible`) are the same for both. A named conversation touches one space, that of its runs, so it is listed there and under every space, and leaves the list with the access to that space.
+- **One read of one table**: the order, the cursor, the title search and the space filter are the same for both. A named conversation touches one space, that of its runs, so it is listed there and under every space.
+- **One rule of access** (`sessionVisible`), and one more for a named conversation: it shows its runs, so its person must also read runs in that space (`canReadRuns`). Without that right it is in no list, search or cursor, and its id is unknown (`visibleTo`, `packages/module-chat/src/routes.ts`).
 - **What a named one shows is read from its runs**, for the rows of the page, in one query (`namedStates` of `PlatformServices.chatMessages`, `services/state/run-conversations.ts`): its agent, the last run its person sent, whether that run is going, and whether they have an unread run on any branch. A sub-run, a run the assistant launched and a colleague's are none they sent.
 - **Its unread mark is the runs' own.** The Runs badge already counts it: a count of unread conversations is one of those with the assistant.
 - **Taken off the list** (`PATCH /api/conversations/{id}` with `listed: false`), it still opens, and opening it puts nothing back. The next reply does.
@@ -57,7 +58,7 @@ A conversation is not a run, though each of its messages is one. The two share t
 The chat page of the web app hosts the module's screen, and draws a named conversation itself (`apps/web/src/modules/chat/agent-conversation.tsx`), with the thread, the box and the panel of a run's page ([RUN_TREES.md](RUN_TREES.md#a-conversation-in-the-journal)). The module holds the list and nothing of a thread of runs.
 
 - **The kind is read before anything is drawn**: off the row the list holds, else off `GET …/chat/sessions/{id}`. Nothing of the assistant's is mounted or asked for until then, since every other route answers a named id with a `404`.
-- **What the place changes**, its address and where it opens included, is in the table of [DESIGN_SYSTEM.md](../../apps/web/DESIGN_SYSTEM.md#the-journal-and-the-chat). Either place marks the run it shows read (`useReadShownRun`).
+- **What the place changes**, its address and where it opens included, is in the table of [DESIGN_SYSTEM.md](../../apps/web/DESIGN_SYSTEM.md#the-journal-and-the-chat). Either place marks the last run it shows read, and a run's page that run too (`RunJournal`, `useReadShownRun`).
 
 ## A message is a run
 

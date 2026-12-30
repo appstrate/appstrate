@@ -15,7 +15,8 @@
  *
  * The list and the read of one hold a second kind: the NAMED conversations, exchanges with an agent
  * their person replied to. The platform writes them, and what they show is read from their runs
- * (`ctx.services.chatMessages.namedStates`); every other route answers one as an unknown id.
+ * (`ctx.services.chatMessages.namedStates`), so their person must read runs in their space too;
+ * every other route answers one as an unknown id.
  *
  * These routes write the conversation's own row and nothing it says: `POST /api/orgs/:orgId/chat`
  * hands the message to the platform, which answers it with a run (`ctx.services.chatMessages`),
@@ -27,7 +28,18 @@
 
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
-import { and, desc, eq, ilike, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type {
   ConversationAccessParams,
@@ -76,6 +88,7 @@ import {
   canActIn,
   conversationOrigin,
   readableSpaceIds,
+  runReadableSpaceIds,
   spacesHolding,
   writingOriginSpace,
 } from "@appstrate/shared-types/chat/conversation-spaces";
@@ -269,21 +282,25 @@ function toNamedDto(row: SessionRow, state: NamedConversationState) {
 
 /**
  * What a session query is scoped to: the author alone (ownership is part of the
- * query, not a display filter), and the spaces they read with `chat:read` — a
- * session is visible while every space of its touched set is among them.
+ * query, not a display filter), and what they hold in the spaces they reach — a
+ * session is visible while they read every space of its touched set with `chat:read`.
  */
 interface SessionScope {
   orgId: string;
   userId: string;
-  readable: readonly string[];
+  reachable: readonly ReachableSpaceGrant[];
 }
 
-/** The conversations of both kinds its author can see: what the list and the read of one take. */
+/**
+ * The conversations of both kinds its author can see: what the list and the read of one take. A named
+ * one shows its runs, so it goes with the right to read them.
+ */
 const visibleTo = (scope: SessionScope): SQL =>
   and(
     eq(chatSessions.orgId, scope.orgId),
     eq(chatSessions.userId, scope.userId),
-    sessionVisible(scope.readable),
+    sessionVisible(readableSpaceIds(scope.reachable)),
+    or(withAssistant, inArray(chatSessions.spaceId, runReadableSpaceIds(scope.reachable))),
   )!;
 
 /** Those with the assistant, which every other route takes. */
@@ -308,7 +325,7 @@ export async function conversationReadable(params: ConversationAccessParams): Pr
     openableBy({
       orgId: params.orgId,
       userId: params.userId,
-      readable: readableSpaceIds(params.reach.spaces),
+      reachable: params.reach.spaces,
     }),
   );
   return session !== undefined;
@@ -481,12 +498,12 @@ export function createChatRouter(deps: ChatDeps) {
   return router;
 }
 
-/** The scope of a request: its author, and the spaces they read with `chat:read`. */
+/** The scope of a request: its author, and the spaces they reach. */
 function sessionScope(c: Context<ChatEnv>): SessionScope {
   return {
     orgId: c.get("orgId"),
     userId: c.get("user").id,
-    readable: readableSpaceIds(c.get("reachable")),
+    reachable: c.get("reachable"),
   };
 }
 
@@ -542,7 +559,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
       const limit = parseListLimit(c, { defaultLimit: SESSIONS_PAGE_SIZE });
       // `?spaceId=` keeps the conversations whose touched set holds that space or is empty, in a space the caller
       // must read: a space outside their reach is refused, like any unknown filter value.
-      if (spaceId !== undefined && !scope.readable.includes(spaceId)) {
+      if (spaceId !== undefined && !readableSpaceIds(scope.reachable).includes(spaceId)) {
         throw invalidRequest("spaceId must be a space you can read chats in", "spaceId");
       }
       const listed = and(

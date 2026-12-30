@@ -510,7 +510,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "List chat sessions",
       description:
-        'List the caller\'s conversations of the organization, most recent activity (`updatedAt`) first: those with the assistant (`object: "chat_session"`) and those with an agent (`object: "named_conversation"`), except those taken off the list. One is listed while the caller reaches every space it touched with `chat:read`: a conversation with an agent touches the space of its runs. With `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard\'s own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session\'s `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.',
+        'List the caller\'s conversations of the organization, most recent activity (`updatedAt`) first: those with the assistant (`object: "chat_session"`) and those with an agent (`object: "named_conversation"`), except those taken off the list. One is listed while the caller reaches every space it touched with `chat:read`: a conversation with an agent touches the space of its runs, and also needs `runs:read` or `runs:read-all` there. With `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard\'s own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session\'s `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         {
@@ -640,7 +640,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Get a chat session",
       description:
-        'One conversation with the assistant, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. Or one with an agent (`object: "named_conversation"`), as the list serves it, on the list or not: every other operation of the chat answers its id with a 404. The caller\'s own conversations only: a 404 otherwise, or once the caller no longer reads one of its spaces.',
+        'One conversation with the assistant, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. Or one with an agent (`object: "named_conversation"`), as the list serves it, on the list or not: every other operation of the chat answers its id with a 404. The caller\'s own conversations only: a 404 otherwise, or once the caller no longer reads one of its spaces, or, for one with an agent, the runs of its space.',
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "200": {
