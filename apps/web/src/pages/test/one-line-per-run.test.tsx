@@ -3,10 +3,13 @@
 /** What a line is on every list of runs: its run and nothing of the exchange. Mounted for real over a fake API. */
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { act } from "react";
 import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
 import {
   elementsOf,
   installPlainDocument,
+  propsOf,
+  type Drawn,
 } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { inAcme, nameOf } from "../../test/mount-node.tsx";
@@ -144,6 +147,40 @@ function linesOf(page: Page) {
 }
 const namesOf = (page: Page) => linesOf(page).map(({ name }) => name);
 
+const isLink = ({ tagName }: Drawn) => tagName === "A";
+const isHidden = ({ attributes }: Drawn) => attributes.get("aria-hidden") === "true";
+/** The rows that lead somewhere, a table's or the dashboard's: each holds the hidden link that covers it. */
+const rowsOf = (page: Page) =>
+  page
+    .elements()
+    .filter((element) => isLink(element) && isHidden(element))
+    .map((cover) => {
+      const at = cover.parentNode as Drawn;
+      return at.tagName === "TD" ? (at.parentNode as Drawn) : at;
+    });
+/** The links its reader meets in a row, in order. */
+const linksOf = (row: Drawn) =>
+  elementsOf(row)
+    .filter((element) => isLink(element) && !isHidden(element))
+    .map((link) => ({ link, href: link.attributes.get("href")! }));
+/** What each run says of the one it continues, whole then on a narrow line, and where that leads. */
+const marksOf = (page: Page) =>
+  page
+    .elements()
+    .filter((each) => elementsOf(each).length === 0 && /^Poursuit/.test(each.textContent ?? ""))
+    .map((words) => {
+      const mark = words.parentNode as Drawn;
+      const parts = elementsOf(mark);
+      return {
+        words: words.textContent,
+        narrow: parts.find((part) => part.tagName === "SPAN" && isHidden(part))?.textContent,
+        icon: /lucide-([a-z-]+)/.exec(
+          parts.find(({ tagName }) => tagName.toLowerCase() === "svg")!.attributes.get("class")!,
+        )![1],
+        href: isLink(mark) ? mark.attributes.get("href") : undefined,
+      };
+    });
+
 /** A failed run with a sub-run, then the reply that succeeded, with two of its own. */
 const FIRST = run("first", {
   runNumber: 1,
@@ -241,7 +278,8 @@ describe("the dashboard", () => {
       const href = element.tagName === "A" ? element.attributes.get("href") : undefined;
       return part.exec(href ?? "")?.[1] ?? [];
     });
-  const runRows = (page: Page) => hrefs(page, /\/runs\/([^/#?]+)$/);
+  const runRows = (page: Page) =>
+    rowsOf(page).map((row) => /\/runs\/([^/#?]+)$/.exec(linksOf(row)[0]!.href)![1]!);
   const agentCards = (page: Page) => hrefs(page, /\/agents\/@acme\/([^/#?]+)$/);
 
   /** An exchange that fills the recent runs, after two runs of other agents. */
@@ -308,5 +346,109 @@ describe("a schedule's history", () => {
       "Run #1 (first), 1 sous-run, 1 échec",
       "Run #42 (of-first), sous-run de niveau 1",
     ]);
+  });
+});
+
+describe("the mark of a run that continues another", () => {
+  const page = (id: string) => at(`agents/@acme/reporter/runs/${id}`);
+  const surfaces = [
+    ["the runs table", <RunsPage key="runs" />, "runs"],
+    ["the dashboard", <DashboardPage key="dashboard" />, "dashboard"],
+  ] as const;
+  const previous = continuing({ id: "first", runNumber: 12 });
+  const back = "corner-up-left";
+  const cases = [
+    [
+      "a run its reader may open",
+      previous,
+      { words: "Poursuit le run #12", narrow: "#12", icon: back, href: page("first") },
+    ],
+    [
+      "a run without a number",
+      continuing({ id: "first", package_ephemeral: true, runNumber: 1 }),
+      { words: "Poursuit un autre run", narrow: undefined, icon: back, href: page("first") },
+    ],
+    [
+      "a run whose agent was deleted",
+      continuing({ id: "first", runNumber: 12, packageId: null }),
+      { words: "Poursuit le run #12", narrow: "#12", icon: back, href: undefined },
+    ],
+    [
+      "a run its reader may not read",
+      { ...previous, previous_run: null },
+      { words: "Poursuit un autre run", narrow: undefined, icon: back, href: undefined },
+    ],
+    [
+      "a deleted run",
+      { ...previous, previous_run: null, previous_response_id: null },
+      {
+        words: "Poursuit un run supprimé",
+        narrow: undefined,
+        icon: "link-broken",
+        href: undefined,
+      },
+    ],
+  ] as const;
+
+  for (const [surface, node, rest] of surfaces) {
+    for (const [what, turn, mark] of cases) {
+      it(`names ${what} on ${surface}, and nothing on the line of the other`, async () => {
+        held = [run("reply", turn), run("first")];
+        const drawn = await mount(node, SPACES, at(rest));
+        expect(rowsOf(drawn)).toHaveLength(2);
+        expect(marksOf(drawn)).toEqual([mark]);
+        expect(rowsOf(drawn)[1]!.textContent).not.toContain("Poursuit");
+      });
+    }
+
+    it(`is a link of its own on ${surface}, after the line's`, async () => {
+      held = [run("reply", previous), run("first")];
+      const drawn = await mount(node, SPACES, at(rest));
+      const [row] = rowsOf(drawn);
+      expect(linksOf(row!).map(({ href }) => href)).toEqual([page("reply"), page("first")]);
+      const nested = drawn
+        .elements()
+        .filter(isLink)
+        .flatMap((link) => elementsOf(link).filter(isLink));
+      expect(nested).toEqual([]);
+    });
+
+    it(`opens the run it names on ${surface}, the rest of the line its own run`, async () => {
+      held = [run("reply", previous), run("first")];
+      const drawn = await mount(node, SPACES, at(rest));
+      const [row] = rowsOf(drawn);
+      const [line, mark] = linksOf(row!);
+      const press = (on: Drawn, target = on) =>
+        act(async () =>
+          propsOf(on).onClick({ button: 0, preventDefault() {}, target, currentTarget: on }),
+        );
+      await press(mark!.link);
+      expect(drawn.address()).toBe(page("first"));
+      await press(line!.link);
+      expect(drawn.address()).toBe(page("reply"));
+      await press(mark!.link);
+      // What is raised over the line's link, its status for one, hands its click to the row.
+      const status = elementsOf(row!).find(({ textContent }) => textContent === "succès")!;
+      await press(row!, status);
+      expect(drawn.address()).toBe(page("reply"));
+    });
+  }
+
+  it("stands on an unfolded sub-run", async () => {
+    const [sub] = SUBS;
+    held = [FIRST, { ...sub!, ...continuing({ id: "elsewhere", runNumber: 7 }) }];
+    const drawn = await mount(<RunsPage />, SPACES, at("runs"));
+    expect(marksOf(drawn)).toEqual([]);
+    await drawn.press("Sous-runs de first");
+    expect(marksOf(drawn)).toMatchObject([
+      { words: "Poursuit le run #7", href: page("elsewhere") },
+    ]);
+  });
+
+  it("is absent from a message to the assistant", async () => {
+    held = [run("second", { ...previous, message_session_id: "chs_1", message_field: "message" })];
+    const drawn = await mount(<RunsPage />, SPACES, `${at("runs")}?messages=shown`);
+    expect(rowsOf(drawn)).toHaveLength(1);
+    expect(marksOf(drawn)).toEqual([]);
   });
 });

@@ -5,7 +5,8 @@ import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
 import { formatDateField } from "../lib/format-date";
 import { PackageIcon } from "./package-icon";
-import { CellIdentity } from "./table-cells";
+import { CellIdentity, type RowLink } from "./table-cells";
+import { PreviousRunMark } from "./previous-run-mark";
 import { RunProvenanceBadges } from "./run-provenance-badges";
 import { RunDegradedBadge } from "./run-detail/run-warnings";
 import { RunDuration } from "./run-duration";
@@ -25,6 +26,10 @@ type IdentifiedRun = Pick<
   | "started_at"
   | "duration"
   | "sub_runs"
+  | "previous_response_id"
+  | "previous_run"
+  | "conversation_id"
+  | "message_session_id"
 >;
 
 /** The agent's tile leading a run. A phone's table gives its room to the name. */
@@ -37,11 +42,13 @@ export const RUN_ROW_MEDIA = "size-8 rounded-lg @max-lg/table:hidden";
  * With its `agent`: the agent's tile and name, then `#42 · <start> · <duration>` under them.
  * Without (inside one agent, whose name is already the page's): `#42`, then
  * `<start> · <duration>`. Either way the badges explaining an action the run lacks follow the name,
- * then the runs below it (`SubRunsPill`), all shorter on a line with little room.
+ * then the runs below it (`SubRunsPill`) and the run it continues (`PreviousRunMark`), all shorter
+ * on a line with little room.
  */
 export function RunIdentity({
   run,
   agent,
+  link,
 }: {
   run: IdentifiedRun;
   agent?: {
@@ -50,6 +57,8 @@ export function RunIdentity({
     /** Its tile — see `use-run-agent-identity.ts`. Absent draws the default tile. */
     identity?: RunAgentIdentity;
   };
+  /** Where the line leads. */
+  link?: RowLink;
 }) {
   const { t } = useTranslation("agents");
   // A run the platform has not numbered (yet) shows no number, never `#?`.
@@ -75,11 +84,16 @@ export function RunIdentity({
         name={agent ? agent.name : (number ?? start)}
         marks={
           <>
-            <RunProvenanceBadges run={run} compact />
-            <RunDegradedBadge metadata={run.metadata} />
+            {/* Cut with the name, or a badge, the pill and the mark would leave it no room. */}
+            <span className="contents *:min-w-6 *:shrink *:truncate">
+              <RunProvenanceBadges run={run} compact />
+              <RunDegradedBadge metadata={run.metadata} />
+            </span>
             <SubRunsPill subRuns={run.sub_runs} compact />
           </>
         }
+        aside={<PreviousRunMark run={run} />}
+        link={link}
         detail={agent ? [number, start] : [number && start]}
         detailNodes={[
           // Live while the run goes, absent until it has a figure.
