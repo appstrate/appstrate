@@ -441,7 +441,7 @@ describe("a conversation about to start from a run", () => {
       permissions: WRITER,
       chat: [],
       startsFrom: "run_2",
-      agents: [{ id: "@acme/reporter", display_name: "Rapport trimestriel" } as { id: string }],
+      agents: [{ id: "@acme/reporter", display_name: "Rapport trimestriel" }],
       ...over,
     });
   const MINTED = /^chs_[0-9a-f]{32}$/;
@@ -639,6 +639,7 @@ describe("a new conversation with an agent, at its address", () => {
   ) => ({
     description: "Prépare le rapport du trimestre.",
     definition: "draft",
+    has_unarchived_changes: true,
     version: "1.2.0",
     message_space_ids: ["spc_a"],
     input: {
@@ -759,6 +760,13 @@ describe("a new conversation with an agent, at its address", () => {
       },
     ]);
     expect(says(page)).not.toContain(version === "draft" ? "1.2.0" : "brouillon");
+  });
+
+  it("says it works on its draft only where the run is recorded as such", async () => {
+    // Published as it is, the draft is the version: the run is recorded at it.
+    const page = await open({ agent: agentWith({}, { has_unarchived_changes: false }) });
+    expect(page.area()).toBeDefined();
+    expect(says(page)).not.toContain("brouillon");
   });
 
   it("becomes the conversation its first message opens, in place", async () => {

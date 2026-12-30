@@ -11,7 +11,11 @@ import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { Link } from "react-router";
-import { ChatConversationMenu } from "@appstrate/module-chat/ui";
+import {
+  ChatConversationMenu,
+  type NewMessage,
+  type RecipientSlot,
+} from "@appstrate/module-chat/ui";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { HeaderActionButton } from "../../components/header-action-button";
@@ -59,6 +63,10 @@ import { useChatCan, useChatTranslate } from "./use-chat-runtime";
 
 interface Opened {
   conversation: OpenAgentConversation;
+  /** What its first message begins with. */
+  draft?: NewMessage | null;
+  /** Whom it is for, while it is new. */
+  recipient?: RecipientSlot;
   /** Set until the chat stores it: what to do once `run`, its first message there, is accepted. */
   onStored?: (run: EnrichedRun) => void;
 }
@@ -67,14 +75,14 @@ interface Opened {
 export function AgentConversation(opened: Opened) {
   return (
     <ReadSpaceProvider spaceId={opened.conversation.spaceId}>
-      <ExchangeScope>
+      <ExchangeScope draft={opened.draft}>
         <OpenedConversation {...opened} />
       </ExchangeScope>
     </ReadSpaceProvider>
   );
 }
 
-function OpenedConversation({ conversation, onStored }: Opened) {
+function OpenedConversation({ conversation, recipient, onStored }: Opened) {
   const { id, runId, agent, spaceId } = conversation;
   const agentName = useConversationAgentName();
   const panel = useAgentConversationPanel();
@@ -113,6 +121,7 @@ function OpenedConversation({ conversation, onStored }: Opened) {
             packageId={agent.packageId!}
             agentName={agentName(agent)}
             spaceId={spaceId}
+            recipient={recipient}
           />
         ) : last ? (
           <ConversationThread agentName={agentName(agent)} last={last} panel={panel} />

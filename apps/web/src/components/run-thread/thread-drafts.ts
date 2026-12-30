@@ -5,6 +5,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { QuestionAnswer } from "@appstrate/core/question";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
+import type { NewMessage } from "@appstrate/module-chat/ui";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { usePermissions } from "../../hooks/use-permissions";
 import type { MessageRun } from "../../hooks/use-run-conversation";
@@ -13,8 +14,8 @@ import { useRun } from "../../hooks/use-runs";
 /** A file of the message being written, from the moment it is chosen. */
 export interface DraftFile {
   id: string;
-  /** The field of the agent's input it goes to. */
-  field: string;
+  /** The field of the agent's input it goes to; `null` until one takes it: it does not go yet. */
+  field: string | null;
   file: File;
   /** Once uploaded. */
   uri?: string;
@@ -45,9 +46,19 @@ interface ThreadDrafts extends MessageDraft {
 
 const NOTHING: MessageDraft = { message: "", files: [], settings: {} };
 
-export const createThreadDrafts = () =>
+/** `file` in the message, for no field yet. */
+export const unplacedFile = (file: File): DraftFile => ({
+  id: crypto.randomUUID(),
+  field: null,
+  file,
+  upload: new AbortController(),
+});
+
+/** `start`: what the message begins with. */
+export const createThreadDrafts = (start?: NewMessage | null) =>
   createStore<ThreadDrafts>()(() => ({
     ...NOTHING,
+    ...(start && { message: start.text, files: start.files.map(unplacedFile) }),
     answers: {},
     end: null,
     after: null,
@@ -93,9 +104,11 @@ export function useMessageDraft() {
   };
 }
 
-/** Gives up what is still uploaded for a message that will not be sent. */
+/** Gives up what is still uploaded for a message that will not be sent: its files have no field again. */
 export const abandonUploads = (drafts: ReturnType<typeof createThreadDrafts>) => {
-  for (const { upload } of drafts.getState().files) upload.abort();
+  const { files } = drafts.getState();
+  for (const { upload } of files) upload.abort();
+  drafts.setState({ files: files.map(({ file }) => unplacedFile(file)) });
 };
 
 const NO_ANSWERS: readonly QuestionAnswer[] = [];

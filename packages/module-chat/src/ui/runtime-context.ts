@@ -45,6 +45,7 @@ import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { RunUpdate } from "./run-events.ts";
 import type { ModelSizing } from "./model-fit.ts";
 import type { FileDelivery } from "@appstrate/runner-pi/file-input";
+import type { NewMessage } from "./composer-draft.ts";
 import type { AgentConversationRow } from "./sessions.ts";
 
 /**
@@ -101,6 +102,12 @@ export type RenderSpaces = (
   /** `tilesOnly`: the tiles alone, no name (three at most, then « +N »), for a line with no room for it. */
   options?: { tilesOnly?: boolean },
 ) => ReactNode;
+
+/**
+ * The host's line naming whom a new conversation is for, drawn at the head of the box its first
+ * message is written in. `take` reads what the box holds, for the one of another recipient.
+ */
+export type RecipientSlot = (box: { take: () => NewMessage; disabled?: boolean }) => ReactNode;
 
 /** One view of the host's context panel (its tab), as a conversation's « … » names it. */
 export interface ConversationContextView {

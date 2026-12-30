@@ -26,6 +26,8 @@ import { render } from "../../test/render.tsx";
 import { ConversationSkeleton } from "@appstrate/module-chat/conversation-skeleton";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { QueryClient } from "@tanstack/react-query";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
+import { agentsKeys } from "../../lib/query-keys.ts";
 import { renderAtAddress } from "../../test/render-at-address.ts";
 import { installThemeEnv } from "../../test/theme-env.ts";
 import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
@@ -238,6 +240,27 @@ describe("loading skeletons", () => {
     const html = render(<ChatPanelSkeleton />);
     expect(html).toContain("h-[46px]");
     expect(html).not.toContain("h-[30px]");
+  });
+
+  it("holds the line of whom a new conversation is for, where there may be an agent to choose", () => {
+    const writer = ["chat:read", "chat:write", "mcp:read", "agents:read", "agents:run"];
+    const LINE = "desktop-pointer:h-8 flex h-11";
+    const drawn = (permissions: string[], agents?: object[]) => {
+      const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
+      if (agents) queryClient.setQueryData(agentsKeys.list("org_1", "spc_a"), agents);
+      return renderInSpace(<ChatPanelSkeleton />, {
+        queryClient,
+        spanning: false,
+        rest: "chat",
+        readSpace: false,
+      });
+    };
+    const reporter = { id: "@acme/reporter", display_name: "Bilan", is_assistant: false };
+    expect(drawn(writer)).toContain(LINE);
+    expect(drawn(writer, [{ ...reporter, message_space_ids: ["spc_a"] }])).toContain(LINE);
+    expect(drawn(writer, [{ ...reporter, message_space_ids: [] }])).not.toContain(LINE);
+    expect(drawn(writer.filter((one) => one !== "agents:run"))).not.toContain(LINE);
+    expect(render(<AgentWelcomeSkeleton spaceId="spc_1" />)).toContain(LINE);
   });
 
   it("uses the module's exact conversation wait for the route fallback", () => {

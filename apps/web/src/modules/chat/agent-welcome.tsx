@@ -3,13 +3,17 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import type { NewMessage, RecipientSlot } from "@appstrate/module-chat/ui";
 import { rawTextField } from "@appstrate/core/input-resolution";
 import { AgentWelcomeFrame } from "../../components/run-thread/agent-welcome-frame";
 import { MessageForm } from "../../components/run-thread/message-form";
-import { useMessageDraft, useNoRunDrawn } from "../../components/run-thread/thread-drafts";
+import {
+  useMessageDraft,
+  useNoRunDrawn,
+  useThreadDrafts,
+} from "../../components/run-thread/thread-drafts";
 import { useOpeningFocus } from "../../components/run-thread/use-opening-focus";
 import { PackageIcon } from "../../components/package-icon";
-import { WorkingSpaceName } from "../../components/space-name";
 import { SpaceReadersNote } from "../../components/space-readers";
 import { useAgentModelBlocker } from "../../hooks/use-agent-readiness";
 import { useSendMessage } from "../../hooks/use-mutations";
@@ -26,10 +30,12 @@ export function AgentWelcome({
   packageId,
   agentName,
   spaceId,
+  recipient,
 }: {
   packageId: string;
   agentName: string;
   spaceId: string;
+  recipient?: RecipientSlot;
 }) {
   const { t } = useTranslation("agents");
   const qc = useQueryClient();
@@ -46,6 +52,13 @@ export function AgentWelcome({
   const blocker = useAgentModelBlocker(packageId);
   const area = useOpeningFocus();
   const { clear } = useMessageDraft();
+  const drafts = useThreadDrafts();
+  const take = (): NewMessage => {
+    const { message, files } = drafts.getState();
+    return { text: message, files: files.map(({ file }) => file) };
+  };
+  // Else the run is recorded at the version the draft is.
+  const runsDraft = version === VERSION_DRAFT && agent?.has_unarchived_changes;
   const sender = useSendMessage(
     { packageId, spaceId, version_ref: version, after: null },
     {
@@ -84,8 +97,8 @@ export function AgentWelcome({
             sender={sender}
             ready={blocker === null}
             waits={blocker && t(blocker)}
-            hint={version === VERSION_DRAFT ? t("run.message.draft") : null}
-            head={<WorkingSpaceName spaceId={spaceId} className="px-2 pt-1" />}
+            hint={runsDraft ? t("run.message.draft") : null}
+            head={recipient?.({ take, disabled: sender.isPending })}
           />
           <SpaceReadersNote spaceId={spaceId} />
         </div>

@@ -22,6 +22,7 @@ import {
   ConversationNotFound,
   SelectConversationProvider,
   type AttachTarget,
+  type NewMessage,
   type OpenFile,
   type OpenThreadItem,
   type ReplyTrace,
@@ -41,7 +42,7 @@ import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useChatPath, useOrgPath, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
 import { useReachablePackageLink } from "../../hooks/use-sheet-opens";
-import { ALL_SPACES, runRest, startAgentOf, startRunOf } from "../../lib/addresses";
+import { ALL_SPACES, chatAgentRest, runRest, startAgentOf, startRunOf } from "../../lib/addresses";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
 import { RenameModal } from "../../components/rename-modal";
@@ -75,6 +76,8 @@ import {
 } from "./use-agent-conversations";
 import { useConversationScope } from "./use-conversation-scope";
 import { useReplyFiles } from "./use-conversation-lists";
+import { useNewConversation } from "./use-new-conversation";
+import { useRecipientChoice } from "./use-recipient-choice";
 import {
   useChatActingSpaceIds,
   useChatCan,
@@ -107,18 +110,15 @@ export function ChatModulePage() {
   const navigate = useNavigate();
   const followLink = useInAppLinks();
   const chat = useChatPath();
+  const studio = useStudioPath();
   // Context starts closed on every viewport. Selecting a context tab or opening
   // something of the thread expands it through the reducer's single action path.
   const [sidebarState, dispatchSidebar] = useReducer(
     conversationSidebarReducer,
     INITIAL_CONVERSATION_SIDEBAR_STATE,
   );
-  // `location.key` is unique per history entry. The chat mints a fresh
-  // conversation id whenever it changes (a new-chat navigation: "+", the nav
-  // link, or deleting the active one), so a brand-new conversation is created
-  // lazily on its first message (ChatGPT-style) without ever resurfacing the
-  // previous one on a bare `…/chat`.
   const location = useLocation();
+  const here = location.pathname + location.search;
   // A conversation picked in the shell's list arrives as a URL change only (the
   // list lives in the layout, above this page): reset the panel the same way
   // the page's own selection does.
@@ -166,17 +166,16 @@ export function ChatModulePage() {
   const startAgent =
     conversationId || startRun || !space ? null : startAgentOf(location.search, space);
   const startKey = startRun ?? (startAgent && `${startAgent.packageId} ${startAgent.spaceId}`);
-  // Those started since a new conversation is open: gone back to, one is the same.
-  const [started, setStarted] = useState<Readonly<Record<string, OpenAgentConversation>>>({});
+  const { assistantId, started, setStarted, carried, writeTo } = useNewConversation(
+    startKey !== null,
+  );
   // The one with an agent last on screen, until it is read: just stored, or out of the loaded list
   // and to be read by itself.
   const [held, setHeld] = useState<AgentConversationRow | null>(null);
   if (session?.object === "agent_conversation" && session !== held) setHeld(session);
-  if (conversationId && Object.keys(started).length > 0) {
-    const stored = Object.values(started).find(({ id }) => id === conversationId);
-    if (stored && stored.runId !== null && !session) setHeld(stored);
-    setStarted({});
-  }
+  // Read as the new conversation ends: nothing keeps it after.
+  const stored = Object.values(started).find(({ id }) => id === conversationId);
+  if (stored && stored.runId !== null && !session && stored !== held) setHeld(stored);
   const unstored = startKey ? started[startKey] : undefined;
   const conversation =
     session === undefined
@@ -191,7 +190,7 @@ export function ChatModulePage() {
     (starting: OpenAgentConversation) => {
       if (startKey) setStarted((others) => ({ ...others, [startKey]: starting }));
     },
-    [startKey],
+    [startKey, setStarted],
   );
   const withAssistant = conversation?.object === "chat_session" ? conversation : null;
   // The agents it launched outlive its turns: what says they go stands on the composer. Memoised,
@@ -234,7 +233,7 @@ export function ChatModulePage() {
   // at, unless its reader left. That one then starts another.
   const onStored = (key: string, stored: OpenAgentConversation, run: EnrichedRun) => {
     const at = window.location;
-    if (at.pathname + at.search !== location.pathname + location.search) {
+    if (at.pathname + at.search !== here) {
       setStarted(({ [key]: _stored, ...others }) => others);
       return;
     }
@@ -242,6 +241,25 @@ export function ChatModulePage() {
     setStarted((others) => ({ ...others, [key]: { ...stored, runId, runNumber } }));
     navigate(chat(stored.id), { replace: true });
   };
+  const chooseRecipient = (
+    agent: { packageId: string; spaceId: string } | null,
+    message: NewMessage,
+  ) => {
+    const to =
+      agent && space ? studio(chatAgentRest(agent.packageId, agent.spaceId, space)) : chat();
+    if (to === here) return;
+    dispatchSidebar({ type: "conversation-change" });
+    writeTo(to, message);
+  };
+  const { lineFor, step: recipientStep } = useRecipientChoice({
+    enabled: !conversationId && !startRun,
+    arrived: carried !== null,
+    onChoose: chooseRecipient,
+  });
+  const newMessage = useMemo<NewMessage>(
+    () => carried ?? { text: readChatDraft(location.state) ?? "", files: [] },
+    [carried, location.state],
+  );
   const agentConversations = useAgentConversations();
   const agentName = useConversationAgentName();
   // What the chat may do is judged over the spaces it acts in, not the working one.
@@ -312,7 +330,6 @@ export function ChatModulePage() {
   // The addresses the chat asks for: a run or a package opens in the space its call named, the
   // organization's pages in this organization. The chat itself names none (`ChatHost`).
   const reachableLink = useReachableSpaceLink();
-  const studio = useStudioPath();
   const orgHref = useOrgPath();
   const assistantPath = studio("assistant");
   const assistantSettings = useMemo(
@@ -367,10 +384,23 @@ export function ChatModulePage() {
             <AgentConversation
               key={conversation.id}
               conversation={conversation}
+              draft={carried}
+              recipient={
+                startAgent
+                  ? lineFor({
+                      packageId: startAgent.packageId,
+                      name: agentName(conversation.agent),
+                      icon: conversation.agent.icon,
+                      color: conversation.agent.color,
+                      spaceId: conversation.spaceId,
+                    })
+                  : undefined
+              }
               onStored={
                 unstored && startKey ? (run) => onStored(startKey, unstored, run) : undefined
               }
             />
+            {recipientStep}
           </div>
         </SelectConversationProvider>
       </ChatTransportProvider>
@@ -383,7 +413,7 @@ export function ChatModulePage() {
         t={translate}
         {...words}
         canWrite={can("chat:write")}
-        onNew={onConversationChange}
+        onNew={carried ? () => chooseRecipient(null, carried) : onConversationChange}
       />
     </>
   );
@@ -449,8 +479,9 @@ export function ChatModulePage() {
             <ChatPage
               transport={transport}
               conversationId={conversationId ?? null}
-              newChatKey={location.key}
-              initialDraft={readChatDraft(location.state)}
+              newConversationId={assistantId}
+              initialDraft={newMessage}
+              recipient={lineFor(null)}
               onConversationChange={onConversationChange}
               composerBand={runningAgents}
               onOpenFile={presentFile}
@@ -482,6 +513,7 @@ export function ChatModulePage() {
               useSpaceLabelOf={useSpaceLabelOf}
             />
           )}
+          {recipientStep}
         </div>
       </SelectConversationProvider>
     </ChatTransportProvider>

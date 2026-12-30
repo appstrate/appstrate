@@ -19,24 +19,32 @@ import { limitsOf } from "./message-fields";
 import { useMessageDraft, type DraftFile } from "./thread-drafts";
 
 /**
- * The files of the message, by field: named when the agent has several. One whose field the agent no
- * longer has stays, and says that it does not go.
+ * The files of the message, by field: named when the agent has several. One no field takes, or whose
+ * field the agent no longer has, stays and says that it does not go.
  */
 export function MessageAttachments({
   input,
   fields,
+  onPlace,
   disabled,
 }: {
   input: MessageInput | undefined;
   /** Those a file can go to; unknown until the agent is read. */
   fields: string[] | undefined;
+  /** Asks which field those for none go to. */
+  onPlace: () => void;
   disabled: boolean;
 }) {
   const { t } = useTranslation("agents");
   const { files, change } = useMessageDraft();
   /** Why a file for `field` does not go. */
-  const left = (field: string) =>
-    fields && !fields.includes(field) ? t("run.message.fileNotTaken") : null;
+  const left = (field: string | null) => {
+    if (!fields || (field !== null && fields.includes(field))) return null;
+    if (field !== null) return t("run.message.fileNotTaken");
+    // The only field takes them by itself.
+    if (fields.length === 1) return null;
+    return fields.length > 1 ? t("run.message.fileWaits") : t("run.message.noFiles");
+  };
   const labels = useSchemaFormLabels();
   if (files.length === 0) return null;
   const remove = ({ id, upload }: DraftFile) => {
@@ -45,7 +53,7 @@ export function MessageAttachments({
   };
   return [...new Set(files.map(({ field }) => field))].map((field) => (
     <div key={field} className="flex flex-wrap items-center gap-2 px-2 pt-1">
-      {fields && fields.length > 1 && fields.includes(field) && (
+      {fields && fields.length > 1 && field !== null && fields.includes(field) && (
         <span className="text-muted-foreground text-xs">{fieldTitle(input, field)}</span>
       )}
       {files
@@ -57,7 +65,7 @@ export function MessageAttachments({
               mime={each.file.type}
               title={each.file.name}
               media={
-                each.uri || each.error ? undefined : (
+                each.uri || each.error || field === null ? undefined : (
                   <Spinner aria-label={labels.uploading} className="mx-1 shrink-0" />
                 )
               }
@@ -73,27 +81,43 @@ export function MessageAttachments({
             <FieldError className="text-xs">{each.error ?? left(field)}</FieldError>
           </div>
         ))}
+      {fields && fields.length > 1 && field === null && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="desktop-pointer:h-8 h-11"
+          disabled={disabled}
+          onClick={onPlace}
+        >
+          {t("run.message.chooseField")}
+        </Button>
+      )}
     </div>
   ));
 }
 
 /**
  * The button that attaches a file: its menu names the fields one can go to. It opens by itself over
- * `dropped` files, for their reader to say which field they are for.
+ * the `waiting` files, those for no field yet, for their reader to say which one they are for.
  */
 export function AttachButton({
   input,
   fields,
   attach,
-  dropped,
+  waiting,
+  place,
   onAsked,
   disabled,
 }: {
   input: MessageInput;
   fields: string[];
   attach: (field: string, files: File[]) => void;
-  dropped: File[] | null;
-  /** The dropped files have their field, or none was chosen. */
+  /** How many are asked about. */
+  waiting: number;
+  /** Puts them in a field. */
+  place: (field: string) => void;
+  /** They have their field, or none was chosen. */
   onAsked: () => void;
   disabled: boolean;
 }) {
@@ -103,7 +127,7 @@ export function AttachButton({
   return (
     <>
       <DropdownMenu
-        open={open || dropped !== null}
+        open={open || waiting > 0}
         onOpenChange={(next) => {
           setOpen(next);
           if (!next) onAsked();
@@ -125,13 +149,13 @@ export function AttachButton({
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="start"
-          title={dropped ? t("run.message.whichField", { count: dropped.length }) : undefined}
+          title={waiting > 0 ? t("run.message.whichField", { count: waiting }) : undefined}
           sheetTitle={t("chat:composer.attach")}
         >
           {fields.map((field) => (
             <DropdownMenuItem
               key={field}
-              onClick={() => (dropped ? attach(field, dropped) : pickers.current[field]?.click())}
+              onClick={() => (waiting > 0 ? place(field) : pickers.current[field]?.click())}
             >
               {fieldTitle(input, field)}
             </DropdownMenuItem>

@@ -86,7 +86,16 @@ interface Shown {
   /** The runs below those of the exchange, in one tree. */
   tree?: EnrichedRun[];
   /** The agents of every space the reader reaches. */
-  agents?: { id: string; icon?: string; color?: string }[];
+  agents?: {
+    id: string;
+    display_name?: string;
+    icon?: string;
+    color?: string;
+    is_assistant?: boolean;
+    message_space_ids?: string[];
+  }[];
+  /** Their list is answered once this settles. */
+  agentsHeld?: Promise<unknown>;
   /** The agents the chat offers, in every space it acts in (`null`) or in the one it is limited to. */
   commands?: (spaceId: string | null) => ChatAgentCommand[];
   /** The space the chat conversation is limited to; none by default. */
@@ -99,8 +108,8 @@ interface Shown {
   unread?: Record<string, Error>;
   /** The runs whose own read is answered once this settles. */
   held?: Record<string, Promise<unknown>>;
-  /** What else its agent's detail says; a function answers instead, for the version asked. */
-  agent?: object | ((version?: string) => unknown);
+  /** What else its agent's detail says; a function answers instead, for the version and the name asked. */
+  agent?: object | ((version?: string, name?: string) => unknown);
   /** The agents of the organization's library. */
   library?: unknown[];
   /** The parts near the screen as the page opens; all of them by default. */
@@ -255,7 +264,9 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
     };
     const get = spyOn(client, "GET").mockImplementation((async (
       path: string,
-      { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
+      {
+        params,
+      }: { params: { path?: { id?: string; name?: string }; query?: Record<string, unknown> } },
     ) => {
       const id = params.path?.id ?? "";
       const { agent } = shown;
@@ -275,6 +286,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         }
         if (path === "/api/agents" || path === "/api/orgs/{orgId}/agents") {
           reads.push("agents");
+          await shown.agentsHeld;
           return list(shown.agents ?? []);
         }
         if (path.endsWith("/runs/{id}")) {
@@ -319,7 +331,10 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
             },
             manifest: {},
             ...(typeof agent === "function"
-              ? await (agent as (version?: unknown) => object)(params.query?.version)
+              ? await (agent as (...asked: unknown[]) => object)(
+                  params.query?.version,
+                  params.path?.name,
+                )
               : agent),
           };
         }

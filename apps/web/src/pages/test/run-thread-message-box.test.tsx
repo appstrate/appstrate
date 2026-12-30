@@ -126,6 +126,7 @@ const menuOf = (page: Page) => {
     open: menu.open,
     asks: content.title,
     names: content.children.map(({ props }) => props.children),
+    close: () => act(async () => menu.onOpenChange!(false)),
     choose: (title: string) =>
       act(async () => {
         content.children.find(({ props }) => props.children === title)!.props.onClick();
@@ -439,13 +440,29 @@ describe("the files of a message", () => {
   it("dropped where several fields take one, wait for the reader to say which", async () => {
     const page = await opened(input({ factures: INVOICES, releve: STATEMENT }));
     await drop(page, file("mars.csv"));
-    expect(files(page)).toEqual([]);
     expect(menuOf(page)).toMatchObject({ open: true, asks: "Où mettre ce fichier ?" });
+    expect(page.staged).toEqual([]);
     await menuOf(page)!.choose("Relevé CSV");
     await page.settle();
     expect(menuOf(page)).toMatchObject({ open: false, asks: undefined });
     expect(boxOf(page).textContent).toMatch(/Relevé CSV.*mars\.csv/);
     expect(page.staged).toEqual(["mars.csv"]);
+  });
+
+  it("stay when no field is chosen for them, the rest leaving without them", async () => {
+    const page = await opened(input({ factures: INVOICES, releve: STATEMENT }));
+    await drop(page, file("mars.csv"));
+    await menuOf(page)!.close();
+    expect(menuOf(page)).toMatchObject({ open: false, asks: undefined });
+    expect(boxOf(page).textContent).toContain("Choisissez un champ pour ce fichier");
+    expect(sending(page)).toBe(false);
+    await page.press("Choisir un champ");
+    expect(menuOf(page)).toMatchObject({ open: true, asks: "Où mettre ce fichier ?" });
+    await menuOf(page)!.close();
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.staged).toEqual([]);
   });
 
   it("are not accepted where no field takes one", async () => {

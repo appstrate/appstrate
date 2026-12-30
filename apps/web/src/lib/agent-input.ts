@@ -182,15 +182,17 @@ export function firstMessageFields(input: MessageInput, text: string): MessageFi
 
 /**
  * What was prepared of a message that the agent's input still takes, `fields` (all of it while they
- * are not known): the agent may have changed since. An emptied setting is none.
+ * are not known): the agent may have changed since. A file for no field is not, nor an emptied setting.
  */
-export function takenByInput<F extends { field: string }>(
+export function takenByInput<F extends { field: string | null }>(
   fields: Pick<MessageFields, "files" | "asked" | "settings"> | undefined,
   { files, settings }: { files: readonly F[]; settings: Record<string, unknown> },
-): { files: readonly F[]; settings: Record<string, unknown> } {
+): { files: readonly (F & { field: string })[]; settings: Record<string, unknown> } {
   const open = fields && [...fields.asked, ...fields.settings];
+  const goes = (file: F): file is F & { field: string } =>
+    file.field !== null && (!fields || fields.files.includes(file.field));
   return {
-    files: fields ? files.filter(({ field }) => fields.files.includes(field)) : files,
+    files: files.filter(goes),
     settings: Object.fromEntries(
       Object.entries(settings).filter(
         ([key, value]) => value !== undefined && (!open || open.includes(key)),

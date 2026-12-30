@@ -61,7 +61,13 @@ import {
   stagedImagePreviewUrl,
   subscribeResolvedUploads,
 } from "./upload.ts";
-import { actsIn, useChatHost, useChatTransport, useReplyTrace } from "./runtime-context.ts";
+import {
+  actsIn,
+  useChatHost,
+  useChatTransport,
+  useReplyTrace,
+  type RecipientSlot,
+} from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
@@ -76,7 +82,7 @@ import {
 import { turnStartOf } from "./turn-status.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
-import { takesDraft } from "./composer-draft.ts";
+import { takesDraft, type NewMessage } from "./composer-draft.ts";
 import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
@@ -109,6 +115,7 @@ import {
   turnEndOf,
   type AssistantThreadMessage,
 } from "./chat-thread.ts";
+import { useComposerAttach } from "./composer-attach.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -122,7 +129,7 @@ import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { PlaceProvider, turnAnchor, useThreadPlace } from "./version-place.ts";
 import { DirectiveText } from "./directive-chip.tsx";
 import { namesSeveralAgents } from "./directive-send.ts";
-import { readableDirectives } from "@appstrate/shared-types/chat/directives";
+import { plainDirectives, readableDirectives } from "@appstrate/shared-types/chat/directives";
 import { ComposerEditor } from "./composer-input.tsx";
 import { CommandPopover, CommandTriggers } from "./composer-popover.tsx";
 import {
@@ -136,6 +143,7 @@ export function Thread({
   composerBand,
   activeRuns = 0,
   initialDraft,
+  recipient,
   messageQueue,
 }: {
   /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
@@ -145,7 +153,8 @@ export function Thread({
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
   activeRuns?: number;
   /** See `ChatPageProps`. */
-  initialDraft?: string;
+  initialDraft?: NewMessage;
+  recipient?: RecipientSlot;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
   messageQueue: MessageQueue;
 }) {
@@ -183,7 +192,11 @@ export function Thread({
             {/* Empty: composer centered mid-screen for a strong first impression.
           Non-empty: classic scrollable transcript with a sticky footer. */}
             <AuiIf condition={(s) => s.thread.isEmpty}>
-              <ThreadWelcome composerTools={composerTools} queue={messageQueue} />
+              <ThreadWelcome
+                composerTools={composerTools}
+                recipient={recipient}
+                queue={messageQueue}
+              />
             </AuiIf>
 
             <AuiIf condition={(s) => !s.thread.isEmpty}>
@@ -263,30 +276,49 @@ function InitialComposerDraft({
   draft,
   seededRef,
 }: {
-  draft: string;
+  draft: NewMessage;
   seededRef: React.RefObject<boolean>;
 }) {
   const aui = useAui();
+  const { attachTarget } = useChatHost();
+  const { add } = useComposerAttach();
   const empty = useAuiState((s) => s.composer.isEditing && !s.composer.text);
-  React.useEffect(() => {
-    if (
-      !empty ||
-      !takesDraft(draft, { seeded: seededRef.current, typed: aui.composer.getState().text })
-    )
+  // Its files would be refused until it is known where they go.
+  const waits =
+    draft.files.length > 0 &&
+    "unavailable" in attachTarget &&
+    attachTarget.unavailable === "loading";
+  const seed = React.useEffectEvent(() => {
+    if (!takesDraft(draft, { seeded: seededRef.current, typed: aui.composer.getState().text }))
       return;
     seededRef.current = true;
-    aui.composer.setText(draft, { origin: "user" });
-  }, [aui, draft, empty, seededRef]);
+    aui.composer.setText(draft.text, { origin: "user" });
+    add?.([...draft.files]);
+  });
+  React.useEffect(() => {
+    if (empty && !waits) seed();
+  }, [draft, empty, waits]);
   return null;
 }
 
 function ThreadWelcome({
   composerTools,
+  recipient,
   queue,
 }: {
   composerTools?: React.ReactNode;
+  recipient: RecipientSlot | undefined;
   queue: MessageQueue;
 }) {
+  const aui = useAui();
+  /** What is written, for a box that knows no `/`. */
+  const take = (): NewMessage => {
+    const { text, attachments } = aui.composer.getState();
+    return {
+      text: plainDirectives(text),
+      files: attachments.flatMap(({ file }) => file ?? []),
+    };
+  };
   const { t, firstName: name, actingSpaceIds } = useChatHost();
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
@@ -324,7 +356,7 @@ function ThreadWelcome({
             </p>
           )}
         </div>
-        <Composer tools={composerTools} queue={queue} />
+        <Composer head={recipient?.({ take })} tools={composerTools} queue={queue} />
       </div>
     </div>
   );
@@ -571,7 +603,16 @@ function ComposerPlaceholder({
   );
 }
 
-function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQueue }) {
+function Composer({
+  head,
+  tools,
+  queue,
+}: {
+  /** Over all it holds. */
+  head?: React.ReactNode;
+  tools?: React.ReactNode;
+  queue: MessageQueue;
+}) {
   const { t, modelLabel } = useChatHost();
   const can = useConversationTurnCan();
   const composer = unstable_useComposerInput();
@@ -634,6 +675,7 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
       <DraftSkillsProvider value={draftSkills}>
         <ComposerPanelProvider>
           <CommandTriggers>
+            {head}
             <QueuedMessages
               queue={queue}
               running={running}

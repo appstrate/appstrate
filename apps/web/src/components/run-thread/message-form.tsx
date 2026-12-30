@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -20,7 +20,7 @@ import { InputFields, LockedFields } from "../agent-input-form";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { AttachButton, MessageAttachments } from "./message-attachments";
 import { useAttach, useSettings } from "./message-fields";
-import { useMessageDraft, writesMessage } from "./thread-drafts";
+import { unplacedFile, useMessageDraft, useThreadDrafts, writesMessage } from "./thread-drafts";
 
 const NONE: string[] = [];
 
@@ -72,7 +72,9 @@ export function MessageForm({
   const writes = writesMessage({ message, files, settings });
   const { filled, values, set, refill } = useSettings(input);
   const attach = useAttach(input);
-  const [dropped, setDropped] = useState<File[] | null>(null);
+  const drafts = useThreadDrafts();
+  // Until their reader closes the menu that asks which field they go to.
+  const [asks, setAsks] = useState(true);
   const [over, setOver] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const askedForm = useRef<RjsfForm>(null);
@@ -109,9 +111,26 @@ export function MessageForm({
   const take = (given: File[]) => {
     if (given.length === 0 || !takesFiles) return false;
     if (fileFields.length === 1) attach(fileFields[0]!, given);
-    else setDropped(given);
+    else {
+      draft.change((held) => ({ files: [...held.files, ...given.map(unplacedFile)] }));
+      setAsks(true);
+    }
     return true;
   };
+  const waiting = draft.files.filter(({ field }) => field === null).length;
+  /** Puts in `field` the files for none. */
+  const place = (field: string) => {
+    const held = drafts.getState().files;
+    const given = held.filter((each) => each.field === null).map(({ file }) => file);
+    if (given.length === 0) return;
+    draft.change(() => ({ files: held.filter((each) => each.field !== null) }));
+    attach(field, given);
+  };
+  const only = fields?.files.length === 1 ? fields.files[0]! : null;
+  const placeInOnly = useEffectEvent(() => {
+    if (only !== null) place(only);
+  });
+  useEffect(() => placeInOnly(), [only, waiting]);
 
   const says = [
     moved && t("run.message.moved"),
@@ -167,7 +186,12 @@ export function MessageForm({
         }}
       >
         {head}
-        <MessageAttachments input={input} fields={fields?.files} disabled={isPending} />
+        <MessageAttachments
+          input={input}
+          fields={fields?.files}
+          onPlace={() => setAsks(true)}
+          disabled={isPending}
+        />
         <Textarea
           ref={ref}
           aria-label={t("run.message.label", { agent: agentName })}
@@ -204,8 +228,9 @@ export function MessageForm({
               input={input}
               fields={fields.files}
               attach={attach}
-              dropped={dropped}
-              onAsked={() => setDropped(null)}
+              waiting={asks && fields.files.length > 1 ? waiting : 0}
+              place={place}
+              onAsked={() => setAsks(false)}
               disabled={isPending}
             />
           )}

@@ -61,6 +61,7 @@ import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions, useWritesInChat } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
+import { useRecipients } from "../modules/chat/use-recipients";
 import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useAgentReach } from "../hooks/use-agent-reach";
@@ -1530,6 +1531,7 @@ export function ChatPanelSkeleton() {
   const canWrite = usePermissions().can("chat:write");
   // A new conversation in a space is limited to it, and its composer shows the chip.
   const limited = useChatFilter().spaceId !== null;
+  const recipients = useRecipients();
   return (
     <Waiting className="flex h-full min-h-0 flex-col items-center overflow-y-auto px-4 md:justify-center-safe">
       <ChatHeaderActionsBlocks conversation={false} />
@@ -1544,7 +1546,11 @@ export function ChatPanelSkeleton() {
           </div>
         </div>
         {canWrite ? (
-          <ComposerSkeleton placeholder={<Skeleton className="h-4 w-48" />} limited={limited} />
+          <ComposerSkeleton
+            head={(recipients.pending || recipients.agents.length > 0) && <RecipientLineSkeleton />}
+            placeholder={<Skeleton className="h-4 w-48" />}
+            limited={limited}
+          />
         ) : (
           // A reader's composer is a read-only note.
           <Skeleton className="h-[46px] w-full rounded-xl" />
@@ -1605,6 +1611,16 @@ export function AgentConversationSkeleton({
   );
 }
 
+/** Whom a new conversation is for (`RecipientLine`), while it is read; `children`: what is known of it. */
+export function RecipientLineSkeleton({ children }: { children?: ReactNode }) {
+  return (
+    <div className="desktop-pointer:h-8 flex h-11 items-center gap-2 px-2" aria-hidden>
+      <SkeletonLine className="w-40 text-sm" />
+      {children}
+    </div>
+  );
+}
+
 /** The box of a conversation with an agent; what it says of its space is known. */
 function MessageBoxBlocks({ spaceId, head }: { spaceId: string | null; head?: ReactNode }) {
   return (
@@ -1638,7 +1654,11 @@ export function AgentWelcomeSkeleton({ spaceId }: { spaceId: string }) {
           <div>
             <MessageBoxBlocks
               spaceId={spaceId}
-              head={<WorkingSpaceName spaceId={spaceId} className="px-2 pt-1" />}
+              head={
+                <RecipientLineSkeleton>
+                  <WorkingSpaceName spaceId={spaceId} />
+                </RecipientLineSkeleton>
+              }
             />
           </div>
         }
