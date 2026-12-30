@@ -44,11 +44,13 @@ import {
   launchRefusal,
   retryLaunch,
   runAgentRequest,
+  withLiveUploads,
   type ConnectionPicks,
   type LaunchRefusal,
   type LaunchContent,
   type RunLaunch,
 } from "../lib/run-launch";
+import { uploads } from "../stores/composer-drafts";
 import { ThreadConversationContext, useThreadDrafts } from "../components/run-thread/thread-drafts";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";
@@ -86,7 +88,7 @@ function useRunAgent(packageId: string, meta?: MutationMeta) {
     mutationFn: async ({ launch, spaceId }: { launch: RunLaunch; spaceId: string | null }) => {
       const { data } = await client.POST(
         "/api/agents/{scope}/{name}/run",
-        runAgentRequest(packageId, launch, spaceId),
+        runAgentRequest(packageId, await withLiveUploads(launch, uploads.live), spaceId),
       );
       return data!;
     },

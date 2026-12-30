@@ -343,6 +343,7 @@
         "@assistant-ui/core": "^0.3.47",
         "@assistant-ui/react": "^0.16.0",
         "@assistant-ui/react-lexical": "^0.2.27",
+        "@assistant-ui/tap": "^0.9.29",
         "@lexical/history": "^0.54.0",
         "@lexical/plain-text": "^0.54.0",
         "@lexical/react": "^0.54.0",

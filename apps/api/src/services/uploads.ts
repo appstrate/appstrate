@@ -36,7 +36,11 @@ import {
   createUploadUrl,
 } from "@appstrate/db/storage";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { StorageAlreadyExistsError, UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
+import {
+  StorageAlreadyExistsError,
+  UPLOAD_LIFETIME_SECONDS,
+  UPLOAD_MAX_BYTES,
+} from "@appstrate/core/storage";
 import { UPLOAD_URI_PREFIX, UPLOAD_ID_RE } from "@appstrate/core/file-uri";
 import { MAX_FILENAME_LEN, sanitizeFilename } from "@appstrate/core/naming";
 import { getEnv } from "@appstrate/env";
@@ -70,7 +74,6 @@ export { normalizeMime, isTextShapedMime, sniffedMimeMatchesDeclared };
 
 /** Bucket holding staged upload objects. Exported for storage reconciliation. */
 export const UPLOAD_BUCKET = "uploads";
-const DEFAULT_EXPIRY_SECONDS = 900; // 15 min
 
 /**
  * Post-consume reuse window in milliseconds. Within `consumedAt + this`, a
@@ -249,7 +252,7 @@ export async function createUpload(params: CreateUploadParams): Promise<CreateUp
     throw invalidRequest("mime is required", "mime");
   }
 
-  const expiresIn = Math.min(Math.max(params.expiresIn ?? DEFAULT_EXPIRY_SECONDS, 60), 3600);
+  const expiresIn = Math.min(Math.max(params.expiresIn ?? UPLOAD_LIFETIME_SECONDS, 60), 3600);
   const uploadId = prefixedId("upl");
   const safeName = sanitizeFilename(params.name);
   const storagePath = `${params.spaceId}/${uploadId}/${safeName}`;
