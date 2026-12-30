@@ -7,6 +7,7 @@
  * this function only adds the overrides that are platform-specific:
  *
  *   - `platformName`: `"Appstrate"`
+ *   - `message` and `reportedHistory`: what the run records was said to the agent
  *   - `uploads`: DB-stored files with platform-sanitised paths
  *   - `availableIntegrationIds`: the integrations actually spawned for this
  *     run, which narrow the root manifest's declared integrations
@@ -42,7 +43,7 @@ import { getEnv } from "@appstrate/env";
 import { inputFilePath } from "@appstrate/runner-pi";
 import { READ_RESOURCE_TOOL } from "@appstrate/runner-pi/read-resource-tool";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
-import { listRunInputFiles } from "../run-loop/bundle-resources.ts";
+import { describeRunInputFile, listRunInputFiles } from "../run-loop/bundle-resources.ts";
 import {
   sandboxBackendAppliesWorkspaceTmpfsCap,
   sandboxBackendResources,
@@ -92,15 +93,7 @@ export function buildPlatformPrompt(
     ? plan.files?.flatMap((f) => {
         const path = inputFilePath(f.workspaceName, sharedRoot);
         return path
-          ? [
-              {
-                name: f.name,
-                path: `./${path}`,
-                size: f.size,
-                ...(f.type ? { type: f.type } : {}),
-                ...(f.givenBack ? { givenBack: f.givenBack } : {}),
-              },
-            ]
+          ? [{ ...describeRunInputFile(f), path: `./${path}`, ...(f.type ? { type: f.type } : {}) }]
           : [];
       })
     : listRunInputFiles(plan.files ?? []);
@@ -141,6 +134,8 @@ export function buildPlatformPrompt(
       ? { continues: { ...facts.continues, leftOutFiles: plan.leftOutFiles ?? [] } }
       : {}),
     ...(uploads && uploads.length > 0 ? { uploads } : {}),
+    ...(plan.message ? { message: plan.message.text } : {}),
+    ...(plan.reportedHistory ? { reportedHistory: plan.reportedHistory } : {}),
     availableIntegrationIds: spawnedIds,
     ...(unavailableIntegrations.length > 0 ? { unavailableIntegrations } : {}),
   });

@@ -132,7 +132,7 @@ The agent starts with the whole conversation: every message, every tool call and
 - **The model's reasoning**, when another model or another connection now runs the agent. If you changed the agent's model between two turns, the new run uses the new model.
 - **What was in the sandbox**, except files. See [Files between two turns](/features/files#files-between-two-turns).
 
-The new message does not repeat what the agent already knows. It holds the input of this turn, the launch time, the time budget and the list of the run's files: those of this turn, then those [given back](/features/files#files-between-two-turns) from the earlier ones. The agent's prompt is not sent again, except when the draft changed since the last turn, or right after a summary. An inline run's prompt is always sent: it is what you ask this time. [Memory](/features/memory) is sent again only where it changed.
+The new message does not repeat what the agent already knows. It holds the input of this turn, the [message](/features/agents#message) sent to the run, word for word (Preview), the launch time, the time budget and the list of the run's files: those of this turn, then those [given back](/features/files#files-between-two-turns) from the earlier ones. The agent's prompt is not sent again, except when the draft changed since the last turn, or right after a summary. An inline run's prompt is always sent: it is what you ask this time. [Memory](/features/memory) is sent again only where it changed.
 
 The new run reads at most 16 MiB of conversation since the last summary, more than any model can read. Past that it fails: continue an earlier run, or start a new conversation.
 

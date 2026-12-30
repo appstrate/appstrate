@@ -33,6 +33,7 @@ import {
 import { isPlainObject } from "@appstrate/core/safe-json";
 import {
   boundTranscriptEntry,
+  fitConversationEntry,
   fitTranscriptEntry,
   TRANSCRIPT_ENTRY_BYTE_LIMIT,
   type TranscriptEntry,
@@ -93,12 +94,12 @@ export function eventsLostStep(count: number): TranscriptStep {
   );
 }
 
-/** {@link fitTranscriptEntry}, logged when the entry was over the limit. */
-function fitEntry(entry: TranscriptEntryBody, owner: TranscriptOwner): TranscriptEntryBody {
-  const fitted = fitTranscriptEntry(entry);
+/** `entry` by the size rule of its owner, logged when it was over the limit. */
+function fitEntry(entry: TranscriptEntryBody, columns: OwnerColumns): TranscriptEntryBody {
+  const fitted = columns.chatSessionId ? fitConversationEntry(entry) : fitTranscriptEntry(entry);
   if (fitted.partBudgetBytes !== undefined) {
     logger.warn("transcript entry over the byte limit: bounded", {
-      ...owner,
+      ...columns,
       kind: entry.kind,
       bytes: fitted.bytes,
       storedBytes: fitted.storedBytes,
@@ -180,9 +181,11 @@ export async function appendTranscriptEntries(
   ) {
     throw new Error("A conversation's transcript records no system message");
   }
-  const fitted = entries.map((entry) => fitEntry(toPgSafe(entry), owner));
+  const storable = entries.map((entry) => toPgSafe(entry));
   const write = async (tx: DbOrTx): Promise<number[]> => {
     const columns = await lockOwner(tx, scope, owner);
+    // Measured before the append lock, which every other writer of the owner waits for.
+    const fitted = storable.map((entry) => fitEntry(entry, columns));
     const values = fitted.map((entry) => ({
       orgId: scope.orgId,
       ...columns,
@@ -248,14 +251,15 @@ export const NOTHING_WITHHELD: TranscriptWithheld = new Set();
  * - `system`: the platform's instructions (identity, environment, communication contract,
  *   skills and integrations catalogs, deliverables, output format and schema);
  * - `user` (the task): this run's data (the input with its editor-imposed values, files,
- *   checkpoint, pinned slots, memory), then the agent's `prompt.md` template, last.
+ *   checkpoint, pinned slots, memory, reported history, message), then the agent's `prompt.md`
+ *   template, unless the conversation it continues holds it.
  *
  * Both are the agent's content. On a registered agent's run a reader without `agents:read` in the
- * run's space gets neither, not even what `runs.input` serves them of their own words, and every
- * reader of an inline run gets both, whoever launched it (its package is that launch's own request,
- * as its input is). A `system` agent's run is stricter than
- * `input`, which an `agents:read` reader still gets: both messages are withheld from every reader,
- * `agents:read` included. A run with no row withholds both.
+ * run's space gets neither, not even what `runs.input` and `runs.message` serve them of their own
+ * words, and every reader of an inline run gets both, whoever launched it (its package is that
+ * launch's own request, as its input is). A `system` agent's run is stricter than `input` and
+ * `message`, which an `agents:read` reader still gets: both messages of its transcript are withheld
+ * from every reader, `agents:read` included. A run with no row withholds both.
  *
  * A message's `user` entry is what its author wrote, and its author is its only reader: served.
  */

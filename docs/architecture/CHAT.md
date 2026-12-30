@@ -23,7 +23,7 @@ A conversation is not a run, though each of its messages is one. The two share t
   - Attached images and PDFs go again within a window of their own ([FILES.md](FILES.md#what-a-loop-sends-its-model)).
   - Past their budgets, attached images and the instructions of old agent launches are left out and named.
   - A link to connect an account is never sent again.
-- **An entry is stored whole up to 512 KiB** (`TRANSCRIPT_ENTRY_BYTE_LIMIT`), and only past it are its parts cut: a cut would change what the next turn sends.
+- **An entry is stored whole up to 512 KiB** (`TRANSCRIPT_ENTRY_BYTE_LIMIT`), and only past it are its parts cut: a cut would change what the next turn sends. What the person writes in a conversation is never cut, whatever the size of the entry (`fitConversationEntry`), since nothing else holds it. A run's message is on its row (`runs.message`): the task that quotes it is cut like any other entry.
 - **Readers are served less**, by one rule for the page and the live stream (`listServedEntries`). Only the rebuild of a message's history reads the entries as stored (`listConversationEntries`).
   - What the model wrote, texts and reasoning, is served as stored: the live stream has already sent it.
   - Each tool result is cut in its longest texts, its other fields kept (`boundToolResult`): what is left still reads as a result, and a thread draws its cards from the fields.

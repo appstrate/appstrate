@@ -10,6 +10,7 @@ import {
   isBlankMessage,
   type LaunchMessage,
   type RecordedMessage,
+  type ReportedMessage,
 } from "@appstrate/core/agent-message";
 import { isFileUri, isUploadUri, parseFileUri } from "@appstrate/core/file-uri";
 import {
@@ -233,6 +234,8 @@ function withAddresses(
 /** What the caller of a launch brings its run. */
 export interface LaunchRequest {
   message?: LaunchMessage | undefined;
+  /** What was said before, as the application that launches it reports it, oldest first. */
+  reportedHistory?: readonly ReportedMessage[] | undefined;
   input: Record<string, unknown> | undefined;
   /** The run it replays, whose message and input each stand for the one that is not sent. */
   replayed?:
@@ -308,6 +311,8 @@ export interface ResolvedRequest
   message: RecordedMessage | null;
   /** The person the run acts for wrote it from the dashboard; `null` without a message. */
   messageAuthored: boolean | null;
+  /** `null`: none was reported. */
+  reportedHistory: readonly ReportedMessage[] | null;
   /** Its parameters, each file under the address to record; `undefined` when there are none. */
   input: Record<string, unknown> | undefined;
   /** The fields of `input` the person gave (`runs.authored_fields`); `null` = not recorded. */
@@ -326,14 +331,15 @@ export async function resolveRequest(
   runId: string,
   requested: RequestedAgent,
 ): Promise<ResolvedRequest> {
-  const { input, replayed, fromDashboard, continuation, answer, openingEntries = [] } = request;
+  const { input, replayed, fromDashboard, continuation, answer } = request;
+  const { reportedHistory: history = [], openingEntries = [] } = request;
   const intention = intentionOf(request);
   const response = await responseTo(caller.orgId, request, intention);
 
   const message = messageOf(request);
   const newRequest = intention === "request";
   const refusal =
-    messageRefusal(requested, { message, newRequest }) ??
+    messageRefusal(requested, { message, history, newRequest }) ??
     (message && newRequest ? parametersRefusal(requested, { sendsParameters: true }) : null);
   if (refusal) throw refusal;
 
@@ -361,6 +367,7 @@ export async function resolveRequest(
     ...files,
     message: message ? { text: message.text, files: recorded.slice(fieldRefs.length) } : null,
     messageAuthored: message?.authored ?? null,
+    reportedHistory: history.length > 0 ? history : null,
     // `{}` says no more than no input at all: one form for both in the record.
     input: Object.keys(recordedInput).length > 0 ? recordedInput : undefined,
     authoredFields: fromDashboard ? parameters.authoredFields : null,

@@ -908,6 +908,69 @@ describe("buildEnrichedPrompt — files", () => {
     const prompt = buildEnrichedPrompt(ctx);
     expect(prompt).not.toContain("## Files");
   });
+
+  it.each([
+    ["in its workspace", { sandbox: PI_SANDBOX }],
+    ["by its URI", {}],
+  ])("says how each file was given, but for an inline run's context, read %s", (_where, form) => {
+    const file = (name: string, given: Partial<FileReference>): FileReference => ({
+      name,
+      workspaceName: name,
+      type: "text/plain",
+      size: 1,
+      ...given,
+    });
+    const { context, plan } = splitLegacy(
+      baseContext({
+        ...form,
+        files: [
+          file("sent.txt", { origin: { kind: "message" } }),
+          file("filled.txt", { origin: { kind: "field", name: "doc" } }),
+          file("context.txt", { origin: { kind: "context" } }),
+          file("earlier.txt", { givenBack: true }),
+        ],
+      }),
+    );
+    const { task } = buildPlatformPrompt(context, plan);
+    const given = [...task.matchAll(/^- \*\*(\S+)\*\* .*→ `[^`]+`(.*)$/gm)];
+    expect(given.map(([, name, how]) => [name, how])).toEqual([
+      ["sent.txt", ", sent with the message"],
+      ["filled.txt", ", given for `doc`"],
+      ["context.txt", ""],
+      ["earlier.txt", ", given back from an earlier run"],
+    ]);
+  });
+});
+
+// ─── What is said to the agent ──────────────────────────────
+
+// The wording of each section is pinned by `platform-prompt-message.test.ts` (`@appstrate/afps-runtime`).
+describe("buildPlatformPrompt — what is said to the agent", () => {
+  const taskOf = (said: Pick<AppstrateRunPlan, "message" | "reportedHistory">) => {
+    const { context, plan } = splitLegacy(baseContext());
+    return buildPlatformPrompt(context, { ...plan, ...said }).task;
+  };
+
+  it("quotes the message after the history reported with it", () => {
+    const task = taskOf({
+      message: { text: "And in July?", files: [] },
+      reportedHistory: [
+        { role: "user", content: "How much in June?" },
+        { role: "assistant", content: "12 invoices." },
+      ],
+    });
+    const said = ["How much in June?", "12 invoices.", "And in July?"];
+    expect(
+      [...task.matchAll(/^<(?:user|assistant|message)-\w{8}>\n(.*)\n</gm)].map((m) => m[1]),
+    ).toEqual(said);
+  });
+
+  it("tells a message of files alone from none", () => {
+    expect(taskOf({ message: { text: "", files: [] } })).toContain(
+      "The message for this run has no text",
+    );
+    expect(taskOf({})).not.toMatch(/## (Message|Reported History)/);
+  });
 });
 
 // ─── Tools ──────────────────────────────────────────────────

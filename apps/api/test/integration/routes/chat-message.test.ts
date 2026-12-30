@@ -16,12 +16,16 @@ import {
   spaces,
   transcriptEntries,
 } from "@appstrate/db/schema";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import type { AppstrateModule, BeforeUsageParams, UsageRejection } from "@appstrate/core/module";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
 import { SPACE_DETAILS_HEADING } from "../../../src/services/chat-messages/space-details.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import { drainAudits } from "../../../src/services/audit.ts";
+import { authorNow } from "../../../src/services/chat-messages/author.ts";
+import { openSession } from "../../../src/services/chat-messages/conversation.ts";
+import { launchMessage } from "../../../src/services/chat-messages/launch.ts";
 import { acquirePiChatSlot } from "../../../src/services/chat-messages/seats.ts";
 import { assistantOf } from "../../helpers/assistant.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
@@ -246,6 +250,37 @@ describe("a message of the chat", () => {
     await chat.say(id, text);
     expect((await chat.transcript(id))[0]).toMatchObject({ parts: [{ content: text }] });
     expect(lastUserText(requests[0]!)).toEndWith(text);
+  });
+
+  // JSON escapes each of them: such an entry is over the limit of a transcript entry.
+  it.each([
+    ["line breaks", "\n"],
+    ["quotes", '"'],
+    ["control characters", "\u0001"],
+  ])("is stored and read whole at the limit of a message, made of %s", async (_name, character) => {
+    const { requests } = script(() => "Lu.");
+    const id = chat.newId();
+    await chat.say(id, "Bonjour");
+    const text = `a${character.repeat(AGENT_MESSAGE_MAX_BYTES - 2)}z`;
+    // The route counts the JSON of a message: it is launched past it.
+    const launched = await launchMessage({
+      author: (await authorNow(ctx.orgId, ctx.user.id, undefined))!,
+      chatSessionId: id,
+      conversation: openSession(id, ctx.orgId, ctx.user.id, [ctx.defaultSpaceId]),
+      choices: {},
+      model: {},
+      opening: { message: { id: "msg_long", role: "user", parts: [{ type: "text", text }] } },
+    });
+    if (!("started" in launched)) throw new Error("The message was refused");
+    await launched.started.ended;
+
+    const stored = (await chat.transcript(id)).findLast(
+      (entry) => entry.kind === "message" && entry.role === "user",
+    ) as { parts: { type: string; content: string }[] };
+    expect(stored.parts.map(({ type, content }) => [type, content === text])).toEqual([
+      ["text", true],
+    ]);
+    expect(lastUserText(requests[1]!).endsWith(text)).toBe(true);
   });
 
   describe("refused before anything is written", () => {

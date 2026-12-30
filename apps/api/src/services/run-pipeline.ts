@@ -16,7 +16,7 @@ import {
 } from "./run-tree.ts";
 import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
-import type { RecordedMessage } from "@appstrate/core/agent-message";
+import type { RecordedMessage, ReportedMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
 import type { QuestionOutcome } from "@appstrate/core/question";
@@ -110,6 +110,8 @@ export interface RunPipelineParams {
   message?: RecordedMessage | null;
   /** See `ResolvedRequest.messageAuthored`. */
   messageAuthored?: boolean | null;
+  /** See `LaunchRequest.reportedHistory`. */
+  reportedHistory?: readonly ReportedMessage[] | null;
   input?: Record<string, unknown> | null;
   /** See `ResolvedRequest.authoredFields`. */
   authoredFields?: string[] | null;
@@ -623,6 +625,7 @@ export async function prepareAndExecuteRun(
         actor,
         message: params.message,
         messageAuthored: params.messageAuthored,
+        reportedHistory: params.reportedHistory,
         input: input ?? null,
         authoredFields: params.authoredFields,
         scheduleId,
@@ -771,6 +774,8 @@ export async function prepareAndExecuteRun(
       ...params.loopLimits,
       ...(params.launchedBy ? { launchedBy: params.launchedBy } : {}),
       ...(params.clientTools?.length ? { clientTools: params.clientTools } : {}),
+      ...(params.message ? { message: params.message } : {}),
+      ...(params.reportedHistory ? { reportedHistory: params.reportedHistory } : {}),
     },
     integrationsUnbound,
     payerUserId,

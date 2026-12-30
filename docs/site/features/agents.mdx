@@ -145,6 +145,7 @@ The platform validates manifests on every write path.
 - a catalog of the integrations started for the run (name, description and the `integration://` URI of its `INTEGRATION.md` when it ships one). The agent reads that file with `read_resource` (Preview) before its first call to that integration;
 - the run's launch date and time, in UTC (Preview), then the **User Input** and **Files** of this run. The images and PDFs among them go to the model as such when it can read them ([What the model sees](/features/files#what-the-model-sees)) (Preview);
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
+- the [message](#message) of the run, word for word, just before your prompt. A run that [continues another](/features/continuing-runs) already holds your prompt, and ends on the message (Preview);
 - a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
 - the **Output Format**, with the full schema, when `output.schema` is declared;
 - how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/child-runs) still in progress waits for them by ending its turn (Preview).

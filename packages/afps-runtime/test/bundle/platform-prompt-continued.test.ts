@@ -177,11 +177,11 @@ This run continues the conversation above, where the application answered your c
     });
     expect(told({ question: "in_message" })).toEqual({
       said: `you asked the question this message answers${goOn}`,
-      listsInput: true,
+      listsInput: false,
     });
     expect(told({ results: true, question: "in_message" })).toEqual({
       said: `the application answered your calls and you asked the question this message answers${goOn}`,
-      listsInput: true,
+      listsInput: false,
     });
   });
 

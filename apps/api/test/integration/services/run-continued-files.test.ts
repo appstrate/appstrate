@@ -33,6 +33,7 @@ import {
   scriptedRuns,
   scriptModel,
   seedScriptedModel,
+  taskOf,
 } from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
@@ -49,6 +50,8 @@ const app = getTestApp();
 
 const SANDBOX = "@appstrate/sandbox";
 const FROM_EARLIER = ", given back from an earlier run";
+const IN_FIELD = ", given for `attachments`";
+const WITH_MESSAGE = ", sent with the message";
 
 const SANDBOX_DEFINITIONS = Object.fromEntries(
   sandboxManifest.source.server.tools.map(({ name, description, input_schema }) => [
@@ -169,15 +172,6 @@ describe("the files of a continued run", () => {
     return { id, task: taskOf(bodies[first]!) };
   }
 
-  /** The last message of the user in a request: the task of the turn that sent it. */
-  function taskOf(body: string): string {
-    const { messages } = JSON.parse(body) as {
-      messages: Array<{ role: string; content: string | Array<{ text?: string }> }>;
-    };
-    const { content } = messages.findLast(({ role }) => role === "user")!;
-    return typeof content === "string" ? content : content.map(({ text }) => text).join("");
-  }
-
   /** The lines of `## Files` that name a file. */
   const listed = (task: string) =>
     (/^## Files\n[\s\S]*?(?=\n\n## |$(?![\s\S]))/m.exec(task)?.[0] ?? "")
@@ -233,7 +227,7 @@ describe("the files of a continued run", () => {
       };
       expect(placed()).toEqual(all);
       expect(listed(second.task)).toEqual([
-        "- **july.csv** (text/plain, 3 B) → `./files/july.csv`",
+        "- **july.csv** (text/plain, 3 B) → `./files/july.csv`" + IN_FIELD,
         "- **June report.md** (text/markdown, 11 B) → `./files/June_report.md`" + FROM_EARLIER,
         "- **june.csv** (text/plain, 3 B) → `./files/june.csv`" + FROM_EARLIER,
         "- **june.csv** (text/plain, 3 B) → `./files/june-2.csv`" + FROM_EARLIER,
@@ -256,9 +250,20 @@ describe("the files of a continued run", () => {
       });
       const all = { "files/june.csv": "a,b", "files/june-2.csv": "c,d", "files/report.md": "v1" };
       expect(placed()).toEqual(all);
+      const lines = [
+        "- **june.csv** (text/plain, 3 B) → `./files/june.csv`",
+        "- **june.csv** (text/plain, 3 B) → `./files/june-2.csv`",
+        "- **report.md** (text/markdown, 2 B) → `./files/report.md`",
+      ];
+      const [filled, ...sent] = lines;
+      expect(listed(first.task)).toEqual([
+        filled + IN_FIELD,
+        ...sent.map((line) => line + WITH_MESSAGE),
+      ]);
 
       const second = await turn("And July?", { agent: worker, previous: first.id });
       expect(placed()).toEqual(all);
+      expect(listed(second.task).sort()).toEqual(lines.map((line) => line + FROM_EARLIER).sort());
       expect(await linksOf(second.id)).toContain(report!.id);
       expect(await linksOf(second.id)).toHaveLength(3);
 

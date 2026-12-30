@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LaunchOrigin } from "../../lib/internal-dispatch.ts";
-import type { RecordedMessage } from "@appstrate/core/agent-message";
+import type { RecordedMessage, ReportedMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { RunLaunchedStepData, TranscriptEntryBody } from "@appstrate/core/transcript";
@@ -782,6 +782,8 @@ export interface CreateRunParams {
   message?: RecordedMessage | null;
   /** The person wrote `message` themselves (`runs.message_authored`); null without one. */
   messageAuthored?: boolean | null;
+  /** What the application that launches the run says was said before (`runs.reported_history`). */
+  reportedHistory?: readonly ReportedMessage[] | null;
   input: Record<string, unknown> | null;
   /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
   authoredFields?: string[] | null;
@@ -1188,6 +1190,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       toolCallCount: 0,
       message: params.message ?? null,
       messageAuthored: params.messageAuthored ?? null,
+      reportedHistory: params.reportedHistory ? [...params.reportedHistory] : null,
       input,
       authoredFields: params.authoredFields ?? null,
       startedAt,

@@ -169,6 +169,15 @@ export function scriptModel(script: Script): () => void {
   };
 }
 
+/** The last message of the user in a request {@link scriptModel} answers: the task of its run. */
+export function taskOf(body: string): string {
+  const { messages } = JSON.parse(body) as {
+    messages: { role: string; content: string | { text?: string }[] }[];
+  };
+  const { content } = messages.findLast(({ role }) => role === "user")!;
+  return typeof content === "string" ? content : content.map(({ text }) => text).join("");
+}
+
 /** Never answers: rejects once the caller of the request goes away. */
 export const hang = (signal: AbortSignal) =>
   new Promise<never>((_, reject) =>

@@ -221,6 +221,7 @@ export async function launchRun(
       actor,
       message: resolved.message,
       messageAuthored: resolved.messageAuthored,
+      reportedHistory: resolved.reportedHistory,
       input: resolved.input ?? null,
       authoredFields: resolved.authoredFields,
       files: resolved.uploadedFiles,

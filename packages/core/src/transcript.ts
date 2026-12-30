@@ -57,8 +57,8 @@ export const PROPOSAL_ANSWERED_REASON = "proposal_answered";
 export const QUESTION_ANSWERED_REASON = "question_answered";
 
 /**
- * Multiple of the part budget a `user` entry's text parts get: what a person wrote is kept as
- * sent, and the send bounds it (`CHAT_MESSAGE_MAX_BYTES`).
+ * Multiple of the part budget a `user` entry's text parts get. The API serves parts of 64 KiB: a
+ * message of `AGENT_MESSAGE_MAX_BYTES`, exactly 4 times that, is therefore served whole.
  */
 const USER_TEXT_BUDGET_FACTOR = 4;
 
@@ -517,7 +517,7 @@ function entryBytes(entry: TranscriptEntryBody): number {
 }
 
 /**
- * `entry` within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}, the one size rule of a stored entry, for the
+ * `entry` within {@link TRANSCRIPT_ENTRY_BYTE_LIMIT}, the size rule of a run's stored entry, for the
  * loop that produces it and the store that receives it: whole when it fits, since a later turn
  * hands it back to the model as it was; else its parts bounded, at halving budgets, until it does.
  * Never dropped: an entry no budget fits (thousands of parts) is kept at the smallest.
@@ -534,9 +534,51 @@ export function fitTranscriptEntry(entry: TranscriptEntryBody): FittedTranscript
   return fitted;
 }
 
+/**
+ * {@link fitTranscriptEntry} for an entry of a conversation with the assistant, whose `user` entry
+ * is the only record of what the person wrote: its `text` parts are never cut, and the others are
+ * fitted as if they were not there. Such an entry may exceed the limit.
+ */
+export function fitConversationEntry(entry: TranscriptEntryBody): FittedTranscriptEntry {
+  if (entry.kind !== "message" || entry.role !== "user") return fitTranscriptEntry(entry);
+  const others = entry.parts.filter((part) => part.type !== "text");
+  const { partBudgetBytes } = fitTranscriptEntry({ ...entry, parts: others });
+  const bytes = entryBytes(entry);
+  if (partBudgetBytes === undefined) return { entry, bytes, storedBytes: bytes };
+  const fitted: TranscriptEntryBody = {
+    ...entry,
+    parts: entry.parts.map((part) =>
+      part.type === "text" ? part : boundUserPart(part, partBudgetBytes),
+    ),
+  };
+  return { entry: fitted, bytes, storedBytes: entryBytes(fitted), partBudgetBytes };
+}
+
 /** Whether `content`, of a text or a reasoning part, is what {@link fitTranscriptEntry} left of it. */
 export function isCutPart(content: string): boolean {
   return PART_BUDGETS.some((bytes) => isCutText(content, bytes));
+}
+
+type UserPart = Extract<TranscriptEntryBody, { role: "user" }>["parts"][number];
+
+function boundUserPart(part: UserPart, partBudgetBytes: number): UserPart {
+  if (part.type === "text") {
+    const content = boundText(part.content, partBudgetBytes * USER_TEXT_BUDGET_FACTOR);
+    return { ...part, content };
+  }
+  if (part.type === "agent_launch") {
+    return { ...part, instructions: boundText(part.instructions, partBudgetBytes) };
+  }
+  if (part.type === "platform") {
+    return {
+      ...part,
+      sections: part.sections.map((section) => ({
+        ...section,
+        text: boundText(section.text, partBudgetBytes),
+      })),
+    };
+  }
+  return part;
 }
 
 /**
@@ -573,28 +615,7 @@ export function boundTranscriptEntry(
         })),
       };
     case "user":
-      return {
-        ...entry,
-        parts: entry.parts.map((part) => {
-          if (part.type === "text") {
-            const content = boundText(part.content, partBudgetBytes * USER_TEXT_BUDGET_FACTOR);
-            return { ...part, content };
-          }
-          if (part.type === "agent_launch") {
-            return { ...part, instructions: boundText(part.instructions, partBudgetBytes) };
-          }
-          if (part.type === "platform") {
-            return {
-              ...part,
-              sections: part.sections.map((section) => ({
-                ...section,
-                text: boundText(section.text, partBudgetBytes),
-              })),
-            };
-          }
-          return part;
-        }),
-      };
+      return { ...entry, parts: entry.parts.map((part) => boundUserPart(part, partBudgetBytes)) };
     case "assistant":
       return {
         ...entry,

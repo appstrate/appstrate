@@ -297,26 +297,37 @@ formats.
 - **The session id is the conversation's** (`piSessionId`), so two runs that continue the same turn at
   once share a cache key and nothing else.
 
-### What its message says
+### What its task says
 
 `renderPlatformPrompt` with `continues` writes the new turn's task: the launch, this turn's input and
-files, and what the conversation does not already hold. The agent's prompt is not repeated (it is a
-text the run never fills in: input values are always listed under `## User Input`), unless the draft's
-changed since. An inline run's prompt is what this turn asks (`continues.promptIsRequest`): it always
-ends the message, even when it is word for word an earlier one.
+files, what the conversation does not already hold, then the message the run was launched with, which
+closes it. The agent's prompt is not repeated (it is a text the run never fills in: input values are
+always listed under `## User Input`), unless the draft's changed since. An inline run's prompt is what
+this turn asks (`continues.promptIsRequest`): it is always given, even when it is word for word an
+earlier one. A prompt that is given ends the task, after the message.
 
+- **The message is quoted word for word** under `## Message`, between two tags its text does not hold
+  (`packages/afps-runtime/src/bundle/message-part.ts`): whatever it imitates, it does not pass for
+  what the platform says. A first turn quotes it at the same place, before the prompt. A message of
+  files alone says so in one line.
+- **The history an application reports** (`runs.reported_history`) is quoted the same way under
+  `## Reported History`, just before the message, as context the platform did not record. It makes no
+  transcript entry of its own: it is part of the task of the turn that brought it, where every later
+  turn finds it.
 - **The state (checkpoint, pinned slots, memories) is stated when it differs from what the model
   knows** (`readKnownContext`, `afps-runtime/src/bundle/carried-state.ts`): for each value, the newest
   of what a task message of the conversation stated and what a successful `pin` of it wrote. What
   someone else changed since is stated again, what was deleted is said to be. What a summary replaced
   is no longer known, so it is stated again.
-- **Results that open the run are announced**: the message says that the application answered the
-  calls. Launched on them alone, the run has no input to list.
+- **What the run answers is announced**: the application's results to calls, or the person's reply to a
+  question. When no input comes with it, the run has none to list.
 - **A previous turn that was cancelled, failed or ran out of time is named as such**, with the advice
   to check what its last actions did.
 - **The files of earlier turns are given back** (`FILES.md` "Between two turns"), in the same
-  `## Files` list as this turn's, after them and told apart; those left out are named below it with the
-  reason. A run without a sandbox reads them by URI, like its input files.
+  `## Files` list as this turn's, after them. Each line says how the file came: with the message, in
+  which field, or from an earlier run; an inline run's `context_files`, which came in none of these
+  ways, say nothing. Those left out are named below the list with the reason. A run without a sandbox
+  reads them by URI, like its input files.
 - **The rest of a workspace is lost, and a run that has one is told so**: drafts, downloads, saved tool
   results, installed packages, processes. A child in a shared workspace may still find what an
   earlier run left there: it is told to check. A large result set aside
@@ -327,8 +338,9 @@ ends the message, even when it is word for word an earlier one.
 
 A summary keeps no word of the agent's prompt, so every run, continued or not, is given it back right
 after the summary (`createPromptReturn`, `transcript/given-back.ts`, whose bound and budget the chat's
-skills share): in full when it fits, else its start, and never when the history kept still holds it.
-Like the chat's skills it is in no session and on no transcript.
+skills share): in full when it fits, else its start, and never when the history kept still holds a task
+that ends on it. Like the chat's skills it is in no session and on no transcript. The rest of a task
+that a summary replaced, its message included, is in the summary alone.
 
 ## Launch
 

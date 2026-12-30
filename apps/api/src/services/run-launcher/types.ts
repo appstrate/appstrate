@@ -5,6 +5,7 @@ import type { ResourceEntry as ToolMeta } from "@appstrate/shared-types";
 import type { Bundle, LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
 import type { ResolvedModel } from "../org-models.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
+import type { RecordedMessage, ReportedMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
@@ -86,6 +87,10 @@ export interface AppstrateRunPlan {
   clientTools?: readonly ClientTool[];
   /** Canonical requested/effective allocation resolved before launch. */
   resources: ResolvedAgentResources;
+
+  // --- What is said to the agent, as its run records it ---
+  message?: RecordedMessage;
+  reportedHistory?: readonly ReportedMessage[];
 
   // --- Files ---
   /**

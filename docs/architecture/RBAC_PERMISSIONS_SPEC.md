@@ -2046,7 +2046,8 @@ Two messages carry the agent's definition:
 - `system`: the platform's instructions (identity, environment, communication contract, skill and
   integration catalogs, deliverables, output format and schema);
 - `user`, the first one: this run's data (input with its imposed values, files, checkpoint, pinned
-  slots, memory), then `---`, then the agent's `prompt.md`.
+  slots, memory, reported history, message), then `---`, then the agent's `prompt.md`, unless the
+  conversation the run continues holds it.
 
 | Run                                       | `system` and first `user` are served to                    |
 | ----------------------------------------- | ---------------------------------------------------------- |

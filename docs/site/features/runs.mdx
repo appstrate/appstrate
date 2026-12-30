@@ -153,7 +153,7 @@ curl "https://your-instance/api/runs/run_0194.../transcript?limit=200" \
 A run's **transcript** is what happened, in order:
 
 - the system instructions its model was given (one `system` message, first);
-- the message that launched it: the run's input, files and memory, then the agent's prompt;
+- what the model was given to do (one `user` message): the run's input, files, memory and [message](/features/agents#message), then the agent's prompt;
 - each assistant message, with its text, reasoning and tool calls, and each tool response;
 - the steps the run recorded: warnings, errors, the output, published files.
 
