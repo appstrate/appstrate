@@ -6,13 +6,14 @@
  * infrastructure queue adapters).
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../../helpers/db.ts";
 import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { statementsOf } from "../../helpers/query-plans.ts";
 import { seedInlineAgent, seedRun, seedPackage } from "../../helpers/seed.ts";
 import { compactInlineRuns } from "../../../src/services/inline-compaction.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
@@ -223,6 +224,54 @@ describe("compactInlineRuns", () => {
     const second = await compactInlineRuns(30);
     expect(second.compactedPackages).toBe(1);
     expect(second.deletedTranscriptEntries).toBe(1);
+  });
+
+  /** An inline run ended long ago, with one transcript entry. */
+  async function seedExpiredRun() {
+    const packageId = await seedInlineAgent({
+      orgId: ctx.orgId,
+      createdBy: ctx.user.id,
+      manifest,
+      prompt: "compact me",
+    });
+    await backdatePackage(packageId, 60);
+    const run = await seedRun({
+      packageId,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      status: "success",
+    });
+    await seedLogStep(run.id, ctx.orgId, "old step");
+    return { packageId, runId: run.id };
+  }
+
+  it.each(["delete", "update"] as const)(
+    "cut short before its %s, leaves nothing behind after the next pass",
+    async (statement) => {
+      const { packageId, runId } = await seedExpiredRun();
+      const cut = spyOn(db, statement).mockImplementationOnce(() => {
+        throw new Error("cut short");
+      });
+      try {
+        await expect(compactInlineRuns(30)).rejects.toThrow("cut short");
+      } finally {
+        cut.mockRestore();
+      }
+
+      await compactInlineRuns(30);
+      expect(await transcriptOf(runId)).toEqual([]);
+      const [row] = await db.select().from(packages).where(eq(packages.id, packageId));
+      expect(row).toMatchObject({ draftManifest: {}, draftContent: "" });
+    },
+  );
+
+  it("runs the same statements, however many runs there are", async () => {
+    const sqlFor = async (count: number): Promise<string[]> => {
+      for (let n = 0; n < count; n++) await seedExpiredRun();
+      const statements = await statementsOf(() => compactInlineRuns(30));
+      return statements.map((statement) => statement.sql);
+    };
+    expect(await sqlFor(3)).toEqual(await sqlFor(1));
   });
 
   it("honors the retentionDays parameter (shorter window compacts more)", async () => {
