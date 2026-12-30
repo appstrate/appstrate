@@ -396,11 +396,11 @@ leads back to the sheet.
   - A tile stands before the name it draws. The title of a run is its number, so its agent's tile is
     on the agent's crumb (`useAgentCrumb`, `agent` of a `BreadcrumbEntry`): « Agents / [tile] Veille /
     Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
-  - A conversation's name stands before the title of its runs (`titleLead`: « Contrat Dupont · Run
-    #12 »), cut before it. In a header under 768 px the name shows alone, without the number, the
-    ancestors, the status nor the space: the row under the run's reply says the number and the status,
-    the panel the agent. The way to the chat gives up its words first, under 1152 px. The name is what one person wrote: never in the
-    browser's tab, nor in a toast.
+  - The title of a run whose conversation has a name is that name, here as in the chat, and in the
+    browser's tab. The run's number follows it in `badge` (« Contrat Dupont · Run #12 »): the name is cut
+    before it, and in a header under 768 px stands without it nor the status, which the row under the
+    run's reply says. The way to the chat gives up its words first, under 1152 px. The name is what one
+    person wrote: never in a toast.
   - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
     none; they are cut before the title, down to their tiles, which stand alone once the header is
     narrow (`BAR_SPACE`). A row's page (a run, a schedule, a file)
@@ -983,8 +983,7 @@ picks a model uses this component.
     field is not there: its Trace has it, and the run opens on the agent's side. The run of a chat
     message has no input: what was said is read off its transcript and drawn as the chat draws it
     (`SentMessage`), with nothing on that side when the platform opened the message. A message past its
-    retention is said in words in its place; words the reader's role does not show, once, on the
-    first run read that has some.
+    retention is said in words in its place; so are words the reader's role does not show.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the files, and a failure as an `Alert` where the answer would be, said once. The files come
     once the transcript is read, or could not be, for it not to push them down.
@@ -1046,8 +1045,8 @@ picks a model uses this component.
       has neither button.
     - Its last row is as tall with its buttons as without: they come once the agent is read.
     - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings.
-    - While the agent's fields cannot be read, the text goes alone, as its note says. Each file says that
-      it stays, and stays with the settings until the fields are read.
+    - While the agent's fields cannot be read, nothing leaves and the draft stays: the error stands under
+      the box, with « Réessayer » (`RetryAlert`).
     - Under it, in a shared space, « Lisible dans l'espace X » (`SpaceReadersNote`), whose icon stands in
       the header too (`SpaceReadersIcon`): the space's members may read what is written. Nothing in a
       personal space.

@@ -39,7 +39,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
+import { COMPOSER_FRAME_CLASS, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
@@ -350,14 +350,17 @@ export function ThreadAnswerSkeleton() {
   return <AgentTurnSkeleton {...ANSWER} />;
 }
 
-/** A run's thread, on its way, in `ThreadScroller`'s box, which keeps the room of its scrollbar. */
-export function ThreadSkeleton() {
+/**
+ * A run's thread, on its way, in `ThreadScroller`'s box, which keeps the room of its scrollbar.
+ * `numbered`, as its parts are.
+ */
+export function ThreadSkeleton({ numbered = true }: { numbered?: boolean }) {
   return (
     <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
       <ThreadColumn>
         <ExchangeSkeleton said="w-2/5" {...ANSWER}>
           {/* Which run it is. */}
-          <SkeletonLine className="ml-auto w-24 text-xs" />
+          {numbered && <SkeletonLine className="ml-auto w-24 text-xs" />}
         </ExchangeSkeleton>
       </ThreadColumn>
     </Waiting>
@@ -1592,16 +1595,11 @@ export function AgentConversationSkeleton({
 }) {
   const box = usePermissions().can("agents:run") && !deleted;
   return (
-    <Waiting className="flex min-h-0 flex-1 flex-col">
-      {/* `ThreadScroller`'s box, which keeps the room of its scrollbar. */}
-      <div className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
-        <ThreadColumn>
-          <ExchangeSkeleton said="w-2/5" {...ANSWER} />
-        </ThreadColumn>
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ThreadSkeleton numbered={false} />
       {box && (
-        <div className={cn("pb-4", THREAD_COLUMN_CLASS)}>
-          <div className="border-border bg-card flex flex-col gap-2 rounded-lg border p-2">
+        <div aria-hidden className={cn("pb-4", THREAD_COLUMN_CLASS)}>
+          <div className={cn(COMPOSER_FRAME_CLASS, "gap-2")}>
             <div className="min-h-14 px-2 py-2">
               <SkeletonLine className="w-40 text-sm" />
             </div>
@@ -1612,7 +1610,7 @@ export function AgentConversationSkeleton({
           <SpaceReadersNote spaceId={spaceId} />
         </div>
       )}
-    </Waiting>
+    </div>
   );
 }
 

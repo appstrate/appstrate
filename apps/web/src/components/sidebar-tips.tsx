@@ -118,7 +118,7 @@ function useSidebarTipFacts(dismissed: readonly string[]): SidebarTipFacts {
   const conversations = $api.useQuery(
     "get",
     "/api/orgs/{orgId}/chat/sessions",
-    { params: { path: { orgId: orgId ?? "" } } },
+    { params: { path: { orgId: orgId ?? "" }, query: { limit: 1 } } },
     { enabled: !!orgId && open("chat", canCreateWithChat) },
   );
   const agents = useAgents({ enabled: open("schedule", canSchedule) });
@@ -130,7 +130,7 @@ function useSidebarTipFacts(dismissed: readonly string[]): SidebarTipFacts {
       (count, group) => count + group.connections.filter((c) => c.org.id === orgId).length,
       0,
     ),
-    conversations: conversations.data?.data.filter((row) => row.object === "chat_session").length,
+    conversations: conversations.data?.data.length,
     agents: agents.data && listedAgents(agents.data).length,
     schedules: schedules.data?.length,
     people: org.data?.members

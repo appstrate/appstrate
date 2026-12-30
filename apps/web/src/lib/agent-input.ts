@@ -11,13 +11,13 @@
 import { jsonText } from "@appstrate/afps-shared/json-text";
 import {
   getOrderedKeys,
+  isFileField,
   isMultipleFileField,
   type JSONSchemaObject,
   type SchemaWrapper,
 } from "@appstrate/core/form";
 import {
   missingRequiredFields,
-  openFileFields,
   resolvedInputDefaults,
   withoutLockedFields,
   type AgentInputSettings,
@@ -127,16 +127,15 @@ export type MessageInput = AgentLaunchInput & AgentInputSettings;
  */
 export function messageFields(input: MessageInput, text: string) {
   const keys = getOrderedKeys(input.schema, input.property_order);
-  const files = openFileFields(input);
+  const open = keys.filter((key) => !input.locked_fields.includes(key));
+  const files = open.filter((key) => isFileField(input.schema.properties[key]));
   const missing = missingRequiredFields(input).open;
   const empty = Object.fromEntries(keys.map((key) => [key, undefined]));
   const form = {
     ...input,
     schema: { ...input.schema, required: missingRequiredFields(input, empty).open },
   };
-  const others = keys.filter(
-    (key) => key !== text && !files.includes(key) && !input.locked_fields.includes(key),
-  );
+  const others = open.filter((key) => key !== text && !files.includes(key));
   return {
     form,
     files,
@@ -175,19 +174,18 @@ interface MessageContent {
 /**
  * The launch input of a message whose text goes to the field `text`: the fields `asked` with what
  * fills them, the settings that differ from their value, the files that are up, and the text if any.
- * Without `input`, which could not be read, the text alone.
  */
 export function messageValues(
-  input: MessageInput | undefined,
+  input: MessageInput,
   { text, asked }: { text: string; asked: readonly string[] },
   { message, files, filled, settings }: MessageContent,
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {
     ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
-    ...(input && changedInputValues(input, input, settings)),
+    ...changedInputValues(input, input, settings),
   };
   for (const { field, uri } of files) {
-    if (!uri || !input) continue;
+    if (!uri) continue;
     const property = input.schema.properties[field];
     values[field] =
       property && isMultipleFileField(property)

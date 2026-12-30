@@ -19,6 +19,7 @@ import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
+import { namedRow } from "../../../../packages/module-chat/test/test-host.ts";
 import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { mountNode, nameOf } from "./mount-node.tsx";
 import { PageRequest } from "./page-request.ts";
@@ -120,25 +121,8 @@ interface Shown {
 }
 
 /** The exchange `run_1` opened as a conversation of its reader's, its run `n` the last they sent. */
-export const named = (n: number, over: Partial<NamedConversation> = {}): NamedConversation => ({
-  object: "named_conversation",
-  id: "chs_1",
-  title: "Contrat Dupont",
-  agent: {
-    packageId: "@acme/reporter",
-    display_name: "Rapport trimestriel",
-    icon: null,
-    color: null,
-  },
-  spaceId: "spc_a",
-  runId: `run_${n}`,
-  runNumber: n,
-  generating: false,
-  unread: false,
-  createdAt: "2026-12-01T09:00:00.000Z",
-  updatedAt: "2026-12-01T10:00:00.000Z",
-  ...over,
-});
+export const named = (n: number, over: Partial<NamedConversation> = {}) =>
+  namedRow({ id: "chs_1", runId: `run_${n}`, runNumber: n, ...over });
 
 const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
 

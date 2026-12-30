@@ -218,11 +218,10 @@ run or records none. It is no oracle on a default, which the form shows, nor on 
 no launch may send. A replay of one's own run confirms a guess: a field they are not shown, sent with
 the value it had there, reads as not theirs. Continuing that run can tell more (`RUN_TREES.md`).
 
-The transcript's `user` message stays
-withheld: it mixes those words with the rest. Inline inputs stay visible,
-and execution and server-side reruns keep the full stored input. `rerun_from` hands that input to a
-new run, so replaying a run another launched takes `agents:read` beside `runs:read-all`, and replaying
-one's own takes a right to read runs (`continuesRun`, `lib/run-visibility.ts`).
+The transcript's `user` message stays withheld: it mixes those words with the rest. Inline inputs stay
+visible, and execution and server-side reruns keep the full stored input. `rerun_from` hands that input
+to a new run, so replaying a run another launched takes `agents:read` beside `runs:read-all`, and
+replaying one's own takes a right to read runs (`continuesRun`, `lib/run-visibility.ts`).
 
 ### 3.4 Permission vocabulary by level
 

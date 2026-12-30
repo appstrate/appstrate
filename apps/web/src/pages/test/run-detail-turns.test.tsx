@@ -9,10 +9,7 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import {
-  installPlainDocument,
-  type Drawn,
-} from "../../../../../packages/ui/test/plain-document.ts";
+import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
@@ -61,30 +58,26 @@ describe("the head of a run's page", () => {
 
 describe("the title of a run's page", () => {
   const titleOf = async (over: Partial<EnrichedRun>) => {
-    const mounted = await page(run({ ...TURN, ...over }));
-    return mounted.elements().find(({ tagName }) => tagName === "H1")!;
+    const elements = (await page(run({ ...TURN, ...over }))).elements();
+    const at = elements.findIndex(({ tagName }) => tagName === "H1");
+    return { title: elements[at]!, after: elements[at + 1]! };
   };
 
-  it("opens with the name of the conversation, whole on hover, which the browser's tab leaves out", async () => {
-    const title = await titleOf({ conversation: makeConversation({ title: "Contrat Dupont" }) });
-    expect(title.textContent).toBe("Contrat Dupont · Run #2");
-    expect(title.attributes.get("title")).toBe("Contrat Dupont · Run #2");
-    const trail = breadcrumbStore.getState().entries;
-    expect(trail[trail.length - 1]!.label).toBe("Run #2");
+  it("is the name of its conversation, in the browser's tab too, then the run's number", async () => {
+    const conversation = makeConversation({ title: "Contrat Dupont" });
+    const { title, after } = await titleOf({ conversation });
+    expect(title.textContent).toBe("Contrat Dupont");
+    expect(breadcrumbStore.getState().entries.slice(-1)[0]!.label).toBe("Contrat Dupont");
+    expect(after.textContent).toStartWith("· Run #2");
+    // The name stands alone in a narrow header.
+    expect(after.attributes.get("class")).toContain("@max-3xl/bar:hidden");
   });
 
-  it("shows the name alone in a narrow header", async () => {
-    const title = await titleOf({ conversation: makeConversation({ title: "Contrat Dupont" }) });
-    const [name, number] = [...title.childNodes] as unknown as Drawn[];
-    const narrow = "@max-3xl/bar:sr-only";
-    const classesOf = (part: Drawn) => part.attributes.get("class")!.split(" ");
-    expect(number!.textContent).toBe(" · Run #2");
-    expect(classesOf(number!)).toContain(narrow);
-    expect(classesOf(name!)).not.toContain(narrow);
-  });
-
-  it("is the run's number alone while the conversation has none", async () => {
-    expect((await titleOf({ conversation: makeConversation() })).textContent).toBe("Run #2");
+  it("is the run's number while the conversation has no name, its status always beside it", async () => {
+    const { title, after } = await titleOf({ conversation: makeConversation() });
+    expect(title.textContent).toBe("Run #2");
+    expect(after.textContent).not.toContain("Run #2");
+    expect(after.attributes.get("class")).not.toContain("hidden");
   });
 });
 

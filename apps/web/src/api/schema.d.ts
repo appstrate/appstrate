@@ -10425,7 +10425,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description A conversation the caller holds with an agent: they replied from the dashboard to one of their own runs. It is made of runs (`GET /api/runs?conversation_id=`), and what it says of them is read there: no message, model, skill or limit is its own. `PATCH /api/conversations/{id}` renames it, or takes it off the list. */
+        /** @description A conversation the caller holds with an agent: they replied from the dashboard to one of their own runs. It is made of runs, and holds no message, model, skill or limit of its own. `GET /api/runs?conversation_id=` lists them: the key is the `conversation_id` of the run `runId`, or `runId` itself when that run has none, not this `id`. `PATCH /api/conversations/{id}` renames it, or takes it off the list. */
         NamedConversation: {
             /**
              * @description discriminator enum property added by openapi-typescript

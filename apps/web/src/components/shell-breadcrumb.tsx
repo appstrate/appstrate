@@ -84,9 +84,6 @@ export function CrumbName({ crumb: { agent, label } }: { crumb: BreadcrumbEntry 
   );
 }
 
-/** A title that opens on a name (`DetailBar`'s `titleLead`) keeps a narrow header to itself. */
-const UNDER_LEAD = "group-has-[[data-title-lead]]/trail:@max-3xl/bar:hidden";
-
 /** The trail, in every shell's header; it titles the browser tab too. */
 export function ShellBreadcrumb() {
   const { t } = useTranslation("common");
@@ -99,7 +96,7 @@ export function ShellBreadcrumb() {
       data-trail
       className="flex min-w-0 flex-1 overflow-hidden"
     >
-      <BreadcrumbList className="group/trail min-w-0 flex-nowrap gap-1.5 sm:gap-1.5">
+      <BreadcrumbList className="min-w-0 flex-nowrap gap-1.5 sm:gap-1.5">
         {entries.map((crumb, i) => (
           // A phone's header, or one a docked panel narrows, has room for where you are: the last
           // segment, after the tile of the agent it belongs to.
@@ -108,7 +105,6 @@ export function ShellBreadcrumb() {
               <BreadcrumbSeparator
                 className={cn(
                   "text-border shrink-0 select-none",
-                  UNDER_LEAD,
                   entries[i - 1]!.agent === undefined && "max-md:hidden @max-xl/bar:hidden",
                 )}
               >
@@ -118,7 +114,6 @@ export function ShellBreadcrumb() {
             <BreadcrumbItem
               className={cn(
                 // The parents give way first, down to a first letter or two: never a bare separator.
-                i < entries.length - 1 && UNDER_LEAD,
                 i === entries.length - 1
                   ? "min-w-0"
                   : crumb.agent === undefined

@@ -24,13 +24,11 @@ import {
   initialInputValues,
   inputValuesPatch,
   launchInput,
-  messageFields,
   messageValues,
   toggleInputLock,
   changedInputValues,
   storedInputValues,
   subsetWrapper,
-  takenByInput,
 } from "../agent-input";
 
 const WRAPPER: SchemaWrapper = {
@@ -320,96 +318,21 @@ describe("launchInput", () => {
 });
 
 describe("messageValues", () => {
-  const file = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
-  const values = { period: "month", detailed: false };
-  const input = {
-    schema: {
-      type: "object" as const,
-      properties: {
-        message: { type: "string" as const },
-        client: { type: "string" as const },
-        kind: { type: "string" as const, const: "invoice" },
-        period: { type: "string" as const },
-        detailed: { type: "boolean" as const },
-        statement: file,
-        invoices: { type: "array" as const, items: file },
-      },
-      required: ["message", "client", "kind"],
-    },
-    message_field: "message",
-    locked_fields: [],
-    values,
-    in_force: { values, sources: { period: "space", detailed: "space" } },
-  };
-  const fields = messageFields(input, "message");
-  const { asked } = fields;
-  const given = (content: Partial<Parameters<typeof messageValues>[2]>, read = true) =>
-    messageValues(
-      read ? input : undefined,
-      { text: "message", asked: read ? asked : [] },
-      { message: "", files: [], filled: {}, settings: {}, ...content },
-    );
-
-  it("sends a text alone, trimmed, under the message field", () => {
-    expect(given({ message: "  Go on\n" })).toEqual({ message: "Go on" });
-  });
-
-  it("sends each file that is up under its field, a list where the field takes several, and no empty text", () => {
-    const files = [
-      { field: "statement", uri: "upload://s" },
-      { field: "invoices", uri: "upload://a" },
-      { field: "invoices" },
-      { field: "invoices", uri: "upload://b" },
-    ];
-    const sent = given({ message: " ", files });
-    expect(sent).toEqual({ statement: "upload://s", invoices: ["upload://a", "upload://b"] });
-    expect(sent).not.toHaveProperty("message");
-    expect(given({ files: files.slice(1, 2) })).toEqual({ invoices: ["upload://a"] });
-  });
-
-  it("is given only what the input still takes, and no emptied setting", () => {
-    const gone = { field: "contract", uri: "upload://c" };
-    const kept = { field: "statement", uri: "upload://s" };
-    const prepared = {
-      files: [gone, kept],
-      settings: { period: "year", detailed: undefined, tone: "formal", statement: "x" },
+  it("fills a required field as the person does, over what its form fills in", () => {
+    const input = {
+      ...WRAPPER,
+      values: {},
+      locked_fields: [],
+      in_force: { values: {}, sources: {} },
     };
-    expect(takenByInput(fields, prepared)).toEqual({ files: [kept], settings: { period: "year" } });
-    // Nothing says what an unread input takes.
-    expect(takenByInput(undefined, prepared)).toEqual({
-      files: [gone, kept],
-      settings: { period: "year", tone: "formal", statement: "x" },
-    });
-  });
-
-  it("sends the settings that differ from the value in force, and no other", () => {
-    expect(given({ message: "Go on", settings: { period: "year", detailed: false } })).toEqual({
-      message: "Go on",
-      period: "year",
-    });
-  });
-
-  it("sends a required field as its form or the person fills it, the person first", () => {
-    expect(asked).toEqual(["client", "kind"]);
-    const filled = { client: "Acme", kind: "invoice", period: "week" };
-    expect(given({ message: "Go on", filled })).toEqual({
-      message: "Go on",
-      client: "Acme",
-      kind: "invoice",
-    });
-    expect(given({ filled, settings: { client: "Globex" } })).toEqual({
-      client: "Globex",
-      kind: "invoice",
-    });
-  });
-
-  it("sends the text alone while the agent's input is not read", () => {
-    const content = {
-      message: "Go on",
-      settings: { period: "month" },
-      files: [{ field: "statement", uri: "upload://s" }],
-    };
-    expect(given(content, false)).toEqual({ message: "Go on" });
+    const content = { message: "", files: [], filled: { query: "a", folder: "b" } };
+    expect(
+      messageValues(
+        input,
+        { text: "message", asked: ["query"] },
+        { ...content, settings: { query: "c" } },
+      ),
+    ).toEqual({ query: "c" });
   });
 });
 

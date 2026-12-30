@@ -20,28 +20,23 @@ import { useMessageDraft, type DraftFile } from "./thread-drafts";
 
 /**
  * The files of the message, by field: named when the agent has several. One whose field the agent no
- * longer has stays, and says that it does not go, as each does while its fields cannot be read.
+ * longer has stays, and says that it does not go.
  */
 export function MessageAttachments({
   input,
   fields,
-  textOnly,
   disabled,
 }: {
   input: MessageInput | undefined;
   /** Those a file can go to; unknown until the agent is read. */
   fields: string[] | undefined;
-  /** They could not be read: no file goes with the message. */
-  textOnly: boolean;
   disabled: boolean;
 }) {
   const { t } = useTranslation("agents");
   const { files, change } = useMessageDraft();
   /** Why a file for `field` does not go. */
-  const left = (field: string) => {
-    if (textOnly) return t("run.message.fileKept");
-    return fields && !fields.includes(field) ? t("run.message.fileNotTaken") : null;
-  };
+  const left = (field: string) =>
+    fields && !fields.includes(field) ? t("run.message.fileNotTaken") : null;
   const labels = useSchemaFormLabels();
   if (files.length === 0) return null;
   const remove = ({ id, upload }: DraftFile) => {

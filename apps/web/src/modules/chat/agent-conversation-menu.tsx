@@ -12,9 +12,8 @@ import {
 } from "@appstrate/ui/components/dropdown-menu";
 import { $api } from "../../api/client";
 import { MenuActionItem } from "../../components/menu-action";
-import { RenameModal } from "../../components/rename-modal";
+import { RenameConversationModal } from "../../components/rename-conversation-modal";
 import { SpaceTilesOf } from "../../components/space-name";
-import { useRenameConversation } from "../../hooks/use-mutations";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { scopeHeader } from "../../lib/scoping-headers";
 import { useAgentConversationName } from "./use-agent-conversation-name";
@@ -37,18 +36,16 @@ export function AgentConversationMenu({
   inHeader?: boolean;
   children: ReactElement;
 }) {
-  const { t } = useTranslation(["chat", "agents", "common"]);
+  const { t } = useTranslation(["chat", "common"]);
   const { id, spaceId, runId, agent, title } = conversation;
   const name = useAgentConversationName()(conversation);
   const runHref = useRunPageLink()({ id: runId, spaceId, packageId: agent.packageId });
   const select = useSelectConversation();
   const [renaming, setRenaming] = useState(false);
-  const rename = useRenameConversation();
   // On the mutation itself: the list may lose the row, and this menu with it, before the answer.
   const unlist = $api.useMutation("patch", "/api/conversations/{id}", {
     onSuccess: () => active && select?.(null),
   });
-  const params = { path: { id }, header: scopeHeader({ spaceId }) };
   return (
     <>
       <DropdownMenu>
@@ -83,21 +80,22 @@ export function AgentConversationMenu({
               id: "unlist",
               label: t("agentConversation.unlist"),
               icon: ListX,
-              onSelect: () => unlist.mutate({ params, body: { listed: false } }),
+              onSelect: () =>
+                unlist.mutate({
+                  params: { path: { id }, header: scopeHeader({ spaceId }) },
+                  body: { listed: false },
+                }),
             }}
           />
         </DropdownMenuContent>
       </DropdownMenu>
-      <RenameModal
+      <RenameConversationModal
+        id={id}
+        spaceId={spaceId}
+        title={title}
+        name={name}
         open={renaming}
         onClose={() => setRenaming(false)}
-        title={t("agents:conversation.rename")}
-        value={title ?? ""}
-        placeholder={name}
-        maxLength={200}
-        onSave={async (next) => {
-          await rename.mutateAsync({ params, body: { title: next } });
-        }}
       />
     </>
   );

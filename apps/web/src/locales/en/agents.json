@@ -615,8 +615,6 @@
   "run.message.missing": "To fill in: {{fields}}.",
   "run.message.whichField_one": "Where does this file go?",
   "run.message.whichField_other": "Where do these files go?",
-  "run.message.fieldsUnread": "The agent’s other fields could not be read: only the text will be sent.",
-  "run.message.fileKept": "Not sent with this message: this file stays here.",
   "run.message.fileNotTaken": "The agent no longer takes this file: it will not be sent.",
   "run.thread.input_one": "Input · {{count}} field",
   "run.thread.input_other": "Input · {{count}} fields",

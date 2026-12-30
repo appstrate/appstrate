@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLayoutEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { QuestionOutcome } from "@appstrate/core/question";
@@ -32,8 +32,6 @@ export function PersonSide({
   sent,
   answer,
   files,
-  saysRefusal,
-  onWithheld,
   onOpenFile,
 }: {
   run: EnrichedRun;
@@ -42,10 +40,6 @@ export function PersonSide({
   /** The answer it opens on. */
   answer: QuestionOutcome | undefined;
   files: ReturnType<typeof useFiles>;
-  /** Whether to say here that the reader's role does not show the words; else nothing stands for them. */
-  saysRefusal: boolean;
-  /** Told whether the words are there and not shown to the reader. */
-  onWithheld: (runId: string, withheld: boolean) => void;
   /** Left out where the run's page does not open. */
   onOpenFile: OpenFile | undefined;
 }) {
@@ -60,10 +54,7 @@ export function PersonSide({
     field !== null &&
     runInputWithheld(run, canReadAgent) &&
     !(field in asRecord(run.input));
-  // Before the part is painted: the note comes with it.
-  useLayoutEffect(() => onWithheld(run.id, withheld), [onWithheld, run.id, withheld]);
-  const refused = withheld && saysRefusal;
-  const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, refused);
+  const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, withheld);
   const inlineFileNames = said?.inlineFileNames ?? [];
 
   if (reply && given.loading) return <UserTurnSkeleton width="w-2/5" />;
@@ -99,7 +90,7 @@ export function PersonSide({
           <span className="text-muted-foreground">{t("run.thread.expired")}</span>
         </UserBubble>
       )}
-      {refused && <Note>{roleRefusalText(t, "agents:run.snapshotInputNoAccess", refusal)}</Note>}
+      {withheld && <Note>{roleRefusalText(t, "agents:run.snapshotInputNoAccess", refusal)}</Note>}
     </>
   );
 }

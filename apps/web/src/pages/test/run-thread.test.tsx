@@ -53,7 +53,7 @@ const { RunTrace } = await import("../../components/run-detail/run-trace.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { StoredFileThumbnail } = await import("@appstrate/ui/components/file-chip");
 const { QuestionForm } = await import("@appstrate/ui/transcript/question-form");
-const { ACTION_ROW_CLASS, TurnFooter } = await import("@appstrate/ui/transcript/turn-footer");
+const { TurnFooter } = await import("@appstrate/ui/transcript/turn-footer");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -359,8 +359,7 @@ describe("the parts of a thread", () => {
     const signed = { model_label: "Opus", model_connection_label: "Équipe" };
     const runs = [message(1, null, signed), message(2, 1, { ...signed, status: "running" })];
     const page = await view(runs, { near: [] });
-    const rows = () =>
-      page.elements().filter(({ attributes }) => attributes.get("class") === ACTION_ROW_CLASS);
+    const rows = () => page.byTestId("turn-row");
     const working = () => page.byTestId("turn-status").length;
     expect([rows().length, working()]).toEqual([2, 1]);
     const [first, second] = rows();
@@ -736,24 +735,15 @@ describe("the person's side", () => {
     expect(await asked({ ...inline, inline_prompt: null })).toContain("n’est plus conservé");
   });
 
-  it("is said not to be shown to the reader's role, once", async () => {
+  it("is said not to be shown to the reader's role, in the place of each", async () => {
     const over = { input: null };
     const runs = [message(1, null, over), message(2, 1, over)];
     const permissions = ["runs:read"];
-    const alone = await view(runs, { permissions });
-    expect(alone.said()).toContain("Indisponible");
-    const withheld = await view(runs, { permissions });
-    expect(withheld.said()).toMatch(/Indisponible.*Réponse 1.*Réponse 2/);
-    // The same refusal holds for every message: the first one says it.
-    expect(withheld.said().match(/Indisponible/g)).toHaveLength(1);
-    // Above it, a run whose words are shown has nothing to say.
-    const later = await view([message(1, null), message(2, 1, over), message(3, 2, over)], {
-      permissions,
-    });
-    expect(later.said()).toMatch(
-      /Question 1Message.*Réponse 1.*Run #1.*Indisponible.*Réponse 2.*Run #2.*Réponse 3.*Run #3/,
+    const withheld = await view([...runs, message(3, 2)], { permissions });
+    expect(withheld.said()).toMatch(
+      /Indisponible.*Réponse 1.*Run #1.*Indisponible.*Réponse 2.*Run #2.*Question 3.*Réponse 3/,
     );
-    expect(later.said().match(/Indisponible/g)).toHaveLength(1);
+    expect(withheld.said().match(/Indisponible/g)).toHaveLength(2);
   });
 
   it("says nothing of a role that hides no words", async () => {
@@ -2512,27 +2502,24 @@ describe("the message box", () => {
 
   describe("whose launch is refused for a connection", () => {
     const integrations = [{ id: "@acme/crm", version: "^1.0.0", tools: ["find"], scopes: [] }];
-    /**
-     * The page once a message was refused; its agent's detail at the version refused, which the box
-     * could not read, is `read`.
-     */
+    /** The page once a message was refused; its agent's detail at the version refused is `read`. */
     const refused = async (read: () => unknown) => {
       const versions: unknown[] = [];
       const errors = [{ field: "integrations.@acme/crm", code: "not_connected", message: "no" }];
       const page = await view([message(1, null)], {
         permissions: WRITER,
         agent: (version) => {
-          if (version === undefined) return {};
-          if (versions.push(version) === 1) throw FORBIDDEN;
+          if (version !== "2.0.0") return {};
+          versions.push(version);
           return read();
         },
         post: () => {
           throw new ApiError("missing_integration_connection", "no", 409, errors, {
-            version_ref: "1.0.0",
+            version_ref: "2.0.0",
           });
         },
       });
-      expect(versions).toEqual(["1.0.0"]);
+      expect(versions).toEqual([]);
       await page.type("Question 2", page.area());
       await page.submit();
       await act(() => Bun.sleep(20));
@@ -2555,7 +2542,7 @@ describe("the message box", () => {
       agent.resolve({ dependencies: { skills: [], integrations } });
       await page.settle();
       expect(offered(page)).toEqual([integrations as never]);
-      expect(page.versions).toEqual(["1.0.0", "1.0.0"]);
+      expect(page.versions).toEqual(["2.0.0"]);
       expect(page.written()).toEqual(["Question 2"]);
     });
 

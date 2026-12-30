@@ -29,7 +29,8 @@ const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { MenuActionItem } = await import("../../components/menu-action.tsx");
-const { RenameModal } = await import("../../components/rename-modal.tsx");
+const { Modal } = await import("../../components/modal.tsx");
+const { RenameModal, RenameBody } = await import("../../components/rename-modal.tsx");
 const { DocumentListPanel } = await import("../../components/document-list-panel.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
@@ -114,7 +115,7 @@ describe("a conversation with an agent, in the chat", () => {
 
   it("goes by its agent and its run's number while it has no name", async () => {
     await chat(EXCHANGE, { chat: [named(3, { title: null })] });
-    expect(breadcrumbStore.getState().entries[0]?.label).toBe("Rapport trimestriel #3");
+    expect(breadcrumbStore.getState().entries[0]?.label).toBe("Reporter #3");
   });
 
   it("reads the run it ends on, as that run's page does, not one of another branch", async () => {
@@ -457,17 +458,20 @@ describe("while it is read", () => {
     expect(reader.text()).not.toContain("Lisible dans l’espace");
   });
 
-  it("keeps the dialog of its new name open when its thread comes", async () => {
+  it("keeps the dialog of its new name, and what is typed there, when its thread comes", async () => {
     const { promise, resolve } = Promise.withResolvers<void>();
     const page = await chat(EXCHANGE, { held: { run_3: promise } });
     await act(async () => {
       menuOf(page).find(({ id }) => id === "rename")!.onSelect!();
     });
-    expect(page.propsOf(RenameModal)[0]!.open).toBe(true);
+    const dialog = () => page.propsOf(Modal).find(({ open }) => open)!;
+    // Its field is in a portal, which draws nothing here: what is typed stays as the dialog's own state does.
+    const { props } = dialog().children as ReactElement<Parameters<typeof RenameBody>[0]>;
+    await act(async () => props.onPendingChange!(true));
     await act(async () => resolve());
     await page.settle();
     expect(page.questions()).toHaveLength(3);
-    expect(page.propsOf(RenameModal)[0]!.open).toBe(true);
+    expect(dialog().preventClose).toBe(true);
   });
 
   it("says when its last run cannot be read, its header and its way out in place", async () => {

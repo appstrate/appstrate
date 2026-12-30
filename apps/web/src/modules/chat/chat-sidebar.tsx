@@ -13,6 +13,7 @@ import {
   SelectConversationProvider,
 } from "@appstrate/module-chat/ui";
 import { chatConversationOf } from "../../lib/addresses";
+import { RenameModal } from "../../components/rename-modal";
 import { useAddress, useChatPath } from "../../hooks/use-scope";
 import { AgentConversationMenu } from "./agent-conversation-menu";
 import { useAgentConversationName } from "./use-agent-conversation-name";
@@ -55,6 +56,7 @@ export function ChatSidebar() {
           renderSpaces={renderSpaces}
           contextViews={contextViews}
           agentConversations={{ nameOf, Menu: AgentConversationMenu }}
+          RenameModal={RenameModal}
         />
       </SelectConversationProvider>
     </ChatTransportProvider>

@@ -9,7 +9,6 @@ import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
 import { useAgentCrumb, useListedAgent } from "../hooks/use-agent-crumb";
 import { useInAppLinks } from "../hooks/use-in-app-links";
 import { useRun } from "../hooks/use-runs";
-import { useRefreshOnPublishedFiles } from "../hooks/use-run-transcript";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { ShownRunTabContext, useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
 import { useExchange, type MessageRun } from "../hooks/use-run-conversation";
@@ -18,7 +17,6 @@ import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
 import { RunDetailSkeleton } from "../components/loading-skeletons";
-import { useReadShownRun } from "../hooks/use-run-reads";
 import { useUrlModal } from "../hooks/use-url-modal";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { isUnreadable } from "../api/errors";
@@ -36,9 +34,8 @@ import { useRunPanel, type RunPanel } from "../components/run-detail/use-run-pan
 import { useRunView } from "../components/run-detail/use-run-view";
 import { shownPage } from "../components/side-panel/stacked-page";
 import { RunJournal } from "../components/run-thread/run-journal";
-import { ExchangeScope } from "../components/run-thread/exchange-scope";
+import { ExchangeScope, ShownRun } from "../components/run-thread/exchange-scope";
 import { useThread } from "../components/run-thread/use-thread";
-import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { RunStatusBadge } from "../components/status-badge";
 import { SpaceReadersIcon } from "../components/space-readers";
 import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
@@ -91,18 +88,6 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
   );
 }
 
-/** Keyed by its run: what one published says nothing of the next. */
-function RefreshPublishedFiles({
-  run,
-  transcript,
-}: {
-  run: EnrichedRun;
-  transcript: TranscriptReading;
-}) {
-  useRefreshOnPublishedFiles(transcript, run.id, run.spaceId);
-  return null;
-}
-
 /** The Journal of the run's exchange, and beside it what `panel` shows of the run. */
 function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const { t } = useTranslation(["agents", "common"]);
@@ -128,13 +113,11 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   );
   const runNumber = run.runNumber ?? stateNumber;
 
-  useReadShownRun(run);
-
   // The panel alone draws its memory.
   const { state, dispatch } = panel;
   const shown = state.pagesOf === runId ? shownPage(state.pages) : null;
   const view = useRunView(run, { memories: state.open });
-  const { run: enrichedRun, ancestors, transcript } = view;
+  const { run: enrichedRun, ancestors } = view;
   const thread = useThread(useExchange(enrichedRun), runId);
   const runHref = useRunPageLink();
   const agentName = useRunAgentName({ enabled: run.root_run_id != null });
@@ -174,6 +157,8 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     inlineName,
     numberedTitle: runCrumbLabel,
   });
+  const reference = isSubRun ? runReference(agentName(run), run) : title;
+  const conversationTitle = run.conversation?.title;
   return (
     // The Work shell gives such a page its whole height, and none of its column.
     <div data-page-fill className="flex min-h-80 flex-1 flex-col" onClick={followLink}>
@@ -192,19 +177,22 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             />
           )
         }
-        title={isSubRun ? runReference(agentName(run), run) : title}
-        titleLead={run.conversation?.title ?? undefined}
+        title={conversationTitle ?? reference}
         trail={trail}
         // No unread dot here: this page is the reading. Where the run comes from, what launched it
         // and what it launched are its panel's.
         badge={
-          <>
+          // In a narrow header the conversation's name stands alone: the thread says the rest.
+          <div className={cn("contents", conversationTitle && "@max-3xl/bar:hidden")}>
+            {conversationTitle && (
+              <span className="shrink-0 text-[15px] leading-6 font-semibold">{`· ${reference}`}</span>
+            )}
             <RunStatusBadge status={shownRunStatus(enrichedRun)} compact />
             {/* For who writes in it. */}
             {(run.can_message || run.conversation?.id) && (
               <SpaceReadersIcon spaceId={run.spaceId} />
             )}
-          </>
+          </div>
         }
         actions={
           <RunActions
@@ -218,7 +206,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         panelToggle={<RunPanelToggle panel={panel} />}
       />
 
-      <RefreshPublishedFiles key={runId} run={run} transcript={transcript} />
+      <ShownRun key={runId} runId={runId} />
       <div className={cn("pt-4 empty:hidden", THREAD_COLUMN_CLASS)}>
         <RunMessageNotice runId={run.id} />
       </div>

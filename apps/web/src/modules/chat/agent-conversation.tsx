@@ -25,7 +25,7 @@ import {
 } from "../../components/run-detail/run-panel-frame";
 import { RunTab } from "../../components/run-detail/run-tab";
 import { useRunView } from "../../components/run-detail/use-run-view";
-import { ExchangeScope } from "../../components/run-thread/exchange-scope";
+import { ExchangeScope, ShownRun } from "../../components/run-thread/exchange-scope";
 import { RunJournal } from "../../components/run-thread/run-journal";
 import { useThreadEnd } from "../../components/run-thread/thread-drafts";
 import { useThread } from "../../components/run-thread/use-thread";
@@ -39,8 +39,6 @@ import { refreshChatSession } from "../../hooks/use-global-run-sync";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useExchange } from "../../hooks/use-run-conversation";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
-import { useReadShownRun } from "../../hooks/use-run-reads";
-import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../../hooks/use-run-transcript";
 import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";
 import { lineRead, NO_PAGES, type RunPanelPage } from "../../lib/run-panel";
@@ -83,16 +81,15 @@ function OpenedConversation({ conversation }: { conversation: NamedConversation 
       {run ? (
         <ConversationThread conversation={conversation} run={run} panel={panel} />
       ) : isQueryInFlight(query) || query.isPlaceholderData ? (
-        <ThreadSkeleton conversation={conversation} />
+        <AgentConversationSkeleton
+          spaceId={conversation.spaceId}
+          deleted={conversation.agent.packageId === null}
+        />
       ) : (
         <ResourceErrorState error={query.error} />
       )}
     </ConversationFrame>
   );
-}
-
-function ThreadSkeleton({ conversation: { spaceId, agent } }: { conversation: NamedConversation }) {
-  return <AgentConversationSkeleton spaceId={spaceId} deleted={agent.packageId === null} />;
 }
 
 /** Opened on `run`, on its branch until another one is chosen. */
@@ -112,10 +109,10 @@ function ConversationThread({
   const { last } = thread;
   const { state, tab, openPage, openTab } = panel;
   const shownRunId = panel.pickedRunId ?? last.id;
-  if (exchange.loading) return <ThreadSkeleton conversation={conversation} />;
   return (
     <>
-      <ReadLastRun key={last.id} runId={last.id} />
+      {/* Which one is last is known with the exchange. */}
+      {!thread.loading && <ShownRun key={last.id} runId={last.id} />}
       <RunJournal
         thread={thread}
         agentName={agentName(conversation.agent)}
@@ -133,15 +130,6 @@ function ConversationThread({
       />
     </>
   );
-}
-
-/** What showing a run does, as its page does it. Keyed by the run. */
-function ReadLastRun({ runId }: { runId: string }) {
-  const { data, isPlaceholderData } = useRun(runId);
-  const run = isPlaceholderData ? undefined : data;
-  useReadShownRun(run);
-  useRefreshOnPublishedFiles(useRunTranscriptIn(run), runId, run?.spaceId);
-  return null;
 }
 
 /** The conversation's place in the shell: its header, and its side panel beside `children`. */

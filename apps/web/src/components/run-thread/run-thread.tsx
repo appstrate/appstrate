@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
@@ -52,21 +52,9 @@ export function RunThread({
   const words = useTranscriptWords("runs");
   const [scroll] = useState(createThreadScroll);
 
-  // The runs read so far whose words the reader's role does not show: the first one says it for all.
-  const [withheld, setWithheld] = useState<readonly string[]>([]);
-  const onWithheld = useCallback(
-    (runId: string, is: boolean) =>
-      setWithheld((held) => {
-        if (held.includes(runId) === is) return held;
-        return is ? [...held, runId] : held.filter((id) => id !== runId);
-      }),
-    [],
-  );
-
   const { runs, loading, failure, known, followed, turns, last } = thread;
   const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;
   const { spaceId, status, answered } = opened;
-  const refused = turns.find(({ message }) => withheld.includes(message.id))?.message.id;
   const host = useNestedRunHost(spaceId, undefined);
 
   const choose: ChooseVersion = (from, to, step) => {
@@ -78,7 +66,7 @@ export function RunThread({
   };
 
   // Where it opens is known with the runs of its exchange.
-  if (loading) return <ThreadSkeleton />;
+  if (loading) return <ThreadSkeleton numbered={!!selected} />;
 
   const waits = status === "input_required" && !answered;
   // As in the chat, but for a run that others follow, or may.
@@ -136,8 +124,6 @@ export function RunThread({
                 numbered={!!selected}
                 panel={part}
                 last={message === last}
-                saysRefusal={id === refused}
-                onWithheld={onWithheld}
                 following={
                   known ? runs.filter((each) => each.previous_response_id === id) : undefined
                 }

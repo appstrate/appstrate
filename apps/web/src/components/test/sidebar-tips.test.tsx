@@ -110,7 +110,7 @@ describe("SidebarTips", () => {
     expect(cards(true)).toEqual([]);
   });
 
-  it("speaks of the assistant to who has conversations with agents alone", () => {
+  it("offers the chat to who has no conversation, one with an agent counting as any other", () => {
     const config = window.__APP_CONFIG__;
     window.__APP_CONFIG__ = { ...config, features: { ...config.features, chat: true } };
     const cards = (...kinds: string[]) =>
@@ -118,14 +118,18 @@ describe("SidebarTips", () => {
         tips(["chat:read", "chat:write", "mcp:read", "agents:write"], {
           seed: (queryClient) =>
             queryClient.setQueryData(
-              ["get", "/api/orgs/{orgId}/chat/sessions", { params: { path: { orgId: "org_1" } } }],
+              [
+                "get",
+                "/api/orgs/{orgId}/chat/sessions",
+                { params: { path: { orgId: "org_1" }, query: { limit: 1 } } },
+              ],
               { object: "list", data: kinds.map((object) => ({ object })), hasMore: false },
             ),
         }),
       );
     try {
-      expect(cards("named_conversation")).toContain("chat:0");
-      expect(cards("named_conversation", "chat_session")).not.toContain("chat:0");
+      expect(cards()).toContain("chat:0");
+      expect(cards("named_conversation")).not.toContain("chat:0");
     } finally {
       window.__APP_CONFIG__ = config;
     }

@@ -219,7 +219,7 @@ async function opened(
 }
 
 const REFUSED = () => {
-  throw new ApiError("run_limit", "no", 429);
+  throw new ApiError("invalid_input", "no", 400, undefined, { param: "input.periode" });
 };
 
 describe("the message box takes what the agent's input declares", () => {
@@ -540,11 +540,12 @@ describe("what the box holds", () => {
     expect(settingsOf(page)!.form.value).toEqual({ periode: "T1" });
   });
 
-  it("stays after a refusal, to be sent again as it was", async () => {
+  it("stays after a refusal, which says why, to be sent again as it was", async () => {
     const page = await opened(FULL, { launch: REFUSED });
     await write(page);
     await page.submit();
     await page.settle();
+    expect(boxOf(page).textContent).toContain("Paramètres invalides");
     expect(page.written()).toEqual(["Et là ?"]);
     expect(files(page)).toEqual(["mars.csv"]);
     await page.submit();
@@ -741,35 +742,8 @@ describe("while the agent is read", () => {
     expect(sending(page)).toBe(true);
   });
 
-  it("cannot be: the text goes alone, and a refusal says what it lacked", async () => {
-    const page = await opened(
-      () => {
-        throw new ApiError("internal", "no", 500);
-      },
-      {
-        launch: () => {
-          throw new ApiError("invalid_input", "manquant", 400, undefined, {
-            param: "input.periode",
-          });
-        },
-      },
-    );
-    expect(buttons(page)).toEqual(["Envoyer"]);
-    expect(boxOf(page).textContent).toContain("seul le texte sera envoyé");
-    await page.type("Et là ?", text(page));
-    await page.submit();
-    await page.settle();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
-    expect(page.written()).toEqual(["Et là ?"]);
-    expect(boxOf(page).textContent).toContain("Paramètres invalides");
-  });
-
-  it("no longer can be: the text goes alone, what was prepared stays for when it is read again", async () => {
-    const fields = input({
-      releve: STATEMENT,
-      factures: INVOICES,
-      periode: { ...PERIOD, default: "T1" },
-    });
+  it("cannot be: nothing is sent, what was prepared stays until it is read again", async () => {
+    const fields = input({ factures: INVOICES, periode: { ...PERIOD, default: "T1" } });
     const runs = [message(1, null), message(2, 1, { version_ref: "2.0.0" })];
     let fails = true;
     const page = await opened(
@@ -779,36 +753,25 @@ describe("while the agent is read", () => {
       },
       { runs: runs.slice(0, 1) },
     );
+    await page.type("Et là ?", text(page));
     await set(page, { periode: "T2" });
     await pick(page, "Factures PDF", file("a.pdf"), file("b.pdf"));
     // The thread now ends on a run of another version.
     await page.moves(() => void page.runs.push(runs[1]!));
     await page.settle();
-    expect(boxOf(page).textContent).toContain("seul le texte sera envoyé");
-    const kept = ["a.pdf", "b.pdf"].map(
-      (name) => `${name}1 oPas envoyé avec ce message : ce fichier reste ici.`,
-    );
-    const chips = () => page.byTestId("message-file").map(({ textContent }) => textContent);
-    expect(chips()).toEqual(kept);
-    // They are no message by themselves.
+    expect(page.byTestId("message-file")).toHaveLength(2);
     expect(sending(page)).toBe(false);
-    await page.type("Et là ?", text(page));
     await page.submit();
-    await page.settle();
-    expect(page.sent.map((each) => each.input)).toEqual([{ message: "Et là ?" }]);
-    expect(page.written()).toEqual([""]);
-    expect(files(page)).toHaveLength(2);
+    expect(page.sent).toEqual([]);
 
     fails = false;
-    await page.moves(() => Object.assign(page.runs[2]!, { status: "success" }));
-    await act(async () => page.queryClient.invalidateQueries({ queryKey: packageKeys.all }));
+    await page.press("Réessayer");
     await page.settle();
-    expect(files(page)).toEqual(["a.pdf", "b.pdf"]);
+    expect(page.names()).not.toContain("Réessayer");
     expect(buttons(page)).toContain("Paramètres (1)");
-    await page.type("Encore", text(page));
     await page.submit();
-    expect(page.sent[1]!.input).toEqual({
-      message: "Encore",
+    expect(page.sent[0]!.input).toEqual({
+      message: "Et là ?",
       periode: "T2",
       factures: ["upload://a.pdf", "upload://b.pdf"],
     });

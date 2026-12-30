@@ -92,8 +92,6 @@ export function ThreadPart({
   numbered,
   panel,
   last,
-  saysRefusal,
-  onWithheld,
   following,
   onChoose,
 }: {
@@ -109,9 +107,6 @@ export function ThreadPart({
   panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
   last: boolean;
-  /** As `PersonSide` takes them. */
-  saysRefusal: boolean;
-  onWithheld: (runId: string, withheld: boolean) => void;
   /** The runs that continue it, on every branch; `undefined` until they are known. */
   following: readonly MessageRun[] | undefined;
   onChoose: ChooseVersion;
@@ -254,15 +249,7 @@ export function ThreadPart({
       {/* Its row alone: nothing was said, and there is no other version. */}
       <UserTurn className={cn(!versions && !resumed && "not-has-[>:nth-child(2)]:hidden")}>
         {given ? (
-          <PersonSide
-            run={given}
-            sent={sent}
-            answer={answer}
-            files={files}
-            saysRefusal={saysRefusal}
-            onWithheld={onWithheld}
-            onOpenFile={openFile}
-          />
+          <PersonSide run={given} sent={sent} answer={answer} files={files} onOpenFile={openFile} />
         ) : !read && query.error ? (
           <RunsReadError
             message={t("run.thread.partError")}

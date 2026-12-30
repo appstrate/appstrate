@@ -5,6 +5,9 @@ import {
   createTranscriptHolder,
   TranscriptHolderContext,
 } from "@appstrate/ui/transcript/use-transcript";
+import { useReadShownRun } from "../../hooks/use-run-reads";
+import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../../hooks/use-run-transcript";
+import { useRun } from "../../hooks/use-runs";
 import { abandonUploads, createThreadDrafts, ThreadDraftsContext } from "./thread-drafts";
 
 /**
@@ -20,4 +23,14 @@ export function ExchangeScope({ children }: { children: ReactNode }) {
       <ThreadDraftsContext value={drafts}>{children}</ThreadDraftsContext>
     </TranscriptHolderContext>
   );
+}
+
+/** What showing a run of the exchange does. Keyed by it: what one published says nothing of the next. */
+export function ShownRun({ runId }: { runId: string }) {
+  const { data, isPlaceholderData } = useRun(runId);
+  // A list's row may stand in for the run.
+  const run = isPlaceholderData ? undefined : data;
+  useReadShownRun(run);
+  useRefreshOnPublishedFiles(useRunTranscriptIn(run), runId, run?.spaceId);
+  return null;
 }

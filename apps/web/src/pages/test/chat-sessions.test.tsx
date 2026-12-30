@@ -113,6 +113,7 @@ function renderConversationList(qc: QueryClient, can: (permission: string) => bo
             can={can}
             renderSpaces={() => null}
             agentConversations={{ nameOf: ({ id }) => id, Menu: ({ children }) => children }}
+            RenameModal={() => null}
           />
         </ChatTransportProvider>
       </SidebarProvider>,

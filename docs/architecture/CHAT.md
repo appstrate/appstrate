@@ -57,8 +57,7 @@ A conversation is not a run, though each of its messages is one. The two share t
 The chat page of the web app hosts the module's screen, and draws a named conversation itself (`apps/web/src/modules/chat/agent-conversation.tsx`), with the thread, the box and the panel of a run's page ([RUN_TREES.md](RUN_TREES.md#a-conversation-in-the-journal)). The module holds the list and nothing of a thread of runs.
 
 - **The kind is read before anything is drawn**: off the row the list holds, else off `GET …/chat/sessions/{id}`. Nothing of the assistant's is mounted or asked for until then, since every other route answers a named id with a `404`.
-- **The thread stands on `runId`**, the last run its person sent, and follows it: a message sent moves it, never the address.
-- **It opens on its end**, and marks read what the page of that run does (`useReadShownRun`).
+- **What the place changes**, its address and where it opens included, is in the table of [DESIGN_SYSTEM.md](../../apps/web/DESIGN_SYSTEM.md#the-journal-and-the-chat). Either place marks the run it shows read (`useReadShownRun`).
 
 ## A message is a run
 

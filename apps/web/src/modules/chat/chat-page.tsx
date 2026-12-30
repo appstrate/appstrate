@@ -42,6 +42,7 @@ import { useReachablePackageLink } from "../../hooks/use-sheet-opens";
 import { ALL_SPACES, runRest } from "../../lib/addresses";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
+import { RenameModal } from "../../components/rename-modal";
 import { ResourceErrorState } from "../../components/page-states";
 import { ChatConversationSkeleton } from "../../components/loading-skeletons";
 import { formatBytes } from "../../lib/format-bytes";
@@ -322,6 +323,7 @@ export function ChatModulePage() {
                 can={can}
                 renderSpaces={renderSpaces}
                 contextViews={contextViews}
+                RenameModal={RenameModal}
               />
               <ConversationContextToggle
                 open={sidebarState.open}

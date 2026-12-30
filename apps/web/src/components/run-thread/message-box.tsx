@@ -13,7 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/component
 import { Textarea } from "@appstrate/ui/components/textarea";
 import { cn } from "@appstrate/ui/cn";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
-import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
+import { COMPOSER_FRAME_CLASS, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import { useSendMessage } from "../../hooks/use-mutations";
 import { usePackageDetail } from "../../hooks/use-packages";
@@ -32,6 +32,7 @@ import { pendingQuestion } from "../../lib/pending-question";
 import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
 import { InputFields, LockedFields } from "../agent-input-form";
+import { RetryAlert } from "../retry-alert";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { SpaceReadersNote } from "../space-readers";
 import { AttachButton, MessageAttachments } from "./message-attachments";
@@ -40,14 +41,13 @@ import { useMessageDraft, writesMessage } from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 const NONE: string[] = [];
-const NO_FIELDS = { files: NONE, asked: NONE, settings: NONE };
 
 /**
  * Where the reader goes on with an exchange by a message: after the last run of `thread`, at the
  * version that run executed, when the API says they may (`can_message`). It stays, out of use, while
  * that run goes or is read; a question that waits for the reader takes the message as its answer. A
  * message that `moved` leaves by the button alone, which names the run it goes after. It takes what
- * the agent's input declares at that version, and the text alone when that cannot be read.
+ * the agent's input declares at that version: nothing leaves before that is read.
  */
 export function MessageBox({ thread, agentName }: { thread: Thread; agentName: string }) {
   const { t } = useTranslation(["agents", "chat"]);
@@ -80,9 +80,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
 
   const pending = read ? pendingQuestion(read, viewerId) : null;
   const { message, change, clear, ...prepared } = useMessageDraft();
-  /** The agent's fields could not be read: the text goes alone, the rest is kept. */
-  const textOnly = !input && agent.isError;
-  const { files, settings } = takenByInput(textOnly ? NO_FIELDS : fields, prepared);
+  const { files, settings } = takenByInput(fields, prepared);
   const writes = writesMessage({ message, files, settings });
   const { filled, values, set, refill } = useSettings(input);
   const attach = useAttach(input);
@@ -92,27 +90,24 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const askedForm = useRef<RjsfForm>(null);
   const settingsForm = useRef<RjsfForm>(null);
   const { send, error, ...launcher } = useSendMessage(last, {
-    onSent: () => clear(last.id, textOnly),
+    onSent: () => clear(last.id),
   });
 
   if (!mayLaunch || !may) return null;
   const fileFields = fields?.files ?? NONE;
   const asked = fields?.asked ?? NONE;
   const changed = fields?.settings.filter((key) => key in settings).length ?? 0;
-  const sent = messageValues(
-    input,
-    { text: textField, asked },
-    { message, files, filled, settings },
-  );
+  const sent =
+    input && messageValues(input, { text: textField, asked }, { message, files, filled, settings });
 
   const takes = isAtRest(last) || pending === "answer";
-  const ready = !!read?.can_message && known && takes && !agent.isPending;
+  const ready = !!read?.can_message && known && takes;
   const uploading = files.some(({ uri, error: refused }) => !uri && !refused);
   // The message itself is not named while nothing is written.
-  const missing = (input ? missingRequiredFields(input, sent).open : NONE).filter(
+  const missing = (sent ? missingRequiredFields(input, sent).open : NONE).filter(
     (key) => writes || key !== textField,
   );
-  const sendable = ready && writes && !uploading && missing.length === 0;
+  const sendable = !!sent && ready && writes && !uploading && missing.length === 0;
   const submit = () => {
     if (!sendable || launcher.isPending) return;
     const asksRight = askedForm.current?.validateForm() ?? true;
@@ -140,7 +135,6 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
       t("run.message.missing", {
         fields: missing.map((key) => fieldTitle(input, key)).join(", "),
       }),
-    textOnly && t("run.message.fieldsUnread"),
   ].filter(Boolean);
   const note =
     waits ??
@@ -160,10 +154,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
       <form
         data-testid="exchange-message"
         noValidate
-        className={cn(
-          "border-border bg-card focus-within:ring-ring flex flex-col gap-2 rounded-lg border p-2 focus-within:ring-2",
-          over && "border-primary bg-primary/5",
-        )}
+        className={cn(COMPOSER_FRAME_CLASS, "gap-2", over && "border-primary bg-primary/5")}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -194,12 +185,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           if (take(Array.from(event.clipboardData.files))) event.preventDefault();
         }}
       >
-        <MessageAttachments
-          input={input}
-          fields={fields?.files}
-          textOnly={textOnly}
-          disabled={launcher.isPending}
-        />
+        <MessageAttachments input={input} fields={fields?.files} disabled={launcher.isPending} />
         <Textarea
           aria-label={t("run.message.label", { agent: agentName })}
           placeholder={
@@ -305,6 +291,13 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           {error && !launcher.isPending && !launcher.refusal ? errorMessage(error) : null}
         </FieldError>
       </form>
+      {!input && agent.error && (
+        <RetryAlert
+          className="mt-2"
+          message={errorMessage(agent.error)}
+          onRetry={() => void agent.refetch()}
+        />
+      )}
       <SpaceReadersNote spaceId={last.spaceId} />
       {/* Outside the form: what its own forms submit would send the message. */}
       {last.packageId && <RunLaunchRecovery launcher={launcher} packageId={last.packageId} />}

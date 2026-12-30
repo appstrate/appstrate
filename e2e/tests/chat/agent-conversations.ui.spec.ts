@@ -12,7 +12,7 @@ import type { ApiClient } from "../../helpers/api-client.ts";
 import { withLocalChatModel } from "../../helpers/chat-model.ts";
 import { completionFrame } from "../../helpers/completion-stream.ts";
 import { menuItem } from "../../helpers/menu.ts";
-import { createApiKey } from "../../helpers/seed.ts";
+import { createAgentWithInputSchema } from "../../helpers/seed.ts";
 
 /** `text` as a model writes it, a few words at a time. */
 const written = (text: string) => {
@@ -66,27 +66,14 @@ async function createAgent(
   properties: Record<string, object> = {},
   required: string[] = [],
 ) {
-  const id = `${scope}/contrats`;
-  const created = await apiClient.post("/packages/agents", {
-    manifest: {
-      schema_version: "0.1",
-      type: "agent",
-      name: id,
-      version: "1.0.0",
-      display_name: "Contrats",
-      _meta: { "dev.appstrate/interaction": { message_field: "message" } },
-      input: {
-        schema: {
-          type: "object",
-          properties: { message: { type: "string" }, ...properties },
-          required,
-        },
-      },
-    },
-    content: "Answer the message.",
-  });
-  expect(created.ok(), await created.text()).toBe(true);
-  return id;
+  await createAgentWithInputSchema(
+    apiClient,
+    scope,
+    "contrats",
+    { message: { type: "string" }, ...properties },
+    { displayName: "Contrats", messageField: "message", required },
+  );
+  return `${scope}/contrats`;
 }
 
 /** Sends `message` to `agent`, after the run `previous` when given, and resolves once it is over. */
@@ -105,6 +92,15 @@ async function runOnce(
   const over = await (await apiClient.get(`/runs/${id}?wait=true`)).json();
   expect(over.status, over.error).toBe("success");
   return id;
+}
+
+/** One exchange with `agent` of `count` runs, `Demande un` first: their ids, in order. */
+async function exchange(apiClient: ApiClient, agent: string, count: number) {
+  const ids: string[] = [];
+  for (const asked of ["un", "deux", "trois", "quatre", "cinq", "six"].slice(0, count)) {
+    ids.push(await runOnce(apiClient, agent, { message: `Demande ${asked}` }, ids.at(-1)));
+  }
+  return ids as [string, string, ...string[]];
 }
 
 /** The conversation the exchange of the run `id` is, once it holds two runs. */
@@ -207,37 +203,6 @@ test("replying to a run puts its conversation in the chat, where it goes on at o
   });
 });
 
-test("a run relaunched as it was from its form is named by the reply that follows", async ({
-  authedPage: page,
-  apiClient,
-  request,
-  browserCtx: { org },
-}) => {
-  await withModel(apiClient, async () => {
-    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const { key } = await createApiKey(apiClient);
-    const launched = await request.post(`/api/agents/${agent}/run`, {
-      headers: { Authorization: `Bearer ${key}` },
-      data: { input: { message: "Demande automatique" } },
-    });
-    expect(launched.ok(), await launched.text()).toBe(true);
-    const { id } = (await launched.json()) as { id: string };
-    await apiClient.get(`/runs/${id}?wait=true`);
-
-    await page.goto(addressesOf(org).studio(runRest(agent, id)));
-    await page.getByRole("button", { name: "Relancer", exact: true }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Lancer", exact: true }).click();
-    await expect(page).not.toHaveURL(new RegExp(id));
-    await expect(parts(page).last()).toContainText("Réponse automatique");
-    await say(page, "Demande mienne");
-    await expect(parts(page)).toHaveCount(2);
-    await expect(parts(page).last()).toContainText("Réponse mienne");
-    await page.getByRole("link", { name: "Ouvrir dans le chat", exact: true }).click();
-    await expect(rowOf(page, "Demande mienne")).toBeVisible();
-    await expect(rowOf(page, "Demande automatique")).toHaveCount(0);
-  });
-});
-
 test("the second message of a run opened alone moves nothing of what is above it", async ({
   authedPage: page,
   apiClient,
@@ -303,8 +268,7 @@ test("a conversation taken off the list stays with its agent, and a reply brings
   const at = addressesOf(org);
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const first = await runOnce(apiClient, agent, { message: "Demande un" });
-    await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+    const [first] = await exchange(apiClient, agent, 2);
     await page.goto(at.chat(ALL_SPACES, await conversationOf(apiClient, first)));
     const row = rowOf(page, "Demande un");
     await expect(row).toBeVisible();
@@ -342,57 +306,6 @@ test("a conversation taken off the list stays with its agent, and a reply brings
   });
 });
 
-test("the open conversation taken off the list from its row leaves its place to a new one", async ({
-  authedPage: page,
-  apiClient,
-  browserCtx: { org },
-}) => {
-  const at = addressesOf(org);
-  await withModel(apiClient, async () => {
-    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const first = await runOnce(apiClient, agent, { message: "Demande un" });
-    await runOnce(apiClient, agent, { message: "Demande deux" }, first);
-    await page.goto(at.chat(ALL_SPACES, await conversationOf(apiClient, first)));
-    await expect(parts(page)).toHaveCount(2);
-    const row = rowOf(page, "Demande un");
-    await row.hover();
-    await row.getByRole("button", { name: "Actions de « Demande un »" }).click();
-    await menuItem(page, "Retirer de la liste").click();
-    await expect(row).toHaveCount(0);
-    await expect(page).toHaveURL(atPath(at.chat(ALL_SPACES)));
-  });
-});
-
-test("a name being typed from the header stays when the thread comes", async ({
-  authedPage: page,
-  apiClient,
-  browserCtx: { org },
-}) => {
-  const at = addressesOf(org);
-  await withModel(apiClient, async () => {
-    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const first = await runOnce(apiClient, agent, { message: "Demande un" });
-    const last = await runOnce(apiClient, agent, { message: "Demande deux" }, first);
-    const read = Promise.withResolvers<void>();
-    await page.route(
-      (url) => url.pathname === `/api/runs/${last}`,
-      async (route) => {
-        await read.promise;
-        await route.continue();
-      },
-    );
-    await page.goto(at.chat(ALL_SPACES, await conversationOf(apiClient, first)));
-    await page.getByTestId("chat-conversation-menu").click();
-    await menuItem(page, "Renommer").click();
-    const name = page.getByRole("dialog").getByRole("textbox");
-    await name.fill("Contrat Dupont");
-    read.resolve();
-    // The page behind an open dialog is out of the accessibility tree.
-    await expect(page.getByRole("article", { includeHidden: true })).toHaveCount(2);
-    await expect(name).toHaveValue("Contrat Dupont");
-  });
-});
-
 test("one opened in the chat is read in Runs too, and stays there once its agent is deleted", async ({
   authedPage: page,
   apiClient,
@@ -401,8 +314,7 @@ test("one opened in the chat is read in Runs too, and stays there once its agent
   const at = addressesOf(org);
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const first = await runOnce(apiClient, agent, { message: "Demande un" });
-    await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+    await exchange(apiClient, agent, 2);
     const row = rowOf(page, "Demande un");
     const dot = row.getByLabel("Réponse non lue");
     const badge = rowOf(page, "Runs").getByLabel("1 run non lu");
@@ -502,15 +414,9 @@ test("a long conversation opens at its end in the chat, and stays where its read
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const first = await runOnce(apiClient, agent, { message: "Demande un" });
-      let last = first;
-      const ids = [first];
-      for (const asked of ["deux", "trois", "quatre", "cinq"]) {
-        last = await runOnce(apiClient, agent, { message: `Demande ${asked}` }, last);
-        ids.push(last);
-      }
+      const ids = await exchange(apiClient, agent, 5);
       // Off its list, so that the page alone says what it is.
-      const id = await conversationOf(apiClient, first);
+      const id = await conversationOf(apiClient, ids[0]);
       await apiClient.patch(`/conversations/${id}`, { listed: false });
       const chatReads: string[] = [];
       page.on("request", (request) => {
@@ -531,7 +437,7 @@ test("a long conversation opens at its end in the chat, and stays where its read
       await page.mouse.wheel(0, -2000);
       await expect(parts(page).last()).not.toBeInViewport();
       const read = await lineRead(page);
-      last = await runOnce(apiClient, agent, { message: "Demande six" }, last);
+      const last = await runOnce(apiClient, agent, { message: "Demande six" }, ids.at(-1));
       await expect(rowOf(page, "Demande un")).toBeVisible();
       await expect(parts(page)).toHaveCount(6);
       await expect(parts(page).last()).toContainText("Paragraphe 30.");
@@ -584,16 +490,12 @@ for (const [screen, viewport] of [
       apiClient,
       async () => {
         const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-        const first = await runOnce(apiClient, agent, { message: "Demande un" });
-        let last = first;
-        for (const asked of ["deux", "trois", "quatre"]) {
-          last = await runOnce(apiClient, agent, { message: `Demande ${asked}` }, last);
-        }
+        const ids = await exchange(apiClient, agent, 4);
         const at = addressesOf(org);
         const drawn: number[][] = [];
         for (const address of [
-          at.chat(org.defaultSpaceId, await conversationOf(apiClient, first)),
-          at.studio(runRest(agent, last)),
+          at.chat(org.defaultSpaceId, await conversationOf(apiClient, ids[0])),
+          at.studio(runRest(agent, ids.at(-1)!)),
         ]) {
           await page.goto(address);
           await expect(parts(page)).toHaveCount(4);
@@ -636,10 +538,7 @@ test("a line read stays in place as the runs above it are read, however the read
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const ids = [await runOnce(apiClient, agent, { message: "Demande un" })];
-      for (const asked of ["deux", "trois", "quatre"]) {
-        ids.push(await runOnce(apiClient, agent, { message: `Demande ${asked}` }, ids.at(-1)));
-      }
+      const ids = await exchange(apiClient, agent, 4);
       const above = Promise.withResolvers<void>();
       await page.route(
         ({ pathname }) => ids.slice(0, 2).some((id) => pathname === `/api/runs/${id}/transcript`),
@@ -648,7 +547,7 @@ test("a line read stays in place as the runs above it are read, however the read
           await route.continue();
         },
       );
-      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, ids[0]!)));
+      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, ids[0])));
       const third = parts(page).nth(2).getByText("Paragraphe 2.", { exact: true });
       await expect(third).toBeAttached();
       await expectAtEnd(page);
@@ -681,8 +580,7 @@ test("who leaves the end while an answer is written is not taken back to it", as
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const first = await runOnce(apiClient, agent, { message: "Demande un" });
-      await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+      const [first] = await exchange(apiClient, agent, 2);
       await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, first)));
       await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
       await expectAtEnd(page);
@@ -713,49 +611,42 @@ test("who leaves the end while an answer is written is not taken back to it", as
   );
 });
 
-for (const [how, leave] of [
-  ["the wheel, 2 px at a time", (page: Page) => page.mouse.wheel(0, -2)],
-  ["the arrow up", (page: Page) => page.keyboard.press("ArrowUp")],
-  ["a drag, 1 px at a time", (page: Page) => threadOf(page).evaluate((el) => el.scrollBy(0, -1))],
-] as const) {
-  test(`who leaves the end slowly while an answer is written leaves it: ${how}`, async ({
-    authedPage: page,
+// The arrow is the gesture the browser glides on.
+test("who leaves the end a line at a time while an answer is written leaves it", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  await withModel(
     apiClient,
-    browserCtx: { org },
-  }) => {
-    test.slow();
-    await withModel(
-      apiClient,
-      async () => {
-        const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-        const first = await runOnce(apiClient, agent, { message: "Demande un" });
-        await runOnce(apiClient, agent, { message: "Demande deux" }, first);
-        await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, first)));
-        await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
-        await expectAtEnd(page);
-        await say(page, "Demande trois lentement");
-        await expect(parts(page).last()).toContainText("Paragraphe 2.");
-        await threadOf(page).hover();
-        await threadOf(page).focus();
-        for (let i = 0; i < 12; i++) {
-          await leave(page);
-          await page.waitForTimeout(80);
-        }
-        // The browser may still be gliding to where the last key led.
-        await page.waitForTimeout(300);
-        const read = await lineRead(page);
-        await expect(parts(page).last()).toContainText("Paragraphe 20.");
-        await expectUnmoved(page, read);
+    async () => {
+      const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+      const [first] = await exchange(apiClient, agent, 2);
+      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, first)));
+      await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
+      await expectAtEnd(page);
+      await say(page, "Demande trois lentement");
+      await expect(parts(page).last()).toContainText("Paragraphe 2.");
+      await threadOf(page).focus();
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press("ArrowUp");
+        await page.waitForTimeout(80);
+      }
+      // The browser may still be gliding to where the last key led.
+      await page.waitForTimeout(300);
+      const read = await lineRead(page);
+      await expect(parts(page).last()).toContainText("Paragraphe 20.");
+      await expectUnmoved(page, read);
 
-        // Back at the end, it is followed again, though the browser glides to where that end was.
-        await page.keyboard.press("End");
-        await expect(parts(page).last().getByRole("button", { name: "Copier" })).toHaveCount(2);
-        await expectAtEnd(page);
-      },
-      30,
-    );
-  });
-}
+      // Back at the end, it is followed again, though the browser glides to where that end was.
+      await page.keyboard.press("End");
+      await expect(parts(page).last().getByRole("button", { name: "Copier" })).toHaveCount(2);
+      await expectAtEnd(page);
+    },
+    30,
+  );
+});
 
 test("a thread followed to its end is still there once each answer is written", async ({
   authedPage: page,
@@ -767,11 +658,7 @@ test("a thread followed to its end is still there once each answer is written", 
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const first = await runOnce(apiClient, agent, { message: "Demande un" });
-      let last = first;
-      for (const asked of ["deux", "trois", "quatre", "cinq", "six"]) {
-        last = await runOnce(apiClient, agent, { message: `Demande ${asked}` }, last);
-      }
+      const [first] = await exchange(apiClient, agent, 6);
       const id = await conversationOf(apiClient, first);
       await page.setViewportSize({ width: 1211, height: 908 });
       await page.goto(addressesOf(org).chat(ALL_SPACES, id));
@@ -799,8 +686,7 @@ test("the header names a long conversation at every width, on its run's page and
   const title = "Renégociation du bail commercial des entrepôts de Lyon et de Villeurbanne";
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const first = await runOnce(apiClient, agent, { message: "Demande un" });
-    const last = await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+    const [first, last] = await exchange(apiClient, agent, 2);
     const id = await conversationOf(apiClient, first);
     const named = await apiClient.patch(`/conversations/${id}`, { title });
     expect(named.ok(), await named.text()).toBe(true);

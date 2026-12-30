@@ -227,18 +227,27 @@ export async function createAgentWithInputSchema(
   scope: string,
   name: string,
   inputProperties: Record<string, unknown>,
+  {
+    displayName = `Test Agent ${name}`,
+    required,
+    messageField,
+  }: { displayName?: string; required?: string[]; messageField?: string } = {},
 ): Promise<{ id: string }> {
   const manifest = {
     schema_version: "0.1",
     name: `${scope}/${name}`,
-    display_name: `Test Agent ${name}`,
+    display_name: displayName,
     version: "0.1.0",
     type: "agent",
     description: `E2E test agent ${name}`,
+    ...(messageField && {
+      _meta: { "dev.appstrate/interaction": { message_field: messageField } },
+    }),
     input: {
       schema: {
         type: "object",
         properties: inputProperties,
+        required,
       },
     },
   };
