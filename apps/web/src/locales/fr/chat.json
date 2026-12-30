@@ -411,8 +411,6 @@
   "recipient.namedIn": "À : {{name}}, {{space}}",
   "recipient.search": "Rechercher un agent…",
   "recipient.empty": "Aucun résultat. Seuls les agents qui prennent un message sont proposés.",
-  "recipient.space.title": "Discuter avec “{{agent}}” dans quel espace ?",
-  "recipient.space.confirm": "Discuter",
   "threads.new": "Nouvelle conversation",
   "threads.delete.title": "Supprimer cette conversation ?",
   "threads.delete.description": "« {{title}} », ses messages et ses fichiers seront définitivement supprimés. Un fichier encore utilisé par un run est conservé.",

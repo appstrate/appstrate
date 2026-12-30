@@ -367,6 +367,16 @@ describe("errorMessage", () => {
     expect(errorMessage(err)).toBe("Paramètres invalides, champ « age » : must be number");
   });
 
+  it("says that a conversation's agent takes no message, not the server's English", async () => {
+    await i18n.changeLanguage("fr");
+    const err = await problem({
+      code: "invalid_request",
+      detail: "Agent '@acme/x' takes no message in this space at the version launched",
+      param: "agent_conversation_id",
+    });
+    expect(errorMessage(err)).toBe(agentsFr["error.takesNoMessage"]);
+  });
+
   it("falls back to the generic sentence for a failure that says nothing", async () => {
     await i18n.changeLanguage("fr");
     expect(errorMessage(new ApiError("", "", 0))).toBe(fr["error.generic"]);

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import type { NewMessage, RecipientSlot } from "@appstrate/module-chat/ui";
-import { useSpaceStep } from "../../hooks/use-space-step";
-import { useSpaces } from "../../hooks/use-spaces";
+import { useMessageSpace } from "../../hooks/use-message-space";
 import { RecipientLine } from "./recipient-line";
 import { useRecipients, type OfferedAgent, type RecipientAgent } from "./use-recipients";
 
@@ -25,22 +23,17 @@ export function useRecipientChoice({
   arrived: boolean;
   onChoose: (agent: { packageId: string; spaceId: string } | null, message: NewMessage) => void;
 }): { lineFor: (current: Current | null) => RecipientSlot; step: ReactNode } {
-  const { t } = useTranslation("chat");
   const recipients = useRecipients({ enabled });
-  const { data: spaces } = useSpaces();
-  const { ask, node } = useSpaceStep();
+  const messageSpace = useMessageSpace();
 
   const choose = (current: Current | null, agent: OfferedAgent | null, take: () => NewMessage) => {
     if (!agent) return onChoose(null, take());
-    const { packageId, spaceIds } = agent;
-    const writeIn = (spaceId: string) => onChoose({ packageId, spaceId }, take());
-    if (spaceIds.length === 1) return writeIn(spaceIds[0]!);
-    ask({
-      spaces: (spaces ?? []).filter(({ id }) => spaceIds.includes(id)),
-      title: t("recipient.space.title", { agent: agent.name }),
-      confirm: t("recipient.space.confirm"),
-      ownerSpaceId: current?.packageId === packageId ? current.spaceId : null,
-      onPick: writeIn,
+    const { packageId, name, spaceIds } = agent;
+    messageSpace.choose({
+      agentName: name,
+      spaceIds,
+      opensOn: current?.packageId === packageId ? current.spaceId : null,
+      onPick: (spaceId) => onChoose({ packageId, spaceId }, take()),
     });
   };
 
@@ -57,6 +50,6 @@ export function useRecipientChoice({
           />
         );
       },
-    step: node,
+    step: messageSpace.node,
   };
 }

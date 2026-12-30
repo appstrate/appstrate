@@ -166,6 +166,9 @@ function translated(err: unknown): string | null {
     const key = CONNECTION_PINNED_KEYS[`${err.details?.level}:${err.details?.layer}`];
     return i18n.t(key ?? REFUSAL_ERROR_KEYS.connection_pinned, { ns: "agents" });
   }
+  if (err.code === "invalid_request" && err.param === "agent_conversation_id") {
+    return i18n.t("error.takesNoMessage", { ns: "agents" });
+  }
   const [first, ...others] = err.code === "validation_failed" ? fieldErrors(err) : [];
   if (!first) return refusalMessage(err);
   // An item code with no sentence keeps the server's own summary, count included.

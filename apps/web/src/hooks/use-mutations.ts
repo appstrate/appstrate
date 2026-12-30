@@ -440,6 +440,32 @@ export function useAnswerRun(run: ExchangeRun) {
   };
 }
 
+/** Launches a saved agent, its run shown in the thread: in the chat, it is a message of the conversation. */
+export function useThreadLauncher(
+  packageId: string,
+  { meta, onSent }: { meta?: MutationMeta; onSent?: (launched: EnrichedRun) => void } = {},
+) {
+  const qc = useQueryClient();
+  const conversation = useContext(ThreadConversationContext);
+  const open = useOpenNextRun();
+  const { mutateAsync, variables, error } = useRunAgent(packageId, meta);
+  const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
+    const sentFrom = window.location.pathname;
+    const launched = await mutateAsync(
+      { launch: { ...launch, agent_conversation_id: conversation?.id }, spaceId },
+      {
+        onError: (refusal) => {
+          conversation?.onFailed();
+          if (isHeadMoved(refusal)) void refreshRuns(qc);
+        },
+      },
+    );
+    onSent?.(launched);
+    await open(launched, sentFrom);
+  });
+  return { ...launcher, sent: variables?.launch, error };
+}
+
 /**
  * Sends a message to an agent, at the version `version_ref`: it goes on with the exchange the run
  * `after` ends, or opens the conversation of the chat it is sent in (`null`).
@@ -456,38 +482,19 @@ export function useSendMessage(
   },
   { onSent }: { onSent: (launched: EnrichedRun) => void },
 ) {
-  const qc = useQueryClient();
-  const conversation = useContext(ThreadConversationContext);
-  const open = useOpenNextRun();
-  const runAgent = useRunAgent(packageId ?? "", { errorHandledByCaller: true });
-  const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
-    const sentFrom = window.location.pathname;
-    const launched = await runAgent.mutateAsync(
-      { launch, spaceId },
-      {
-        onError: (refusal) => {
-          conversation?.onFailed();
-          if (isHeadMoved(refusal)) void refreshRuns(qc);
-        },
-      },
-    );
-    onSent(launched);
-    await open(launched, sentFrom);
+  const { sent, error, ...launcher } = useThreadLauncher(packageId ?? "", {
+    meta: { errorHandledByCaller: true },
+    onSent,
   });
   // The page holds it from one run to the next: what it was refused is said under the run it was for.
-  const here = (runAgent.variables?.launch.previous_response_id ?? null) === after;
+  const here = (sent?.previous_response_id ?? null) === after;
   return {
     ...launcher,
     refusal: here ? launcher.refusal : null,
-    error: here ? runAgent.error : null,
+    error: here ? error : null,
     send: (input: Record<string, unknown>) =>
       launcher.launch(
-        {
-          input,
-          previous_response_id: after ?? undefined,
-          agent_conversation_id: conversation?.id,
-          version: version_ref,
-        },
+        { input, previous_response_id: after ?? undefined, version: version_ref },
         spaceId,
       ),
   };

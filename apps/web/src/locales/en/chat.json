@@ -411,8 +411,6 @@
   "recipient.namedIn": "To: {{name}}, {{space}}",
   "recipient.search": "Search for an agent…",
   "recipient.empty": "No results. Only agents that take a message are listed.",
-  "recipient.space.title": "Chat with “{{agent}}” in which space?",
-  "recipient.space.confirm": "Chat",
   "threads.new": "New conversation",
   "threads.delete.title": "Delete this conversation?",
   "threads.delete.description": "“{{title}}”, its messages and its files will be permanently deleted. A file a run still uses is kept.",
