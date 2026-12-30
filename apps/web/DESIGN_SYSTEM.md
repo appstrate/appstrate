@@ -398,9 +398,10 @@ leads back to the sheet.
     Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
   - The title of a run whose conversation has a name is that name, here as in the chat, and in the
     browser's tab. The run's number follows it in `badge` (« Contrat Dupont · Run #12 »): the name is cut
-    before it, and in a header under 768 px stands without it nor the status, which the row under the
-    run's reply says. The way to the chat gives up its words first, under 1152 px. The name is what one
-    person wrote: never in a toast.
+    before it. In a header under 768 px the number and the status leave (the row under the run's
+    reply says them), and on a phone the agent's crumb leaves whole, tile included (`leavesNarrow`):
+    the message box names the agent. The space's tile stays. The way to the chat gives up its words
+    first, under 1152 px. The name is what one person wrote: never in a toast.
   - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
     none; they are cut before the title, down to their tiles, which stand alone once the header is
     narrow (`BAR_SPACE`). A row's page (a run, a schedule, a file)

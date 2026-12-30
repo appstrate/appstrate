@@ -746,8 +746,10 @@ describe("while the agent is read", () => {
     const fields = input({ factures: INVOICES, periode: { ...PERIOD, default: "T1" } });
     const runs = [message(1, null), message(2, 1, { version_ref: "2.0.0" })];
     let fails = true;
+    let read = Promise.resolve();
     const page = await opened(
-      (version) => {
+      async (version) => {
+        await read;
         if (version === "2.0.0" && fails) throw new ApiError("internal", "no", 500);
         return fields;
       },
@@ -763,6 +765,20 @@ describe("while the agent is read", () => {
     expect(sending(page)).toBe(false);
     await page.submit();
     expect(page.sent).toEqual([]);
+
+    // A run's event reads the agent again: the alert holds its place meanwhile.
+    const unread = "Les champs de l’agent n’ont pas pu être lus";
+    expect(page.text()).toContain(unread);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    read = promise;
+    await act(async () => {
+      void page.queryClient.refetchQueries({ predicate: ({ state }) => state.status === "error" });
+      await Bun.sleep(5);
+    });
+    expect(page.queryClient.isFetching()).toBe(1);
+    expect(page.text()).toContain(unread);
+    await act(async () => resolve());
+    await page.settle();
 
     fails = false;
     await page.press("Réessayer");

@@ -95,6 +95,19 @@ describe("the crumb of a run's agent", () => {
     ]);
   });
 
+  it("leaves a narrow header with its separator when the title is a conversation's name", async () => {
+    const narrow = async (title: string | null) => {
+      const mounted = await page(run({ ...TURN, conversation: makeConversation({ title }) }));
+      return mounted
+        .elements()
+        .filter(({ tagName }) => tagName === "LI")
+        .map(({ attributes }) => attributes.get("class")!.includes("@max-xl/bar:hidden"));
+    };
+    // Agents / the agent / the title.
+    expect(await narrow(null)).toEqual([true, true, false, false, false]);
+    expect(await narrow("Contrat Dupont")).toEqual([true, true, true, true, false]);
+  });
+
   it("is no part of a sub-run's trail, whose title names the agent", async () => {
     await page(run({ root_run_id: "run_1" }), { agent });
     expect(trail().some((entry) => entry.agent !== undefined)).toBe(false);

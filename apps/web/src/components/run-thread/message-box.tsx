@@ -291,10 +291,11 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           {error && !launcher.isPending && !launcher.refusal ? errorMessage(error) : null}
         </FieldError>
       </form>
-      {!input && agent.error && (
+      {/* Not `error`, which is empty while a run's event has the agent read again. */}
+      {!input && agent.errorUpdateCount > 0 && (
         <RetryAlert
           className="mt-2"
-          message={errorMessage(agent.error)}
+          message={t("run.message.fieldsUnread")}
           onRetry={() => void agent.refetch()}
         />
       )}

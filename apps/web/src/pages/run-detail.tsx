@@ -136,6 +136,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   // the runs list for an inline run, which has no agent page. A sub-run sits
   // under the runs that led to it instead.
   const isSubRun = run.root_run_id != null;
+  const conversationTitle = run.conversation?.title;
   const firstCrumb = isInline ? { label: t("runs.title"), href: studio("runs") } : listCrumb;
   const trail = isSubRun
     ? [
@@ -147,7 +148,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
       ]
     : isInline
       ? [firstCrumb]
-      : [firstCrumb, agentCrumb];
+      : [firstCrumb, { ...agentCrumb, leavesNarrow: !!conversationTitle }];
 
   const runCrumbLabel = runNumber
     ? t("run.breadcrumb", { number: runNumber })
@@ -158,7 +159,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     numberedTitle: runCrumbLabel,
   });
   const reference = isSubRun ? runReference(agentName(run), run) : title;
-  const conversationTitle = run.conversation?.title;
   return (
     // The Work shell gives such a page its whole height, and none of its column.
     <div data-page-fill className="flex min-h-80 flex-1 flex-col" onClick={followLink}>

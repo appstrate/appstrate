@@ -615,6 +615,7 @@
   "run.message.missing": "À remplir : {{fields}}.",
   "run.message.whichField_one": "Où mettre ce fichier ?",
   "run.message.whichField_other": "Où mettre ces fichiers ?",
+  "run.message.fieldsUnread": "Les champs de l’agent n’ont pas pu être lus : votre message ne peut pas être envoyé.",
   "run.message.fileNotTaken": "L’agent ne prend plus ce fichier : il ne sera pas envoyé.",
   "run.thread.input_one": "Entrée · {{count}} champ",
   "run.thread.input_other": "Entrée · {{count}} champs",

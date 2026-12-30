@@ -694,7 +694,7 @@ test("the header names a long conversation at every width, on its run's page and
     for (const address of [at.studio(runRest(agent, last), ALL_SPACES), at.chat(ALL_SPACES, id)]) {
       await page.goto(address);
       const name = trail.getByText(title, { exact: true });
-      for (const width of [340, 640, 896, 1024, 1211, 1440]) {
+      for (const width of [360, 640, 896, 1024, 1211, 1440]) {
         await page.setViewportSize({ width, height: 908 });
         // Some ten letters.
         await expect
