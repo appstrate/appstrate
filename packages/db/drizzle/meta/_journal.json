@@ -1084,14 +1084,7 @@
       "idx": 154,
       "version": "7",
       "when": 1798450800000,
-      "tag": "0154_run_authored_fields",
-      "breakpoints": true
-    },
-    {
-      "idx": 155,
-      "version": "7",
-      "when": 1798537200000,
-      "tag": "0155_chat_sessions_named_exchange",
+      "tag": "0154_named_conversations",
       "breakpoints": true
     }
   ]
