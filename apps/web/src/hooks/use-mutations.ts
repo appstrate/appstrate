@@ -14,11 +14,13 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
 import { ApiError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
+import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
 import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
 import { exchangeKey } from "../lib/run-exchange";
+import { followRunUpdates } from "../lib/run-updates";
 import { namedTab } from "../lib/run-panel";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
@@ -340,6 +342,31 @@ function refreshRuns(qc: QueryClient): Promise<unknown> {
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
+ * What `launch` answers, and whether its run may have ended before that answer came (`outdated`): the
+ * stream says an end once, and none that came while it was closed.
+ */
+async function launchWatched<R extends { id: string }>(launch: () => Promise<R>) {
+  const ended = new Set<string>();
+  let reopened = false;
+  const stop = followRunUpdates({
+    onUpdate: ({ id, status }) => {
+      if (isTerminalRunStatus(status)) ended.add(id);
+    },
+    onOpen: () => {
+      reopened = true;
+    },
+  });
+  try {
+    const launched = await launch();
+    return { launched, outdated: reopened || ended.has(launched.id) };
+  } finally {
+    stop();
+  }
+}
+
+type Launched = Awaited<ReturnType<typeof launchWatched<EnrichedRun>>>;
+
+/**
  * Shows the run just launched under the one it continues, from what the launch answered, nothing on
  * screen waiting for it: whether a message may follow is said as of the run it continues, and one
  * that continues none was let through as a message. From a run's page (`sentFrom`, its path) its own
@@ -353,7 +380,7 @@ function useOpenNextRun() {
   const pageHref = useRunPageLink();
   const drafts = useThreadDrafts();
   const conversation = useContext(ThreadConversationContext);
-  return (launched: EnrichedRun, sentFrom: string) => {
+  return ({ launched, outdated }: Launched, sentFrom: string) => {
     drafts.setState({ launched: launched.id });
     const exchange = exchangeKey(launched);
     const detail = (id: string | null) => runKeys.detail(orgId, launched.spaceId, id);
@@ -364,7 +391,7 @@ function useOpenNextRun() {
       agent_conversation_id: conversation?.id ?? continued?.agent_conversation_id,
     });
     // Only a reply to the last message of a conversation is one of it: its page reads which it is.
-    if (!conversation && continued?.agent_conversation_id) {
+    if (outdated || (!conversation && continued?.agent_conversation_id)) {
       void qc.invalidateQueries({ queryKey: detail(launched.id) });
     }
     qc.setQueryData<MessageRun[]>(
@@ -406,28 +433,29 @@ export function useAnswerRun(run: ExchangeRun) {
   const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
   const { mutateAsync, error } = useMutation({
-    mutationFn: async ({ reply, connectionOverrides }: RunAnswer) => {
-      const { data } = await client.POST("/api/runs/{id}/answer", {
-        params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
-        body: {
-          ...reply,
-          connection_overrides: connectionOverrides,
-          agent_conversation_id: conversation?.id,
-        },
-      });
-      return data!;
-    },
+    mutationFn: ({ reply, connectionOverrides }: RunAnswer) =>
+      launchWatched(async () => {
+        const { data } = await client.POST("/api/runs/{id}/answer", {
+          params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
+          body: {
+            ...reply,
+            connection_overrides: connectionOverrides,
+            agent_conversation_id: conversation?.id,
+          },
+        });
+        return data!;
+      }),
     onMutate: () => {
       conversation?.onSending();
       return window.location.pathname;
     },
-    onSuccess: (launched, _answer, sentFrom) => {
+    onSuccess: (answered, _answer, sentFrom) => {
       if (run.packageId) {
-        toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
+        toastWarnings({ kind: "run" }, run.packageId, answered.launched.warnings, run.spaceId);
       }
       // Stale, not refetched: the change feed moves the list on screen.
       void qc.invalidateQueries({ queryKey: paginatedRunsKeys.all, refetchType: "none" });
-      return open(launched, sentFrom);
+      return open(answered, sentFrom);
     },
     // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
     onError: () => {
@@ -456,16 +484,15 @@ export function useThreadLauncher(
     const sentFrom = window.location.pathname;
     conversation?.onSending();
     // Not a callback given to the mutation: none is called once its box is gone.
-    const launched = await mutateAsync({
-      launch: { ...launch, agent_conversation_id: conversation?.id },
-      spaceId,
-    }).catch((refusal: Error) => {
+    const answered = await launchWatched(() =>
+      mutateAsync({ launch: { ...launch, agent_conversation_id: conversation?.id }, spaceId }),
+    ).catch((refusal: Error) => {
       conversation?.onFailed();
       if (isHeadMoved(refusal)) void refreshRuns(qc);
       throw refusal;
     });
-    onSent?.(launched);
-    await open(launched, sentFrom);
+    onSent?.(answered.launched);
+    await open(answered, sentFrom);
   });
   return { ...launcher, sent: variables?.launch, error };
 }

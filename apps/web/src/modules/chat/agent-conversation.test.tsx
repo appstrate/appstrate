@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
-import type { EnrichedRun } from "@appstrate/shared-types";
+import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { mountNode, nameOf } from "../../test/mount-node.tsx";
@@ -40,7 +40,8 @@ const { orgModelFixture } = await import("../../test/org-model-fixture.ts");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
-const { refreshChatSession } = await import("../../hooks/use-global-run-sync.ts");
+const { handleSSEMessage, refreshChatSession } = await import("../../hooks/use-global-run-sync.ts");
+const { publishRunStreamOpen } = await import("../../lib/run-updates.ts");
 const { AlertDialogContent } = await import("@appstrate/ui/components/alert-dialog");
 const { DropdownMenuContent, DropdownMenuItem } =
   await import("@appstrate/ui/components/dropdown-menu");
@@ -131,6 +132,32 @@ const enter = (page: Page) =>
       nativeEvent: {},
       preventDefault() {},
     }),
+  );
+/** The organization's stream says that `run` ended. */
+const ends = (page: Page, run: EnrichedRun) =>
+  handleSSEMessage(
+    page.queryClient,
+    { schedule() {}, dispose() {} },
+    "org_1",
+    JSON.stringify({
+      operation: "UPDATE",
+      id: run.id,
+      packageId: run.packageId,
+      status: "success",
+      userId: run.userId,
+      endUserId: null,
+      orgId: "org_1",
+      spaceId: run.spaceId,
+      scheduleId: null,
+      rootRunId: null,
+      previousResponseId: run.previous_response_id,
+      exchangeId: run.exchange_id,
+      error: null,
+      modelError: null,
+      startedAt: null,
+      completedAt: null,
+      duration: null,
+    } satisfies RunUpdateEvent),
   );
 const trail = () => breadcrumbStore.getState().entries.map(({ label }) => label);
 
@@ -264,6 +291,23 @@ describe("a message sent from the chat", () => {
     expect(page.address()).toBe("POP chs_1");
     expect(page.written()).toEqual([""]);
     expect(page.reads).not.toContain("run run_4");
+  });
+
+  it("may be followed at once when its run ended before its launch was answered", async () => {
+    const runs = [...EXCHANGE];
+    const page = await chat(runs, {
+      chat: [chatOn(3)],
+      post: () => {
+        runs.push(message(4, 3));
+        ends(page, runs[3]!);
+        return { ...message(4, 3, { status: "pending" }), warnings: [] };
+      },
+    });
+    await page.type("Question 4", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.questions()).toHaveLength(4);
+    expect(page.text()).not.toContain("L’agent travaille");
   });
 
   it("names no conversation from a run's page", async () => {
@@ -1047,6 +1091,22 @@ describe("a new conversation with an agent, at its address", () => {
       [undefined, id],
       ["run_1", id],
     ]);
+  });
+
+  it.each([
+    ["its first run ended", (page: Page, run: EnrichedRun) => ends(page, run)],
+    ["the stream, back, may have missed that it ended", () => publishRunStreamOpen()],
+  ])("goes on at once when %s before its launch was answered", async (_when, meanwhile) => {
+    const page = await open({
+      launch: (one) => {
+        const answer = page.accept(one);
+        meanwhile(page, page.runs[0]!);
+        return { ...answer, status: "pending" };
+      },
+    });
+    await page.send("Question 1");
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.text()).not.toContain("L’agent travaille");
   });
 
   it("goes on under its first run without reading again what the agent asks for", async () => {
