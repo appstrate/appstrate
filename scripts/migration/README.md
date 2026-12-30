@@ -29,6 +29,7 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0078`](#0078-chat-messages-as-runs)                                | Every chat message becomes a run             | Release after `beta.77`, after `0076`     | Yes               |
 | [`0079`](#0079-the-direct-call-out-of-agent-drafts)                  | Drafts lose `call_integration_tool`          | Release after `beta.77`, after `0078`     | Yes               |
 | [`0080`](#0080-the-retired-api-integrations)                         | Retired integrations to their organizations  | Release after `beta.77`, after `0079`     | Yes               |
+| [`0081`](#0081-the-message-of-an-assistant)                          | An assistant's text becomes its message      | Release after `beta.77`, after `0080`     | Yes               |
 
 ## The upgrade floor
 
@@ -130,7 +131,9 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
    [`0078`](#0078-chat-messages-as-runs), each dry run then `--apply`. The release refuses to boot,
    naming the script, while either has work left. An instance that ran a build of `main` since
    `v1.0.0-beta.77` runs [`0079`](#0079-the-direct-call-out-of-agent-drafts) next; elsewhere it has
-   nothing to do. Last, [`0080`](#0080-the-retired-api-integrations), on every instance.
+   nothing to do. Then [`0080`](#0080-the-retired-api-integrations), on every instance. Last,
+   [`0081`](#0081-the-message-of-an-assistant), on an instance that ran a build of `main` as well;
+   elsewhere it has nothing to do.
 4. Start the release. From here on, going back to `v1.0.0-beta.77` means restoring the dump of step 1:
    no older release reads a conversation `0078` converted, or that a new message was added to.
 5. With the app serving, run [`0077`](#0077-run_and_wait-calls-renamed-start_run).
@@ -970,6 +973,40 @@ SELECT integration_package_id, count(*) FROM integration_connections GROUP BY 1 
 Rollback: restore the `pg_dump`. The former archives stay in the storage, which
 `scripts/storage-orphans.ts` lists.
 
+## `0081`: the message of an assistant
+
+**Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after `0080` and drizzle
+`0156`: the release refuses to boot while an assistant, one of its schedules or one of its runs is left
+(the `0081` entry of `PENDING_DATA_SCRIPTS`). An instance that goes from one release to the next has
+nothing pending: no release created an assistant in the former form, and `0078` creates them in this
+one.** Staging applies it unattended.
+
+Outside the chat, a build of `main` gave a personal assistant what it was told as two parameters,
+`message` and `history`. An agent now takes a message beside its parameters. The script moves:
+
+| What           | From                                | To                                                               |
+| -------------- | ----------------------------------- | ---------------------------------------------------------------- |
+| Its definition | The two fields of `input`           | A required message, with attachments (`_meta`)                   |
+| Its settings   | Values and locks stored for the two | Removed. A stored text goes to the schedules that relied on it   |
+| Its schedules  | `input.message`                     | `package_schedules.message`; whatever else the input holds stays |
+| Its runs       | `input.message`, `input.history`    | `runs.message`, `runs.message_authored`, `runs.reported_history` |
+
+The runs of a deleted assistant are converted too. A blank text is no message. A history that holds a
+line other than `{ role: user or assistant, text }` stays whole in the input, and the report counts
+these lines. An assistant whose owner removed both fields takes no message: it is left as it is, with
+its schedules and runs, and counted. No other agent is touched, nor its versions, schedules or runs:
+their fields keep the text they hold, and they run as before.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0081-assistant-message.ts [--apply]`; under
+PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one transaction, prints
+`0081: APPLIED — committed.` and exits 1 while a row is left; run again, it changes nothing. 200,000
+runs to convert took 13 s on an embedded database.
+
+**To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
+that is on fails with `message_required`: its owner writes the message, or turns it off.
+
+Rollback: restore the `pg_dump`. An older build reads none of the columns the script writes.
+
 ## Drizzle `0132` to `0134` (no data script)
 
 None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the
@@ -1111,3 +1148,4 @@ rows.
 | 0078 | not yet             | chat messages converted to runs of their author's assistant; boot guard ([section](#0078-chat-messages-as-runs))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0079 | not yet             | `call_integration_tool` taken out of agent drafts; boot guard ([section](#0079-the-direct-call-out-of-agent-drafts))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0080 | not yet             | `@appstrate/calendly`, `@appstrate/canva`, `@appstrate/dropbox`, `@appstrate/fathom`, `@appstrate/firecrawl`, `@appstrate/github`, `@appstrate/google-calendar`, `@appstrate/google-sheets`, `@appstrate/jira`, `@appstrate/mailchimp` and `@appstrate/notion` handed to the organizations that use them; boot guard ([section](#0080-the-retired-api-integrations))                                                                                                                                                                                                                                                                                                                                       |
+| 0081 | not yet             | what personal assistants are told moved from their parameters to their message; boot guard ([section](#0081-the-message-of-an-assistant))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |

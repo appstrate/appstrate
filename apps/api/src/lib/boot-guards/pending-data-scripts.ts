@@ -204,6 +204,52 @@ export const RETIRED_API_INTEGRATIONS = [
   "@appstrate/notion",
 ] as const;
 
+/** Over a `line` of a stored `history`: a message, which is a role, a text and nothing else. */
+const HISTORY_LINE = sql`(CASE jsonb_typeof(line) WHEN 'object' THEN
+  line ->> 'role' IN ('user', 'assistant') AND jsonb_typeof(line -> 'text') = 'string'
+  AND line - 'role' - 'text' = '{}' END IS TRUE)`;
+
+/** Over `runs r`: the `history` of its input is a list of messages, or an empty one. */
+const HISTORY = sql`(CASE jsonb_typeof(r.input -> 'history') WHEN 'array' THEN NOT EXISTS (
+  SELECT 1 FROM jsonb_array_elements(r.input -> 'history') line WHERE NOT ${HISTORY_LINE})
+  ELSE false END)`;
+
+/** Over `packages p`: it declares no message, and holds a field the platform gave an assistant. */
+const ASSISTANT_FIELDS = sql`(p.draft_manifest #> '{_meta,dev.appstrate/interaction,message}' IS NULL
+  AND (p.draft_manifest @> '{"input": {"schema": {"properties": {
+      "message": {"type": "string", "maxLength": 100000}}}}}'
+    OR p.draft_manifest @> '{"input": {"schema": {"properties": {
+      "history": {"type": "array", "items": {"properties": {"role": {}, "text": {}}}}}}}}'))`;
+
+/** Over `packages p`, an assistant: once `0081` has run, none of its launches goes without a message. */
+const MESSAGE_REQUIRED = sql`COALESCE(${ASSISTANT_FIELDS} OR p.draft_manifest @>
+  '{"_meta": {"dev.appstrate/interaction": {"message": {"required": true}}}}', false)`;
+
+/**
+ * What `scripts/migration/0081-assistant-message.ts` moves, which it imports: the `0081` entry
+ * counts exactly the rows the script changes. The schedules and runs of an assistant that may be
+ * launched without a message are out of it: a parameter of theirs may have either name, and what a
+ * member calls it must refuse no boot. Deleted with that entry.
+ */
+export const ASSISTANT_MESSAGE = {
+  /** Over `packages p`. The fields are told by their form: an owner may name a parameter `message`. */
+  definitions: sql`(${ASSISTANT_FIELDS}
+    AND EXISTS (SELECT 1 FROM spaces s WHERE s.assistant_package_id = p.id))`,
+  /** Over `package_schedules ps`: one whose text, blank or not, is still in its input. */
+  schedules: sql`(ps.message IS NULL AND jsonb_typeof(ps.input -> 'message') = 'string'
+    AND EXISTS (SELECT 1 FROM spaces s JOIN packages p ON p.id = s.assistant_package_id
+      WHERE p.id = ps.package_id AND ${MESSAGE_REQUIRED}))`,
+  /** Over `runs r`: outside the chat, its text or its history still in its input. */
+  runs: sql`(r.of_assistant AND r.message_session_id IS NULL
+    AND r.message IS NULL AND r.reported_history IS NULL
+    AND (jsonb_typeof(r.input -> 'message') = 'string' OR ${HISTORY})
+    AND NOT EXISTS (SELECT 1 FROM spaces s JOIN packages p ON p.id = s.assistant_package_id
+      WHERE p.id = r.package_id AND NOT ${MESSAGE_REQUIRED}))`,
+  history: HISTORY,
+  historyLine: HISTORY_LINE,
+  required: MESSAGE_REQUIRED,
+};
+
 /**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. An entry goes with everything its `removeWhen` names, once the upgrade floor
@@ -377,6 +423,27 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "the upgrade floor reaches the release that ships `0080`: delete this entry, " +
       "`RETIRED_API_INTEGRATIONS`, the script, " +
       "`scripts/test/0080-retire-api-integrations.test.ts` and the `0080` section of " +
+      "`scripts/migration/README.md`.",
+  },
+  {
+    script: "scripts/migration/0081-assistant-message.ts",
+    opens: { migration: "0156" },
+    // The assistants, schedules and runs `0081` changes (`ASSISTANT_MESSAGE`).
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT ((SELECT count(*) FROM packages p WHERE ${ASSISTANT_MESSAGE.definitions})
+          + (SELECT count(*) FROM package_schedules ps WHERE ${ASSISTANT_MESSAGE.schedules})
+          + (SELECT count(*) FROM runs r WHERE ${ASSISTANT_MESSAGE.runs}))::int AS pending`,
+      ),
+    consequence:
+      "Assistants still take what they are told outside the chat as a parameter named `message`, " +
+      "and their schedules and runs hold it there. It is now a parameter like any other: such an " +
+      "assistant is sent no message, and a run of it shows none.",
+    removeWhen:
+      "the upgrade floor reaches the release that ships `0081`: delete this entry, " +
+      "`ASSISTANT_MESSAGE` and the predicates it is made of, the script, " +
+      "`scripts/test/0081-assistant-message.test.ts` and the `0081` section of " +
       "`scripts/migration/README.md`.",
   },
 ];
