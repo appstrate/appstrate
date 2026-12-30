@@ -18,7 +18,7 @@ import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
 import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
-import { conversationKey } from "../lib/run-conversation";
+import { exchangeKey } from "../lib/run-exchange";
 import { namedTab } from "../lib/run-panel";
 import { scopeHeader } from "../lib/scoping-headers";
 import i18n from "../i18n";
@@ -27,7 +27,7 @@ import {
   agentsKeys,
   runKeys,
   paginatedRunsKeys,
-  runConversationKeys,
+  runExchangeKeys,
   runTreeKeys,
   invalidateLibraries,
   invalidatePackageFiles,
@@ -49,7 +49,7 @@ import {
 import { ThreadConversationContext, useThreadDrafts } from "../components/run-thread/thread-drafts";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";
-import type { MessageRun } from "./use-run-conversation";
+import type { MessageRun } from "./use-run-exchange";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
@@ -330,8 +330,8 @@ export function useCancelRun() {
 /** What a run a member settles moves; settled once what is on screen has read it. */
 function refreshRuns(qc: QueryClient): Promise<unknown> {
   return Promise.all([
-    ...[runKeys.all, paginatedRunsKeys.all, runTreeKeys.all, runConversationKeys.all].map(
-      (queryKey) => qc.invalidateQueries({ queryKey }),
+    ...[runKeys.all, paginatedRunsKeys.all, runTreeKeys.all, runExchangeKeys.all].map((queryKey) =>
+      qc.invalidateQueries({ queryKey }),
     ),
     invalidatePaths(qc, ["/api/orgs/{orgId}/runs"]),
   ]);
@@ -355,7 +355,7 @@ function useOpenNextRun() {
   const conversation = useContext(ThreadConversationContext);
   return (launched: EnrichedRun, sentFrom: string) => {
     drafts.setState({ launched: launched.id });
-    const exchange = conversationKey(launched);
+    const exchange = exchangeKey(launched);
     const detail = (id: string | null) => runKeys.detail(orgId, launched.spaceId, id);
     const continued = qc.getQueryData<EnrichedRun>(detail(launched.previous_response_id));
     qc.setQueryData<EnrichedRun>(detail(launched.id), {
@@ -368,7 +368,7 @@ function useOpenNextRun() {
       void qc.invalidateQueries({ queryKey: detail(launched.id) });
     }
     qc.setQueryData<MessageRun[]>(
-      runConversationKeys.of(orgId, exchange),
+      runExchangeKeys.of(orgId, exchange),
       (runs) => runs && [launched, ...runs.filter(({ id }) => id !== launched.id)],
     );
     // Read live: the reader may have changed tab, or page, while the launch was on its way.
@@ -385,7 +385,7 @@ function useOpenNextRun() {
     // The lists follow the run as it goes (`useGlobalRunSync`). The one it continues may have asked:
     // its detail says that it was answered.
     return Promise.all([
-      qc.invalidateQueries({ queryKey: runConversationKeys.of(orgId, exchange) }),
+      qc.invalidateQueries({ queryKey: runExchangeKeys.of(orgId, exchange) }),
       qc.invalidateQueries({ queryKey: detail(launched.previous_response_id) }),
     ]);
   };
@@ -520,7 +520,7 @@ export function useDeleteAgentRuns(packageId: string) {
       }
       qc.invalidateQueries({ queryKey: paginatedRunsKeys.all });
       qc.invalidateQueries({ queryKey: runTreeKeys.all });
-      qc.invalidateQueries({ queryKey: runConversationKeys.all });
+      qc.invalidateQueries({ queryKey: runExchangeKeys.all });
       qc.invalidateQueries({ queryKey: packageKeys.family("agents") });
       qc.invalidateQueries({ queryKey: agentsKeys.all });
     },

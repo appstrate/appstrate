@@ -39,9 +39,9 @@ export const runUpdateEventSchema = z.object({
   scheduleId: z.string().nullable(),
   /** The root of the run tree the run belongs to (`RunWireDto.root_run_id`). */
   rootRunId: z.string().nullable(),
-  /** The run it continues, and the one that opened their conversation. */
+  /** The run it continues, and the one that opened their exchange. */
   previousResponseId: z.string().nullable(),
-  conversationId: z.string().nullable(),
+  exchangeId: z.string().nullable(),
   error: z.string().nullable(),
   // The `model_error_*` columns, when the run failed on a model call (`RunModelError`).
   modelError: z
@@ -234,7 +234,7 @@ export function runUpdateToRunPatch(evt: RunUpdateEvent): Partial<RunWireDto> {
     scheduleId: evt.scheduleId,
     root_run_id: evt.rootRunId,
     previous_response_id: evt.previousResponseId,
-    conversation_id: evt.conversationId,
+    exchange_id: evt.exchangeId,
     error: evt.error,
     model_error: runModelErrorWire({
       terminalError: evt.error,

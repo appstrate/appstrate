@@ -33,7 +33,7 @@ describeRequiresPostgres("a message that finishes", () => {
         status: "success",
         startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute)),
         previousRunId,
-        conversationId: previousRunId && high,
+        exchangeId: previousRunId && high,
       });
     // The higher key is written first: a scan that is not ordered meets it first.
     const [low, high] = ["run_a", "run_b"];

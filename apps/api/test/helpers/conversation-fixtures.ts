@@ -21,7 +21,7 @@ export async function seedTurn(
     taskStored = true,
     ...overrides
   }: Partial<Parameters<typeof seedRun>[0]> & {
-    previous?: Pick<RunRow, "id" | "conversationId">;
+    previous?: Pick<RunRow, "id" | "exchangeId">;
     /** Whether its transcript holds the message that launched it. */
     taskStored?: boolean;
   } = {},
@@ -36,7 +36,7 @@ export async function seedTurn(
     ...(previous
       ? {
           previousRunId: previous.id,
-          conversationId: previous.conversationId ?? previous.id,
+          exchangeId: previous.exchangeId ?? previous.id,
         }
       : {}),
     ...overrides,

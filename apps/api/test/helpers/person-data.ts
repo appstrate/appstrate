@@ -184,7 +184,7 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
     composed,
     await inline(erase, { originRunId: scheduled.id }),
     await inline(erase, { originRunId: composed.id, rootRunId: composed.id }),
-    await inline(erase, { previousRunId: composed.id, conversationId: composed.id }),
+    await inline(erase, { previousRunId: composed.id, exchangeId: composed.id }),
     await inline(erase, {}),
   ];
   await appendTranscriptEntries({ orgId }, { runId: composed.id }, [said("assistant", erase)]);

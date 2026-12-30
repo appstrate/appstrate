@@ -67,6 +67,7 @@ import { prepareAndExecuteRun } from "../../../src/services/run-pipeline.ts";
 import { loadModulesFromInstances, resetModules } from "../../../src/lib/modules/module-loader.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 import { listFilesIn } from "../../helpers/files.ts";
+import { statementsOf } from "../../helpers/query-plans.ts";
 import { restoreDiscoveredModules } from "../../helpers/test-modules.ts";
 import { inlineAgentManifest, seedDefaultOrgModel } from "../../helpers/run-connection-fixtures.ts";
 import { runTranscript } from "../../helpers/transcript.ts";
@@ -2362,6 +2363,33 @@ describe("files service + routes", () => {
     expect(
       (await listFilesIn(scope, strangerActor, {}, NO_GRANTS)).data.map((d) => d.id),
     ).not.toContain(doc.id);
+  });
+
+  it("runs the same statements, however many detached files there are", async () => {
+    const reader = await seedRunRow(scope);
+    /** What releasing `count` detached files, and as many a run still reads, executes. */
+    const sqlFor = async (count: number): Promise<string[]> => {
+      const detachedIds: string[] = [];
+      for (let n = 0; n < count; n++) {
+        const runId = await seedRunRow(scope);
+        const { row: dropped } = await publishStream(scope, runId, "dropped.txt", "a");
+        const { row: kept } = await publishStream(scope, runId, "kept.txt", "b");
+        await db
+          .insert(fileLinks)
+          .values({ fileId: kept.id, consumerRunId: reader, orgId: ctx.orgId });
+        await db.update(files).set({ runId: null }).where(eq(files.runId, runId));
+        detachedIds.push(dropped.id, kept.id);
+      }
+      const statements = await statementsOf(() =>
+        detachOrDeleteContainedFiles({ detachedIds, orgId: ctx.orgId }),
+      );
+      return statements
+        .map((statement) => statement.sql)
+        .filter((text) => !text.startsWith('insert into "storage_deletion_jobs"'));
+    };
+
+    expect(await sqlFor(3)).toEqual(await sqlFor(1));
+    expect(await db.$count(files)).toBe(4);
   });
 
   it("a consumer run in another space protects a file from none of its own space's deletions", async () => {

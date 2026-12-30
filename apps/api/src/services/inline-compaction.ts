@@ -15,12 +15,13 @@
  * in this repo.
  */
 
-import { and, eq, lt, notInArray, sql, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
 import { logger } from "../lib/logger.ts";
 import type { PeriodicJob } from "../lib/periodic-job.ts";
+import { inIds } from "../lib/sql-lists.ts";
 import { getInlineRunLimits } from "./run-limits.ts";
 
 // ---------------------------------------------------------------------------
@@ -40,8 +41,7 @@ interface CompactionResult {
 export async function compactInlineRuns(retentionDays: number): Promise<CompactionResult> {
   const cutoff = new Date(Date.now() - retentionDays * 86_400_000);
 
-  // 1. Find candidate shadow ids (needed BEFORE the UPDATE so we can scope
-  //    the log-deletion join; also lets tests assert on which rows moved).
+  // 1. Find candidate shadow ids, once: both steps below act on the same rows.
   //
   //    Exclude shadows that still have an active run — compacting under a
   //    running job would truncate its logs mid-flight. Operators who lower
@@ -73,7 +73,21 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
 
   const candidateIds = candidates.map((c) => c.id);
 
-  // 2. NULL the manifest + prompt on the shadow rows.
+  // 2. Delete the transcript entries of their runs. Keep the `runs` rows intact.
+  //    Before the packages are emptied: an emptied one is no candidate any more,
+  //    so a pass cut short between the two would leave its transcripts for ever.
+  const deletedEntries = await db
+    .delete(transcriptEntries)
+    .where(
+      inArray(
+        transcriptEntries.runId,
+        db.select({ id: runs.id }).from(runs).where(inIds(runs.packageId, candidateIds)),
+      ),
+    )
+    .returning({ id: transcriptEntries.id });
+  const deletedTranscriptEntries = deletedEntries.length;
+
+  // 3. NULL the manifest + prompt on the shadow rows.
   await db
     .update(packages)
     .set({
@@ -81,32 +95,7 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
       draftContent: "",
       updatedAt: new Date(),
     })
-    .where(inArray(packages.id, candidateIds));
-
-  // 3. Delete the transcript entries of their terminal runs. Keep the `runs` rows
-  //    intact.
-  //    Belt-and-braces: the candidate query already rejects shadows with
-  //    active runs, but filtering again here ensures a run that just flipped
-  //    to running between the two selects still keeps its logs.
-  const affectedRuns = await db
-    .select({ id: runs.id })
-    .from(runs)
-    .where(
-      and(
-        inArray(runs.packageId, candidateIds),
-        notInArray(runs.status, [...activeRunStatusValues]),
-      ),
-    );
-
-  let deletedTranscriptEntries = 0;
-  if (affectedRuns.length > 0) {
-    const runIds = affectedRuns.map((r) => r.id);
-    const deletedEntries = await db
-      .delete(transcriptEntries)
-      .where(inArray(transcriptEntries.runId, runIds))
-      .returning({ id: transcriptEntries.id });
-    deletedTranscriptEntries = deletedEntries.length;
-  }
+    .where(inIds(packages.id, candidateIds));
 
   logger.info("Inline compaction finished", {
     compactedPackages: candidateIds.length,

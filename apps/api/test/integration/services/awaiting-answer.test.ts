@@ -160,7 +160,7 @@ describe("whom a run waits for", () => {
     it(`launched ${by}: ${awaits ?? "nobody"}`, async () => {
       for (const { state, row, continued, waits } of STATES) {
         const id = await ask(row);
-        if (continued) await seed({ previousRunId: id, conversationId: id, status: continued });
+        if (continued) await seed({ previousRunId: id, exchangeId: id, status: continued });
         expect({ state, run: await awaited(id), lists: await listedTo(id) }).toEqual({
           state,
           run: waits ? awaits : null,

@@ -37,11 +37,20 @@ export function ExchangeScope({
  * What showing a run of the exchange does: it is read, and what it publishes when it is the one
  * `live`. Keyed by it: what one published says nothing of the next.
  */
-export function ShownRun({ runId, live }: { runId: string; live: boolean }) {
+export function ShownRun({
+  runId,
+  live,
+  unreadAbove,
+}: {
+  runId: string;
+  live: boolean;
+  /** Reading it reads others, above it. */
+  unreadAbove: boolean;
+}) {
   const { data, isPlaceholderData } = useRun(runId);
   // A list's row may stand in for the run.
   const run = isPlaceholderData ? undefined : data;
-  useReadShownRun(run);
+  useReadShownRun(run, unreadAbove);
   useRefreshOnPublishedFiles(useRunTranscriptIn(live ? run : undefined), runId, run?.spaceId);
   return null;
 }

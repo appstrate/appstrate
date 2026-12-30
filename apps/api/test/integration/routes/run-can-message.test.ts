@@ -27,7 +27,7 @@ import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts
 import { db, truncateAll } from "../../helpers/db.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { enteringSpace, everyPermission, messageHeaders } from "../../helpers/message-headers.ts";
-import { sessionOf, statementsOf } from "../../helpers/query-plans.ts";
+import { everySession, sessionOf, statementsOf } from "../../helpers/query-plans.ts";
 import { inlineAgentManifest } from "../../helpers/run-connection-fixtures.ts";
 import { scriptedRuns, scriptModel, seedScriptedModel } from "../../helpers/scripted-model.ts";
 import {
@@ -611,8 +611,8 @@ describe("a run's can_message", () => {
     ["an error of the platform", internalError()],
   ])("is not false on %s: the read fails", async (_, error) => {
     const { id } = await ran()();
-    const { prepareQuery } = sessionOf(db);
-    const session = spyOn(sessionOf(db), "prepareQuery").mockImplementation(function (
+    const { prepareQuery } = everySession;
+    const session = spyOn(everySession, "prepareQuery").mockImplementation(function (
       this: unknown,
       ...args
     ) {

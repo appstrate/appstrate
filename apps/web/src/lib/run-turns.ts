@@ -6,23 +6,25 @@ import { shownRunNumber } from "./run-title";
 import { VERSION_DRAFT } from "./version-selector";
 
 /** What a run says of the one it continues. */
-type RunTurn = Pick<EnrichedRun, "previous_response_id" | "previous_run" | "conversation_id">;
+type RunTurn = Pick<EnrichedRun, "previous_response_id" | "previous_run" | "exchange_id">;
 
-/** The run it continued was deleted: its conversation alone still says there was one. */
-function lostPreviousTurn(run: Pick<RunTurn, "previous_response_id" | "conversation_id">) {
-  return !!run.conversation_id && !run.previous_response_id;
+/** The run it continued was deleted: its exchange alone still says there was one. */
+function lostPreviousTurn(run: Pick<RunTurn, "previous_response_id" | "exchange_id">) {
+  return !!run.exchange_id && !run.previous_response_id;
 }
 
 /**
- * The run `run` continues, in words, and that run when there is one to open: none once deleted, none
- * when the reader may not read it. Null for a run that continues none.
+ * The run `run` continues, in words and by its number when it has one to show, and that run when
+ * there is one to open: none once deleted, none when the reader may not read it. Null for a run that
+ * continues none.
  */
 export function describePreviousTurn(
   run: RunTurn,
   t: TFunction,
-): { words: string; previous: RelatedRun | null } | null {
+): { words: string; number: number | null; previous: RelatedRun | null; deleted: boolean } | null {
   if (lostPreviousTurn(run)) {
-    return { words: t("runs.continuesDeleted", { ns: "agents" }), previous: null };
+    const words = t("runs.continuesDeleted", { ns: "agents" });
+    return { words, number: null, previous: null, deleted: true };
   }
   if (!run.previous_response_id) return null;
   const previous = run.previous_run;
@@ -30,7 +32,7 @@ export function describePreviousTurn(
   const words = number
     ? t("runs.continues", { ns: "agents", number })
     : t("runs.continuesOther", { ns: "agents" });
-  return { words, previous };
+  return { words, number, previous, deleted: false };
 }
 
 /** Why the server is sure to refuse a replay of `run` for the run it continues; null otherwise. */

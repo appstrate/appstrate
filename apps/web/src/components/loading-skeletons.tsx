@@ -39,7 +39,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { COMPOSER_FRAME_CLASS, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
+import {
+  AgentTurn,
+  COMPOSER_FRAME_CLASS,
+  THREAD_COLUMN_CLASS,
+} from "@appstrate/ui/transcript/turn";
+import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
@@ -353,16 +358,30 @@ export function ThreadAnswerSkeleton() {
 
 /**
  * A run's thread, on its way, in `ThreadScroller`'s box, which keeps the room of its scrollbar.
- * `numbered`, as its parts are.
+ * `numbered`, as its parts are; `wordless`: its run was told nothing, and opens on what it did.
  */
-export function ThreadSkeleton({ numbered = true }: { numbered?: boolean }) {
+export function ThreadSkeleton({
+  numbered = true,
+  wordless = false,
+}: {
+  numbered?: boolean;
+  wordless?: boolean;
+}) {
+  // Which run it is.
+  const row = numbered && <SkeletonLine className="ml-auto w-24 text-xs" />;
   return (
     <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
       <ThreadColumn>
-        <ExchangeSkeleton said="w-2/5" {...ANSWER}>
-          {/* Which run it is. */}
-          {numbered && <SkeletonLine className="ml-auto w-24 text-xs" />}
-        </ExchangeSkeleton>
+        {wordless ? (
+          <AgentTurn>
+            <ThreadAnswerSkeleton />
+            <TurnFooter>{row}</TurnFooter>
+          </AgentTurn>
+        ) : (
+          <ExchangeSkeleton said="w-2/5" {...ANSWER}>
+            {row}
+          </ExchangeSkeleton>
+        )}
       </ThreadColumn>
     </Waiting>
   );

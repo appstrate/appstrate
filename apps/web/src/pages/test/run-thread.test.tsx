@@ -33,9 +33,8 @@ afterEach(() => {
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { paginatedRunsKeys, runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
+const { paginatedRunsKeys, runExchangeKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
-const { makeConversation } = await import("../../test/run-fixture.ts");
 const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
 const { handleSSEMessage } = await import("../../hooks/use-global-run-sync.ts");
@@ -43,7 +42,7 @@ const { RunLaunchRecovery } = await import("../../components/run-launch-recovery
 const { MissingConnectionsModal } = await import("../../components/missing-connections-modal.tsx");
 const { Modal } = await import("../../components/modal.tsx");
 const { ErrorState } = await import("../../components/page-states.tsx");
-const { TextSkeleton } = await import("../../components/loading-skeletons.tsx");
+const { TextSkeleton, ThreadSkeleton } = await import("../../components/loading-skeletons.tsx");
 const { ConfirmModal } = await import("../../components/confirm-modal.tsx");
 const { RunModal } = await import("../../components/run-modal.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
@@ -83,7 +82,7 @@ const ENDED: Omit<RunUpdateEvent, "id" | "previousResponseId"> = {
   spaceId: "spc_a",
   scheduleId: null,
   rootRunId: null,
-  conversationId: "run_1",
+  exchangeId: "run_1",
   error: null,
   modelError: null,
   startedAt: null,
@@ -174,22 +173,64 @@ describe("the parts of a thread", () => {
     }
   });
 
-  it("open nowhere before it is known whether others follow the run of the address", async () => {
-    const opener = (total: number) =>
-      message(1, null, { conversation: makeConversation({ total }) });
-    for (const [first, at, exchange, start] of [
-      [opener(1), "run_1", "held", "end"],
-      [opener(2), "run_1", "held", "run"],
-      [opener(2), "run_2", "held", undefined],
-      [opener(2), "run_2", "failed", "run"],
-    ] as const) {
-      const page = await view([first, message(2, 1)], { at, exchange });
-      expect(page.propsOf(ThreadScroller)[0]?.start).toBe(start);
+  it.each<[string, EnrichedRun[], string, string]>([
+    ["a finished run no one continued", [message(1, null)], "run_1", "end"],
+    ["a finished run others follow", [message(1, null), message(2, 1)], "run_1", "run"],
+    ["the last one, finished", [message(1, null), message(2, 1)], "run_2", "end"],
+    [
+      "the last one, in progress",
+      [message(1, null), message(2, 1, { status: "running" })],
+      "run_2",
+      "end",
+    ],
+  ])("open once, when the exchange is read: %s", async (_what, runs, at, start) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const page = await view(runs, { at, exchange: promise });
+    expect(page.propsOf(ThreadSkeleton)).toHaveLength(1);
+    expect(page.propsOf(ThreadScroller)).toEqual([]);
+    await act(async () => resolve());
+    await page.settle();
+    expect(page.propsOf(ThreadSkeleton)).toEqual([]);
+    expect(page.propsOf(ThreadScroller)[0]).toMatchObject({ runId: at, start });
+  });
+
+  it("open on the run of the address when the exchange cannot be read, and stay while it is again", async () => {
+    for (const at of ["run_1", "run_2"]) {
+      const shown: Parameters<typeof view>[1] = { at, exchange: "failed" };
+      const page = await view([message(1, null), message(2, 1)], shown);
+      expect(page.propsOf(ThreadScroller)[0]).toMatchObject({ runId: at, start: "run" });
+      const [part] = page.parts();
+      shown.exchange = "held";
+      await page.press("Réessayer");
+      expect(page.propsOf(ThreadSkeleton)).toEqual([]);
+      expect(page.parts()).toEqual([part!]);
     }
   });
 
+  it("open at once on a first run that goes, or that no one can continue, and stay as it ends", async () => {
+    const remote = await view([message(1, null, { runOrigin: "remote" })], { exchange: "held" });
+    expect(remote.propsOf(ThreadScroller)[0]?.start).toBe("end");
+    const runs = [message(1, null, { status: "running" })];
+    const page = await view(runs, { exchange: "held" });
+    const [part] = page.parts();
+    expect(page.propsOf(ThreadScroller)[0]?.start).toBe("end");
+    await page.moves(() => Object.assign(runs[0]!, { status: "success" }));
+    expect(page.reads).toContain("exchange");
+    expect(page.propsOf(ThreadSkeleton)).toEqual([]);
+    expect(page.parts()).toEqual([part!]);
+  });
+
+  it.each<[string, EnrichedRun, boolean]>([
+    ["a task", message(1, null, TASK), true],
+    ["a message", message(1, null), false],
+    ["the answer to a task's question", message(2, 1, TASK), false],
+  ])("wait under the shape they will have: %s", async (_what, run, wordless) => {
+    const page = await view([run], { exchange: "held" });
+    expect(page.propsOf(ThreadSkeleton)).toMatchObject([{ wordless }]);
+  });
+
   it("end on which run they are, one alone in its exchange as any other", async () => {
-    const runs = [message(1, null, { conversation: makeConversation({ total: 1 }) })];
+    const runs = [message(1, null)];
     const page = await view(runs);
     const alone = `Question 1Message de l’agentRéponse 1Trace${ofRun(1)}`;
     expect(page.said()).toBe(alone);
@@ -844,18 +885,14 @@ describe("the read state", () => {
     const messages = [message(1, null), message(2, 1, { status: "running" })];
     const page = await view(messages);
     expect(markedRead()).toEqual([]);
-    const conversation = makeConversation({ total: 2, unread: true });
-    await page.moves(() =>
-      Object.assign(messages[1]!, { status: "success", unread: true, conversation }),
-    );
+    await page.moves(() => Object.assign(messages[1]!, { status: "success", unread: true }));
     await page.moves(() => {});
     expect(markedRead()).toEqual(["run_2"]);
   });
 
   it("reads the last run of the branch too, once its exchange is, not one of another branch", async () => {
-    const failed = { conversation: makeConversation({ total: 4 }) };
     const runs = [
-      message(1, null, { status: "failed", error: "Quota épuisé", ...failed }),
+      message(1, null, { status: "failed", error: "Quota épuisé" }),
       message(2, 1, { unread: true }),
       message(3, 1, { unread: true }),
       message(4, 3, { unread: true }),
@@ -1494,6 +1531,44 @@ describe("a run on screen", () => {
     expect(page.said()).toMatch(/Réponse 1.*Run #1.*Réponse 2.*Run #2/);
   });
 
+  it.each([
+    ["ended", "its exchange", { start: "run", at: "exchange" }],
+    ["ended", "itself", { start: "run", at: "exchange" }],
+    ["goes", "itself", { start: "end", at: "run" }],
+  ] as const)(
+    "opens where it stays, from a list's row that says it goes: it %s, first read %s",
+    async (state, first, { start, at }) => {
+      const reads = {
+        run: Promise.withResolvers<void>(),
+        exchange: Promise.withResolvers<void>(),
+      };
+      const goes = message(1, null, { status: "running" });
+      const elsewhere = message(9, null, { runOrigin: "remote" });
+      const page = await view(
+        state === "goes" ? [goes, elsewhere] : [message(1, null), message(2, 1), elsewhere],
+        { held: { run_1: reads.run.promise }, exchange: reads.exchange.promise },
+      );
+      listed(page, goes);
+      await page.go(agentPage("run_1"));
+      for (const read of first === "itself"
+        ? (["run", "exchange"] as const)
+        : (["exchange", "run"] as const)) {
+        expect(page.propsOf(ThreadSkeleton)).toHaveLength(1);
+        reads[read].resolve();
+        await act(() => Bun.sleep(20));
+        if (read === at) break;
+      }
+      const scroller = { runId: "run_1", start };
+      expect(page.propsOf(ThreadSkeleton)).toEqual([]);
+      expect(page.propsOf(ThreadScroller)[0]).toMatchObject(scroller);
+      reads.run.resolve();
+      reads.exchange.resolve();
+      await page.settle();
+      expect(page.propsOf(ThreadScroller)[0]).toMatchObject(scroller);
+      expect(page.parts()).toHaveLength(state === "goes" ? 1 : 2);
+    },
+  );
+
   it.each(["spc_a", "all"] as const)(
     "outlives a read that fails (%s), with what is being written, never one that is refused",
     async (space) => {
@@ -1839,7 +1914,7 @@ describe("the message box", () => {
         await page.go(traceOf("run_1"));
         await page.settle();
         page.runs.push(message(4, 2));
-        const of = { queryKey: runConversationKeys.all };
+        const of = { queryKey: runExchangeKeys.all };
         if (how === "forgotten") page.queryClient.removeQueries(of);
         else await act(() => page.queryClient.refetchQueries({ ...of, type: "all" }));
         await page.go(agentPage("run_1"));
@@ -1950,7 +2025,7 @@ describe("the message box", () => {
           page.runs.splice(2, 1);
           const { queryClient } = page;
           await act(() =>
-            queryClient.refetchQueries({ queryKey: runConversationKeys.all, type: "all" }),
+            queryClient.refetchQueries({ queryKey: runExchangeKeys.all, type: "all" }),
           );
           await toJournal(page);
         },
@@ -2117,7 +2192,7 @@ describe("the message box", () => {
       await page.type("Et là ?", field(page));
       page.runs.push(mute(4, 3));
       const { queryClient } = page;
-      const exchange = { queryKey: runConversationKeys.all };
+      const exchange = { queryKey: runExchangeKeys.all };
       await act(() => queryClient.invalidateQueries(exchange));
       page.runs.push(message(5, 2));
       await act(() => queryClient.invalidateQueries(exchange));

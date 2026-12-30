@@ -9,6 +9,7 @@ import { useRowSpaceGrants } from "./use-permissions";
 import { paginatedRunsKeys, runKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import type { EnrichedRun, ListEnvelope } from "@appstrate/shared-types";
+import type { RunListKey } from "./use-paginated-runs";
 
 function runDetailQuery(orgId: string | null, spaceId: string | null, runId: string | undefined) {
   return queryOptions({
@@ -54,12 +55,14 @@ export function useRun<T = EnrichedRun>(
   return useQuery({
     ...runDetailQuery(orgId, spaceId, runId),
     select,
-    // A run list usually holds the row already: it names the run until the detail lands. Inline
-    // runs are left out: their manifest and prompt ride only on the detail ("details expired").
+    // A run list usually holds the row already: it names the run until the detail lands, unless the
+    // list was asked for some `fields` alone. Inline runs are left out: their manifest and prompt
+    // ride only on the detail ("details expired").
     placeholderData: () => {
       if (!runId) return undefined;
       const lists = qc.getQueriesData<InfiniteData<ListEnvelope<EnrichedRun>>>({
-        queryKey: [...paginatedRunsKeys.all, orgId, spaceId],
+        queryKey: paginatedRunsKeys.inSpace(orgId, spaceId),
+        predicate: ({ queryKey }) => !(queryKey as RunListKey)[3].fields,
       });
       for (const [, list] of lists) {
         for (const page of list?.pages ?? []) {

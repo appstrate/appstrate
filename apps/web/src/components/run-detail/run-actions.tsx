@@ -11,7 +11,7 @@ import { useRerun } from "../../hooks/use-rerun";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { useChatPath, useStudioPath } from "../../hooks/use-scope";
 import { chatStartRest, type SpaceId } from "../../lib/addresses";
-import { mayDiscuss } from "../../lib/run-conversation";
+import { mayDiscuss } from "../../lib/run-exchange";
 import { gaveAnswer } from "../../lib/run-launch";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { RunModal } from "../run-modal";

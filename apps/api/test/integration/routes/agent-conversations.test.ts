@@ -340,7 +340,7 @@ describe("agent conversations", () => {
       expect(await heads()).toEqual({ [chat]: second.id });
       const asking = await seedAskingTurn(ctx, agent, {
         messageField: "message",
-        previous: { id: second.id, conversationId: (await stored())[0]!.exchangeId },
+        previous: { id: second.id, exchangeId: (await stored())[0]!.exchangeId },
       });
       await db.update(chatSessions).set({ headRunId: asking.id });
       const third = await ended(answer(asking.id, { skipped: true, agent_conversation_id: chat }));
@@ -498,7 +498,7 @@ describe("agent conversations", () => {
     it("opens the conversation, whose exchange and last message are its run", async () => {
       const { chat, only } = await begin("Sum up the week");
       const run = await runEnded(only.id);
-      expect(run).toMatchObject({ previousRunId: null, conversationId: null });
+      expect(run).toMatchObject({ previousRunId: null, exchangeId: null });
       const [row, ...more] = await stored();
       expect(more).toEqual([]);
       expect(row).toMatchObject({
@@ -791,7 +791,7 @@ describe("agent conversations", () => {
 
       const asking = await seedAskingTurn(ctx, agent, {
         messageField: "message",
-        previous: { id: reworded.id, conversationId: (await stored())[0]!.exchangeId },
+        previous: { id: reworded.id, exchangeId: (await stored())[0]!.exchangeId },
       });
       await db.update(chatSessions).set({ headRunId: asking.id });
       const answered = await ended(answer(asking.id, { skipped: true }));

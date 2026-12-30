@@ -12,7 +12,7 @@ import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { broadRunKeys, handleSSEMessage } from "../use-global-run-sync.ts";
 import {
   ACROSS_SPACES,
-  runConversationKeys,
+  runExchangeKeys,
   runKeys,
   runTreeKeys,
   scheduleKeys,
@@ -35,7 +35,7 @@ function frame(overrides: Partial<RunUpdateEvent>): string {
     scheduleId: null,
     rootRunId: null,
     previousResponseId: null,
-    conversationId: null,
+    exchangeId: null,
     error: null,
     modelError: null,
     startedAt: null,
@@ -116,19 +116,19 @@ describe("handleSSEMessage", () => {
   describe("reads again, of the exchanges held, those it moves and those not read yet", () => {
     const NOT_READ = "run_n";
     const HELD = {
-      run_a: [makeRun({ id: "run_a2", conversation_id: "run_a" }), makeRun({ id: "run_a" })],
+      run_a: [makeRun({ id: "run_a2", exchange_id: "run_a" }), makeRun({ id: "run_a" })],
       run_b: [makeRun({ id: "run_b" })],
       // Its message was launched by a run of a tree, whose root is no message of it.
       run_c: [makeRun({ id: "run_c", root_run_id: "run_root" })],
     };
     const cases: [string, Partial<RunUpdateEvent>, string[]][] = [
-      ["a run that continues one", { id: "run_a3", conversationId: "run_a" }, ["run_a"]],
+      ["a run that continues one", { id: "run_a3", exchangeId: "run_a" }, ["run_a"]],
       ["the run that opened one", { id: "run_a" }, ["run_a"]],
       ["a run below a message", { rootRunId: "run_a2" }, ["run_a"]],
       ["a run below a message that is in a tree", { rootRunId: "run_root" }, ["run_c"]],
       [
         "a run below a message, that continues another exchange",
-        { rootRunId: "run_a", conversationId: "run_b" },
+        { rootRunId: "run_a", exchangeId: "run_b" },
         ["run_a", "run_b"],
       ],
       ["an unrelated run", {}, []],
@@ -139,13 +139,13 @@ describe("handleSSEMessage", () => {
         const { qc, broad, scheduled } = harness();
         for (const org of [ORG, "org_2"]) {
           for (const [key, runs] of Object.entries(HELD)) {
-            qc.setQueryData(runConversationKeys.of(org, key), runs);
+            qc.setQueryData(runExchangeKeys.of(org, key), runs);
           }
-          qc.getQueryCache().build(qc, { queryKey: runConversationKeys.of(org, NOT_READ) });
+          qc.getQueryCache().build(qc, { queryKey: runExchangeKeys.of(org, NOT_READ) });
         }
         handleSSEMessage(qc, broad, ORG, frame(over));
-        expect(scheduled.filter(([family]) => family === runConversationKeys.all[0])).toEqual(
-          [...moved, NOT_READ].map((key) => runConversationKeys.of(ORG, key)),
+        expect(scheduled.filter(([family]) => family === runExchangeKeys.all[0])).toEqual(
+          [...moved, NOT_READ].map((key) => runExchangeKeys.of(ORG, key)),
         );
       });
     }
@@ -185,8 +185,8 @@ describe("handleSSEMessage", () => {
       return scheduled.filter(([family]) => /^schedule/.test(String(family)));
     };
     // The run that opened the conversation was deleted, or the one before.
-    expect(refreshed({ previousResponseId: "run_0", conversationId: "run_0" })).toEqual(schedules);
-    expect(refreshed({ conversationId: "run_0" })).toEqual(schedules);
+    expect(refreshed({ previousResponseId: "run_0", exchangeId: "run_0" })).toEqual(schedules);
+    expect(refreshed({ exchangeId: "run_0" })).toEqual(schedules);
     expect(refreshed({})).toEqual([]);
     expect(refreshed({ previousResponseId: "run_0", status: "running" })).toEqual([]);
     // The prefix reaches the page of any schedule of the space.

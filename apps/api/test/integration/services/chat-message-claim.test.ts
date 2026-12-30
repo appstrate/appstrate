@@ -64,7 +64,7 @@ describe("taking a conversation's turn", () => {
       status: "running",
       ofAssistant: true,
       previousRunId: null,
-      conversationId: null,
+      exchangeId: null,
       runNumber: null,
       bootDeadlineAt: null,
       spaceId: assistant.scope.spaceId,
@@ -82,7 +82,7 @@ describe("taking a conversation's turn", () => {
     await end(second.runId);
     expect(await claimMessage(third)).toEqual({ claimed: true });
     const run = (await messages()).find(({ id }) => id === third.runId);
-    expect(run).toMatchObject({ previousRunId: second.runId, conversationId: first.runId });
+    expect(run).toMatchObject({ previousRunId: second.runId, exchangeId: first.runId });
   });
 
   it("asks no package of a message that runs on none", async () => {
@@ -120,9 +120,9 @@ describe("taking a conversation's turn", () => {
     expect(stored.size).toBe(4);
     expect(stored.get(again.runId)).toMatchObject({
       previousRunId: first.runId,
-      conversationId: first.runId,
+      exchangeId: first.runId,
     });
-    expect(stored.get(opening.runId)).toMatchObject({ previousRunId: null, conversationId: null });
+    expect(stored.get(opening.runId)).toMatchObject({ previousRunId: null, exchangeId: null });
     // Taken back, the head is the one it had found, not the message it went on from.
     await releaseMessage(opening, again.runId);
     expect((await conversation()).headRunId).toBe(again.runId);

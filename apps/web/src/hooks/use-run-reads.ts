@@ -12,7 +12,7 @@ import { useFirstRunsPage } from "./use-paginated-runs";
 import {
   agentsKeys,
   paginatedRunsKeys,
-  runConversationKeys,
+  runExchangeKeys,
   runKeys,
   scheduleKeys,
 } from "../lib/query-keys";
@@ -26,7 +26,8 @@ import {
  */
 
 /**
- * The caller's unread lines of the runs list in the space, a conversation being one — the Runs badge; `enabled: false` where it is not shown.
+ * The caller's unread runs in the space, on every level: the Runs badge, and what « Non lus » lists on
+ * « Tous ». `enabled: false` where it is not shown.
  * `spanning`: in every space the reader reaches instead, narrowed to `spaces` when given (the
  * runs page; the sidebar badge passes none and counts every space).
  */
@@ -53,7 +54,7 @@ function invalidateRunReadState(qc: QueryClient) {
   for (const queryKey of [
     runKeys.all,
     paginatedRunsKeys.all,
-    runConversationKeys.all,
+    runExchangeKeys.all,
     agentsKeys.all,
     scheduleKeys.listAll,
     scheduleKeys.detailAll,
@@ -75,14 +76,15 @@ export function useMarkRunRead() {
 }
 
 /**
- * Showing a run that is over reads it and the messages it follows, once it ends when it is shown
- * going. This write alone reads a failure's notice: a later message leaves it.
+ * Showing a run that is over reads it and those above it (`unreadAbove`: one of them is unread), once
+ * it ends when it is shown going. This write alone reads a failure's notice, which a later message
+ * leaves and the run does not tell of: a failed run is written each time it is shown.
  */
-export function useReadShownRun(run: EnrichedRun | undefined) {
+export function useReadShownRun(run: EnrichedRun | undefined, unreadAbove: boolean) {
   const markRead = useMarkRunRead();
-  const failedMessage = !!run?.conversation && isFailedRunStatus(run.status);
   const readOwed =
-    isTerminalRunStatus(run?.status) && (run?.unread || run?.conversation?.unread || failedMessage);
+    isTerminalRunStatus(run?.status) &&
+    (run?.unread || unreadAbove || isFailedRunStatus(run?.status));
   useEffect(() => {
     if (run && readOwed) {
       markRead.mutate({

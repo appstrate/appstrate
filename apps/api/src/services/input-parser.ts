@@ -433,7 +433,7 @@ export async function resolveReplayedRun(
     input: answeredAlone ? undefined : ((input as Record<string, unknown> | null) ?? {}),
     authoredFields: (actorOwns(actor, prior) && prior.authoredFields) || [],
     answer,
-    continued: prior.conversationId === null ? null : { runId: prior.previousRunId },
+    continued: prior.exchangeId === null ? null : { runId: prior.previousRunId },
   };
 }
 

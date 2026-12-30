@@ -57,7 +57,7 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
     input: { message: "Hello" },
     authoredFields: ["message"],
   });
-  const previous = () => ({ id: opener, conversationId: null });
+  const previous = () => ({ id: opener, exchangeId: null });
 
   const creating = (
     conversation: ConversationMove,

@@ -186,7 +186,7 @@ export function installPlainDocument(): () => HTMLElement {
     const { window } = globalThis as { window?: object };
     const installed = {
       ...browser,
-      window: { ...window, ...browser },
+      window: { matchMedia: () => ({ matches: false }), ...window, ...browser },
       ResizeObserver: SilentObserver,
       MutationObserver: SilentObserver,
       CSS: { escape: (text: string) => text },

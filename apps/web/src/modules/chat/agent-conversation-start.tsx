@@ -25,7 +25,7 @@ import { useSpaces } from "../../hooks/use-spaces";
 import { isPackageId } from "../../lib/agent-filter";
 import { errorMessage } from "../../lib/mutation-error";
 import { isQueryInFlight } from "../../lib/query-state";
-import { mayDiscuss } from "../../lib/run-conversation";
+import { mayDiscuss } from "../../lib/run-exchange";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import type { OpenAgentConversation } from "./use-agent-conversations";
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   AlertTriangleIcon,
   BotIcon,
@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "../cn.ts";
 import { GivenAnswer } from "./answer-lines.tsx";
-import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
+import { ModelText } from "./model-text.tsx";
 import {
   messageText,
   stepText,
@@ -106,10 +106,7 @@ export function Said({
   );
 }
 
-/**
- * A text the model wrote, under who wrote it: markdown, drawn by the host's renderer when it
- * provides one (`transcript-markdown.ts`).
- */
+/** A text the model wrote, under who wrote it. */
 export function MessageText({
   item,
   onOpen,
@@ -118,11 +115,9 @@ export function MessageText({
   onOpen?: (() => void) | undefined;
 }) {
   const { t } = useTranscriptText();
-  const markdown = useContext(TranscriptMarkdownContext);
-  const text = writtenText(item);
   return (
     <Said label={messageText(item, t)} onOpen={onOpen}>
-      {markdown ? markdown(text) : <p className="break-words whitespace-pre-wrap">{text}</p>}
+      <ModelText text={writtenText(item)} />
     </Said>
   );
 }
@@ -148,19 +143,15 @@ const LOG_LEVEL_ICONS: Record<string, { icon: LucideIcon; className: string }> =
   error: { icon: CircleAlertIcon, className: "text-destructive" },
 };
 
-/**
- * What the agent told its user through its `log` tool: read whole, as the model's text is
- * (markdown through the host's renderer), under the icon of its level.
- */
+/** What the agent told its user through its `log` tool: as its text, under the icon of its level. */
 export function LogBlock({ item, onOpen }: { item: StepItem; onOpen?: (() => void) | undefined }) {
   const { t } = useTranscriptText();
-  const markdown = useContext(TranscriptMarkdownContext);
   const { label, detail = "" } = stepText(item.step, t);
   const level = LOG_LEVEL_ICONS[item.step.level];
   return (
     <TextBlock icon={level?.icon ?? BotIcon} iconClassName={level?.className}>
       <Said label={label} onOpen={onOpen}>
-        {markdown ? markdown(detail) : <p className="break-words whitespace-pre-wrap">{detail}</p>}
+        <ModelText text={detail} />
       </Said>
     </TextBlock>
   );

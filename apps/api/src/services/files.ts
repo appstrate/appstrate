@@ -35,7 +35,6 @@ import {
   isNotNull,
   inArray,
   not,
-  notInArray,
   notExists,
   ilike,
   sql,
@@ -76,6 +75,7 @@ import {
 import { CHAT_READ_PERMISSION, type SpaceGrant } from "../lib/permissions.ts";
 import { isUniqueViolation, olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
 import { prefixedId } from "@appstrate/db/ids";
+import { inIds } from "../lib/sql-lists.ts";
 import { logger } from "../lib/logger.ts";
 import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -1899,10 +1899,10 @@ export const protectingLink = and(
  */
 export async function detachOrDeleteContainedFiles(
   container:
-    | { runIds: string[]; orgId: string }
+    | { runIds: readonly string[]; orgId: string }
     | { chatSessionId: string; orgId: string }
     | { endUserId: string; orgId: string }
-    | { detachedIds: string[]; orgId: string },
+    | { detachedIds: readonly string[]; orgId: string },
   tx?: DbOrTx,
 ): Promise<void> {
   const runIds = "runIds" in container ? container.runIds : null;
@@ -1913,11 +1913,11 @@ export async function detachOrDeleteContainedFiles(
   const endUserId = "endUserId" in container ? container.endUserId : null;
 
   const containedWhere = runIds
-    ? inArray(files.runId, runIds)
+    ? inIds(files.runId, runIds)
     : chatSessionId
       ? eq(files.chatSessionId, chatSessionId)
       : detachedIds
-        ? inArray(files.id, detachedIds)
+        ? inIds(files.id, detachedIds)
         : eq(files.endUserId, endUserId!);
 
   const teardown = async (exec: DbOrTx): Promise<number> => {
@@ -1946,11 +1946,8 @@ export async function detachOrDeleteContainedFiles(
       .innerJoin(runs, protectingLink)
       .where(
         runIds
-          ? and(
-              inArray(fileLinks.fileId, containedIds),
-              notInArray(fileLinks.consumerRunId, runIds),
-            )
-          : inArray(fileLinks.fileId, containedIds),
+          ? and(inIds(fileLinks.fileId, containedIds), not(inIds(fileLinks.consumerRunId, runIds)))
+          : inIds(fileLinks.fileId, containedIds),
       );
     const protectedSet = new Set(protectedRows.map((r) => r.fileId));
 
@@ -1964,14 +1961,14 @@ export async function detachOrDeleteContainedFiles(
         .set(
           runIds ? { runId: null } : chatSessionId ? { chatSessionId: null } : { endUserId: null },
         )
-        .where(inArray(files.id, detachIds));
+        .where(inIds(files.id, detachIds));
     }
 
     if (deleteIds.length === 0) return 0;
 
     // Unprotected → delete rows + fold freed bytes back per org (a run set is one
     // org in practice, but group defensively — mirrors cleanupExpiredFiles).
-    const removed = await exec.delete(files).where(inArray(files.id, deleteIds)).returning({
+    const removed = await exec.delete(files).where(inIds(files.id, deleteIds)).returning({
       orgId: files.orgId,
       size: files.size,
       storageKey: files.storageKey,

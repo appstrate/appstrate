@@ -369,7 +369,7 @@ describe("the runs a run launched, in its Journal", () => {
       scheduleId: null,
       rootRunId: "run_1",
       previousResponseId: null,
-      conversationId: null,
+      exchangeId: null,
       error: null,
       modelError: null,
       startedAt: null,

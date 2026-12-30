@@ -44,7 +44,7 @@ const written = (text: string) => {
 
 /**
  * Runs `run` with a default model that answers `Demande <x>` by `Réponse <x>`, `lines` long; at once,
- * or as it writes them when asked « lentement ».
+ * or as it writes them when asked « lentement ». Asked « sur <file> », it names the file as code.
  */
 const withModel = (apiClient: ApiClient, run: () => Promise<void>, lines = 0) =>
   withLocalChatModel(
@@ -53,11 +53,14 @@ const withModel = (apiClient: ApiClient, run: () => Promise<void>, lines = 0) =>
       modelId: "local-replies",
       input: ["text"],
       reply: ({ messages }) => {
-        const asked = [...JSON.stringify(messages).matchAll(/Demande (\w+)( lentement)?/g)];
+        const asked = [
+          ...JSON.stringify(messages).matchAll(/Demande (\w+)(?: sur ([\w.]+))?( lentement)?/g),
+        ];
         const text = Array.from({ length: lines }, (_, i) => `Paragraphe ${i + 1}.`);
         const last = asked[asked.length - 1];
-        const answer = [`Réponse ${last?.[1]}`, ...text].join("\n\n");
-        return last?.[2] ? written(answer) : answer;
+        const named = last?.[2] ? [`Voir \`${last[2]}\`.`] : [];
+        const answer = [`Réponse ${last?.[1]}`, ...named, ...text].join("\n\n");
+        return last?.[3] ? written(answer) : answer;
       },
     },
     async ({ presetId }) => {
@@ -166,6 +169,16 @@ const expectAtEnd = (page: Page) =>
   expect
     .poll(() => threadOf(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThanOrEqual(1);
+
+/** Goes up to each run, which is read only once near the screen, then back to the end. */
+async function readAll(page: Page) {
+  for (const part of (await parts(page).all()).reverse()) {
+    await part.scrollIntoViewIfNeeded();
+    await expect(part.getByText("Paragraphe 30.", { exact: true })).toBeAttached();
+  }
+  await threadOf(page).evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await expectAtEnd(page);
+}
 
 /** The first line that starts in view: whose it is, its words, and how far down the thread it stands. */
 const lineRead = (page: Page) =>
@@ -566,7 +579,7 @@ test("a file and a required setting go with one message, and the next one starts
     const period = form.getByRole("textbox", { name: /^Période/ });
     const send = page.getByRole("button", { name: "Envoyer", exact: true });
     await expect(period).toHaveValue("");
-    await box(page).fill("Demande deux");
+    await box(page).fill("Demande deux sur contrat.txt");
     await expect(send).toBeDisabled();
     await period.fill("T2");
     await form.locator('input[type="file"]').setInputFiles({
@@ -581,6 +594,12 @@ test("a file and a required setting go with one message, and the next one starts
     await expect(parts(page).last()).toContainText("contrat.txt");
     await expect(parts(page).last()).toContainText("Réponse deux");
 
+    // The file its answer names opens beside the conversation.
+    const name = page.locator("code", { hasText: "contrat.txt" });
+    await parts(page).last().getByRole("button").filter({ has: name }).click();
+    const panel = page.getByRole("complementary", { name: "Détails du run" });
+    await expect(panel.getByText("Contrat Dupont")).toBeVisible();
+
     await expect(form.getByTestId("message-file")).toHaveCount(0);
     await expect(period).toHaveValue("");
     await box(page).fill("Demande trois");
@@ -589,11 +608,15 @@ test("a file and a required setting go with one message, and the next one starts
     await expect(send).toBeEnabled();
     await send.click();
     await expect(parts(page).last()).toContainText("Réponse trois");
-    const { data } = await (await apiClient.get(`/runs?conversation_id=${first}`)).json();
+    const { data } = await (await apiClient.get(`/runs?exchange_id=${first}`)).json();
     const inputs = (data as { id: string; input: unknown }[]).map(({ input }) => input);
     expect(inputs.slice(0, 2)).toEqual([
       { message: "Demande trois", periode: "T3" },
-      { message: "Demande deux", periode: "T2", contrat: expect.stringMatching(/^appfile:/) },
+      {
+        message: "Demande deux sur contrat.txt",
+        periode: "T2",
+        contrat: expect.stringMatching(/^appfile:/),
+      },
     ]);
   });
 });
@@ -624,6 +647,7 @@ test("a long conversation opens at its end in the chat, and stays where its read
       // Nothing of the assistant's is asked for it.
       expect(chatReads.filter((path) => !path.endsWith(id))).toEqual([]);
 
+      await readAll(page);
       // Read from above, the next message leaves the reader where they are until they send it.
       await threadOf(page).hover();
       await page.mouse.wheel(0, -2000);
@@ -744,6 +768,16 @@ test("a line read stays in place as the runs above it are read, however the read
           await route.continue();
         },
       );
+      // The last one read, the third is more than a screen away: it is read before.
+      const transcriptOf = (id: string) => (url: URL) =>
+        url.pathname === `/api/runs/${id}/transcript`;
+      const thirdAsked = page.waitForRequest((request) =>
+        transcriptOf(ids[2]!)(new URL(request.url())),
+      );
+      await page.route(transcriptOf(ids[3]!), async (route) => {
+        await thirdAsked;
+        await route.continue();
+      });
       await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       const third = parts(page).nth(2).getByText("Paragraphe 2.", { exact: true });
       await expect(third).toBeAttached();
@@ -781,6 +815,7 @@ test("who leaves the end while an answer is written is not taken back to it", as
       await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
       await expectAtEnd(page);
+      await readAll(page);
       await say(page, "Demande trois lentement");
       await expect(parts(page)).toHaveCount(3);
       await expect(parts(page).last()).toContainText("Paragraphe 2.");

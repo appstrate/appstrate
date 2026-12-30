@@ -132,7 +132,7 @@ describe("MCP start_run with previous_response_id", () => {
       const [row] = await db.select().from(runs).where(eq(runs.id, payload.id));
       expect(row).toMatchObject({
         previousRunId: own.id,
-        conversationId: own.id,
+        exchangeId: own.id,
         userId: operator.user.id,
       });
 
@@ -175,7 +175,7 @@ describe("MCP start_run with previous_response_id", () => {
     const [row] = await db.select().from(runs).where(eq(runs.id, second.payload.id));
     expect(row).toMatchObject({
       previousRunId: first.payload.id,
-      conversationId: first.payload.id,
+      exchangeId: first.payload.id,
     });
 
     const saved = await seedTurn(owner, agentId);

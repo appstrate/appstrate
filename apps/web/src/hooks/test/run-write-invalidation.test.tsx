@@ -10,7 +10,7 @@ installSpaStorage();
 const { toast } = await import("sonner");
 const { client } = await import("../../api/client.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { paginatedRunsKeys, runConversationKeys, runTreeKeys, scheduleKeys } =
+const { paginatedRunsKeys, runExchangeKeys, runTreeKeys, scheduleKeys } =
   await import("../../lib/query-keys.ts");
 const { memberSpaceClient, renderInSpace, testSpace } = await import("../../test/space-context.ts");
 const { useMarkRunRead } = await import("../use-run-reads.ts");
@@ -27,7 +27,7 @@ afterAll(() => stubs.forEach((stub) => stub.mockRestore()));
 const KEYS = {
   list: paginatedRunsKeys.inSpace("org_1", "spc_a"),
   tree: runTreeKeys.of("org_1", "run_root"),
-  conversation: runConversationKeys.of("org_1", "run_root"),
+  exchange: runExchangeKeys.of("org_1", "run_root"),
   schedules: scheduleKeys.list("org_1", "spc_a"),
 };
 
@@ -50,23 +50,19 @@ async function staleAfter<V>(
     .map(([name]) => name);
 }
 
-describe("a write to runs refreshes the lists, the trees and the conversations", () => {
+describe("a write to runs refreshes the lists, the trees and the exchanges", () => {
   it("on a cancellation", async () => {
-    expect(await staleAfter(useCancelRun, { id: "run_c" })).toEqual([
-      "list",
-      "tree",
-      "conversation",
-    ]);
+    expect(await staleAfter(useCancelRun, { id: "run_c" })).toEqual(["list", "tree", "exchange"]);
   });
 
   it("on the deletion of an agent's runs", async () => {
     const use = () => useDeleteAgentRuns("@acme/reporter");
-    expect(await staleAfter(use, "spc_a")).toEqual(["list", "tree", "conversation"]);
+    expect(await staleAfter(use, "spc_a")).toEqual(["list", "tree", "exchange"]);
   });
 
   it("on a run marked read, whose earlier messages are read with it", async () => {
     const vars = { params: { path: { id: "run_c" } } };
-    expect(await staleAfter(useMarkRunRead, vars)).toEqual(["list", "conversation", "schedules"]);
+    expect(await staleAfter(useMarkRunRead, vars)).toEqual(["list", "exchange", "schedules"]);
   });
 });
 
