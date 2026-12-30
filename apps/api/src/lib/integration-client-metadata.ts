@@ -85,9 +85,12 @@ export function issuerOfClientMetadataDocumentRef(clientRef: string): string | n
   return issuerOfClientMetadataDocument(clientRef.slice(prefix.length)) ?? null;
 }
 
-/** CIMD and DCR alike. */
-export function platformClientName(): string {
-  return `Appstrate (${new URL(getEnv().APP_URL).host})`;
+/**
+ * The name this instance registers under by DCR: letters, digits, hyphens and spaces only, all that
+ * Calendly accepts.
+ */
+export function registeredClientName(): string {
+  return `Appstrate ${new URL(getEnv().APP_URL).host.replace(/[^a-z0-9]+/gi, "-")}`;
 }
 
 export interface ClientMetadataDocument {
@@ -104,7 +107,7 @@ export interface ClientMetadataDocument {
 export function clientMetadataDocument(issuer: string): ClientMetadataDocument {
   return {
     client_id: clientMetadataDocumentUrl(issuer),
-    client_name: platformClientName(),
+    client_name: `Appstrate (${new URL(getEnv().APP_URL).host})`,
     client_uri: getEnv().APP_URL,
     redirect_uris: [clientMetadataCallbackUrlFor(issuer)],
     grant_types: ["authorization_code", "refresh_token"],

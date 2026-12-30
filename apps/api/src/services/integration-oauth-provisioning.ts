@@ -27,6 +27,7 @@ import {
 } from "@appstrate/afps-shared/connection-variables";
 import {
   authRequiredScopes,
+  getAppstrateOAuthMeta,
   getRemoteSource,
   scopesContributedByTools,
   type IntegrationManifest,
@@ -35,7 +36,7 @@ import { egressFetchImpl, isBlockedEgressUrl } from "../lib/egress-host-guard.ts
 import {
   clientMetadataDocumentUrl,
   presentsClientMetadataDocument,
-  platformClientName,
+  registeredClientName,
   advertisesPkceS256,
 } from "../lib/integration-client-metadata.ts";
 import { isUniqueViolation } from "../lib/db-helpers.ts";
@@ -640,8 +641,12 @@ async function registerAutoProvisionedClient(
   try {
     const dcrAuthMethod = toSupportedTokenEndpointAuthMethod(auth.token_endpoint_auth_method);
     // The `refresh_token` grant only when advertised (RFC 8414 `grant_types_supported`): a server
-    // without it (e.g. ClickUp MCP) may reject a registration that requests it.
-    const grantTypes = metadata.grantTypesSupported?.includes("refresh_token")
+    // without it (e.g. ClickUp MCP) may reject a registration that requests it. A server that lists
+    // no grant type at all (e.g. Calendly MCP) is taken at the manifest's word.
+    const issuesRefreshTokens =
+      metadata.grantTypesSupported?.includes("refresh_token") ??
+      getAppstrateOAuthMeta(auth)?.refresh_token_issuance === "default";
+    const grantTypes = issuesRefreshTokens
       ? ["authorization_code", "refresh_token"]
       : ["authorization_code"];
     // What the client may ever request (RFC 7591 §2 `scope`), not one connection's: the required
@@ -659,7 +664,7 @@ async function registerAutoProvisionedClient(
     const registration = await registerDynamicClient({
       registrationEndpoint,
       redirectUri,
-      clientName: platformClientName(),
+      clientName: registeredClientName(),
       grantTypes,
       ...(scopes.length > 0 ? { scopes } : {}),
       ...(dcrAuthMethod ? { tokenEndpointAuthMethod: dcrAuthMethod } : {}),
@@ -669,9 +674,13 @@ async function registerAutoProvisionedClient(
     // public client asked for. Refused here, before anything is stored: persisted, a secret beside
     // the manifest's "none" would fail only at the callback (`assertClientAuthCoherent`), after
     // consent, on a row no admin can repair. The upstream registration is abandoned unused.
+    // A stated "none" is a public client whatever comes with it: Atlassian sends a secret too, which
+    // is dropped.
     const registeredMethod = registration.tokenEndpointAuthMethod;
     const declaresSecretMethod = registeredMethod !== undefined && registeredMethod !== "none";
-    if (declaresSecretMethod || registration.clientSecret !== undefined) {
+    const unstatedSecret =
+      registeredMethod === undefined && registration.clientSecret !== undefined;
+    if (declaresSecretMethod || unstatedSecret) {
       logger.warn("auto-DCR: authorization server registered a confidential client", {
         packageId,
         authKey,

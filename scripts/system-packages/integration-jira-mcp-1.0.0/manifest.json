@@ -1,0 +1,389 @@
+{
+  "name": "@appstrate/jira-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Jira",
+  "icon": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none'%3E%3Cpath d='M0 12C0 5.37258 5.37258 0 12 0H36C42.6274 0 48 5.37258 48 12V36C48 42.6274 42.6274 48 36 48H12C5.37258 48 0 42.6274 0 36V12Z' fill='%231868DB'/%3E%3Cpath d='M17.9475 31.0469H15.2429C11.1638 31.0469 8.23755 28.5484 8.23755 24.8899H22.7804C23.5341 24.8899 24.0218 25.4252 24.0218 26.1837V40.8178C20.3861 40.8178 17.9475 37.8731 17.9475 33.7684V31.0469ZM25.1303 23.7745H22.4257C18.3466 23.7745 15.4203 21.3206 15.4203 17.6621H29.9631C30.7168 17.6621 31.2489 18.1528 31.2489 18.9113V33.5454C27.6132 33.5454 25.1303 30.6007 25.1303 26.496V23.7745ZM32.3573 16.5467H29.6527C25.5736 16.5467 22.6473 14.0482 22.6473 10.3896H37.1902C37.9439 10.3896 38.4316 10.925 38.4316 11.6389V26.273C34.7959 26.273 32.3573 23.3283 32.3573 19.2236V16.5467Z' fill='%23FFFFFF'/%3E%3C/svg%3E",
+  "description": "Jira through Atlassian's hosted MCP server (mcp.atlassian.com), with the access of the connected user. Jira only: the server's tools for Confluence and Atlassian's other apps are left out. OAuth, whose client the platform registers itself, once an administrator of the Atlassian organization has allowed this instance's domain (Atlassian Administration > Connectors > Atlassian MCP server). Almost every tool takes a `cloudId`, which `getAccessibleAtlassianResources` returns. The default selection reads and searches issues, projects, boards and sprints; the tools that write, delete or manage projects are selected per agent. Atlassian leaves deletion and project management off until an administrator turns them on, and a deletion is permanent.",
+  "keywords": ["project-management", "issue-tracking"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.atlassian.com/v2/mcp?tools=all",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "resource": "https://mcp.atlassian.com/v2/mcp",
+      "required_scopes": ["read:me", "read:account", "offline_access"],
+      "scope_catalog": [
+        {
+          "value": "read:me",
+          "label": "Read your profile",
+          "description": "The connected user's Atlassian profile."
+        },
+        {
+          "value": "read:account",
+          "label": "Read your account",
+          "description": "The connected user's Atlassian account."
+        },
+        {
+          "value": "offline_access",
+          "label": "Stay connected",
+          "description": "Issues the refresh token that keeps the connection alive."
+        },
+        {
+          "value": "read:jira:agent-interface",
+          "label": "Read Jira",
+          "description": "Read projects, issues, comments, worklogs, boards, sprints and attachments."
+        },
+        {
+          "value": "search:jira:agent-interface",
+          "label": "Search Jira",
+          "description": "Search issues with JQL."
+        },
+        {
+          "value": "write:jira:agent-interface",
+          "label": "Write in Jira",
+          "description": "Create and edit issues, comments, worklogs, links, versions, sprints and boards."
+        },
+        {
+          "value": "delete:jira:agent-interface",
+          "label": "Delete in Jira",
+          "description": "Permanently delete issues, comments and attachments. Off until an Atlassian administrator allows it."
+        },
+        {
+          "value": "manage:jira:agent-interface",
+          "label": "Manage Jira projects",
+          "description": "Create and update projects, and read or change workflows and screens. Off until an Atlassian administrator allows it."
+        }
+      ],
+      "authorized_uris": ["https://mcp.atlassian.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "atlassianUserInfo",
+    "getAccessibleAtlassianResources",
+    "getJiraBoardConfig",
+    "getJiraBoardIssueData",
+    "getJiraBoardSprintData",
+    "getJiraCurrentUser",
+    "getJiraEntityProperty",
+    "getJiraIssue",
+    "getJiraIssueTypeMetaWithFields",
+    "getJiraProjectVersionRelatedWork",
+    "getJiraProjectVersions",
+    "getJiraUser",
+    "listJiraBoardSprints",
+    "listJiraBoards",
+    "listJiraDashboards",
+    "listJiraFilters",
+    "listJiraIssueAssignableUsers",
+    "listJiraIssueChangelogs",
+    "listJiraIssueComments",
+    "listJiraIssueLinkTypes",
+    "listJiraIssueRemoteIssueLinks",
+    "listJiraIssueTransitions",
+    "listJiraIssueWorklogs",
+    "listJiraProjectComponents",
+    "listJiraProjectIssueTypesMetadata",
+    "listJiraProjects",
+    "listJiraStatuses",
+    "lookupJiraAccountId",
+    "searchJiraIssuesUsingJql"
+  ],
+  "tools_policy": {
+    "addOrEditJiraIssueComment": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "addOrEditJiraIssueWorklog": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "atlassianUserInfo": {},
+    "convertJiraIssueHierarchy": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "createJiraBoard": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "createJiraIssue": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "createJiraIssueLink": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "createJiraIssueRemoteIssueLink": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "createJiraProject": {
+      "required_scopes": {
+        "oauth": ["manage:jira:agent-interface"]
+      }
+    },
+    "deleteJiraComment": {
+      "required_scopes": {
+        "oauth": ["delete:jira:agent-interface"]
+      }
+    },
+    "deleteJiraIssue": {
+      "required_scopes": {
+        "oauth": ["delete:jira:agent-interface"]
+      }
+    },
+    "deleteJiraIssueAttachment": {
+      "required_scopes": {
+        "oauth": ["delete:jira:agent-interface"]
+      }
+    },
+    "downloadJiraIssueAttachment": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "editJiraEntityProperty": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "editJiraIssue": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "getAccessibleAtlassianResources": {},
+    "getContentFormatGuide": {},
+    "getJiraBoardConfig": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraBoardIssueData": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraBoardSprintData": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraCurrentUser": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraEntityProperty": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraIssue": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraIssueTypeMetaWithFields": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraProjectVersionRelatedWork": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraProjectVersions": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraScreen": {
+      "required_scopes": {
+        "oauth": ["manage:jira:agent-interface"]
+      }
+    },
+    "getJiraUser": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "getJiraWorkflowEditorLink": {
+      "required_scopes": {
+        "oauth": ["manage:jira:agent-interface"]
+      }
+    },
+    "getJiraWorkflows": {
+      "required_scopes": {
+        "oauth": ["manage:jira:agent-interface"]
+      }
+    },
+    "listJiraBoardSprints": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraBoards": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraDashboards": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraFilters": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraIssueAssignableUsers": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraIssueChangelogs": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraIssueComments": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraIssueLinkTypes": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraIssueRemoteIssueLinks": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraIssueTransitions": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraIssueWorklogs": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraProjectComponents": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraProjectIssueTypesMetadata": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraProjects": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "listJiraStatuses": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "lookupJiraAccountId": {
+      "required_scopes": {
+        "oauth": ["read:jira:agent-interface"]
+      }
+    },
+    "manageJiraProjectVersion": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "manageJiraProjectVersionRelatedWork": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "manageJiraSprint": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "searchJiraIssuesUsingJql": {
+      "required_scopes": {
+        "oauth": ["search:jira:agent-interface"]
+      }
+    },
+    "transitionJiraIssue": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "updateJiraProject": {
+      "required_scopes": {
+        "oauth": ["manage:jira:agent-interface"]
+      }
+    },
+    "updateJiraScreen": {
+      "required_scopes": {
+        "oauth": ["manage:jira:agent-interface"]
+      }
+    },
+    "uploadAttachmentToJiraIssue": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    },
+    "watchJiraIssue": {
+      "required_scopes": {
+        "oauth": ["write:jira:agent-interface"]
+      }
+    }
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}

@@ -213,6 +213,54 @@ export const PUBLISHED_CATALOGS: Record<string, PublishedCatalog> = {
     urls: ["https://developers.fathom.ai/mcp-docs/tools.md"],
     names: (page) => all(page, /^\| `(\w+)`\s*\|/gm),
   },
+  // Its sections for Jira and for every app; one row may name several tools.
+  "@appstrate/jira-mcp": {
+    kind: "pages",
+    urls: ["https://developer.atlassian.com/cloud/rovo-mcp/guides/supported-tools.md"],
+    names: (page) =>
+      ["Common tools", "Jira"]
+        .map((title) => new RegExp(`^## ${title}$[\\s\\S]*?(?=^## )`, "m").exec(page)?.[0] ?? "")
+        .flatMap((section) => all(section, /^\| (`.*?) \|/gm))
+        .flatMap((cell) => all(cell, /`(\w+)`/g)),
+    leftOut: {
+      tools: ["discover", "executeDestructive", "executeRead", "executeWrite", "submitMcpFeedback"],
+      why: "the package asks for the flat list, which needs no discovery, and answers no form",
+    },
+  },
+  "@appstrate/calendly-mcp": {
+    kind: "pages",
+    urls: ["https://developer.calendly.com/docs/mcp/supported-tools.md"],
+    names: (page) => all(page, /^\|[^|]*\| ([a-z_]+(?:-[a-z_]+)?) +\|/gm),
+  },
+  // The core tools, then the two that reach the rest of the catalog.
+  "@appstrate/mailchimp-mcp": {
+    kind: "pages",
+    urls: [
+      "https://mailchimp.com/developer/mcp/available-tools/core-catalog.md",
+      "https://mailchimp.com/developer/mcp/available-tools/overview.md",
+    ],
+    names: (core, overview) => [
+      ...all(core, /^\| `(mailchimp_\w+)`/gm),
+      ...all(overview, /`(mailchimp_\w+)`/g),
+    ],
+    leftOut: {
+      tools: ["mailchimp_list_segments"],
+      why: "the server does not list it; mailchimp_list_all_segments returns the same segments",
+    },
+  },
+  // Named as `ListFolder`, listed by the server as `list_folder`.
+  "@appstrate/dropbox-mcp": {
+    kind: "pages",
+    urls: ["https://help.dropbox.com/integrations/connect-dropbox-mcp-server"],
+    names: (page) =>
+      all(page, /<td[^>]*><b>(\w+)<\/b><\/td><td[^>]*><ul>/g).map((name) =>
+        name.replace(/(?!^)([A-Z])/g, "_$1").toLowerCase(),
+      ),
+    leftOut: {
+      tools: ["get_markdown", "get_transcript"],
+      why: "the server does not list them to a Dropbox app; get_file_content reads documents as text",
+    },
+  },
   // Neither page names every meta tool.
   "@appstrate/composio-mcp": {
     kind: "pages",

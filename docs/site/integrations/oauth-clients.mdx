@@ -61,7 +61,9 @@ A platform client is never used until an administrator adopts it. Every organiza
 
 ## Clients the platform provisions
 
-Some remote MCP integrations declare a public client. Among the shipped ones: Notion, ClickUp, Airtable, Canva, MCP Emails, GitLab, Twenty, Expo, Stripe, Vapi and Fathom. The platform creates their client at connect time. There is nothing to configure, and registering a manual client is refused.
+Some remote MCP integrations declare a public client. Among the shipped ones: Notion, ClickUp, Airtable, Canva, MCP Emails, GitLab, Twenty, Expo, Stripe, Vapi, Fathom, Jira, Calendly and Mailchimp. The platform creates their client at connect time. There is nothing to configure on the platform, and registering a manual client is refused.
+
+Atlassian accepts only the domains it lists or an organization allows. Before anyone connects Jira (MCP), an administrator of the Atlassian organization adds this instance's domain in Atlassian Administration, under **Connectors > Atlassian MCP server > Add domain** ([Atlassian's guide](https://support.atlassian.com/security-and-access-policies/docs/control-atlassian-mcp-server-settings/)).
 
 The client is this instance's own **Client ID Metadata Document**, a public URL the authorization server reads, when all of these hold:
 

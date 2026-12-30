@@ -1,0 +1,332 @@
+{
+  "name": "@appstrate/mailchimp-mcp",
+  "version": "1.0.0",
+  "type": "integration",
+  "schema_version": "0.3",
+  "display_name": "Mailchimp",
+  "icon": "data:image/png;base64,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",
+  "description": "Mailchimp's hosted MCP server (mcp.mailchimp.com): campaigns, reports, audiences, segments, templates and store data, within the connected user's role. OAuth, whose client the platform provides itself; on Mailchimp's screen the user allows reading, writing and sending separately, and the server lists only the tools of the groups allowed. The default selection only reads. The tools that write a segment or a draft, or send a test and schedule a campaign, are selected per agent: each answers a preview first and runs once called again to confirm. So are `mailchimp_search_tools` and `mailchimp_call_tool`, which reach the rest of Mailchimp's catalog, writes included, as far as the connection allows.",
+  "keywords": ["email-marketing", "marketing"],
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "remote",
+    "remote": {
+      "url": "https://mcp.mailchimp.com/mcp",
+      "transport": "streamable-http"
+    }
+  },
+  "auths": {
+    "oauth": {
+      "type": "oauth2",
+      "issuer": "https://oauth.mailchimp.com",
+      "token_endpoint_auth_method": "none",
+      "code_challenge_methods_supported": ["S256"],
+      "required_scopes": [
+        "audiences:read",
+        "campaigns:read",
+        "contacts:read",
+        "content:read",
+        "ecommerce:read",
+        "reports:read",
+        "segments:read"
+      ],
+      "scope_catalog": [
+        {
+          "value": "account_exports:read",
+          "label": "Read account exports",
+          "description": "Read account exports in Mailchimp."
+        },
+        {
+          "value": "accounts:read",
+          "label": "Read the account's settings",
+          "description": "Read the account's settings in Mailchimp."
+        },
+        {
+          "value": "accounts:create",
+          "label": "Create the account's settings",
+          "description": "Create the account's settings in Mailchimp."
+        },
+        {
+          "value": "accounts:update",
+          "label": "Update the account's settings",
+          "description": "Update the account's settings in Mailchimp."
+        },
+        {
+          "value": "accounts:delete",
+          "label": "Delete the account's settings",
+          "description": "Delete the account's settings in Mailchimp."
+        },
+        {
+          "value": "ads:read",
+          "label": "Read ads",
+          "description": "Read ads in Mailchimp."
+        },
+        {
+          "value": "audiences:read",
+          "label": "Read audiences",
+          "description": "Read audiences in Mailchimp."
+        },
+        {
+          "value": "audiences:create",
+          "label": "Create audiences",
+          "description": "Create audiences in Mailchimp."
+        },
+        {
+          "value": "audiences:update",
+          "label": "Update audiences",
+          "description": "Update audiences in Mailchimp."
+        },
+        {
+          "value": "audiences:delete",
+          "label": "Delete audiences",
+          "description": "Delete audiences in Mailchimp."
+        },
+        {
+          "value": "campaigns:read",
+          "label": "Read campaigns",
+          "description": "Read campaigns in Mailchimp."
+        },
+        {
+          "value": "campaigns:create",
+          "label": "Create campaigns",
+          "description": "Create campaigns in Mailchimp."
+        },
+        {
+          "value": "campaigns:update",
+          "label": "Update campaigns",
+          "description": "Update campaigns in Mailchimp."
+        },
+        {
+          "value": "campaigns:delete",
+          "label": "Delete campaigns",
+          "description": "Delete campaigns in Mailchimp."
+        },
+        {
+          "value": "campaigns:send",
+          "label": "Send campaigns",
+          "description": "Send a test email, and schedule or unschedule a campaign."
+        },
+        {
+          "value": "contacts:read",
+          "label": "Read contacts",
+          "description": "Read contacts in Mailchimp."
+        },
+        {
+          "value": "contacts:create",
+          "label": "Create contacts",
+          "description": "Create contacts in Mailchimp."
+        },
+        {
+          "value": "contacts:update",
+          "label": "Update contacts",
+          "description": "Update contacts in Mailchimp."
+        },
+        {
+          "value": "contacts:delete",
+          "label": "Delete contacts",
+          "description": "Delete contacts in Mailchimp."
+        },
+        {
+          "value": "content:read",
+          "label": "Read templates and files",
+          "description": "Read templates and files in Mailchimp."
+        },
+        {
+          "value": "content:create",
+          "label": "Create templates and files",
+          "description": "Create templates and files in Mailchimp."
+        },
+        {
+          "value": "content:update",
+          "label": "Update templates and files",
+          "description": "Update templates and files in Mailchimp."
+        },
+        {
+          "value": "content:delete",
+          "label": "Delete templates and files",
+          "description": "Delete templates and files in Mailchimp."
+        },
+        {
+          "value": "ecommerce:read",
+          "label": "Read store data",
+          "description": "Read store data in Mailchimp."
+        },
+        {
+          "value": "reports:read",
+          "label": "Read campaign reports",
+          "description": "Read campaign reports in Mailchimp."
+        },
+        {
+          "value": "segments:read",
+          "label": "Read segments and tags",
+          "description": "Read segments and tags in Mailchimp."
+        },
+        {
+          "value": "segments:create",
+          "label": "Create segments and tags",
+          "description": "Create segments and tags in Mailchimp."
+        },
+        {
+          "value": "segments:update",
+          "label": "Update segments and tags",
+          "description": "Update segments and tags in Mailchimp."
+        },
+        {
+          "value": "segments:delete",
+          "label": "Delete segments and tags",
+          "description": "Delete segments and tags in Mailchimp."
+        },
+        {
+          "value": "segments:snapshot",
+          "label": "Count a segment's contacts",
+          "description": "Compute the contacts of an advanced segment."
+        },
+        {
+          "value": "webhooks:read",
+          "label": "Read webhooks",
+          "description": "Read webhooks in Mailchimp."
+        },
+        {
+          "value": "websites:read",
+          "label": "Read websites",
+          "description": "Read websites in Mailchimp."
+        },
+        {
+          "value": "websites:create",
+          "label": "Create websites",
+          "description": "Create websites in Mailchimp."
+        },
+        {
+          "value": "websites:update",
+          "label": "Update websites",
+          "description": "Update websites in Mailchimp."
+        },
+        {
+          "value": "websites:delete",
+          "label": "Delete websites",
+          "description": "Delete websites in Mailchimp."
+        }
+      ],
+      "authorized_uris": ["https://mcp.mailchimp.com/**"],
+      "delivery": {
+        "http": {
+          "in": "header",
+          "name": "Authorization",
+          "prefix": "Bearer ",
+          "value": "{$credential.access_token}"
+        }
+      },
+      "_meta": {
+        "dev.appstrate/oauth": {
+          "scope_separator": " ",
+          "refresh_token_issuance": "default"
+        },
+        "dev.appstrate/auth": {
+          "required": true
+        }
+      }
+    }
+  },
+  "default_tools": [
+    "mailchimp_get_campaigns",
+    "mailchimp_get_campaigns_id",
+    "mailchimp_get_campaigns_id_content",
+    "mailchimp_get_campaigns_id_send_checklist",
+    "mailchimp_get_ecommerce_stores_id_products",
+    "mailchimp_get_list_member_tags",
+    "mailchimp_get_lists",
+    "mailchimp_get_lists_id",
+    "mailchimp_get_lists_id_activity",
+    "mailchimp_get_lists_id_growth_history",
+    "mailchimp_get_lists_id_segments_id",
+    "mailchimp_get_reports_id",
+    "mailchimp_get_reports_id_click_details",
+    "mailchimp_get_reports_id_domain_performance",
+    "mailchimp_get_reports_id_ecommerce_product_activity",
+    "mailchimp_get_reports_id_open_details",
+    "mailchimp_get_search_campaigns",
+    "mailchimp_get_search_members",
+    "mailchimp_get_segment_contacts",
+    "mailchimp_get_templates",
+    "mailchimp_get_templates_id",
+    "mailchimp_list_all_segments",
+    "mailchimp_search_tags_by_name"
+  ],
+  "tools_policy": {
+    "mailchimp_call_tool": {},
+    "mailchimp_get_advanced_segment_contacts": {
+      "required_scopes": {
+        "oauth": ["segments:snapshot"]
+      }
+    },
+    "mailchimp_get_campaigns": {},
+    "mailchimp_get_campaigns_id": {},
+    "mailchimp_get_campaigns_id_content": {},
+    "mailchimp_get_campaigns_id_send_checklist": {},
+    "mailchimp_get_ecommerce_stores_id_products": {},
+    "mailchimp_get_list_member_tags": {},
+    "mailchimp_get_lists": {},
+    "mailchimp_get_lists_id": {},
+    "mailchimp_get_lists_id_activity": {},
+    "mailchimp_get_lists_id_growth_history": {},
+    "mailchimp_get_lists_id_segments_id": {},
+    "mailchimp_get_reports_id": {},
+    "mailchimp_get_reports_id_click_details": {},
+    "mailchimp_get_reports_id_domain_performance": {},
+    "mailchimp_get_reports_id_ecommerce_product_activity": {},
+    "mailchimp_get_reports_id_open_details": {},
+    "mailchimp_get_search_campaigns": {},
+    "mailchimp_get_search_members": {},
+    "mailchimp_get_segment_contacts": {},
+    "mailchimp_get_templates": {},
+    "mailchimp_get_templates_id": {},
+    "mailchimp_list_all_segments": {},
+    "mailchimp_patch_campaigns_id": {
+      "required_scopes": {
+        "oauth": ["campaigns:update"]
+      }
+    },
+    "mailchimp_patch_lists_id_segments_id": {
+      "required_scopes": {
+        "oauth": ["segments:update"]
+      }
+    },
+    "mailchimp_post_campaigns": {
+      "required_scopes": {
+        "oauth": ["campaigns:create"]
+      }
+    },
+    "mailchimp_post_campaigns_id_actions_schedule": {
+      "required_scopes": {
+        "oauth": ["campaigns:send"]
+      }
+    },
+    "mailchimp_post_campaigns_id_actions_test": {
+      "required_scopes": {
+        "oauth": ["campaigns:send"]
+      }
+    },
+    "mailchimp_post_campaigns_id_actions_unschedule": {
+      "required_scopes": {
+        "oauth": ["campaigns:send"]
+      }
+    },
+    "mailchimp_post_lists_id_segments": {
+      "required_scopes": {
+        "oauth": ["segments:create"]
+      }
+    },
+    "mailchimp_put_campaigns_id_content": {
+      "required_scopes": {
+        "oauth": ["campaigns:update"]
+      }
+    },
+    "mailchimp_search_tags_by_name": {},
+    "mailchimp_search_tools": {}
+  },
+  "_meta": {
+    "dev.appstrate/package": {
+      "author": "Appstrate"
+    }
+  }
+}
