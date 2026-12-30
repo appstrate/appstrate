@@ -27,6 +27,7 @@ import { Thread } from "../src/ui/thread.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { forgetRevealedToolCalls, revealThreadItem } from "../src/ui/reveal-tool-call.ts";
 import { setActivityAutoOpenEnabled } from "@appstrate/ui/transcript/activity-auto-open";
+import { ACTION_ROW_CLASS } from "@appstrate/ui/transcript/turn-footer";
 import { transportOf } from "./fake-request.ts";
 import { testHost } from "./test-host.ts";
 import {
@@ -91,7 +92,7 @@ function render(
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const statusRegions = (html: string) => count(html, 'data-testid="turn-status"');
 /** A reply's row, by the class that gives it its height. */
-const ROW = /<div class="(mt-1 flex h-11 [^"]*)">/;
+const ROW = new RegExp(`<div class="(${RegExp.escape(ACTION_ROW_CLASS)}[^"]*)">`);
 /** The pattern's own group comes with each. */
 const rows = (html: string) => (html.split(ROW).length - 1) / 2;
 /** The reply `html` draws: its lines, then its one row, which the thread's own content follows. */
@@ -800,11 +801,13 @@ describe("a reply the assistant goes on from by itself", () => {
 });
 
 describe("the way from a reply to its Trace", () => {
-  /** Each button's attributes, in the order of the thread. */
+  /** The attributes of each button that ends on its name, whatever wraps it, in the order of the thread. */
   const buttons = (html: string) =>
-    [...html.matchAll(/<button([^>]*)>(?:(?!<\/button>).)*context\.tabs\.trace<\/button>/gs)].map(
-      ([, attributes]) => attributes!,
-    );
+    [
+      ...html.matchAll(
+        /<button([^>]*)>(?:(?!<\/button>).)*context\.tabs\.trace(?:<\/\w+>)*?<\/button>/gs,
+      ),
+    ].map(([, attributes]) => attributes!);
   const reply = (turn: string) =>
     inTurn(turn, assistantEntry(`e_${turn}`, `Réponse ${turn}.`), turnEndEntry(`e_end_${turn}`));
 
