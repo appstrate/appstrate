@@ -2,7 +2,7 @@
 
 import type { LaunchOrigin } from "../../lib/internal-dispatch.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
-import type { QuestionReply } from "@appstrate/core/question";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { RunLaunchedStepData, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
@@ -886,8 +886,8 @@ export interface CreateRunParams {
   clientTools?: readonly ClientTool[] | undefined;
   /** What its transcript opens on, before anything its loop records. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
-  /** See `RunPipelineParams.givenAnswer`. */
-  givenAnswer?: QuestionReply | undefined;
+  /** See `RunPipelineParams.answer`. */
+  answer?: QuestionOutcome | undefined;
   /** See `RunPipelineParams.conversation`. */
   conversation?: ConversationMove | undefined;
 }

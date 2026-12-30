@@ -10,7 +10,7 @@
 import { and, eq, isNotNull, lte, sql, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
 import { chatActsIn } from "@appstrate/core/chat-contract";
-import { isFileUri } from "@appstrate/core/file-uri";
+import { isFileUri, strippedDataUriName } from "@appstrate/core/file-uri";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate, notifySessionUpdateIn } from "@appstrate/db/conversation-signal";
 import { chatSessions, packages, runs } from "@appstrate/db/schema";
@@ -41,7 +41,7 @@ export interface ConversationMove {
 }
 
 /** Refuse `agent_conversation_id` where no run is continued, or one that takes no messages. */
-export const notAMessage = (detail: string) => invalidRequest(detail, "agent_conversation_id");
+const notAMessage = (detail: string) => invalidRequest(detail, "agent_conversation_id");
 
 /** Refuse a launch with `agent_conversation_id` where its caller cannot send in their chat. */
 export async function assertSendsInChat(
@@ -71,10 +71,11 @@ export async function assertSendsInChat(
  * and not the choices of a question, which are its agent's.
  */
 function wordsOf(message: CreateRunParams): string {
-  const { input, messageField, authoredFields, givenAnswer } = message;
+  const { input, messageField, authoredFields, answer } = message;
   const text = messageField && authoredFields?.includes(messageField) && input?.[messageField];
-  if (typeof text === "string" && !isFileUri(text)) return text;
-  const answers = givenAnswer && "answers" in givenAnswer ? givenAnswer.answers : [];
+  if (typeof text === "string" && !isFileUri(text) && strippedDataUriName(text) === null)
+    return text;
+  const answers = answer && "answers" in answer ? answer.answers : [];
   return answers.find((given) => given.text !== undefined)?.text ?? "";
 }
 

@@ -10,6 +10,7 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { asc, eq, isNotNull } from "drizzle-orm";
+import { fileUri } from "@appstrate/core/file-uri";
 import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
 import { chatSessions, chatSessionSpaces, runs } from "@appstrate/db/schema";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
@@ -20,6 +21,7 @@ import { mintCliToken } from "../../../src/modules/oidc/test/helpers/cli-token.t
 import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
 import { openSession } from "../../../src/services/chat-messages/conversation.ts";
 import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
+import { createFileFromStream } from "../../../src/services/files.ts";
 import { deleteOrganization } from "../../../src/services/organizations.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { getTestApp } from "../../helpers/app.ts";
@@ -168,20 +170,18 @@ describe("agent conversations", () => {
     return ((await res.json()) as { data: Listed[] }).data;
   };
 
+  const apiKey = async (): Promise<Headers> => {
+    const { rawKey } = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["agents:run", "agents:read", "agents:write", "runs:read"],
+    });
+    return { Authorization: `Bearer ${rawKey}` };
+  };
   /** The credentials that act for the person without them at the dashboard. */
   const others: [string, () => Promise<Headers>][] = [
-    [
-      "an API key",
-      async () => {
-        const { rawKey } = await seedApiKey({
-          orgId: ctx.orgId,
-          spaceId: ctx.defaultSpaceId,
-          createdBy: ctx.user.id,
-          scopes: ["agents:run", "agents:read", "runs:read"],
-        });
-        return { Authorization: `Bearer ${rawKey}` };
-      },
-    ],
+    ["an API key", apiKey],
     [
       "an MCP token",
       async () => ({
@@ -375,8 +375,11 @@ describe("agent conversations", () => {
       const shadow = `@inline/r-${crypto.randomUUID()}`;
       await seedAgent({ id: shadow, orgId: ctx.orgId, ephemeral: true });
       const asking = await seedAskingTurn(ctx, shadow, { versionRef: "draft" });
-      const res = await answer(asking.id, { skipped: true, agent_conversation_id: chat });
-      expect(res.status, await res.clone().text()).toBe(400);
+      const body = { skipped: true, agent_conversation_id: chat };
+      expect(await refusedField(await answer(asking.id, body))).toBe("400 agent_conversation_id");
+      expect(await refusal(await answer(asking.id, body, await apiKey()))).toBe(
+        "403 dashboard_session_required",
+      );
       expect(await stored()).toEqual([]);
     });
 
@@ -565,11 +568,21 @@ describe("agent conversations", () => {
       expect(await titleOf(chat)).toBe(title);
     });
 
-    it("is none for a message left at the agent's default, or of another type than a text", async () => {
+    it("is none for a message left at the agent's default, a file, or of another type than a text", async () => {
       const text = { type: "string", default: "Sum up the day" };
       const object = { type: "object", properties: { text: { type: "string" } } };
+      const file = { type: "string", format: "uri", contentMediaType: "text/plain" };
+      const { row } = await createFileFromStream(
+        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        (await ran()).id,
+        { userId: ctx.user.id, endUserId: null },
+        null,
+        { name: "report.txt", mime: "text/plain", body: new Blob(["Hello"]).stream() },
+      );
       for (const [name, message, value] of [
         ["ready", text, "Sum up the day"],
+        ["filed", file, fileUri(row.id)],
+        ["inlined", file, "data:text/plain;base64,SGVsbG8="],
         ["typed", object, { text: "Hello" }],
       ] as const) {
         const id = await seedServedAgent(ctx, name, { fields: { message } });

@@ -181,7 +181,7 @@ export interface RunLaunchDoor extends Pick<
 /** What the caller asks of this run alone. */
 interface RunRequest extends Pick<
   RunPipelineParams,
-  "launchedBy" | "clientTools" | "loopLimits" | "openingEntries" | "givenAnswer" | "conversation"
+  "launchedBy" | "clientTools" | "loopLimits" | "openingEntries" | "conversation"
 > {
   input: Record<string, unknown> | undefined;
   /** The run it replays, whose input is used without `input`. */
@@ -275,6 +275,7 @@ export async function launchRun(
       ...launched,
       ...asked,
       ...(response ? { openingEntries: [...(asked.openingEntries ?? []), response] } : {}),
+      answer,
       runId,
       orgId,
       spaceId,

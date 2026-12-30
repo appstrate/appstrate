@@ -45,7 +45,7 @@ import {
 import type { Actor } from "@appstrate/connect";
 import { canReadRuns, RUNS_READ_PERMISSIONS } from "@appstrate/core/permissions";
 import { db } from "@appstrate/db/client";
-import { sessionVisible, withAssistant } from "@appstrate/db/conversation-spaces";
+import { sessionVisible } from "@appstrate/db/conversation-spaces";
 import { chatSessions, runs, spaces } from "@appstrate/db/schema";
 import {
   isChatMessage,
@@ -95,7 +95,6 @@ function conversationsOf(reader: MessageReader): SQL {
     eq(chatSessions.orgId, reader.orgId),
     eq(chatSessions.userId, reader.userId),
     reader.chatSessionId === undefined ? undefined : eq(chatSessions.id, reader.chatSessionId),
-    withAssistant,
     sessionVisible(reader.spaceIds),
   )!;
 }

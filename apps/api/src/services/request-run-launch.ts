@@ -34,7 +34,7 @@ import { getSpaceScope } from "../lib/scope.ts";
 import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { askedVersion, continuedManifest, optionsInForce, type AskedRun } from "./asked-run.ts";
-import { assertSendsInChat, notAMessage } from "./agent-conversations.ts";
+import { assertSendsInChat } from "./agent-conversations.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
@@ -225,7 +225,6 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     replayed,
     continuation,
     answer: answer ?? opening.answer ?? replayed?.answer,
-    givenAnswer: answer,
     fromDashboard,
     conversation:
       fromDashboard && lastRunId !== undefined
@@ -334,7 +333,7 @@ export async function launchAnswer(
       answer: reply,
     });
   }
-  if (agentConversationId !== undefined) throw notAMessage("An inline run takes no messages");
+  if (agentConversationId !== undefined) await assertSendsInChat(c, asked.id);
   return launchInlineRun(
     c,
     { ...body, manifest: continuedManifest(asked.manifest), prompt: asked.prompt },

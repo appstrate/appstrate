@@ -20,5 +20,4 @@ follows one branch, by its last message, and has a name; everything else it show
 **The box**: the message box under a thread, the same on a run's page and in the chat. What it sends
 follows the last run of the version shown.
 
-**Reply**: a run a person launches from the dashboard that continues one of their own runs: a message,
-the answer to a question the agent asked, or a relaunch of such a run.
+**Studio**: the pages where agents are built and followed, a run's page included.

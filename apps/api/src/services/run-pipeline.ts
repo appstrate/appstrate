@@ -18,7 +18,7 @@ import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
-import type { QuestionReply } from "@appstrate/core/question";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
@@ -171,8 +171,8 @@ export interface RunPipelineParams {
   loopLimits?: Pick<AppstrateRunPlan, "maxModelCalls" | "onDeadline"> | undefined;
   /** What the run's transcript opens on: the application's results of the calls handed over to it. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
-  /** The reply given in this request to the question of the run it continues. */
-  givenAnswer?: QuestionReply | undefined;
+  /** How it answers the question of the run it continues. */
+  answer?: QuestionOutcome | undefined;
   /** For a launch from the dashboard: the agent conversation it may be a message of. */
   conversation?: ConversationMove | undefined;
   /**
@@ -639,7 +639,7 @@ export async function prepareAndExecuteRun(
         continuation: params.continuation,
         clientTools: params.clientTools,
         openingEntries: params.openingEntries,
-        givenAnswer: params.givenAnswer,
+        answer: params.answer,
         conversation: params.conversation,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
