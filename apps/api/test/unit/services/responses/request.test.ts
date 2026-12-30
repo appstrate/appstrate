@@ -49,6 +49,7 @@ const REFUSED = {
   reasoning: { effort: "high" },
   safety_identifier: "user-1",
   service_tier: "priority",
+  storage_routing: { a: 1 },
   store: false,
   stream_options: { include_obfuscation: true },
   temperature: 0,

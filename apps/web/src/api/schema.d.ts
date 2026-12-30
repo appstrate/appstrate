@@ -39622,6 +39622,8 @@ export interface operations {
                     reasoning?: unknown;
                     /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: name the end user in the `Appstrate-User` header. */
                     safety_identifier?: unknown;
+                    /** @description Not supported: accepted when it is null or empty, which changes nothing. */
+                    storage_routing?: unknown;
                     /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */
                     temperature?: unknown;
                     /** @description Not supported: accepted when it is null or empty, which changes nothing. Instead: the agent's settings hold it. */

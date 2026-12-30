@@ -67,6 +67,7 @@ export const IGNORED_PARAMETERS = {
   prompt_cache_retention: {},
   reasoning: { instead: "the agent's settings hold it" },
   safety_identifier: { instead: "name the end user in the `Appstrate-User` header" },
+  storage_routing: {},
   temperature: { instead: "the agent's settings hold it" },
   top_p: { instead: "the agent's settings hold it" },
   user: { instead: "name the end user in the `Appstrate-User` header" },
