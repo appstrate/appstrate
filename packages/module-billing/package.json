@@ -21,8 +21,8 @@
     "@appstrate/core": "workspace:*",
     "@appstrate/emails": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.5",
-    "postgres": "^4.3.0",
+    "hono": "^5.0.6",
+    "postgres": "^4.4.0",
     "stripe": "^23.4.0",
     "zod": "^4.6.7"
   },
