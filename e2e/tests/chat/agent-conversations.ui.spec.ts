@@ -300,16 +300,31 @@ test("a reply on the page of a run stores nothing in the chat", async ({
     await expect(parts(page).last()).toContainText("Réponse deux");
     await expect(page.getByRole("link", { name: "Discuter dans le Chat" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Ouvrir dans le Chat" })).toHaveCount(0);
-    // Beside the open panel, the agent, the run's number and its status are read whole.
-    await page.setViewportSize({ width: 1280, height: 900 });
+    // Beside the open panel, the agent, the run's number and its status are read whole, and the
+    // way to the chat in words where they fit; on a phone, the number.
     const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
-    for (const read of [
-      trail.getByText("Contrats", { exact: true }),
-      trail.getByRole("heading", { level: 1 }),
-      trail.locator("div", { hasText: /^succès$/ }),
+    const number = trail.getByRole("heading", { level: 1 });
+    const name = trail.getByText("Contrats", { exact: true });
+    const status = trail.locator("div", { hasText: /^succès$/ });
+    const words = page.getByText("Discuter dans le Chat", { exact: true });
+    for (const { width, whole, inWords } of [
+      { width: 1280, whole: [name, number, status], inWords: false },
+      { width: 390, whole: [number], inWords: false },
+      { width: 1440, whole: [name, number, status], inWords: true },
     ]) {
-      expect(await read.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-      await expect(read).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width, height: 900 });
+      // A phone's page opens with its panel closed.
+      await page.reload();
+      // Read by a screen reader alone, a label is one pixel wide.
+      await expect
+        .poll(async () => (await words.boundingBox())!.width > 1, { message: `${width} px` })
+        .toBe(inWords);
+      for (const read of whole) {
+        await expect
+          .poll(() => read.evaluate((el) => el.scrollWidth - el.clientWidth))
+          .toBeLessThanOrEqual(0);
+        await expect(read).toBeInViewport({ ratio: 1 });
+      }
     }
     await page.goto(at.chat(ALL_SPACES));
     await expect(page.getByText("Aucune conversation pour l’instant")).toBeVisible();

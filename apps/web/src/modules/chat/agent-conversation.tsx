@@ -168,10 +168,7 @@ function ConversationFrame({
   return (
     <>
       <ShellHeaderActions>
-        {/* The « … » names the space too. */}
-        <div className="contents @max-lg/bar:hidden">
-          <SpaceReadersIcon spaceId={spaceId} />
-        </div>
+        <SpaceReadersIcon spaceId={spaceId} />
         {runHref && (
           <HeaderActionButton
             className={TOOLBAR_PHONE_ICON}

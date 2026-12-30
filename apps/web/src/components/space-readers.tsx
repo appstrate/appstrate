@@ -31,7 +31,7 @@ export function SpaceReadersNote({ spaceId }: { spaceId: string | null | undefin
   );
 }
 
-/** The same in the page's header, which stays when the box does not. */
+/** The same in the page's header, which stays when the box does not; it has none when narrow. */
 export function SpaceReadersIcon({ spaceId }: { spaceId: string | null | undefined }) {
   const text = useReadersText(spaceId);
   if (!text) return null;
@@ -41,7 +41,7 @@ export function SpaceReadersIcon({ spaceId }: { spaceId: string | null | undefin
         render={
           <span
             tabIndex={0}
-            className="text-muted-foreground flex size-8 shrink-0 items-center justify-center"
+            className="text-muted-foreground flex size-8 shrink-0 items-center justify-center @max-4xl/bar:hidden"
           />
         }
       >

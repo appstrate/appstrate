@@ -41,7 +41,7 @@ describe("ShellBreadcrumb", () => {
         /<li[^>]*class="([^"]*)"[^>]*><span[^>]*>Parent/,
       )![1];
     };
-    expect(parentOf({ agent })).toContain("@max-3xl/bar:hidden");
+    expect(parentOf({ agent })).toContain("@max-4xl/bar:hidden");
     expect(parentOf({})).toContain("@max-xl/bar:hidden");
   });
 });

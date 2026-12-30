@@ -212,7 +212,7 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
   - Then the trail (the last segment alone on a phone, or once a docked panel leaves the header
-    under 576 px, after the tile of a run's agent, whose own parent leaves under 768 px for its name
+    under 576 px, after the tile of a run's agent, whose own parent leaves under 896 px for its name
     to be read; where it lacks room, the parents are cut first, never below 32 px), the page's
     controls and, from `md` up, the notification bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
@@ -409,7 +409,7 @@ leads back to the sheet.
     its own `className` (`text-primary`, `text-destructive`). Where the header has no
     room for words, a control is its icon alone (`TOOLBAR_PHONE_ICON`, `TOOLBAR_PHONE_LABEL`), its
     label still its accessible name. A run's way to the chat, beside its deeds, gives its words up
-    first (`TOOLBAR_YIELDING_ICON`), as the space's name does: its agent, number and status stay read.
+    first (`TOOLBAR_YIELDING_ICON`), under 672 px: its number and status stay read whole.
   - `DetailBarSkeleton` holds the same places: a tile, the title when a cached row names it, a block
     per pill (`badges`) and per control (`actions`).
 - `PageHeading` with `variant="collection"` titles a level-one page: a list, the dashboard, a
@@ -1043,8 +1043,8 @@ picks a model uses this component.
     - While the agent's fields cannot be read, nothing leaves and the draft stays: the error stands under
       the box, with « Réessayer » (`RetryAlert`).
     - Under it, in a shared space, « Visible par les membres autorisés de l'espace X »
-      (`SpaceReadersNote`), whose icon stands in the header too (`SpaceReadersIcon`): those whose role
-      reads everyone's runs there may read what is written. Nothing in a personal space.
+      (`SpaceReadersNote`), whose icon stands in the header too from 896 px (`SpaceReadersIcon`): those
+      whose role reads everyone's runs there may read what is written. Nothing in a personal space.
   - A table or a code block wider than the column scrolls in its own box.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the

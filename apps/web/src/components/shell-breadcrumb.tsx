@@ -89,7 +89,7 @@ const leavesClass = (entries: readonly BreadcrumbEntry[], i: number) =>
   entries[i]!.agent === undefined &&
   (entries[i + 1]?.agent === undefined
     ? "max-md:hidden @max-xl/bar:hidden"
-    : "max-md:hidden @max-3xl/bar:hidden");
+    : "max-md:hidden @max-4xl/bar:hidden");
 
 /** The trail, in every shell's header; it titles the browser tab too. */
 export function ShellBreadcrumb() {
