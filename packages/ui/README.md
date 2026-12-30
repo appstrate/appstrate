@@ -44,6 +44,7 @@ import { SchemaForm } from "@appstrate/ui/schema-form";
 | ----------------- | ----------------------------------------------------------------------------------- |
 | `./components/*`  | One component per file: `button`, `dialog`, `select`, `sidebar`, `sonner` and so on |
 | `./cn`            | The `cn()` class merge helper, the only one in the monorepo                         |
+| `./composer/*`    | The box a message is written in: drafts, uploads, field, files, skeleton            |
 | `./schema-form`   | `SchemaForm`, `SchemaFormLabels`, the RJSF widgets and templates                    |
 | `./transcript/*`  | Reading and drawing a transcript: state, live stream, rows, components              |
 | `./sse-reconnect` | Keeps a realtime stream open, with backoff                                          |

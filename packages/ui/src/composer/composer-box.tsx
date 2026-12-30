@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** The box a message is written in. What one surface has and another has not stands in its slots. */
+
+import {
+  useId,
+  useRef,
+  type ClipboardEvent,
+  type ComponentProps,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { cn } from "../cn.ts";
+import { Button } from "../components/button.tsx";
+import { FieldError } from "../components/field.tsx";
+import { Spinner } from "../components/spinner.tsx";
+import { AttachButton } from "./attach-button.tsx";
+import { ComposerFiles, type FileSlots } from "./composer-files.tsx";
+import { shouldAutofocusComposer } from "./composer-focus.ts";
+import {
+  COMPOSER_ACTIONS_CLASS,
+  COMPOSER_BOX_CLASS,
+  COMPOSER_FIELD_CLASS,
+  COMPOSER_PARAMETERS_CLASS,
+  COMPOSER_ROW_CLASS,
+  COMPOSER_TEXT_CLASS,
+  COMPOSER_TOOLS_CLASS,
+} from "./composer-skeleton.tsx";
+import { MessageField } from "./message-field.tsx";
+import type { Composer } from "./use-composer.ts";
+import { useFileDrop } from "./use-file-drop.ts";
+
+type Field =
+  | {
+      /** The name of its field. */
+      label: string;
+      placeholder?: string;
+      field?: undefined;
+    }
+  | {
+      /** In place of `MessageField`, over the same `composer`: read-only while it is `sending` or `waiting`. */
+      field: ReactNode;
+      label?: undefined;
+      placeholder?: undefined;
+    };
+
+export function ComposerBox({
+  composer,
+  label,
+  placeholder,
+  field,
+  head,
+  attach,
+  parameters,
+  tools,
+  actions,
+  action,
+  stop,
+  note,
+  refusal,
+  noteOf,
+  mediaOf,
+  onOpenFile,
+  "data-testid": testId,
+}: Field &
+  FileSlots & {
+    composer: Composer;
+    /** Over all it holds, each on its line. */
+    head?: ReactNode;
+    /** In place of `AttachButton`. */
+    attach?: ReactNode;
+    /** The parameters asked with the message. */
+    parameters?: ReactNode;
+    tools?: ReactNode;
+    /** Before the action. */
+    actions?: ReactNode;
+    /** An icon, or its label in words. Absent where a button outside calls `submit`. */
+    action?: {
+      label: string;
+      icon?: ReactNode;
+      variant?: ComponentProps<typeof Button>["variant"];
+    };
+    /** After the action: what stops the work under way. */
+    stop?: ReactNode;
+    /** Said while nothing keeps the message. */
+    note?: ReactNode;
+    /** The server's, in a sentence. */
+    refusal?: ReactNode;
+    "data-testid"?: string;
+  }) {
+  const { sending, waiting, moved, submit, says } = composer;
+  const pending = sending || waiting;
+  const cell = useRef<HTMLDivElement>(null);
+  const saysId = useId();
+  const { over, area } = useFileDrop(composer.attach);
+  const focusField = () =>
+    cell.current
+      ?.querySelector<HTMLElement>("textarea, [contenteditable]")
+      ?.focus({ preventScroll: true });
+  /** After a press: on a touch screen the keyboard would rise. */
+  const giveFocusBack = () => {
+    if (shouldAutofocusComposer()) focusField();
+  };
+  const said = says || note;
+  /** For what only holds others: a press on it, not on them, is for the field. */
+  const beside = {
+    onMouseDown: (event: MouseEvent) => {
+      if (event.button !== 0 || event.target !== event.currentTarget) return;
+      event.preventDefault();
+      focusField();
+    },
+  };
+  const frame = {
+    "data-testid": testId,
+    className: cn(COMPOSER_BOX_CLASS, over && "border-primary bg-primary/5"),
+    ...area,
+    ...beside,
+    // Before the field, whichever it is.
+    onPasteCapture: (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData.files);
+      if (files.length === 0 || !composer.attach) return;
+      event.preventDefault();
+      event.stopPropagation();
+      composer.attach(files);
+    },
+    onKeyDown: (event: KeyboardEvent) => {
+      // It would send as a press does, which names what the message now follows.
+      if (moved && event.key === "Enter" && (event.target as Element).tagName === "INPUT")
+        event.preventDefault();
+    },
+  };
+  const content = (
+    <>
+      {head}
+      <ComposerFiles
+        composer={composer}
+        noteOf={noteOf}
+        mediaOf={mediaOf}
+        onOpenFile={onOpenFile}
+        onGone={giveFocusBack}
+      />
+      <div className={COMPOSER_ROW_CLASS} {...beside}>
+        <div ref={cell} className={COMPOSER_FIELD_CLASS}>
+          {field ?? (
+            <MessageField
+              aria-label={label}
+              placeholder={placeholder}
+              value={composer.text}
+              readOnly={pending}
+              className={cn(
+                "field-sizing-content max-h-40 resize-none border-0 bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0",
+                "placeholder-shown:overflow-hidden placeholder-shown:whitespace-nowrap md:text-base",
+                COMPOSER_TEXT_CLASS,
+              )}
+              onChange={composer.write}
+              onEnter={() => {
+                if (!moved) submit();
+              }}
+            />
+          )}
+        </div>
+        <div className={COMPOSER_PARAMETERS_CLASS}>{parameters}</div>
+        <div className={COMPOSER_TOOLS_CLASS} {...beside}>
+          {attach ?? <AttachButton composer={composer} />}
+          {tools}
+        </div>
+        <div
+          className={cn(
+            COMPOSER_ACTIONS_CLASS,
+            action && !action.icon && "basis-full justify-end @md/composer:basis-auto",
+          )}
+          {...beside}
+        >
+          {actions}
+          {action && (
+            <Button
+              type="submit"
+              variant={action.variant}
+              size={action.icon ? "icon-sm" : "sm"}
+              // Never `disabled` while it is under way: that drops the focus.
+              disabled={!composer.sendable && !pending}
+              aria-disabled={pending || undefined}
+              aria-busy={pending || undefined}
+              aria-label={action.icon ? action.label : undefined}
+              aria-describedby={says ? saysId : undefined}
+              className={cn(
+                "shrink-0 rounded-lg aria-disabled:pointer-events-none aria-disabled:opacity-50",
+                !action.icon && "desktop-pointer:h-8 h-11",
+              )}
+              onClick={(event) => {
+                // Not Enter in a parameter, which the browser hands on as a click.
+                if (event.detail > 0 || document.activeElement === event.currentTarget)
+                  giveFocusBack();
+              }}
+            >
+              {pending ? <Spinner /> : action.icon}
+              {!action.icon && action.label}
+            </Button>
+          )}
+          {stop}
+        </div>
+      </div>
+      <p
+        id={saysId}
+        role="status"
+        className={said ? "text-muted-foreground text-sm md:text-xs" : "sr-only"}
+      >
+        {said}
+      </p>
+      <FieldError>{refusal}</FieldError>
+    </>
+  );
+  // Without an action of its own it stands in another form.
+  if (!action) return <div {...frame}>{content}</div>;
+  const send = (event: FormEvent) => {
+    // React also hands it what a dialog opened from a slot submits.
+    if (event.target !== event.currentTarget) return;
+    event.preventDefault();
+    submit();
+  };
+  return (
+    <form {...frame} noValidate onSubmit={send}>
+      {content}
+    </form>
+  );
+}

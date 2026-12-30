@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** The files a page uploads. An address serves for a while; the page keeps the file it was made of. */
+
+/** Rejects once `signal` aborts. `spaceId` absent: the space the page's address names. */
+export type Upload = (
+  file: File,
+  spaceId: string | undefined,
+  signal?: AbortSignal,
+) => Promise<string>;
+
+export interface Uploads {
+  stage: Upload;
+  /**
+   * An address that serves now: the same, or that of a second upload of the same file in the same
+   * space once its time is over. One this page did not make comes back as it is.
+   */
+  live: (uri: string) => Promise<string>;
+  fileOf: (uri: string) => File | undefined;
+  /** Forgets them all, and stops what is under way. */
+  clear: () => void;
+}
+
+interface Staged {
+  file: File;
+  spaceId: string | undefined;
+  /** By the page's own clock, before the server's time began: a skewed clock changes nothing. */
+  since: number;
+  /** What takes its place, one for all who ask. */
+  next?: Promise<string>;
+}
+
+/** What a request takes to reach the server with an address that still serves. */
+const MARGIN_MS = 60_000;
+
+export function createUploads({ upload, lifeMs }: { upload: Upload; lifeMs: number }): Uploads {
+  const staged = new Map<string, Staged>();
+  let ending = new AbortController();
+
+  const stage: Upload = async (file, spaceId, signal) => {
+    const since = Date.now();
+    const ended = ending.signal;
+    const uri = await upload(file, spaceId, signal ? AbortSignal.any([signal, ended]) : ended);
+    staged.set(uri, { file, spaceId, since });
+    return uri;
+  };
+
+  const live = async (uri: string): Promise<string> => {
+    const made = staged.get(uri);
+    if (!made || Date.now() - made.since < lifeMs - MARGIN_MS) return uri;
+    made.next ??= stage(made.file, made.spaceId).catch((error: unknown) => {
+      made.next = undefined;
+      throw error;
+    });
+    return live(await made.next);
+  };
+
+  return {
+    stage,
+    live,
+    fileOf: (uri) => staged.get(uri)?.file,
+    clear: () => {
+      ending.abort();
+      ending = new AbortController();
+      staged.clear();
+    },
+  };
+}
