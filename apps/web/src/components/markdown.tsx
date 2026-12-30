@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { chunkComponent } from "../lib/lazy-chunk";
+import { markdownChunk } from "./markdown-chunk";
 
-/**
- * Lazy boundary around the react-markdown/micromark stack (markdown-impl.tsx).
- * Markdown only renders on run result/report surfaces, so the parser is
- * fetched on demand instead of shipping in the entry chunk. While the chunk
- * loads we render the raw text — same content, unformatted — to avoid any
- * layout flash.
- */
-const MarkdownImpl = lazy(() => import("./markdown-impl").then((m) => ({ default: m.Markdown })));
+// While the chunk loads we render the raw text (same content, unformatted) to avoid any layout flash.
+const MarkdownImpl = chunkComponent(markdownChunk, (module) => module.Markdown);
+
 interface MarkdownProps {
   children: string;
   className?: string;

@@ -3,10 +3,9 @@
 /**
  * How a transcript draws what the model wrote: markdown, in one prose. The package carries no
  * markdown parser: the app provides one renderer, once, around everything that draws a transcript
- * (a run's Journal, the chat and the runs nested in either), and `MessageBlock` draws an
- * assistant's text through it; without one, the text is drawn as written. The chat's own answer,
- * streamed, keeps assistant-ui's primitive (its typewriter) in the same prose. What a run was given
- * to read is no such text: it is drawn as it was sent (`instructions-block.tsx`).
+ * (a run's Journal, the chat and the runs nested in either), and `ModelText` draws every such text
+ * through it; without one, the text is drawn as written. What a run was given to read is no such
+ * text: it is drawn as it was sent (`instructions-block.tsx`).
  */
 
 import { createContext, type ReactNode } from "react";

@@ -14,6 +14,10 @@ import { MessageText } from "@appstrate/ui/transcript/message-block";
 import { writtenText, type ToolCallItem, type TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { RunWork } from "@appstrate/ui/transcript/run-work";
 import { ToolCallLine } from "@appstrate/ui/transcript/tool-call-line";
+import {
+  TranscriptFilesContext,
+  transcriptFilesOf,
+} from "@appstrate/ui/transcript/transcript-files";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { TranscriptScrollContext } from "@appstrate/ui/transcript/transcript-scroll";
 import { AgentTurn, AgentTurnBody, UserTurn } from "@appstrate/ui/transcript/turn";
@@ -31,6 +35,7 @@ import { VersionSwitch } from "@appstrate/ui/transcript/version-switch";
 import { useFiles } from "../../hooks/use-files";
 import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
+import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
@@ -196,6 +201,8 @@ export function ThreadPart({
   const { onOpen, page } = panel;
   const openAction = onOpen && ((id: string) => onOpen({ kind: "line", id }));
   const openFile: OpenFile | undefined = onOpen && ((file) => onOpen({ kind: "file", file }));
+  const readsFiles = useRowSpaceGrants()(row.spaceId, "files:read");
+  const named = openFile && readsFiles ? transcriptFilesOf(files.data?.data ?? [], openFile) : null;
   const slots: TranscriptSlots = {
     text: (item) => <MessageText item={item} />,
     toolLine: (props) => (
@@ -283,7 +290,7 @@ export function ThreadPart({
               agentGlyph={KnownAgentIcon}
               around={(content) => (
                 <RunTranscriptScope run={run} entries={entries} items={work.items}>
-                  {content}
+                  <TranscriptFilesContext value={named}>{content}</TranscriptFilesContext>
                   <SubRunFilesRefusal
                     runId={row.id}
                     saidFor={counts && counts.output > 0 ? row.spaceId : undefined}

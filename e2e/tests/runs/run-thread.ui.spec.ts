@@ -394,6 +394,8 @@ test("a thread opens on its run, which those read above it do not move", async (
   // A run gone to from the thread moves nothing: only the mark does.
   await named(page, "quatrieme", "Run #54").scrollIntoViewIfNeeded();
   await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
+  // The run under it is read too: its skeleton is taller than it.
+  await expect(part(page, "dernier").getByText("Avec plaisir.")).toBeAttached();
   const { scrolled } = await standing(page, "quatrieme");
   await part(page, "quatrieme").getByRole("link", { name: "Run #54", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${studio(runPage("quatrieme"))}$`));
