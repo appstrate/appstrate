@@ -707,7 +707,7 @@ describe("run trees", () => {
       const { runId } = await launch(parent.id, continuing(answered.id));
       expect(await rowOf(runId)).toMatchObject({
         previousRunId: answered.id,
-        conversationId: opening.id,
+        exchangeId: opening.id,
         originRunId: parent.id,
         rootRunId: parent.id,
       });
@@ -744,7 +744,7 @@ describe("run trees", () => {
       const opening = await seedTurn(ctx, agentId);
       const parent = await hostedParent({
         previousRunId: opening.id,
-        conversationId: opening.id,
+        exchangeId: opening.id,
       });
       const other = await seedTurn(ctx, agentId);
       const by = (origin: { id: string }) =>
@@ -985,17 +985,17 @@ describe("run trees", () => {
       const shipped = { [PLATFORM]: { version: null, source: "system" as const } };
       const holding = (...tools: string[]) => ({ tools: new Map([[PLATFORM, new Set(tools)]]) });
       const opening = await hostedParent(
-        { resolvedIntegrationVersions: shipped, conversationId: null },
+        { resolvedIntegrationVersions: shipped, exchangeId: null },
         holding("log", "note"),
       );
-      await db.update(runs).set({ conversationId: opening.id }).where(eq(runs.id, opening.id));
+      await db.update(runs).set({ exchangeId: opening.id }).where(eq(runs.id, opening.id));
       const { runId } = await launch(opening.id, inline(platformChild(["log", "note"])));
       await appendTranscriptEntry(ctx, { runId }, { kind: "message", role: "user", parts: [] });
       await appendAsking(ctx, runId, [askedCall("call_q", { question: "Lequel ?" })]);
       await endRun(runId, { status: "input_required" });
       const later = {
         previousRunId: opening.id,
-        conversationId: opening.id,
+        exchangeId: opening.id,
         resolvedIntegrationVersions: shipped,
       };
       const answering = {
@@ -2066,7 +2066,7 @@ describe("run trees", () => {
       expect(result.isError).toBeUndefined();
       expect(await rowOf(result.structuredContent.id as string)).toMatchObject({
         previousRunId: previous,
-        conversationId: previous,
+        exchangeId: previous,
       });
       const inline = (previousId: string) =>
         callStartRun(parent.id, {
@@ -2091,7 +2091,7 @@ describe("run trees", () => {
       expect(child.isError).toBeUndefined();
       expect(await rowOf(child.structuredContent.id as string)).toMatchObject({
         previousRunId: earlier,
-        conversationId: earlier,
+        exchangeId: earlier,
         originRunId: parent.id,
       });
     });

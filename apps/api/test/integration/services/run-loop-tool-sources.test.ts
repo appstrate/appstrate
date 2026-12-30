@@ -2911,7 +2911,7 @@ describe("exposed tool names", () => {
     });
     await db
       .update(runs)
-      .set({ userId: other.user.id, conversationId: "run_opener" })
+      .set({ userId: other.user.id, exchangeId: "run_opener" })
       .where(eq(runs.id, host.id));
     expect(await context()).toMatchObject({
       person: { type: "user", id: other.user.id, role: "member" },

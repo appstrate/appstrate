@@ -295,7 +295,7 @@ describe("runs owed to a conversation", () => {
         startedAt: new Date(Date.UTC(2026, 0, 1, 12, ++minute)),
         ...(opening && {
           previousRunId: opening.id,
-          conversationId: opening.conversationId ?? opening.id,
+          exchangeId: opening.exchangeId ?? opening.id,
         }),
         ...over,
       });

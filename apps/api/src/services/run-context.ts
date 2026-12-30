@@ -67,7 +67,7 @@ function selectRunContext(scope: SpaceScope, runId: string) {
         originChatSessionId: runs.originChatSessionId,
         scheduleId: runs.scheduleId,
         apiKeyId: runs.apiKeyId,
-        conversationId: runs.conversationId,
+        exchangeId: runs.exchangeId,
       },
       member: { id: user.id, name: user.name, email: user.email },
       profileName: profiles.displayName,
@@ -156,7 +156,7 @@ export async function readRunContext(scope: SpaceScope, runId: string): Promise<
           url: toPublicAppUrl(chatConversationPath({ org, space: ALL_SPACES }, chatSessionId)).href,
         }
       : null,
-    exchange_id: run.conversationId ?? run.id,
+    exchange_id: run.exchangeId ?? run.id,
     schedule,
   };
 }

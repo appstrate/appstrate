@@ -468,7 +468,7 @@ describe("realtime SSE routes (integration)", () => {
         originRunId: run.id,
         rootRunId: run.id,
         previousRunId: run.id,
-        conversationId: "run_opening",
+        exchangeId: "run_opening",
       });
       // The frame of its creation is delivered before the stream opens: only the snapshot is read.
       await wait();

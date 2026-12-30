@@ -861,7 +861,7 @@ async function loadRunForStream(runId: string, scope: { orgId: string; spaceId: 
       scheduleId: runs.scheduleId,
       rootRunId: runs.rootRunId,
       previousResponseId: runs.previousRunId,
-      exchangeId: runs.conversationId,
+      exchangeId: runs.exchangeId,
       error: runs.error,
       modelErrorCategory: runs.modelErrorCategory,
       modelErrorStatus: runs.modelErrorStatus,

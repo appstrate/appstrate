@@ -80,7 +80,7 @@ describe("awaiting_answer=me", () => {
       })
     ).id;
   const reply = (opener: string, row: Row = {}) =>
-    ask({ conversationId: opener, previousRunId: opener, ...row });
+    ask({ exchangeId: opener, previousRunId: opener, ...row });
 
   async function get<T = Page>(path: string, headers = authHeaders(member)): Promise<T> {
     const response = await app.request(path, { headers });

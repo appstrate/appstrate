@@ -56,7 +56,7 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
     input: { message: "Hello" },
     authoredFields: ["message"],
   });
-  const previous = () => ({ id: opener, conversationId: null });
+  const previous = () => ({ id: opener, exchangeId: null });
 
   /** A message of the person to `lastRunId`, in the conversation `id` if given, judged as its door does. */
   async function sending(lastRunId: string, id?: string) {

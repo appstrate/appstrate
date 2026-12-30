@@ -380,7 +380,7 @@ describe("previous_response_id", () => {
       const fourth = await seedTurn(ctx, agentId, { previous: third });
       await db.delete(runs).where(eq(runs.id, second.id));
       const [broken] = await db.select().from(runs).where(eq(runs.id, third.id));
-      expect(broken).toMatchObject({ previousRunId: null, conversationId: first.id });
+      expect(broken).toMatchObject({ previousRunId: null, exchangeId: first.id });
       for (const id of [third.id, fourth.id]) {
         expect(await refusal({ previous_response_id: id })).toMatchObject(unavailable);
       }

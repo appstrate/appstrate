@@ -956,7 +956,7 @@ describe("run MCP server", () => {
       const second = await seedRunningRun({
         userId: other.user.id,
         previousRunId: first.id,
-        conversationId: first.id,
+        exchangeId: first.id,
       });
       expect(await contextOf(second)).toMatchObject({
         person: { type: "user", id: other.user.id, email: other.user.email, role: "member" },
@@ -966,7 +966,7 @@ describe("run MCP server", () => {
       const third = await seedRunningRun({
         apiKeyId: key.id,
         previousRunId: second.id,
-        conversationId: first.id,
+        exchangeId: first.id,
       });
       expect(await contextOf(third)).toMatchObject({
         launched_by: "api_key",

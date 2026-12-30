@@ -112,7 +112,7 @@ export async function resolveRunContinuation(
       ...askingColumns,
       packageId: runs.packageId,
       versionRef: runs.versionRef,
-      conversationId: runs.conversationId,
+      exchangeId: runs.exchangeId,
     })
     .from(runs)
     .where(runNamed(scope, previousRunId))
@@ -145,7 +145,7 @@ export async function resolveRunContinuation(
     );
   }
 
-  const exchangeId = previous.conversationId ?? previousRunId;
+  const exchangeId = previous.exchangeId ?? previousRunId;
   const exchange = { id: previousRunId, exchangeId };
   const turns = await readTurns(scope, exchange, mayContinue, FILE_VALUES);
   if (!turns) throw previousContextUnavailable(previousRunId);

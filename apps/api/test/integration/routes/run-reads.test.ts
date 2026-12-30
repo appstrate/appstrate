@@ -1065,18 +1065,18 @@ describe("Run read state (per-recipient)", () => {
 
   describe("the messages of a conversation", () => {
     let minute: number;
-    /** The conversation of each run, by its id. */
-    let conversations: Map<string, string>;
+    /** The exchange of each run, by its id. */
+    let exchanges: Map<string, string>;
     beforeEach(async () => {
       await seedAgent({ id: "@notiforg/talker", orgId: ctx.orgId });
       minute = 0;
-      conversations = new Map();
+      exchanges = new Map();
     });
 
     type Row = Partial<Parameters<typeof seedRun>[0]>;
     /** A run of the owner's, a minute after the one before, in the conversation it continues. */
     async function started({ previousRunId, ...row }: Row = {}): Promise<string> {
-      const conversationId = previousRunId && conversations.get(previousRunId);
+      const exchangeId = previousRunId && exchanges.get(previousRunId);
       const run = await seedRun({
         packageId: "@notiforg/talker",
         orgId: ctx.orgId,
@@ -1085,10 +1085,10 @@ describe("Run read state (per-recipient)", () => {
         userId: ctx.user.id,
         startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute++)),
         previousRunId,
-        conversationId,
+        exchangeId,
         ...row,
       });
-      conversations.set(run.id, conversationId ?? run.id);
+      exchanges.set(run.id, exchangeId ?? run.id);
       return run.id;
     }
 

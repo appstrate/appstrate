@@ -143,7 +143,7 @@ describe("the run lists", () => {
     const { id: second } = await seedMessage(author, AGENT, chatSessionId, {
       startedAt: new Date(LATER.getTime() + 60_000),
       previousRunId: first,
-      conversationId: first,
+      exchangeId: first,
     });
     const messages = [
       [second, chatSessionId],

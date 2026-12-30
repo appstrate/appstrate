@@ -63,7 +63,7 @@ export const chatSessions = pgTable(
     spaceId: text("space_id"),
     /**
      * Of an agent conversation, the exchange its messages are in: the id of the run that opened it
-     * (`runs.conversation_id`). No FK: the exchange outlives that run. Several conversations may be
+     * (`runs.exchange_id`). No FK: the exchange outlives that run. Several conversations may be
      * in one exchange, each on its own branch.
      */
     exchangeId: text("exchange_id"),

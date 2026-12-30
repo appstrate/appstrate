@@ -274,7 +274,7 @@ describe("a conversation and its author's assistant", () => {
           {
             input: n === 1 ? null : { message: `Demande ${name}` },
             previousRunId: ids.at(-1) ?? null,
-            conversationId: ids[0] ?? null,
+            exchangeId: ids[0] ?? null,
           },
         );
         ids.push(run.id);

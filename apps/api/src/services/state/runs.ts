@@ -261,7 +261,7 @@ const enrichedRunColumns = {
   originToolCallId: runs.originToolCallId,
   rootRunId: runs.rootRunId,
   previousRunId: runs.previousRunId,
-  conversationId: runs.conversationId,
+  exchangeId: runs.exchangeId,
   messageSessionId: runs.messageSessionId,
   messageField: runs.messageField,
   ofAssistant: runs.ofAssistant,
@@ -409,7 +409,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     origin_tool_call_id: row.originToolCallId,
     root_run_id: row.rootRunId,
     previous_response_id: row.previousRunId,
-    exchange_id: row.conversationId,
+    exchange_id: row.exchangeId,
     message_session_id: row.messageSessionId,
     message_field: runMessageField(row),
     of_assistant: row.ofAssistant,
@@ -1216,7 +1216,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       platformCeiling: params.platformCeiling ?? null,
       rootRunId,
       previousRunId: continuation ? continuedRunId(continuation) : null,
-      conversationId: continuation?.exchangeId ?? null,
+      exchangeId: continuation?.exchangeId ?? null,
       clientTools: params.clientTools ? [...params.clientTools] : null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
@@ -2115,7 +2115,7 @@ export async function getRun(scope: SpaceScope, id: string) {
       authoredFields: runs.authoredFields,
       // Same path: a replayed turn continues the run it continued, and gives it the same answer.
       previousRunId: runs.previousRunId,
-      conversationId: runs.conversationId,
+      exchangeId: runs.exchangeId,
       // Same path: only the application that declared them can replay the run.
       clientTools: runs.clientTools,
     })

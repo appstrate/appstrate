@@ -62,7 +62,7 @@ describe("run exchanges", () => {
     ).id;
   /** A run that continues `opener`, or another run of its exchange. */
   const reply = (opener: string, row: RunRow = {}) =>
-    seed({ conversationId: opener, previousRunId: opener, ...row });
+    seed({ exchangeId: opener, previousRunId: opener, ...row });
 
   async function list(ctx: TestContext, path: string): Promise<Page> {
     const res = await app.request(path, { headers: authHeaders(ctx) });

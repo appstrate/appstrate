@@ -190,7 +190,7 @@ describe("NOTIFY triggers (regression)", () => {
     await listenClient.listen("run_update", (raw) => {
       frames.push(JSON.parse(raw) as Record<string, unknown>);
     });
-    const seed = (turn: { previousRunId?: string; conversationId?: string } = {}) =>
+    const seed = (turn: { previousRunId?: string; exchangeId?: string } = {}) =>
       seedRun({
         packageId: "@notifyorg/trigger-agent",
         orgId: ctx.orgId,
@@ -198,7 +198,7 @@ describe("NOTIFY triggers (regression)", () => {
         ...turn,
       });
     const opening = await seed();
-    const next = await seed({ previousRunId: opening.id, conversationId: opening.id });
+    const next = await seed({ previousRunId: opening.id, exchangeId: opening.id });
     await db.delete(runs).where(eq(runs.id, opening.id));
 
     const framesOf = () =>

@@ -676,7 +676,7 @@ describe("run tree reads", () => {
     const continuing = (previousRunId: string, row: Partial<typeof runs.$inferInsert> = {}) =>
       db
         .update(runs)
-        .set({ previousRunId, conversationId: previousRunId, ...row })
+        .set({ previousRunId, exchangeId: previousRunId, ...row })
         .where(eq(runs.id, ids.alone));
 
     it("names the run a run continues, on every read, beside the one that launched it", async () => {

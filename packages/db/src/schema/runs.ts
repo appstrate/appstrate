@@ -285,11 +285,10 @@ export const runs = pgTable(
     // The finished run this one continues (`previous_response_id`): its loop starts from the whole
     // context of that run's chain. NULL on a first turn, and once the run it names is deleted.
     previousRunId: text("previous_run_id"),
-    // The run that opened the exchange (`exchange_id` on the wire), on every run that continues
-    // another, forks included. No FK: it outlives that run, so a chain that lost a run (this set,
-    // `previous_run_id` NULL) is told from a first turn (both NULL). The exchange of any run is
-    // this, or its own id.
-    conversationId: text("conversation_id"),
+    // The run that opened the exchange, on every run that continues another, forks included. No FK:
+    // it outlives that run, so a chain that lost a run (this set, `previous_run_id` NULL) is told
+    // from a first turn (both NULL). The exchange of any run is this, or its own id.
+    exchangeId: text("exchange_id"),
     // The input field that holds what the person says, named by the manifest the run executes
     // (`readAgentMessageField`). NULL when it names none, or for a run created before the column.
     // An assistant's may name none: `ofAssistant` tells its runs (`runRowToWireDto`, apps/api).
@@ -481,9 +480,9 @@ export const runs = pgTable(
     index("idx_runs_previous_run_started")
       .on(table.previousRunId, table.startedAt)
       .where(sql`${table.previousRunId} IS NOT NULL`),
-    index("idx_runs_conversation_started")
-      .on(table.conversationId, table.startedAt)
-      .where(sql`${table.conversationId} IS NOT NULL`),
+    index("idx_runs_exchange_started")
+      .on(table.exchangeId, table.startedAt)
+      .where(sql`${table.exchangeId} IS NOT NULL`),
     index("idx_runs_org_id").on(table.orgId),
     // Referenced target of the composite tenant-integrity FK on
     // `llm_usage(run_id, org_id)` (CRIT-07): Postgres needs a unique index

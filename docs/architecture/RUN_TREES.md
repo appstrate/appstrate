@@ -77,10 +77,9 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 own runs, an inline run on another inline run. It is another relation than the tree's: a turn may
 continue a run of any tree, or of none.
 
-- The edge is `runs.previous_run_id`, served as `previous_response_id`; `runs.conversation_id`, served
-  as `exchange_id`, is the id of the run that opened the exchange, set on every run that continues one
-  and kept when the previous run is deleted: a run with a `conversation_id` and no `previous_run_id`
-  has lost part of its context.
+- The edge is `runs.previous_run_id`, served as `previous_response_id`; `runs.exchange_id` is the id of
+  the run that opened the exchange, set on every run that continues one and kept when the previous run
+  is deleted: a run with an `exchange_id` and no `previous_run_id` has lost part of its context.
 - One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
   the two launch routes, which the MCP `start_run` and the chat go through
   (`services/request-run-launch.ts`), the validation of an inline launch, and a child launch.
@@ -127,10 +126,9 @@ continue a run of any tree, or of none.
 
 ### An exchange in the run lists
 
-The id of an exchange is that of the run that opened it: `coalesce(conversation_id, id)` in SQL. On the
-wire, a run names it in `exchange_id`, `null` on the opener. The opener is the earliest run of its
-exchange, so a later one always names it. This is about runs, never about a chat session
-(`chat_session_id`).
+The id of an exchange is that of the run that opened it: `coalesce(exchange_id, id)` in SQL,
+`exchange_id` being `null` on the opener. The opener is the earliest run of its exchange, so a later one
+always names it. This is about runs, never about a chat session (`chat_session_id`).
 
 - **A row is a run.** No list groups the runs of an exchange, and `total` counts runs.
   `exchange_id=<id>` keeps the runs of one, on any branch, in every list and in the summary

@@ -207,7 +207,7 @@ describe("loadRunHistory", () => {
     });
     const next = async (previous: string, output: string) => {
       const run = await seedTurn(ctx, agentId, {
-        previous: { id: previous, conversationId: null },
+        previous: { id: previous, exchangeId: null },
         taskStored: false,
       });
       return { runId: run.id, entry: await append(run.id, result(output)) };
@@ -238,7 +238,7 @@ describe("loadRunHistory", () => {
       for (const [outcome, said] of told) {
         const response = openingResponse(question, outcome);
         const alone = await seedTurn(ctx, agentId, {
-          previous: { id: turns[2]!.runId, conversationId: null },
+          previous: { id: turns[2]!.runId, exchangeId: null },
           taskStored: false,
         });
         await append(alone.id, response);
