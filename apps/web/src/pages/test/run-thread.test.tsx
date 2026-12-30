@@ -265,7 +265,8 @@ describe("the parts of a thread", () => {
     const runs = [1, 2, 3, 4, 5].map((n) => message(n, n > 1 ? n - 1 : null, files));
     const page = await view(runs, { at: "run_3", near: [] });
     const read = () => page.reads.filter((each) => each !== "exchange");
-    expect(read()).toEqual(["run run_3", "transcript run_3", "files run_3"]);
+    // Of the last one its detail alone, for its read state.
+    expect(read()).toEqual(["run run_3", "transcript run_3", "run run_5", "files run_3"]);
     expect(page.questions()).toEqual(["Question 3"]);
     expect(page.said().match(/4,2 ssuccèsRun #\d/g)).toHaveLength(5);
     const drawn = page.parts();
@@ -849,6 +850,23 @@ describe("the read state", () => {
     );
     await page.moves(() => {});
     expect(markedRead()).toEqual(["run_2"]);
+  });
+
+  it("reads the last run of the branch too, once its exchange is, not one of another branch", async () => {
+    const failed = { conversation: makeConversation({ total: 4 }) };
+    const runs = [
+      message(1, null, { status: "failed", error: "Quota épuisé", ...failed }),
+      message(2, 1, { unread: true }),
+      message(3, 1, { unread: true }),
+      message(4, 3, { unread: true }),
+    ];
+    await view(runs, { at: "run_1" });
+    // The one of the address by itself: its notice is not read with a later one.
+    expect(markedRead().sort()).toEqual(["run_1", "run_4"]);
+    await view(runs, { at: "run_2" });
+    expect(markedRead()).toEqual(["run_2"]);
+    await view(runs, { at: "run_1", exchange: "held" });
+    expect(markedRead()).toEqual(["run_1"]);
   });
 });
 
@@ -1464,7 +1482,7 @@ const listed = (page: Page, ...rows: EnrichedRun[]) => {
 
 describe("a run on screen", () => {
   it("stands until the one gone to is read, a list's row of it included", async () => {
-    const page = await view([message(1, null), message(2, 1)], {
+    const page = await view([message(1, null), message(2, 1), message(3, 2)], {
       at: "run_1",
       near: [],
     });
@@ -1566,6 +1584,7 @@ describe("what the page holds of the run shown", () => {
     });
     // As a launch leaves it.
     page.queryClient.setQueryData(detailOf("run_2"), next);
+    page.reads.length = 0;
     await page.follow("Run #2");
     await page.settle();
     expect(page.said()).toContain("9.md");
@@ -1725,7 +1744,7 @@ describe("the message box", () => {
         .filter(({ tagName }) => tagName === "FORM")
         .indexOf(boxOf(page)!),
     );
-  const MOVED = "Le run que vous suiviez n’accepte plus de message.";
+  const MOVED = "La conversation a changé pendant que vous écriviez.";
 
   it("stands under the last run of the thread, which it follows, whichever the page is of", async () => {
     const runs = [message(1, null), message(2, 1)];
@@ -1879,6 +1898,7 @@ describe("the message box", () => {
     };
 
     it.each<[string, (page: Reading) => Promise<unknown>, number]>([
+      ["gone on from", (page) => page.arrive([4, 3]), 4],
       [
         "deleted beside another branch",
         async (page) => {
@@ -1944,7 +1964,6 @@ describe("the message box", () => {
     });
 
     it.each<[string, (page: Reading) => Promise<unknown>, number]>([
-      ["a run goes on from it", (page) => page.arrive([4, 3]), 4],
       [
         "its reader chooses another version",
         async (page) => {
@@ -2004,6 +2023,42 @@ describe("the message box", () => {
       expect(note(page)).toMatch(/Envoyer$/);
       await enter(page);
       expect(page.sent).toEqual([`run_${after}`]);
+    });
+
+    it("says nothing of the run it launches, drawn before its launch is answered", async () => {
+      const page = await reading();
+      await page.type("Et là ?", field(page));
+      await page.submit();
+      await page.arrive([4, 3]);
+      expect(page.questions()).toContain("Question 4");
+      expect(note(page)).not.toContain(MOVED);
+      expect(note(page)).not.toContain("Envoyer après");
+    });
+
+    it("asks for no click when its reader answered the card meanwhile, until another run follows", async () => {
+      const asks = asking({ question: question({ can_answer: true }) });
+      const runs = [asks];
+      const answer = Promise.withResolvers<unknown>();
+      const page = await view(runs, {
+        permissions: WRITER,
+        transcripts: { run_1: ASKS },
+        post: () => answer.promise,
+      });
+      await page.type("Et là ?", field(page));
+      await page.press("Passer");
+      const next = message(2, 1);
+      // Its frame may come before the launch is answered.
+      await page.moves(() => {
+        Object.assign(asks, settled);
+        runs.push(next);
+      });
+      await act(async () => answer.resolve(launched(next)));
+      await page.settle();
+      expect(page.address()).toBe("REPLACE run_2");
+      expect(page.written().slice(-1)).toEqual(["Et là ?"]);
+      expect(note(page)).toMatch(/Envoyer$/);
+      await page.moves(() => void runs.push(message(3, 2)));
+      expect(note(page)).toContain(`${MOVED}Envoyer après le run #3`);
     });
 
     it("asks for the click before it answers a question that took the place of its last run", async () => {

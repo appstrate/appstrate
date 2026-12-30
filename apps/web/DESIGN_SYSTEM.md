@@ -1045,12 +1045,14 @@ picks a model uses this component.
       messages, and the launch takes the message without one. An agent that asks for its message alone
       has neither button.
     - Its last row is as tall with its buttons as without: they come once the agent is read.
-    - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings.
+    - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings. It is
+      written for one run: once the thread ends on another that neither the reader chose nor this page
+      launched, the note says so, the button names that run and Enter sends nothing.
     - While the agent's fields cannot be read, nothing leaves and the draft stays: the error stands under
       the box, with « Réessayer » (`RetryAlert`).
-    - Under it, in a shared space, « Lisible dans l'espace X » (`SpaceReadersNote`), whose icon stands in
-      the header too (`SpaceReadersIcon`): the space's members may read what is written. Nothing in a
-      personal space.
+    - Under it, in a shared space, « Visible par les membres autorisés de l'espace X »
+      (`SpaceReadersNote`), whose icon stands in the header too (`SpaceReadersIcon`): those whose role
+      reads everyone's runs there may read what is written. Nothing in a personal space.
   - A table or a code block wider than the column scrolls in its own box.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
@@ -1644,6 +1646,7 @@ A conversation with an agent is one thread in two places: the chat page draws it
 | Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                |
 | Sidebar                       | The list of conversations                                | The Studio's                                                            |
 | Opens on                      | Its end, on the branch of the last run its person sent   | Its end, or the run of the address when others follow it                |
+| Ends on                       | The last run of that branch by the same person           | The last run of the branch, whoever sent it                             |
 | Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                            |
 | « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                              |
 | The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat », for its person, once the conversation is named |

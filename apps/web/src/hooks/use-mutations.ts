@@ -51,6 +51,7 @@ import {
   type LaunchRefusal,
   type RunLaunch,
 } from "../lib/run-launch";
+import { useThreadDrafts } from "../components/run-thread/thread-drafts";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";
 import type { MessageRun } from "./use-run-conversation";
@@ -360,7 +361,9 @@ function useOpenNextRun() {
   const orgId = useCurrentOrgId();
   const navigate = useNavigate();
   const pageHref = useRunPageLink();
+  const drafts = useThreadDrafts();
   return (launched: EnrichedRun, sentFrom: string) => {
+    drafts.setState({ launched: launched.id });
     const exchange = conversationKey(launched);
     const detail = (id: string | null) => runKeys.detail(orgId, launched.spaceId, id);
     const continued = qc.getQueryData<EnrichedRun>(detail(launched.previous_response_id));

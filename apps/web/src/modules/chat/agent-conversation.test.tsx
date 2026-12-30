@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
+import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { nameOf } from "../../test/mount-node.tsx";
 
@@ -54,6 +54,8 @@ const { view, markedRead } = runPage(container, <ChatModulePage />);
 type Page = Awaited<ReturnType<typeof view>>;
 
 const WRITER = ["runs:read", "agents:read", "agents:run", "chat:read", "chat:write", "mcp:read"];
+/** Of who reads the runs of their colleagues too. */
+const ALL = [...WRITER, "runs:read-all"];
 const MINE = makeConversation({ id: "chs_1", title: "Contrat Dupont" });
 const EXCHANGE = [message(1, null), message(2, 1), message(3, 2)];
 
@@ -69,7 +71,9 @@ const linkOf = (page: Page, words: string) =>
 const mentions = (page: Page) =>
   page
     .elements()
-    .filter((at) => at.attributes.get("aria-label")?.startsWith("Lisible dans l’espace"));
+    .filter((at) =>
+      at.attributes.get("aria-label")?.startsWith("Visible par les membres autorisés"),
+    );
 /** What the « … » of the header offers. */
 const menuOf = (page: Page) =>
   page
@@ -111,6 +115,81 @@ describe("a conversation with an agent, in the chat", () => {
     const page = await chat(runs, { chat: [named(3)] });
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
     expect(page.propsOf(ThreadScroller)[0]).toMatchObject({ runId: "run_3", start: "end" });
+  });
+
+  it("keeps its end, and its box, when a colleague goes on from it", async () => {
+    const theirs = { userId: "usr_colleague", can_message: false };
+    const runs = [message(1, null), message(2, 1), message(3, 2, theirs)];
+    const page = await chat(runs, { permissions: ALL, chat: [named(2)] });
+    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+    expect(page.area()).toBeDefined();
+    await page.type("Et là ?", page.area());
+    await page.moves(() => void runs.push(message(4, 2, theirs)));
+    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+    expect(page.text()).toContain("Envoyer");
+    expect(page.text()).not.toContain("Envoyer après");
+    // The colleague's run its person went on from is above theirs.
+    await page.moves(() => void runs.push(message(5, 3)));
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3", "Question 5"]);
+  });
+
+  it("shows a colleague's version down to their last run, and its own once that one is gone", async () => {
+    const theirs = { userId: "usr_colleague", can_message: false };
+    const runs = [
+      message(1, null),
+      message(2, 1),
+      message(3, 1, theirs),
+      message(4, 3, theirs),
+      message(5, 4),
+    ];
+    const page = await chat(runs, { permissions: ALL, chat: [named(2)] });
+    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+    await page.press("Version suivante");
+    await page.settle();
+    expect(page.questions()).toEqual(["Question 1", "Question 3", "Question 4"]);
+    await page.moves(() => void runs.splice(2));
+    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+  });
+
+  it("keeps what was written for a version that is gone, and says that it moved", async () => {
+    const runs = [message(1, null), message(2, 1), message(3, 1)];
+    const page = await chat(runs, { chat: [named(2)] });
+    await page.press("Version suivante");
+    await page.settle();
+    await page.type("Et là ?", page.area());
+    await page.moves(() => void runs.pop());
+    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+    expect(page.written()).toEqual(["Et là ?"]);
+    expect(page.text()).toContain("Envoyer après le run #2");
+  });
+
+  it("stays where it ended when the version chosen is gone and what followed it is not", async () => {
+    const after = message(4, 3);
+    const runs = [message(1, null), message(3, 1), after, message(2, 1)];
+    const sent: unknown[] = [];
+    const page = await chat(runs, {
+      chat: [named(2)],
+      post: (_path, { body }) => {
+        sent.push(body.previous_response_id);
+        return new Promise(() => {});
+      },
+    });
+    await page.press("Version précédente");
+    await page.settle();
+    expect(page.questions()).toEqual(["Question 1", "Question 3", "Question 4"]);
+    await page.type("Et là ?", page.area());
+    // A deletion takes the edge with it.
+    await page.moves(() => {
+      runs.splice(1, 1);
+      Object.assign(after, { previous_response_id: null, previous_run: null });
+    });
+    expect(page.questions()).toEqual(["Question 1", "Question 4"]);
+    expect(page.text()).not.toContain("La conversation a changé");
+    const { onKeyDown } = propsOf(page.area()!) as unknown as {
+      onKeyDown: (event: object) => void;
+    };
+    await act(async () => onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} }));
+    expect(sent).toEqual(["run_4"]);
   });
 
   it("goes by its agent and its run's number while it has no name", async () => {
@@ -284,7 +363,7 @@ describe("who else reads it", () => {
   it.each(places)("is said by the box and in the header of a shared space, %s", async (_, open) => {
     const page = await open(undefined);
     // Its text is the line under the box; the header's is an icon.
-    expect(page.text()).toMatch(/EnvoyerLisible dans l’espace Atelier/);
+    expect(page.text()).toMatch(/EnvoyerVisible par les membres autorisés de l’espace Atelier/);
     expect(mentions(page)).toHaveLength(1);
   });
 
@@ -293,7 +372,7 @@ describe("who else reads it", () => {
     async (_, open) => {
       const page = await open(undefined, { spaces: { personal: true } });
       expect(page.area()).toBeDefined();
-      expect(page.text()).not.toContain("Lisible dans l’espace");
+      expect(page.text()).not.toContain("Visible par les membres autorisés");
       expect(mentions(page)).toEqual([]);
     },
   );
@@ -452,10 +531,10 @@ describe("while it is read", () => {
     const page = await waiting();
     expect(linkOf(page, "Ouvrir dans Runs")).toBeDefined();
     expect(page.skeletons()).toBeGreaterThan(0);
-    expect(page.text()).toContain("Lisible dans l’espace Atelier");
+    expect(page.text()).toContain("Visible par les membres autorisés de l’espace Atelier");
     const reader = await waiting({ permissions: WRITER.filter((one) => one !== "agents:run") });
     expect(reader.skeletons()).toBeGreaterThan(0);
-    expect(reader.text()).not.toContain("Lisible dans l’espace");
+    expect(reader.text()).not.toContain("Visible par les membres autorisés");
   });
 
   it("keeps the dialog of its new name, and what is typed there, when its thread comes", async () => {

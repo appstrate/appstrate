@@ -25,7 +25,7 @@ import {
 } from "../../components/run-detail/run-panel-frame";
 import { RunTab } from "../../components/run-detail/run-tab";
 import { useRunView } from "../../components/run-detail/use-run-view";
-import { ExchangeScope, ShownRun } from "../../components/run-thread/exchange-scope";
+import { ExchangeScope } from "../../components/run-thread/exchange-scope";
 import { RunJournal } from "../../components/run-thread/run-journal";
 import { useThreadEnd } from "../../components/run-thread/thread-drafts";
 import { useThread } from "../../components/run-thread/use-thread";
@@ -37,7 +37,7 @@ import { isUnreadable } from "../../api/errors";
 import { ReadSpaceProvider } from "../../hooks/read-space";
 import { refreshChatSession } from "../../hooks/use-global-run-sync";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useExchange } from "../../hooks/use-run-conversation";
+import { useExchange, type MessageRun } from "../../hooks/use-run-conversation";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";
@@ -92,7 +92,13 @@ function OpenedConversation({ conversation }: { conversation: NamedConversation 
   );
 }
 
-/** Opened on `run`, on its branch until another one is chosen. */
+/** The person's branch keeps its end, and its box, when a colleague goes on from it. */
+const ofSameSender = (run: MessageRun, from: MessageRun) => run.userId === from.userId;
+
+/**
+ * Opened on `run`, on its branch until another one is chosen. Once that one is gone the thread stays
+ * where it ended, or goes back to `run` when that is gone too.
+ */
 function ConversationThread({
   conversation,
   run,
@@ -103,32 +109,31 @@ function ConversationThread({
   panel: AgentConversationPanel;
 }) {
   const agentName = useConversationAgentName();
-  const [on, setOn] = useState(run.id);
+  const [chosen, setChosen] = useState(run.id);
   const exchange = useExchange(run);
-  const thread = useThread(exchange, on);
+  const on = [chosen, useThreadEnd(), run.id].find((id) =>
+    exchange.runs.some((each) => each.id === id),
+  )!;
+  const thread = useThread(exchange, on, ofSameSender);
   const { last } = thread;
   const { state, tab, openPage, openTab } = panel;
   const shownRunId = panel.pickedRunId ?? last.id;
   return (
-    <>
-      {/* Which one is last is known with the exchange. */}
-      {!thread.loading && <ShownRun key={last.id} runId={last.id} />}
-      <RunJournal
-        thread={thread}
-        agentName={agentName(conversation.agent)}
-        onVersion={({ id }) =>
-          () =>
-            setOn(id)
-          }
-        panel={{
-          runId: shownRunId,
-          tab: state.open ? tab : null,
-          page: state.open && state.pagesOf === shownRunId ? shownPage(state.pages) : null,
-          onOpen: (opened) => (page) => openPage(opened.id, page),
-          onOpenTab: (opened, next) => () => openTab(opened.id, next),
-        }}
-      />
-    </>
+    <RunJournal
+      thread={thread}
+      agentName={agentName(conversation.agent)}
+      onVersion={({ id }) =>
+        () =>
+          setChosen(id)
+        }
+      panel={{
+        runId: shownRunId,
+        tab: state.open ? tab : null,
+        page: state.open && state.pagesOf === shownRunId ? shownPage(state.pages) : null,
+        onOpen: (opened) => (page) => openPage(opened.id, page),
+        onOpenTab: (opened, next) => () => openTab(opened.id, next),
+      }}
+    />
   );
 }
 

@@ -43,7 +43,7 @@ const WRITER = ["runs:read", "agents:read", "agents:run"];
 const PDF: JSONSchema7 = { type: "string", format: "uri", contentMediaType: "application/pdf" };
 const PERIOD: JSONSchema7 = { type: "string", title: "Période" };
 const INVOICES: JSONSchema7 = { type: "array", items: PDF, title: "Factures PDF", maxItems: 2 };
-const STATEMENT: JSONSchema7 = { ...PDF, title: "Relevé CSV" };
+const STATEMENT: JSONSchema7 = { ...PDF, title: "Relevé CSV", contentMediaType: "text/csv" };
 
 /** The input of an agent that takes a message, and `properties` besides. */
 const input = (
@@ -223,6 +223,16 @@ const REFUSED = () => {
 };
 
 describe("the message box takes what the agent's input declares", () => {
+  it("a file of the type its field declares, without an « accept » of its own", async () => {
+    const page = await opened(input({ piece: PDF }));
+    await drop(page, file("photo.png", "image/png"));
+    await page.settle();
+    expect(page.staged).toEqual([]);
+    // The picker is given the whole list, the person reads the extension.
+    expect(picker(page, "piece").attributes.get("accept")).toBe("application/pdf,.pdf");
+    expect(boxOf(page).textContent).toContain("(accepté: .pdf)");
+  });
+
   it("nothing besides the message: a text alone", async () => {
     const page = await opened(input({}));
     expect(buttons(page)).toEqual(["Envoyer"]);
@@ -594,7 +604,17 @@ describe("what the box holds", () => {
     await page.moves(() => Object.assign(runs[2]!, { can_message: false }));
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 4"]);
     expect(buttons(page).slice(-1)[0]).toBe("Envoyer après le run #4");
-    expect(boxOf(page).textContent).toContain("Le run que vous suiviez n’accepte plus de message.");
+    expect(boxOf(page).textContent).toContain(
+      "La conversation a changé pendant que vous écriviez.",
+    );
+  });
+
+  it("a file is not taken to a run that went on after it without a word", async () => {
+    const runs = [message(1, null), message(2, 1), message(3, 2)];
+    const page = await opened(input({ releve: STATEMENT }), { runs, at: "run_1" });
+    await pick(page, "Relevé CSV", file("mars.csv"));
+    await page.moves(() => void runs.push(message(4, 3)));
+    expect(buttons(page).slice(-1)[0]).toBe("Envoyer après le run #4");
   });
 
   it("leaves by the button alone once it moved, from a field too", async () => {

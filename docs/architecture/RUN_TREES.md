@@ -168,6 +168,8 @@ An exchange its person goes on with from the dashboard has a name: a row of `cha
   reads (`takesMessages`, `lib/run-conversation.ts`).
 - **One for an exchange**, by a unique index: the next reply finds it, puts it back in its person's list
   (`unlisted`) and moves its `updated_at`, as the end of a run of theirs does (`recordExchangeEnd`).
+  A run they send into it with an API key makes none and puts none back, but it is theirs: its end moves
+  the conversation up, and the chat opens on it when it is the last they sent.
 - **Its first name is the person's own words**: the first message `runs.authored_fields` says they
   wrote ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), else the text they reply with. Never
   what a schedule, a colleague or the agent wrote, even relaunched from the form, nor a default left as
@@ -217,9 +219,10 @@ of each run, never here.
 - **The message box follows the last run of the branch**, drawn or not, so that it neither moves nor goes
   when the reader opens an earlier run. When that run waits on a question of the reader's, the message is
   its answer, sent only while that run is drawn: the launch carries it as `previous_response_id` alone.
-  When the run a written message was to follow is deleted or takes none any more, the message goes after
-  the new last run by a click on the button, which names it, never by Enter (`moved`,
-  `components/run-thread/thread-drafts.ts`).
+  A written message belongs to the run it was written for. When the thread comes to end on another, by
+  neither the reader's choice nor a launch of this page (that run is deleted, takes none any more, or
+  another tab went on from it), the message goes after the new last run by a click on the button, which
+  names it, never by Enter (`moved`, `components/run-thread/thread-drafts.ts`).
   Whether there is a box is the API's answer, `can_message` of that run's own read (`canMessage`,
   `apps/api/src/services/run-message.ts`): who may go on by a message. It never says when, which the box
   judges by the state of the run, nor what else the agent requires, which its input says
@@ -234,7 +237,9 @@ of each run, never here.
 - **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`): the one
   the page's run is on, down to the run started last under it, as in the chat (`branchEnd`,
   `@appstrate/core/run-branch`), or under the end it had while something is written after it
-  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). The parent of a message is the run it
+  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). A conversation of the chat ends on the last
+  of those runs its own sender launched: a colleague who goes on from it takes neither its end nor its
+  box, and what they add is read on the page of a run. The parent of a message is the run it
   continues, when the reader may read it; else the message just before it in the order of the lists,
   with a gap between the two. Messages that continue the same unreadable run still compete for one
   place, since `previous_response_id` names it.

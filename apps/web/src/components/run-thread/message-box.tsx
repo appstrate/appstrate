@@ -53,7 +53,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const { t } = useTranslation(["agents", "chat"]);
   const mayLaunch = usePermissions().can("agents:run");
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  const { last: row, known, moved } = thread;
+  const { last: row, known } = thread;
   const query = useRun(mayLaunch ? row.id : undefined);
   // A list's row may stand in for the run, without what is asked here.
   const read = query.isPlaceholderData ? undefined : query.data;
@@ -90,8 +90,10 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const askedForm = useRef<RjsfForm>(null);
   const settingsForm = useRef<RjsfForm>(null);
   const { send, error, ...launcher } = useSendMessage(last, {
-    onSent: () => clear(last.id),
+    onSent: clear,
   });
+  // The run it launches may be drawn before its launch is answered.
+  const moved = thread.moved && !launcher.isPending;
 
   if (!mayLaunch || !may) return null;
   const fileFields = fields?.files ?? NONE;

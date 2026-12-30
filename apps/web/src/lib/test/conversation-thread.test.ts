@@ -82,6 +82,26 @@ describe("conversationThread", () => {
     });
   }
 
+  it("ends on a message that suits the one named, what is above it whole", () => {
+    const sender = (id: string) => (id < "d" ? "me" : "other");
+    const ids = (text: string, target: string) =>
+      conversationThread(rows(text), target, (one, from) => sender(one.id) === sender(from.id)).map(
+        ({ message, choices }) => [message.id, choices.length],
+      );
+    expect(ids("a b<a d<b e<d", "a")).toEqual([
+      ["a", 1],
+      ["b", 1],
+    ]);
+    expect(ids("a d<a c<d e<c", "a").map(([id]) => id)).toEqual(["a", "d", "c"]);
+    // The version of another one, down to their last.
+    expect(ids("a b<a d<a c<d e<c", "d")).toEqual([
+      ["a", 1],
+      ["d", 2],
+      ["c", 1],
+      ["e", 1],
+    ]);
+  });
+
   it("follows the order of the list, which settles equal and missing start dates", () => {
     const dated = (text: string, started_at: string | null) =>
       rows(text).map((row) => ({ ...row, started_at }));

@@ -25,12 +25,15 @@ export function ExchangeScope({ children }: { children: ReactNode }) {
   );
 }
 
-/** What showing a run of the exchange does. Keyed by it: what one published says nothing of the next. */
-export function ShownRun({ runId }: { runId: string }) {
+/**
+ * What showing a run of the exchange does: it is read, and what it publishes when it is the one
+ * `live`. Keyed by it: what one published says nothing of the next.
+ */
+export function ShownRun({ runId, live }: { runId: string; live: boolean }) {
   const { data, isPlaceholderData } = useRun(runId);
   // A list's row may stand in for the run.
   const run = isPlaceholderData ? undefined : data;
   useReadShownRun(run);
-  useRefreshOnPublishedFiles(useRunTranscriptIn(run), runId, run?.spaceId);
+  useRefreshOnPublishedFiles(useRunTranscriptIn(live ? run : undefined), runId, run?.spaceId);
   return null;
 }

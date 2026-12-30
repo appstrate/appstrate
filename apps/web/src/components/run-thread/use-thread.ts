@@ -6,11 +6,16 @@ import { useDrawnEnd, useHeldEnd } from "./thread-drafts";
 
 /**
  * The branch of `exchange` its run `on` is on, from the first run to the `last`: that run alone until
- * the others are known. `moved`: what is written would go after another run than the one it was written
- * for.
+ * the others are known. `ends`: which runs it may end on (`conversationThread`). `moved`: what is
+ * written would go after another run than the one it was written for.
  */
-export function useThread(exchange: Exchange, on: string) {
+export function useThread(
+  exchange: Exchange,
+  on: string,
+  ends?: (run: MessageRun, from: MessageRun) => boolean,
+) {
   const { runs, known } = exchange;
+  const branchOf = (id: string) => conversationThread(runs, id, ends);
   const held = useHeldEnd(runs);
   const has = (branch: ConversationTurn<MessageRun>[], id: string) =>
     branch.some(({ message }) => message.id === id);
@@ -18,15 +23,14 @@ export function useThread(exchange: Exchange, on: string) {
   const alone = runs[0]!;
   let turns: ConversationTurn<MessageRun>[] = [{ message: alone, gap: null, choices: [alone] }];
   if (known) {
-    turns = conversationThread(runs, held ?? on);
+    turns = branchOf(held ?? on);
     // The reader went to another branch.
-    if (!has(turns, on)) turns = conversationThread(runs, on);
+    if (!has(turns, on)) turns = branchOf(on);
   }
   const last = turns[turns.length - 1]!.message;
   const moved = useDrawnEnd(
     known ? last.id : null,
-    (end) => has(turns, end),
-    (end) => runs.some(({ id }) => id === end) && !has(conversationThread(runs, end), on),
+    (end) => runs.some(({ id }) => id === end) && !has(branchOf(end), on),
   );
   return { ...exchange, turns, last, moved };
 }

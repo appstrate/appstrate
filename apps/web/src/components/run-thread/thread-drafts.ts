@@ -30,16 +30,16 @@ interface MessageDraft {
   settings: Readonly<Record<string, unknown>>;
 }
 
-/** What the reader writes in a thread, and the run it goes after. */
+/** What the reader writes in a thread, and the run it was written for. */
 interface ThreadDrafts extends MessageDraft {
   /** By the id of the run that asks. */
   answers: Readonly<Record<string, readonly QuestionAnswer[]>>;
   /** The run the thread was last drawn to end on. */
   end: string | null;
-  /** The run a message was just sent after, until the thread is drawn to end on another. */
-  sent: string | null;
-  /** The message goes after another run than the one it was written for, which its reader did not choose. */
-  moved: boolean;
+  /** The run the message is written for: `end`, until that one changes under it. */
+  after: string | null;
+  /** The run this page just launched, until the thread is drawn to end on it. */
+  launched: string | null;
 }
 
 const NOTHING: MessageDraft = { message: "", files: [], settings: {} };
@@ -49,8 +49,8 @@ export const createThreadDrafts = () =>
     ...NOTHING,
     answers: {},
     end: null,
-    sent: null,
-    moved: false,
+    after: null,
+    launched: null,
   }));
 
 /** Whether there is something to send: a refused file is not, nor an emptied field. */
@@ -64,7 +64,7 @@ export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadD
   null,
 );
 
-const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
+export const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
 
 /** The run the thread was last drawn to end on; `null` until its exchange is known. */
 export const useThreadEnd = () => useStore(useThreadDrafts(), (held) => held.end);
@@ -74,18 +74,12 @@ export function useMessageDraft() {
   const message = useStore(drafts, (held) => held.message);
   const files = useStore(drafts, (held) => held.files);
   const settings = useStore(drafts, (held) => held.settings);
-  const change = (to: (held: MessageDraft) => Partial<MessageDraft>) =>
-    drafts.setState((held) => {
-      const next = { ...held, ...to(held) };
-      return { ...next, moved: held.moved && writesMessage(next) };
-    });
   return {
     message,
     files,
     settings,
-    change,
-    /** Once sent after the run `after`. */
-    clear: (after: string) => drafts.setState({ ...NOTHING, sent: after, moved: false }),
+    change: (to: (held: MessageDraft) => Partial<MessageDraft>) => drafts.setState(to),
+    clear: () => drafts.setState(NOTHING),
   };
 }
 
@@ -106,7 +100,7 @@ export function useAnswerDraft(runId: string) {
 
 /**
  * The run of `runs` whose side the thread keeps to, the end last drawn: while a message is written
- * that may follow it, or the answer it waits on, or until the run a message launched after it is there.
+ * that may follow it, or the answer it waits on, or until the run just launched is there.
  */
 export function useHeldEnd(runs: readonly MessageRun[]): string | null {
   const drafts = useThreadDrafts();
@@ -116,7 +110,7 @@ export function useHeldEnd(runs: readonly MessageRun[]): string | null {
     drafts,
     (held) => held.end !== null && answersOf([], held.answers[held.end] ?? NO_ANSWERS) !== null,
   );
-  const sent = useStore(drafts, (held) => held.sent === held.end);
+  const launched = useStore(drafts, (held) => held.launched);
   // Followed from the start, as the box does: from the first character on, it would be read again.
   const mayLaunch = usePermissions().can("agents:run");
   const { data: accepts } = useRun((mayLaunch && end) || undefined, {
@@ -127,28 +121,29 @@ export function useHeldEnd(runs: readonly MessageRun[]): string | null {
   if (!run) return null;
   const follows = writes && accepts !== false;
   const replies = answers && run.status === "input_required" && !run.answered;
-  return follows || replies || sent ? end : null;
+  const launches = launched !== null && !runs.some(({ id }) => id === launched);
+  return follows || replies || launches ? end : null;
 }
 
 /**
  * Records the run the thread is drawn to end on (`null` while its exchange is not known), and says
- * whether the message has `moved`: the run it was to follow is no longer `drawn`, and its reader did
- * not leave it for another branch (`left`).
+ * whether the message has `moved`: it was written for another one, and neither its reader, gone to
+ * another branch (`left`), nor a launch of this page changed it.
  */
-export function useDrawnEnd(
-  id: string | null,
-  drawn: (end: string) => boolean,
-  left: (end: string) => boolean,
-): boolean {
+export function useDrawnEnd(id: string | null, left: (end: string) => boolean): boolean {
   const drafts = useThreadDrafts();
   const end = useStore(drafts, (held) => held.end);
+  const after = useStore(drafts, (held) => held.after);
+  const launched = useStore(drafts, (held) => held.launched);
   const writes = useStore(drafts, writesMessage);
-  let moved = useStore(drafts, (held) => held.moved);
+  const last = id ?? end;
+  const chosen = last === launched || (end !== null && left(end));
   // Said as the new end is drawn, not after: a key pressed in between would send.
-  if (id !== null && end !== null && !drawn(end)) moved = writes && !left(end);
+  const writtenFor = writes && !chosen ? (after ?? last) : last;
   useLayoutEffect(() => {
-    if (id !== null && id !== drafts.getState().end)
-      drafts.setState({ end: id, sent: null, moved });
-  }, [id, moved, drafts]);
-  return moved;
+    const held = drafts.getState();
+    if (last !== held.end || writtenFor !== held.after)
+      drafts.setState({ end: last, after: writtenFor, launched: null });
+  }, [last, writtenFor, drafts]);
+  return writtenFor !== last;
 }

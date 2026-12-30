@@ -34,7 +34,7 @@ import { useRunPanel, type RunPanel } from "../components/run-detail/use-run-pan
 import { useRunView } from "../components/run-detail/use-run-view";
 import { shownPage } from "../components/side-panel/stacked-page";
 import { RunJournal } from "../components/run-thread/run-journal";
-import { ExchangeScope, ShownRun } from "../components/run-thread/exchange-scope";
+import { ExchangeScope } from "../components/run-thread/exchange-scope";
 import { useThread } from "../components/run-thread/use-thread";
 import { RunStatusBadge } from "../components/status-badge";
 import { SpaceReadersIcon } from "../components/space-readers";
@@ -206,7 +206,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         panelToggle={<RunPanelToggle panel={panel} />}
       />
 
-      <ShownRun key={runId} runId={runId} />
       <div className={cn("pt-4 empty:hidden", THREAD_COLUMN_CLASS)}>
         <RunMessageNotice runId={run.id} />
       </div>
