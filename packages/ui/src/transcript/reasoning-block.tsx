@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { BrainIcon } from "lucide-react";
 import { cn } from "../cn.ts";
 import { ActivityLabel, ActivityLine, ActivityOpening } from "./activity-line.tsx";
 import { FoldedLine } from "./folded-line.tsx";
+import { ModelText } from "./model-text.tsx";
 import { reasoningSaysMore } from "./reasoning-title.ts";
-import { TranscriptMarkdownContext } from "./transcript-markdown.ts";
 import { reasoningText, type ReasoningItem } from "./transcript-rows.ts";
 import { useTranscriptText } from "./transcript-text.ts";
 
-/** A reasoning's text, through the host's markdown; a withheld one says so. */
+/** A reasoning's text; a withheld one says so. */
 export function ReasoningText({ item, className }: { item: ReasoningItem; className?: string }) {
   const { t } = useTranscriptText();
-  const markdown = useContext(TranscriptMarkdownContext);
-  let text: ReactNode;
-  if (item.redacted) text = t("transcript.reasoning.redacted");
-  else if (markdown) text = markdown(item.content);
-  else text = <p className="whitespace-pre-wrap">{item.content}</p>;
-  return <div className={cn("text-muted-foreground text-sm break-words", className)}>{text}</div>;
+  return (
+    <div className={cn("text-muted-foreground text-sm break-words", className)}>
+      {item.redacted ? t("transcript.reasoning.redacted") : <ModelText text={item.content} />}
+    </div>
+  );
 }
 
 /**

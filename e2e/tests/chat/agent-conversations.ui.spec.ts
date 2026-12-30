@@ -44,7 +44,7 @@ const written = (text: string) => {
 
 /**
  * Runs `run` with a default model that answers `Demande <x>` by `Réponse <x>`, `lines` long; at once,
- * or as it writes them when asked « lentement ».
+ * or as it writes them when asked « lentement ». Asked « sur <file> », it names the file as code.
  */
 const withModel = (apiClient: ApiClient, run: () => Promise<void>, lines = 0) =>
   withLocalChatModel(
@@ -53,11 +53,14 @@ const withModel = (apiClient: ApiClient, run: () => Promise<void>, lines = 0) =>
       modelId: "local-replies",
       input: ["text"],
       reply: ({ messages }) => {
-        const asked = [...JSON.stringify(messages).matchAll(/Demande (\w+)( lentement)?/g)];
+        const asked = [
+          ...JSON.stringify(messages).matchAll(/Demande (\w+)(?: sur ([\w.]+))?( lentement)?/g),
+        ];
         const text = Array.from({ length: lines }, (_, i) => `Paragraphe ${i + 1}.`);
         const last = asked[asked.length - 1];
-        const answer = [`Réponse ${last?.[1]}`, ...text].join("\n\n");
-        return last?.[2] ? written(answer) : answer;
+        const named = last?.[2] ? [`Voir \`${last[2]}\`.`] : [];
+        const answer = [`Réponse ${last?.[1]}`, ...named, ...text].join("\n\n");
+        return last?.[3] ? written(answer) : answer;
       },
     },
     async ({ presetId }) => {
@@ -526,7 +529,7 @@ test("a file and a required setting go with one message, and the next one starts
     const period = form.getByRole("textbox", { name: /^Période/ });
     const send = page.getByRole("button", { name: "Envoyer", exact: true });
     await expect(period).toHaveValue("");
-    await box(page).fill("Demande deux");
+    await box(page).fill("Demande deux sur contrat.txt");
     await expect(send).toBeDisabled();
     await period.fill("T2");
     await form.locator('input[type="file"]').setInputFiles({
@@ -541,6 +544,12 @@ test("a file and a required setting go with one message, and the next one starts
     await expect(parts(page).last()).toContainText("contrat.txt");
     await expect(parts(page).last()).toContainText("Réponse deux");
 
+    // The file its answer names opens beside the conversation.
+    const name = page.locator("code", { hasText: "contrat.txt" });
+    await parts(page).last().getByRole("button").filter({ has: name }).click();
+    const panel = page.getByRole("complementary", { name: "Détails du run" });
+    await expect(panel.getByText("Contrat Dupont")).toBeVisible();
+
     await expect(form.getByTestId("message-file")).toHaveCount(0);
     await expect(period).toHaveValue("");
     await box(page).fill("Demande trois");
@@ -553,7 +562,11 @@ test("a file and a required setting go with one message, and the next one starts
     const inputs = (data as { id: string; input: unknown }[]).map(({ input }) => input);
     expect(inputs.slice(0, 2)).toEqual([
       { message: "Demande trois", periode: "T3" },
-      { message: "Demande deux", periode: "T2", contrat: expect.stringMatching(/^appfile:/) },
+      {
+        message: "Demande deux sur contrat.txt",
+        periode: "T2",
+        contrat: expect.stringMatching(/^appfile:/),
+      },
     ]);
   });
 });
@@ -704,6 +717,16 @@ test("a line read stays in place as the runs above it are read, however the read
           await route.continue();
         },
       );
+      // The last one read, the third is more than a screen away: it is read before.
+      const transcriptOf = (id: string) => (url: URL) =>
+        url.pathname === `/api/runs/${id}/transcript`;
+      const thirdAsked = page.waitForRequest((request) =>
+        transcriptOf(ids[2]!)(new URL(request.url())),
+      );
+      await page.route(transcriptOf(ids[3]!), async (route) => {
+        await thirdAsked;
+        await route.continue();
+      });
       await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       const third = parts(page).nth(2).getByText("Paragraphe 2.", { exact: true });
       await expect(third).toBeAttached();

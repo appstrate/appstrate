@@ -56,7 +56,13 @@ function runBlock(
   };
   const call = runCallOf(item)!;
   return (
-    <ChatRunBlock props={{ item, call, open: false, aroundRunning, onOpenChange: () => {} }} />
+    <ChatRunBlock
+      item={item}
+      call={call}
+      open={false}
+      aroundRunning={aroundRunning}
+      onOpenChange={() => {}}
+    />
   );
 }
 

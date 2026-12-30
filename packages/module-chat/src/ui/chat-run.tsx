@@ -23,6 +23,7 @@ import {
   runStatusLabel,
 } from "@appstrate/ui/transcript/run-call";
 import { AgentIcon } from "@appstrate/ui/transcript/agent-icon";
+import { ModelText } from "@appstrate/ui/transcript/model-text";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
 import { REVEAL_RING_CLASS, useRevealAnchor } from "./reveal-tool-call.ts";
@@ -79,14 +80,7 @@ function AgentAnswer({ title, children }: { title: string; children: React.React
   );
 }
 
-export function ChatRunBlock({
-  props,
-  answer = null,
-}: {
-  props: NestedRunBlockProps;
-  /** The agent's answer, drawn, when the person reads it as it is. */
-  answer?: React.ReactNode;
-}) {
+export function ChatRunBlock(props: NestedRunBlockProps) {
   const { item, call } = props;
   const { t, runHref } = useChatHost();
   const canIn = useCanIn();
@@ -95,7 +89,7 @@ export function ChatRunBlock({
   const result = item.response?.response;
   // Stable per result: the file union below memoizes on it.
   const initialFiles = React.useMemo(() => extractRunFiles(result), [result]);
-  const { question } = shownRunOf(result);
+  const { answer, question } = shownRunOf(result);
   const label = runCallLabel(item.arguments, call.packageId);
   const host = React.useContext(NestedRunHostContext);
   const facts = runId ? host?.runs?.get(runId) : undefined;
@@ -146,10 +140,10 @@ export function ChatRunBlock({
             <span role="status" className="sr-only">
               {announcement}
             </span>
-            {answer ? (
+            {answer !== null ? (
               <AgentAnswer title={title}>
                 {fileChips}
-                {answer}
+                <ModelText text={answer} />
               </AgentAnswer>
             ) : (
               fileChips
