@@ -31,7 +31,7 @@
     "@appstrate/runner-pi": "workspace:*",
     "@appstrate/shared-types": "workspace:*",
     "@appstrate/ui": "workspace:*",
-    "@better-auth/cimd": "1.7.31",
+    "@better-auth/cimd": "1.7.32",
     "@better-auth/core": "1.7.32",
     "@better-auth/oauth-provider": "1.7.32",
     "@hono/bun": "^1.0.3",
