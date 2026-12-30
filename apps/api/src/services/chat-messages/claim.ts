@@ -12,7 +12,7 @@
 
 import { and, asc, eq, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { withAssistant } from "@appstrate/db/conversation-spaces";
+import { assistantConversation } from "@appstrate/db/conversation-spaces";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import {
   chatSessions,
@@ -133,10 +133,8 @@ async function lockConversation(
       .from(chatSessions)
       .where(
         and(
-          eq(chatSessions.id, claim.chatSessionId),
-          eq(chatSessions.orgId, claim.scope.orgId),
+          assistantConversation(claim.scope.orgId, claim.chatSessionId),
           eq(chatSessions.userId, claim.userId),
-          withAssistant,
         ),
       )
       .for("update"),
@@ -260,7 +258,7 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
       .with(message)
       .update(chatSessions)
       .set({ headRunId: sql`(SELECT ${message.id} FROM ${message})` })
-      .where(and(eq(chatSessions.id, claim.chatSessionId), withAssistant));
+      .where(eq(chatSessions.id, claim.chatSessionId));
     const owner = { runId: claim.runId, messageSessionId: claim.chatSessionId };
     await appendTranscriptEntries(claim.scope, owner, entries, tx);
     return { claimed: true };
@@ -291,9 +289,7 @@ export function releaseMessage(
     const taken = await tx
       .update(chatSessions)
       .set({ headRunId })
-      .where(
-        and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId), withAssistant),
-      )
+      .where(and(eq(chatSessions.id, chatSessionId), eq(chatSessions.headRunId, runId)))
       .returning({ id: chatSessions.id });
     if (taken.length > 0) await deleteMessageRuns(tx, scope.orgId, [runId]);
     return false;

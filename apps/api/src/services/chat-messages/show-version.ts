@@ -5,7 +5,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
-import { withAssistant } from "@appstrate/db/conversation-spaces";
 import { chatSessions, runs } from "@appstrate/db/schema";
 import type { ChatPath } from "@appstrate/core/chat-contract";
 import { notFound } from "../../lib/errors.ts";
@@ -42,10 +41,7 @@ export async function showVersion(
     const locked = await lockIdle(tx, conversation);
     if (locked?.headRunId !== headTurnId) throw headMoved();
     if (!locked.idle) throw turnInFlight();
-    await tx
-      .update(chatSessions)
-      .set({ headRunId })
-      .where(and(eq(chatSessions.id, sessionId), withAssistant));
+    await tx.update(chatSessions).set({ headRunId }).where(eq(chatSessions.id, sessionId));
     if (!(await awaitsAnswer(orgId, headRunId, tx))) {
       const untold = await untoldEnds(conversation, headRunId, tx);
       await appendNotices(tx, conversation, headRunId, await runNotices(orgId, untold, tx));

@@ -298,7 +298,7 @@ const GENERIC_FILE_MIME = "application/octet-stream";
 
 /**
  * Did this actor produce the file? The in-memory twin of `actorFilter` on a
- * file row — the same predicate the run surfaces spell `ownsRun`, and the one
+ * file row — the same predicate the run surfaces spell `actorOwns`, and the one
  * every creator gate here reads through rather than re-deriving the
  * `user`/`end_user` column split inline.
  */

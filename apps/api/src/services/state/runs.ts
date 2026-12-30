@@ -85,9 +85,9 @@ import {
   type Tx,
 } from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
-import { type Actor, actorFilter } from "../../lib/actor.ts";
+import { type Actor, actorFilter, actorOwns } from "../../lib/actor.ts";
 import { ownConversation } from "../../lib/own-conversation.ts";
-import { ownsRun, runReadCondition, type MessageReader } from "../../lib/run-visibility.ts";
+import { runReadCondition, type MessageReader } from "../../lib/run-visibility.ts";
 import { inIds } from "../../lib/sql-lists.ts";
 import {
   isChatMessage,
@@ -104,12 +104,7 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
-import {
-  announceConversations,
-  deleteNamedConversations,
-  nameExchange,
-  type NamedConversation,
-} from "../named-conversations.ts";
+import { deleteNamedConversations, nameExchange } from "../named-conversations.ts";
 import { assertSameRequest, awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
   continuedRunId,
@@ -504,7 +499,7 @@ function readableInput(
   canReadAgentInput: boolean,
 ): RunProjection["input"] {
   if (canReadAgentInput || packageEphemeral === true) return run.input;
-  if (!actor || !ownsRun(actor, run)) return null;
+  if (!actorOwns(actor, run)) return null;
   const own = Object.entries(asRecord(run.input)).filter(([field]) =>
     run.authoredFields?.includes(field),
   );
@@ -764,7 +759,7 @@ export async function refuseReservedForDeletion(
   if (await isOrgDeletionReserved(executor, orgId)) throw orgDeletingError();
 }
 
-interface CreateRunParams {
+export interface CreateRunParams {
   id: string;
   packageId: string;
   actor: Actor | null;
@@ -886,8 +881,8 @@ interface CreateRunParams {
   clientTools?: readonly ClientTool[] | undefined;
   /** What its transcript opens on, before anything its loop records. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
-  /** See `RunPipelineParams.fromDashboard`. */
-  fromDashboard?: { answer: QuestionReply | undefined } | undefined;
+  /** See `RunPipelineParams.givenAnswer`. */
+  givenAnswer?: QuestionReply | undefined;
 }
 
 /** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
@@ -1077,7 +1072,7 @@ async function recordRunLaunched(
 export async function createRun(scope: SpaceScope, params: CreateRunParams): Promise<void> {
   const { id, packageId, actor, input } = params;
 
-  const named = await db.transaction(async (tx) => {
+  await db.transaction(async (tx) => {
     // FIRST statement, before any row lock: the per-org admission key is the
     // outermost lock of this family and the run-teardown paths take it before
     // they touch `files` — see {@link orgRunConcurrencyLockKey} for the one
@@ -1123,17 +1118,11 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
 
     // Before the files: the deletion of a conversation holds its messages, then what they hold.
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
-    const { continuation, fromDashboard, messageField } = params;
-    let named: NamedConversation | null = null;
+    const { continuation } = params;
     if (continuation) {
       await assertTurnsStored(tx, scope, continuation);
-      if (fromDashboard) {
-        const own = messageField && params.authoredFields?.includes(messageField);
-        named = await nameExchange(tx, scope, actor, continuation, {
-          message: own ? input?.[messageField] : null,
-          answer: fromDashboard.answer,
-        });
-      }
+      // Recorded for a launch from the dashboard alone.
+      if (params.authoredFields) await nameExchange(tx, scope, params, continuation);
       await holdContinuation(tx, scope, params, continuation, origin.conversationId);
     }
 
@@ -1200,7 +1189,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       runNumber,
       agentScope: params.agentScope ?? null,
       agentName: params.agentName ?? null,
-      messageField: messageField ?? null,
+      messageField: params.messageField ?? null,
       ...(params.dependencyOverrides !== undefined
         ? { dependencyOverrides: params.dependencyOverrides }
         : {}),
@@ -1267,9 +1256,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       spaceId: scope.spaceId,
       packageId,
     });
-    return named;
   });
-  if (named) announceConversations([named]);
 }
 
 /**
@@ -2166,7 +2153,7 @@ export async function deletePackageRuns(
   // serialize: either the publish commits first and we detach-or-delete it, or
   // it commits after and its FK insert fails against the deleted run, dropping
   // its own object.
-  const { conversations, ...done } = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     // FIRST statement: serialize against run admission, exactly as
     // `deleteOrganization` does (`createRun` takes this same per-org lock
     // before its count + INSERT). Without it the route's pre-check was the
@@ -2212,13 +2199,10 @@ export async function deletePackageRuns(
     const deletedRuns = packageRuns.filter((run) => !isChatMessage(run));
     const runIds = deletedRuns.map((run) => run.id);
     const messagesKept = packageRuns.length - runIds.length;
-    if (runIds.length === 0) return { deleted: 0, messagesKept, conversations: [] };
+    if (runIds.length === 0) return { deleted: 0, messagesKept };
     // An agent continues its own runs only, in their space: its exchanges go whole.
     const exchangeIds = [...new Set(deletedRuns.map((run) => run.exchangeId))];
-    const conversations = await deleteNamedConversations(
-      tx,
-      and(eq(chatSessions.orgId, scope.orgId), inIds(chatSessions.exchangeId, exchangeIds))!,
-    );
+    await deleteNamedConversations(tx, scope.orgId, inIds(chatSessions.exchangeId, exchangeIds));
     // In id order, as a conversation that tells their ends: the DELETE follows its plan's order.
     await tx
       .select({ id: runs.id })
@@ -2252,10 +2236,8 @@ export async function deletePackageRuns(
       .delete(runs)
       .where(inArray(runs.id, runIds))
       .returning({ id: runs.id });
-    return { deleted: deleted.length, messagesKept, conversations };
+    return { deleted: deleted.length, messagesKept };
   });
-  announceConversations(conversations);
-  return done;
 }
 
 /** A row is whole, or reduced to the `?fields=` the caller selected (`id` always kept). */

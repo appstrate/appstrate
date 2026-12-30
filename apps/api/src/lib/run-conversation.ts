@@ -37,23 +37,10 @@ export function runsOfConversation(key: string | AnyPgColumn): SQL {
   return or(and(eq(runs.id, key), isNull(runs.conversationId)), eq(runs.conversationId, key))!;
 }
 
-/** What of a run says who may go on with its exchange by messages, named as a read gives it. */
-type MessagedRun = Pick<
-  EnrichedRun,
-  | "message_field"
-  | "packageId"
-  | "package_ephemeral"
-  | "runOrigin"
-  | "client_tools"
-  | "of_assistant"
-  | "root_run_id"
-  | "origin_chat_session_id"
-  | "message_session_id"
-  | "userId"
-  | "endUserId"
->;
-
-/** The columns of {@link MessagedRun}, for a select on `runs` that joins `packages`. */
+/**
+ * What of a run says who may go on with its exchange by messages, named as a read gives it, for a
+ * select on `runs` that joins `packages`.
+ */
 export const messagedRunColumns = {
   message_field: runs.messageField,
   packageId: runs.packageId,
@@ -67,12 +54,9 @@ export const messagedRunColumns = {
   userId: runs.userId,
   endUserId: runs.endUserId,
 };
+type MessagedRun = Pick<EnrichedRun, keyof typeof messagedRunColumns>;
 
-/**
- * Whether `actor` may go on with the exchange of `run` by messages, as far as the run says: theirs,
- * of a saved agent that names a message field and is no assistant, run by the platform with none of
- * an application's tools, launched neither by a chat conversation nor as a sub-run.
- */
+/** Whether `actor` may go on with the exchange of `run` by messages, as far as the run says. */
 export function takesMessages<R extends MessagedRun>(
   actor: Actor | null,
   run: R,

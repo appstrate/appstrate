@@ -31,11 +31,9 @@ import { runs } from "./runs.ts";
 // `packages/module-chat`.
 
 /**
- * The conversations of a person, of two kinds told apart by `exchange_id`: those held with their
- * assistant (NULL), and the named ones, each the name of an exchange of an agent's runs they replied
- * to. What the first kind alone holds stays at its default on the second
- * (`chat_sessions_named_holds_nothing`), and its readers and writers leave the second out
- * (`withAssistant`, `conversation-spaces.ts`).
+ * The conversations of a person: with their assistant (`exchange_id` NULL), or the name of an
+ * exchange of an agent's runs, empty of what the first kind alone holds
+ * (`chat_sessions_named_holds_nothing`). `withAssistant` (`conversation-spaces.ts`) keeps the first.
  */
 export const chatSessions = pgTable(
   "chat_sessions",
@@ -80,7 +78,8 @@ export const chatSessions = pgTable(
     modelId: text("model_id"),
     generation: jsonb("generation").$type<ModelGenerationSettings>(),
     // `active_stream_id`, `skill_status` and `turn_choices` are dropped by the release that follows
-    // the one whose conversations are runs: only that release's predecessor writes them.
+    // the one whose conversations are runs: only that release's predecessor writes them. The CHECK of
+    // the named ones leaves them out: PostgreSQL drops a constraint with any column it names.
     activeStreamId: text("active_stream_id"),
     // Read-state watermarks as POSITIONS of the conversation's transcript
     // (`transcript_entries.id`), the read-marker model of Slack/Discord/Matrix:
@@ -130,7 +129,6 @@ export const chatSessions = pgTable(
         AND head_run_id IS NULL AND model_id IS NULL AND generation IS NULL
         AND last_answer_entry_id IS NULL AND last_read_entry_id IS NULL
         AND skill_discovery AND pinned_skills = '{}'::text[]
-        AND active_stream_id IS NULL AND skill_status = '{}'::jsonb AND turn_choices IS NULL
       )`,
     ),
     // Referenced target of the composite tenant-integrity FK on

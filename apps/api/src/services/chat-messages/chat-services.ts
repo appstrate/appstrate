@@ -6,7 +6,6 @@ import type { Context } from "hono";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
-import { withAssistant } from "@appstrate/db/conversation-spaces";
 import { chatSessions, runs } from "@appstrate/db/schema";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
 import type { ChatConversationState } from "@appstrate/core/chat-contract";
@@ -72,13 +71,7 @@ async function conversationStates(
       .select({ id: chatSessions.id, status: runs.status, choices: runs.messageChoices })
       .from(chatSessions)
       .innerJoin(runs, eq(runs.id, chatSessions.headRunId))
-      .where(
-        and(
-          eq(chatSessions.orgId, orgId),
-          inArray(chatSessions.id, [...sessionIds]),
-          withAssistant,
-        ),
-      ),
+      .where(and(eq(chatSessions.orgId, orgId), inArray(chatSessions.id, [...sessionIds]))),
     livingRunCounts(orgId, sessionIds),
   ]);
   const active = new Set<string>(activeRunStatusValues);

@@ -8,21 +8,17 @@
  * `packages/module-chat/test/chat-sessions.test.ts`.
  */
 
-import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { asc, eq, type SQL } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
 import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
 import { chatSessions, chatSessionSpaces, runs } from "@appstrate/db/schema";
 import { overrideJwks } from "../../../src/modules/oidc/services/enduser-token.ts";
 import { ensureCliClient } from "../../../src/modules/oidc/services/ensure-cli-client.ts";
 import { resetOidcGuardsLimiters } from "../../../src/modules/oidc/auth/guards.ts";
 import { mintCliToken } from "../../../src/modules/oidc/test/helpers/cli-token.ts";
-import {
-  applyGeneratedTitle,
-  readSessionTitle,
-  recordAnswer,
-} from "../../../src/services/chat-messages/conversation.ts";
-import { readMessageTree } from "../../../src/services/chat-messages/path.ts";
+import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
+import { openSession } from "../../../src/services/chat-messages/conversation.ts";
+import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { assistantOf, chatHeaders, runHeaders } from "../../helpers/assistant.ts";
@@ -37,11 +33,11 @@ import {
 import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
-import { seedConversation } from "../../helpers/message-fixtures.ts";
+import { messageClaim, seedConversation } from "../../helpers/message-fixtures.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
-import { waitForRunPipelineSettled, waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import {
   created,
   runEnded,
@@ -106,22 +102,18 @@ describe("named conversations", () => {
     scopes: ["agents:run", "agents:read", "runs:read"],
   });
 
-  const post = (path: string, body: object, headers: Headers = authHeaders(ctx), env?: object) =>
-    app.request(
-      path,
-      {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      },
-      env,
-    );
-  const launch = (body: object, headers?: Headers, env?: object) =>
-    post(`/api/agents/${agent}/run`, body, headers, env);
+  const post = (path: string, body: object, headers: Headers = authHeaders(ctx)) =>
+    app.request(path, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const launch = (body: object, headers?: Headers) =>
+    post(`/api/agents/${agent}/run`, body, headers);
   /** The run that replies `message` to the run `to`. */
-  const reply = async (to: { id: string }, message = "Go on", headers?: Headers, env?: object) => {
+  const reply = async (to: { id: string }, message = "Go on", headers?: Headers) => {
     const body = { input: { message }, previous_response_id: to.id };
-    return created(await launch(body, headers, env));
+    return created(await launch(body, headers));
   };
   const answer = (id: string, body: object) => post(`/api/runs/${id}/answer`, body);
 
@@ -373,32 +365,18 @@ describe("named conversations", () => {
       expect(await stored()).toEqual([]);
     });
 
-    it("are followed by the end of the run, which moves it up and tells its person", async () => {
+    it("are followed by the end of the run, which moves it up", async () => {
       const gate = Promise.withResolvers<void>();
       scriptModel(async () => {
         await gate.promise;
         return "Done.";
       });
-      const statements = spyOn(db, "execute");
-      try {
-        const run = await reply(await wrote("Hello"));
-        const [row] = await stored();
-        const long = new Date(Date.UTC(2026, 0, 1));
-        await db.update(chatSessions).set({ updatedAt: long });
-        const told = () =>
-          statements.mock.calls.filter(([query]) => {
-            const { sql, params } = new PgDialect().sqlToQuery(query as SQL);
-            return sql.includes("chat_session_update") && String(params[0]).includes(row!.id);
-          }).length;
-        const before = told();
-        expect(before).toBe(1);
-        gate.resolve();
-        await runEnded(run.id);
-        await waitUntil("the conversation told", async () => told() > before);
-        expect((await stored())[0]!.updatedAt.getTime()).toBeGreaterThan(long.getTime());
-      } finally {
-        statements.mockRestore();
-      }
+      await reply(await wrote("Hello"));
+      const long = new Date(Date.UTC(2026, 0, 1));
+      await db.update(chatSessions).set({ updatedAt: long });
+      gate.resolve();
+      await waitForRunPipelineSettled();
+      expect((await stored())[0]!.updatedAt.getTime()).toBeGreaterThan(long.getTime());
     });
 
     it("are followed by a cancellation, which moves it up too", async () => {
@@ -911,15 +889,17 @@ describe("named conversations", () => {
       }
     });
 
-    it("is no conversation of the assistant to what reads or writes one by its id", async () => {
+    it("is no conversation of the assistant to what opens one by its id", async () => {
       const { id } = named();
       await insert({ id, title: "Hello" });
       const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
       const kept = await stored();
-      expect(await readMessageTree(ctx.orgId, id)).toBeNull();
-      expect(await readSessionTitle(id)).toBeUndefined();
-      expect(await applyGeneratedTitle(id, "Hello", "Generated")).toBe(false);
-      await recordAnswer(id, 1);
+      const opened = openSession(id, ctx.orgId, ctx.user.id, [ctx.defaultSpaceId]);
+      expect(await opened.catch((err) => err.status)).toBe(404);
+      const read = { spaceId: ctx.defaultSpaceId, restricted: false, headRunId: null };
+      const claim = messageClaim(await assistantOf(ctx), { chatSessionId: id, read });
+      expect(await claimMessage(claim)).toEqual({ claimed: false, reason: "moved" });
+      await deleteConversation(ctx.orgId, id);
       await touchLaunchingSessionSpaces(ctx.orgId, id, [other.id]);
       expect(await stored()).toEqual(kept);
       expect(await db.$count(chatSessionSpaces)).toBe(0);

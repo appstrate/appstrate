@@ -181,11 +181,12 @@ export interface RunLaunchDoor extends Pick<
 /** What the caller asks of this run alone. */
 interface RunRequest extends Pick<
   RunPipelineParams,
-  "launchedBy" | "clientTools" | "loopLimits" | "openingEntries" | "fromDashboard"
+  "launchedBy" | "clientTools" | "loopLimits" | "openingEntries" | "givenAnswer"
 > {
   input: Record<string, unknown> | undefined;
   /** The run it replays, whose input is used without `input`. */
   replayed?: RunInputOptions["replayed"];
+  fromDashboard?: RunInputOptions["fromDashboard"];
   continuation?: RunContinuation | undefined;
   /**
    * How it answers the run it continues, which asked. A reply stands for an input; without one, the
@@ -233,7 +234,7 @@ export async function launchRun(
   const { orgId, spaceId, actor } = caller;
   const { inputOptions, warnings, ...launched } = definition;
   const { agent } = launched;
-  const { input, replayed, answer, ...asked } = request;
+  const { input, replayed, fromDashboard, answer, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
   if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
   // The agent's input schema is for a message: results or a reply alone bring none.
@@ -259,7 +260,7 @@ export async function launchRun(
     parsed = await resolveRunInput(caller, { input }, runId, inputSchema, {
       ...(answersAlone ? {} : inputOptions),
       replayed,
-      fromDashboard: asked.fromDashboard !== undefined,
+      fromDashboard,
       continuation: asked.continuation,
     });
     signal?.throwIfAborted();

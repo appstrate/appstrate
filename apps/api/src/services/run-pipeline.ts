@@ -170,11 +170,8 @@ export interface RunPipelineParams {
   loopLimits?: Pick<AppstrateRunPlan, "maxModelCalls" | "onDeadline"> | undefined;
   /** What the run's transcript opens on: the application's results of the calls handed over to it. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
-  /**
-   * The person launches it themselves, signed in at the dashboard: a run that continues another then
-   * names their exchange. `answer`: the reply they give in this request to the question it asked.
-   */
-  fromDashboard?: { answer: QuestionReply | undefined } | undefined;
+  /** The reply given in this request to the question of the run it continues. */
+  givenAnswer?: QuestionReply | undefined;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`) or the firing schedule's
@@ -639,7 +636,7 @@ export async function prepareAndExecuteRun(
         continuation: params.continuation,
         clientTools: params.clientTools,
         openingEntries: params.openingEntries,
-        fromDashboard: params.fromDashboard,
+        givenAnswer: params.givenAnswer,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         messageField: agentDenorm.messageField,

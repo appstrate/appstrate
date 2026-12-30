@@ -4,7 +4,7 @@
 
 import { fileFieldLimits, fileMatchesAccept, fileRefusal, isFileField } from "@appstrate/core/form";
 import { formatBytes } from "@appstrate/core/format";
-import { openFileFields, type AgentLaunchInput } from "@appstrate/core/input-resolution";
+import type { AgentLaunchInput } from "@appstrate/core/input-resolution";
 import { normalizeMime } from "@appstrate/core/mime";
 import type { UserEntryBody } from "./user-entry.ts";
 
@@ -40,7 +40,7 @@ export function placeFiles(
     const names = [key, ...others.map(([other]) => other)].map((name) => `\`${name}\``);
     return leaveOut(files, `the agent has several file fields (${names.join(", ")})`);
   }
-  if (!openFileFields(input).includes(key) || input.in_force.values[key] !== undefined) {
+  if (input.locked_fields.includes(key) || input.in_force.values[key] !== undefined) {
     return leaveOut(files, `the space sets the agent's file field \`${key}\``);
   }
 

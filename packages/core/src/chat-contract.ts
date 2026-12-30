@@ -77,10 +77,10 @@ export interface NamedConversationState {
   generating: boolean;
   /** Its person has an unread run in it, on any branch. */
   unread: boolean;
-  /** `packageId` is null once the agent is deleted; the name is then the one it had. */
+  /** `packageId` is null once the agent is deleted; `display_name` is then the name it had. */
   agent: {
     packageId: string | null;
-    name: string | null;
+    display_name: string | null;
     icon: string | null;
     color: string | null;
   };

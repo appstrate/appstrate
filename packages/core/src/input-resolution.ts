@@ -268,11 +268,3 @@ export function missingRequiredFields(
     locked: missing.filter((field) => locked_fields.includes(field)),
   };
 }
-
-/** The fields a file of a message can go to, in presentation order. */
-export function openFileFields(input: AgentLaunchInput): string[] {
-  const { schema, property_order, locked_fields } = input;
-  return getOrderedKeys(schema, property_order).filter(
-    (key) => isFileField(schema.properties[key]) && !locked_fields.includes(key),
-  );
-}

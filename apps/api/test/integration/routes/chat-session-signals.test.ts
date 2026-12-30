@@ -30,6 +30,8 @@ import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
 import { chatSessions, runReads } from "@appstrate/db/schema";
 import { chatOf, useChatScript } from "../../helpers/chat.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 
 const app = getTestApp();
 
@@ -172,6 +174,8 @@ describe("chat_session_update SSE fan-out", () => {
   });
 
   it("signals a conversation with an agent at each change of its row, to its person alone", async () => {
+    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+    script(() => "Done.");
     const agent = await seedServedAgent(ctx, "agent");
     const reader = await memberContext(ctx, "admin");
     const recipient = (runId: string, who: TestContext) => ({
@@ -181,15 +185,16 @@ describe("chat_session_update SSE fan-out", () => {
       recipientType: "user" as const,
       recipientId: who.user.id,
     });
-    const named = async () => {
-      const opener = await seedTurn(ctx, agent);
-      const last = await seedTurn(ctx, agent, { previous: opener });
+    const messageField = "message";
+    const named = async (who = ctx) => {
+      const opener = await seedTurn(ctx, agent, { messageField });
+      const last = await seedTurn(ctx, agent, { messageField, previous: opener });
       const [row] = await db
         .insert(chatSessions)
         .values({
           id: `chs_${crypto.randomUUID().replaceAll("-", "")}`,
           orgId: ctx.orgId,
-          userId: ctx.user.id,
+          userId: who.user.id,
           spaceId: ctx.defaultSpaceId,
           exchangeId: opener.id,
         })
@@ -198,6 +203,7 @@ describe("chat_session_update SSE fan-out", () => {
       return { id: row!.id, last };
     };
     const [one, two, three] = [await named(), await named(), await named()];
+    const theirs = await named(reader);
     const alone = await seedTurn(ctx, agent);
     await db
       .insert(runReads)
@@ -248,9 +254,22 @@ describe("chat_session_update SSE fan-out", () => {
       const path = `/api/conversations/${one.id}`;
       expect(await told(() => call("PATCH", path, change))).toEqual([one.id]);
     }
-    expect(await told(() => call("DELETE", `/api/agents/${agent}/runs`))).toEqual(
-      [one.id, two.id, three.id].toSorted(),
-    );
+    // A reply, then the end of its run.
+    const replied = await told(async () => {
+      const body = { input: { message: "Go on" }, previous_response_id: one.last.id };
+      await call("POST", `/api/agents/${agent}/run`, body);
+      await waitForRunPipelineSettled();
+    });
+    expect(replied).toEqual([one.id, one.id]);
+    // Several deleted at once: one signal for each person, naming any of theirs.
+    let toReader: string[] = [];
+    const deleted = await told(async () => {
+      const remove = () => call("DELETE", `/api/agents/${agent}/runs`);
+      toReader = await told(remove, reader);
+    });
+    expect(toReader).toEqual([theirs.id]);
+    expect(deleted).toHaveLength(1);
+    expect([one.id, two.id, three.id]).toContain(deleted[0]!);
   });
 
   it("never delivers another user's session frame (exact-owner gate)", async () => {

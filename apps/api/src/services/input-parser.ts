@@ -68,10 +68,10 @@ import {
   strippedDataUri,
   strippedDataUriName,
 } from "@appstrate/core/file-uri";
-import { getActor, type Actor } from "../lib/actor.ts";
+import { actorOwns, getActor, type Actor } from "../lib/actor.ts";
 import { requestFileAccess } from "../lib/file-access.ts";
 import { callerPermissions } from "../lib/permissions.ts";
-import { continuesRun, ownsRun } from "../lib/run-visibility.ts";
+import { continuesRun } from "../lib/run-visibility.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { mapWithConcurrency } from "@appstrate/core/map-with-concurrency";
 import { extensionForMime } from "@appstrate/core/naming";
@@ -431,7 +431,7 @@ export async function resolveReplayedRun(
   return {
     runId: rerunFrom,
     input: answeredAlone ? undefined : ((input as Record<string, unknown> | null) ?? {}),
-    authoredFields: (ownsRun(actor, prior) && prior.authoredFields) || [],
+    authoredFields: (actorOwns(actor, prior) && prior.authoredFields) || [],
     answer,
     continued: prior.conversationId === null ? null : { runId: prior.previousRunId },
   };

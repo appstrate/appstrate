@@ -148,10 +148,10 @@ export async function namedConversationStates(
           // An agent its space no longer holds keeps the name its run was stamped with.
           ...(agent
             ? {
-                name: getPackageDisplayName(agent),
+                display_name: getPackageDisplayName(agent),
                 ...readAgentAppearance(asRecord(agent.draftManifest)),
               }
-            : { name: agentName ?? packageId, icon: null, color: null }),
+            : { display_name: agentName ?? packageId, icon: null, color: null }),
         },
       },
     ]),

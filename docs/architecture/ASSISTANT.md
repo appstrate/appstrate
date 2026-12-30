@@ -245,7 +245,8 @@ reference. A writer skips the steps it does not need and takes none out of order
    update", since that mode also stops the foreign key of every row being inserted for the
    organization, and with it a transaction that already holds a message.
 4. `runs` rows of the messages, in id order.
-5. `chat_sessions` rows, in id order.
+5. `chat_sessions` rows, in id order; the named conversations deleted together, in any order: their
+   writers hold 1.
 6. `runs` rows that are no message, in id order: those a conversation launched, or the one that asked
    and that a run answers.
 7. The rest: the transcript's advisory lock, files, proposals, the space's row, and the notice of the

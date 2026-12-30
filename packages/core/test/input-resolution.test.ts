@@ -12,7 +12,6 @@ import type { JSONSchema7, JSONSchemaObject, SchemaWrapper } from "../src/form.t
 import {
   assertFieldsUnlocked,
   missingRequiredFields,
-  openFileFields,
   partitionInputFields,
   rawTextField,
   resolveEffectiveInput,
@@ -413,27 +412,6 @@ describe("a message to an agent", () => {
         open: ["topic"],
         locked: ["tone"],
       });
-    });
-  });
-
-  describe("openFileFields", () => {
-    it.each<[string, AgentLaunchInput, string[]]>([
-      ["no file field", served({ message: TEXT, link: { ...TEXT, format: "uri" } }), []],
-      ["one", served({ message: TEXT, doc: FILE }), ["doc"]],
-      ["a list of files", served({ docs: FILES }), ["docs"]],
-      [
-        "several, in presentation order",
-        served({ doc: FILE, message: TEXT, logo: FILES }, { property_order: ["logo", "message"] }),
-        ["logo", "doc"],
-      ],
-      ["one of two locked", served({ doc: FILE, logo: FILE }, { locked: ["doc"] }), ["logo"]],
-      [
-        "one a level fills, which a file replaces",
-        served({ doc: FILE }, { values: { doc: "appfile://file_house" } }),
-        ["doc"],
-      ],
-    ])("%s", (_, input, fields) => {
-      expect(openFileFields(input)).toEqual(fields);
     });
   });
 });

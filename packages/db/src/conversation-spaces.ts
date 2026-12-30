@@ -20,11 +20,15 @@ export const touchedSpaces = sql`(
 
 /**
  * The outer `chat_sessions` row is a conversation with the assistant, not the name of an exchange of
- * an agent's runs. Every read or write of a conversation by its id carries it: a named conversation
- * answers there as an id that does not exist. The chat's list and its read of one conversation alone
- * take both kinds. A lock taken ahead of a foreign key's holds the row whatever its kind.
+ * an agent's runs. What opens a conversation carries it, and a named one answers there as an id that
+ * does not exist; what follows such a read does not repeat it. The chat's list and its read of one
+ * conversation alone take both kinds.
  */
 export const withAssistant: SQL = isNull(chatSessions.exchangeId);
+
+/** The conversation `id` of `orgId` with the assistant: what opens one by its id takes it. */
+export const assistantConversation = (orgId: string, id: string): SQL =>
+  and(eq(chatSessions.id, id), eq(chatSessions.orgId, orgId), withAssistant)!;
 
 /**
  * A conversation is visible while every space of its touched set is readable: none outside
@@ -71,7 +75,7 @@ export async function touchLaunchingSessionSpaces(
   const [session] = await db
     .select({ userId: chatSessions.userId, originSpaceId: chatSessions.spaceId })
     .from(chatSessions)
-    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.orgId, orgId), withAssistant))
+    .where(assistantConversation(orgId, sessionId))
     .limit(1);
   if (session) await touchSessionSpaces({ id: sessionId, orgId, ...session }, spaceIds);
 }

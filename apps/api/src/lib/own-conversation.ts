@@ -3,7 +3,7 @@
 import { and, eq, exists, sql, type SQL } from "drizzle-orm";
 import type { Actor } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
-import { withAssistant } from "@appstrate/db/conversation-spaces";
+import { assistantConversation } from "@appstrate/db/conversation-spaces";
 import { chatSessions } from "@appstrate/db/schema";
 
 /**
@@ -17,13 +17,6 @@ export function ownConversation(orgId: string, chatSessionId: string, actor: Act
     db
       .select({ id: chatSessions.id })
       .from(chatSessions)
-      .where(
-        and(
-          eq(chatSessions.id, chatSessionId),
-          eq(chatSessions.orgId, orgId),
-          eq(chatSessions.userId, actor.id),
-          withAssistant,
-        ),
-      ),
+      .where(and(assistantConversation(orgId, chatSessionId), eq(chatSessions.userId, actor.id))),
   );
 }

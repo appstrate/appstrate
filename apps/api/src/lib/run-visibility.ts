@@ -52,7 +52,7 @@ import {
   notChatMessage,
   type MaybeMessage,
 } from "../services/chat-messages/is-chat-message.ts";
-import { actorFilter, getActor } from "./actor.ts";
+import { actorFilter, actorOwns, getActor } from "./actor.ts";
 import { callerSpaceGrant, readsAgentContent, type SpaceGrant } from "./permissions.ts";
 import { requireAnyPermission } from "../middleware/require-permission.ts";
 import type { AppEnv } from "../types/index.ts";
@@ -109,7 +109,7 @@ export async function readableMessages(
   actor: Actor,
   resolveReader: ResolveMessageReader | undefined,
 ): Promise<ReadonlySet<string>> {
-  const messages = rows.filter(isChatMessage).filter((row) => ownsRun(actor, row));
+  const messages = rows.filter(isChatMessage).filter((row) => actorOwns(actor, row));
   const reader = messages.length > 0 ? await resolveReader?.() : null;
   if (!reader) return new Set();
   const read = await db
@@ -127,14 +127,9 @@ export async function readableMessages(
   );
 }
 
-/** The in-memory twin of `actorFilter` on a loaded run row: did this principal launch it? */
-export function ownsRun(actor: Actor, row: Omit<JudgedRun, "messageSessionId">): boolean {
-  return actor.type === "end_user" ? row.endUserId === actor.id : row.userId === actor.id;
-}
-
 /** Whether a caller holding `permissions` in a run's space reads that loaded run; never a message. */
 export function readsRun(permissions: ReadonlySet<string>, actor: Actor, row: JudgedRun): boolean {
-  return !isChatMessage(row) && (canReadEveryRun(permissions) || ownsRun(actor, row));
+  return !isChatMessage(row) && (canReadEveryRun(permissions) || actorOwns(actor, row));
 }
 
 /**
@@ -153,7 +148,7 @@ export function continuesRun(
   return (
     canReadRuns((permission) => permissions.has(permission)) &&
     readsRun(permissions, actor, row) &&
-    (readsAgentContent(permissions) || ownsRun(actor, row))
+    (readsAgentContent(permissions) || actorOwns(actor, row))
   );
 }
 

@@ -15,5 +15,4 @@ ALTER TABLE "chat_sessions" ADD CONSTRAINT "chat_sessions_named_holds_nothing" C
         AND head_run_id IS NULL AND model_id IS NULL AND generation IS NULL
         AND last_answer_entry_id IS NULL AND last_read_entry_id IS NULL
         AND skill_discovery AND pinned_skills = '{}'::text[]
-        AND active_stream_id IS NULL AND skill_status = '{}'::jsonb AND turn_choices IS NULL
       ));

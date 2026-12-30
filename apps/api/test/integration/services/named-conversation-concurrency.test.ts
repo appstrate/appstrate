@@ -77,7 +77,6 @@ describeRequiresPostgres("a named conversation, written by two at once", () => {
         inferenceRoute: null,
         versionRef: "draft",
         continuation,
-        fromDashboard: { answer: undefined },
       });
   }
   const name = async () => {

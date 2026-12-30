@@ -3,52 +3,38 @@
 /**
  * The named conversations: an exchange of an agent's runs its person replied to from the dashboard.
  * A row of `chat_sessions` that names it, and holds nothing of it: everything else is read from the
- * runs. Whoever writes one here gets back what `notifySessionUpdate` needs once it is committed.
+ * runs.
  */
 
 import { and, asc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { FILE_URI_PREFIX, isFileUri } from "@appstrate/core/file-uri";
-import type { QuestionReply } from "@appstrate/core/question";
 import { db } from "@appstrate/db/client";
-import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { notifySessionUpdate, notifySessionUpdateIn } from "@appstrate/db/conversation-signal";
 import { chatSessions, packages, runs } from "@appstrate/db/schema";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
-import type { Actor } from "../lib/actor.ts";
 import type { Tx } from "../lib/db-helpers.ts";
 import { notFound } from "../lib/errors.ts";
 import { messagedRunColumns, runsOfConversation, takesMessages } from "../lib/run-conversation.ts";
 import type { SpaceScope } from "../lib/scope.ts";
-import { inIds } from "../lib/sql-lists.ts";
 import { titleFromText } from "./chat-messages/conversation.ts";
 import { continuedRunId, type RunContinuation } from "./run-continuation.ts";
-
-/** Who `notifySessionUpdate` tells of a conversation. */
-export interface NamedConversation {
-  id: string;
-  orgId: string;
-  userId: string;
-}
-
-const named = { id: chatSessions.id, orgId: chatSessions.orgId, userId: chatSessions.userId };
-
-export function announceConversations(conversations: readonly NamedConversation[]): void {
-  for (const { id, orgId, userId } of conversations) notifySessionUpdate(id, orgId, userId);
-}
+import type { CreateRunParams } from "./state/runs.ts";
 
 /** What the person at the dashboard replies with: a message, or their answer to a question. */
-export interface DashboardReply {
-  /** The value they gave the message field, of the type the agent declares; null when not theirs. */
-  message: unknown;
-  answer: QuestionReply | undefined;
-}
+type DashboardReply = Pick<
+  CreateRunParams,
+  "actor" | "input" | "messageField" | "authoredFields" | "givenAnswer"
+>;
 
 /**
  * The words of a reply that are the person's own: a text, not a file or a value of another type
  * ({@link firstWords} reads the same), and not the choices of a question, which are its agent's.
  */
-function wordsOf({ message, answer }: DashboardReply): string | null {
+function wordsOf(reply: DashboardReply): string | null {
+  const { input, messageField, authoredFields, givenAnswer } = reply;
+  const message = messageField && authoredFields?.includes(messageField) && input?.[messageField];
   if (typeof message === "string" && !isFileUri(message)) return message;
-  const answers = answer && "answers" in answer ? answer.answers : [];
+  const answers = givenAnswer && "answers" in givenAnswer ? givenAnswer.answers : [];
   return answers.find((given) => given.text !== undefined)?.text ?? null;
 }
 
@@ -82,20 +68,18 @@ async function firstWords(
 
 /**
  * Name the exchange its person replies to, or put its conversation back in their list, in the
- * transaction that creates the replying run. Null, and nothing written, unless both the run that
- * opened the exchange and the one continued take their messages: a colleague's run changes nothing
- * of it, and a conversation found is always its opener's. The caller holds the admission of runs,
- * under which it found both runs stored, and has locked neither yet
- * (`docs/architecture/ASSISTANT.md` § "Lock order").
+ * transaction that creates the replying run. Nothing is written unless both the run that opened the
+ * exchange and the one continued take their messages: a conversation found is always its opener's.
+ * The caller has locked neither run (`docs/architecture/ASSISTANT.md` § "Lock order").
  */
 export async function nameExchange(
   tx: Tx,
   scope: SpaceScope,
-  actor: Actor | null,
-  continuation: RunContinuation,
   reply: DashboardReply,
-): Promise<NamedConversation | null> {
-  if (actor?.type !== "user") return null;
+  continuation: RunContinuation,
+): Promise<void> {
+  const { actor } = reply;
+  if (actor?.type !== "user") return;
   const { orgId, spaceId } = scope;
   const { conversationId: exchangeId } = continuation;
   const judged = await tx
@@ -109,7 +93,7 @@ export async function nameExchange(
         inArray(runs.id, [exchangeId, continuedRunId(continuation)]),
       ),
     );
-  if (!judged.every((run) => takesMessages(actor, run))) return null;
+  if (!judged.every((run) => takesMessages(actor, run))) return;
 
   const words = (await firstWords(tx, scope, exchangeId, actor.id)) ?? wordsOf(reply);
   const [conversation] = await tx
@@ -127,8 +111,8 @@ export async function nameExchange(
       targetWhere: isNotNull(chatSessions.exchangeId),
       set: { unlisted: false, updatedAt: new Date() },
     })
-    .returning(named);
-  return conversation!;
+    .returning({ id: chatSessions.id });
+  await notifySessionUpdateIn(tx, conversation!.id, orgId, actor.id);
 }
 
 /**
@@ -142,7 +126,7 @@ export async function recordExchangeEnd(run: {
 }): Promise<void> {
   const { orgId, userId, conversationId } = run;
   if (conversationId === null || userId === null) return;
-  const moved = await db
+  const [moved] = await db
     .update(chatSessions)
     .set({ updatedAt: new Date() })
     .where(
@@ -152,8 +136,8 @@ export async function recordExchangeEnd(run: {
         eq(chatSessions.userId, userId),
       ),
     )
-    .returning(named);
-  announceConversations(moved);
+    .returning({ id: chatSessions.id });
+  if (moved) notifySessionUpdate(moved.id, orgId, userId);
 }
 
 /**
@@ -166,7 +150,7 @@ export async function updateNamedConversation(
   userId: string,
   { title, listed }: { title?: string | undefined; listed?: boolean | undefined },
 ): Promise<void> {
-  const updated = await db
+  const [updated] = await db
     .update(chatSessions)
     .set({ title, unlisted: listed === undefined ? undefined : !listed })
     .where(
@@ -178,26 +162,22 @@ export async function updateNamedConversation(
         isNotNull(chatSessions.exchangeId),
       ),
     )
-    .returning(named);
-  if (updated.length === 0) throw notFound("Conversation not found");
-  announceConversations(updated);
+    .returning({ id: chatSessions.id });
+  if (!updated) throw notFound("Conversation not found");
+  notifySessionUpdate(id, orgId, userId);
 }
 
-/** Delete the named conversations `which` keeps, locked in id order, before any of their runs is. */
-export async function deleteNamedConversations(tx: Tx, which: SQL): Promise<NamedConversation[]> {
-  const conversations = await tx
-    .select(named)
-    .from(chatSessions)
-    .where(and(which, isNotNull(chatSessions.exchangeId)))
-    .orderBy(asc(chatSessions.id))
-    .for("update");
-  if (conversations.length > 0) {
-    await tx.delete(chatSessions).where(
-      inIds(
-        chatSessions.id,
-        conversations.map(({ id }) => id),
-      ),
-    );
+/**
+ * Delete the named conversations of `orgId` that `which` keeps, before any of their runs is. The
+ * caller holds the admission of runs, as whoever else locks several conversations does.
+ */
+export async function deleteNamedConversations(tx: Tx, orgId: string, which: SQL): Promise<void> {
+  const deleted = await tx
+    .delete(chatSessions)
+    .where(and(eq(chatSessions.orgId, orgId), which, isNotNull(chatSessions.exchangeId)))
+    .returning({ userId: chatSessions.userId, id: chatSessions.id });
+  // One signal for each person: any of them has their whole list read again.
+  for (const [userId, id] of new Map(deleted.map((row) => [row.userId, row.id]))) {
+    await notifySessionUpdateIn(tx, id, orgId, userId);
   }
-  return conversations;
 }
