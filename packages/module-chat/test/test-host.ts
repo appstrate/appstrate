@@ -4,7 +4,7 @@
 
 import type { ConversationScope } from "../src/ui/conversation-scope.ts";
 import type { AgentConversations, ChatHost } from "../src/ui/runtime-context.ts";
-import type { NamedConversation, SessionSummary } from "../src/ui/sessions.ts";
+import type { AgentConversationRow, SessionSummary } from "../src/ui/sessions.ts";
 
 /** A host granting everything, acting nowhere, keys echoed: `overrides` set what a test reads. */
 export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
@@ -77,9 +77,11 @@ export function sessionRow(overrides: Partial<SessionSummary> = {}): SessionSumm
 }
 
 /** A conversation with an agent, in `spc_a`: `overrides` set what a test reads. */
-export function namedRow(overrides: Partial<NamedConversation> = {}): NamedConversation {
+export function agentConversationRow(
+  overrides: Partial<AgentConversationRow> = {},
+): AgentConversationRow {
   return {
-    object: "named_conversation",
+    object: "agent_conversation",
     id: "chs_9",
     title: "Contrat Dupont",
     agent: { packageId: "@acme/reporter", display_name: "Reporter", icon: null, color: null },
@@ -93,8 +95,8 @@ export function namedRow(overrides: Partial<NamedConversation> = {}): NamedConve
   };
 }
 
-/** What the host gives the list for its conversations with agents: a menu that is its trigger alone. */
+/** What the host says of conversations with agents, whose runs open nowhere here. */
 export const agentConversations: AgentConversations = {
   nameOf: ({ title, runNumber }) => title ?? `run ${runNumber}`,
-  Menu: ({ children }) => children,
+  runLink: () => null,
 };

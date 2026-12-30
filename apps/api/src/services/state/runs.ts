@@ -104,7 +104,13 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
-import { deleteNamedConversations, nameExchange } from "../named-conversations.ts";
+import {
+  deleteAgentConversations,
+  holdConversation,
+  moveConversation,
+  type ConversationMove,
+  type HeldConversation,
+} from "../agent-conversations.ts";
 import { assertSameRequest, awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
   continuedRunId,
@@ -554,7 +560,6 @@ async function readRunRelatives(
   readable: SQL,
   actor: Actor | null,
   rows: readonly RunProjection[],
-  grants: readonly SpaceGrant[],
   fields: ReadonlySet<string> | null,
 ): Promise<(row: RunProjection) => RunRelatives> {
   const rowsFor = (...any: (keyof RunRelatives)[]) =>
@@ -575,7 +580,7 @@ async function readRunRelatives(
       orgId,
       rowsFor("sub_runs").map((row) => row.id),
     ),
-    readConversations(readable, rowsFor("conversation"), { orgId, actor, grants }),
+    readConversations(orgId, readable, actor, rowsFor("conversation")),
   ]);
   const named = (id: string | null) => (id && relatedRuns.get(id)) || null;
   return (row) => ({
@@ -650,7 +655,7 @@ async function acquireRunNumberLock(tx: DbTx, scope: SpaceScope, packageId: stri
  * run-teardown family, and every transaction that takes it takes it FIRST:
  *
  *   run_concurrency:<org>  →  packages row  →  organizations row  →  launching run row
- *                          →  launching or named conversation row  →  asking run row  →  files rows
+ *                          →  launching conversation row  →  asking run row  →  files rows
  *                          →  parent run row  →  run_number:<org>:<space>:<package>
  *
  * (Each participant takes the subset it needs, never a different order. A message's writers take
@@ -883,6 +888,8 @@ export interface CreateRunParams {
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
   /** See `RunPipelineParams.givenAnswer`. */
   givenAnswer?: QuestionReply | undefined;
+  /** See `RunPipelineParams.conversation`. */
+  conversation?: ConversationMove | undefined;
 }
 
 /** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
@@ -1119,10 +1126,10 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     // Before the files: the deletion of a conversation holds its messages, then what they hold.
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
     const { continuation } = params;
+    let held: HeldConversation | null = null;
     if (continuation) {
       await assertTurnsStored(tx, scope, continuation);
-      // Recorded for a launch from the dashboard alone.
-      if (params.authoredFields) await nameExchange(tx, scope, params, continuation);
+      held = await holdConversation(tx, scope, params, continuation);
       await holdContinuation(tx, scope, params, continuation, origin.conversationId);
     }
 
@@ -1156,6 +1163,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     await acquireRunNumberLock(tx, scope, packageId);
     const runNumber = await nextRunNumber(tx, scope, packageId);
 
+    const startedAt = new Date();
     await tx.insert(runs).values({
       id,
       packageId,
@@ -1167,7 +1175,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       toolCallCount: 0,
       input,
       authoredFields: params.authoredFields ?? null,
-      startedAt: new Date(),
+      startedAt,
       scheduleId: params.scheduleId,
       versionLabel: params.versionLabel,
       versionRef: params.versionRef ?? "draft",
@@ -1229,6 +1237,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         ? { resolvedIntegrationVersions: params.resolvedIntegrationVersions }
         : {}),
     });
+    if (held) await moveConversation(tx, scope, held, { id, startedAt });
 
     if (linkedFileIds.length > 0) {
       await tx
@@ -2130,7 +2139,7 @@ export interface DeletedPackageRuns {
 
 /**
  * Delete every run of `packageId` in `scope`, with their files, workspace
- * objects and named conversations. The messages of a conversation with the assistant stay: they go
+ * objects and agent conversations. The messages of a conversation with the assistant stay: they go
  * with it, and are only counted for the answer to say so.
  * Throws `conflict("run_in_progress")` when the package still has an
  * active run — checked INSIDE the transaction, under the per-org run-admission
@@ -2187,7 +2196,7 @@ export async function deletePackageRuns(
     }
 
     const packageRuns = await tx
-      .select({ id: runs.id, exchangeId: conversationKey, messageSessionId: runs.messageSessionId })
+      .select({ id: runs.id, messageSessionId: runs.messageSessionId })
       .from(runs)
       .where(
         scopedWhere(runs, {
@@ -2196,13 +2205,10 @@ export async function deletePackageRuns(
           extra: [eq(runs.packageId, packageId)],
         }),
       );
-    const deletedRuns = packageRuns.filter((run) => !isChatMessage(run));
-    const runIds = deletedRuns.map((run) => run.id);
+    const runIds = packageRuns.filter((run) => !isChatMessage(run)).map((run) => run.id);
     const messagesKept = packageRuns.length - runIds.length;
     if (runIds.length === 0) return { deleted: 0, messagesKept };
-    // An agent continues its own runs only, in their space: its exchanges go whole.
-    const exchangeIds = [...new Set(deletedRuns.map((run) => run.exchangeId))];
-    await deleteNamedConversations(tx, scope.orgId, inIds(chatSessions.exchangeId, exchangeIds));
+    await deleteAgentConversations(tx, scope.orgId, inIds(chatSessions.headRunId, runIds));
     // In id order, as a conversation that tells their ends: the DELETE follows its plan's order.
     await tx
       .select({ id: runs.id })
@@ -2258,8 +2264,8 @@ async function listRunsWithFilter(
   filter: SQL,
   { limit, startingAfter, fold, fields }: RunListPageOptions,
   actor: Actor | null,
-  /** What a row shows is decided by the grant of its space: a list may span spaces. */
-  grants: readonly SpaceGrant[],
+  /** Decided per row, by the row's space: a list may span spaces. */
+  canReadAgentInput: (spaceId: string) => boolean,
 ): Promise<RunListPage> {
   const boundary = await olderThanTimestampCursor(runs.startedAt, runs.id, startingAfter, readable);
   // The boundary stays out of what the fold compares: a conversation shown on a page must not come
@@ -2305,13 +2311,11 @@ async function listRunsWithFilter(
     readable,
     actor,
     pageRows.map((row) => row.run),
-    grants,
     fields,
   );
-  const inputSpaces = inputSpacesOf(grants);
   const data = pageRows.map((row) =>
     projectFields(
-      mapEnrichedRun(row, actor, inputSpaces.has(row.run.spaceId), relativesOf(row.run)),
+      mapEnrichedRun(row, actor, canReadAgentInput(row.run.spaceId), relativesOf(row.run)),
       fields,
       ["id"],
     ),
@@ -2323,19 +2327,18 @@ interface ScopedRunListOptions extends RunListFilters, RunListPageOptions {
   actor: Actor | null;
   /** Only the runs that continue this one. */
   previousRunId?: string;
-  /** The caller's grant in the space: which of its runs they read, and what those show. */
-  grant: SpaceGrant;
-  messages: MessageReader | null;
+  /** Caller's run-read predicate (`runVisibilityFilter`); absent = no narrowing. */
+  visibility?: SQL;
+  canReadAgentInput: boolean;
 }
 
 async function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRunListOptions) {
-  const { previousRunId, awaitingAnswer, actor, messages } = options;
-  const grants = [options.grant];
   const reach = and(
     eq(runs.orgId, scope.orgId),
     eq(runs.spaceId, scope.spaceId),
-    runReadCondition(grants, actor, { messages }),
+    options.visibility,
   )!;
+  const { previousRunId, awaitingAnswer, actor } = options;
   const continuing = previousRunId ? eq(runs.previousRunId, previousRunId) : undefined;
   const awaiting = awaitingAnswer
     ? await awaitsAnswerOf(actor, scope.orgId, [scope.spaceId])
@@ -2343,16 +2346,10 @@ async function listScopedRuns(scope: SpaceScope, target: SQL, options: ScopedRun
   return listRunsWithFilter(
     scope.orgId,
     reach,
-    and(
-      reach,
-      target,
-      continuing,
-      awaiting,
-      ...runListConditions(options, reach, { orgId: scope.orgId, actor, grants }),
-    )!,
+    and(reach, target, continuing, awaiting, ...runListConditions(options, reach))!,
     options,
     actor,
-    grants,
+    () => options.canReadAgentInput,
   );
 }
 
@@ -2397,10 +2394,6 @@ function readsAbove(orgId: string, grants: readonly SpaceGrant[], actor: Actor |
   return or(reads(runs.rootRunId), reads(runs.originRunId))!;
 }
 
-/** The spaces of `grants` whose runs show their whole `input` ({@link readableInput}). */
-const inputSpacesOf = (grants: readonly SpaceGrant[]): ReadonlySet<string> =>
-  new Set(grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId));
-
 /**
  * The runs of `orgId` that `grants` open (`readable`: every run of a space where the caller reads
  * them all, its actor's own elsewhere, `runReadCondition`), and those of them `filters` keep. The
@@ -2433,7 +2426,7 @@ async function globalRunConditions(
   } = filters;
 
   const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor, { messages }))!;
-  const conditions = [readable, ...runListConditions(filters, readable, { orgId, actor, grants })];
+  const conditions = [readable, ...runListConditions(filters, readable)];
   if (ids) conditions.push(inArray(runs.id, ids));
   if (ownOnly) conditions.push(runReadCondition(grants, actor, { ownOnly, messages }));
   if (unread) conditions.push(unreadRunCondition(actor));
@@ -2504,7 +2497,12 @@ export async function listGlobalRuns(
   messages: MessageReader | null = null,
 ): Promise<RunListPage> {
   const { readable, filter } = await globalRunConditions(orgId, grants, options, actor, messages);
-  return listRunsWithFilter(orgId, readable, filter, options, actor, grants);
+  const agentInput = new Set(
+    grants.filter((g) => readsAgentContent(g.permissions)).map((g) => g.spaceId),
+  );
+  return listRunsWithFilter(orgId, readable, filter, options, actor, (spaceId) =>
+    agentInput.has(spaceId),
+  );
 }
 
 /** What the runs {@link listGlobalRuns} would page through add up to. */
@@ -2587,10 +2585,14 @@ export async function getRunFull(
 
   // Not `visibility`: a launch or a cancellation answers its run without one.
   const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
-  const inputSpaces = inputSpacesOf(grants);
-  const relativesOf = await readRunRelatives(orgId, readable, actor, [row.run], grants, null);
+  const relativesOf = await readRunRelatives(orgId, readable, actor, [row.run], null);
   return {
-    ...mapEnrichedRun(row, actor, inputSpaces.has(row.run.spaceId), relativesOf(row.run)),
+    ...mapEnrichedRun(
+      row,
+      actor,
+      grants.some((g) => g.spaceId === row.run.spaceId && readsAgentContent(g.permissions)),
+      relativesOf(row.run),
+    ),
     inline_manifest: inlineManifest,
     inline_prompt: inlinePrompt,
     final_message: ACTIVE_RUN_STATUSES.has(row.run.status)

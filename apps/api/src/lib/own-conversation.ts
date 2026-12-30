@@ -8,7 +8,7 @@ import { chatSessions } from "@appstrate/db/schema";
 
 /**
  * Whether the chat session is the actor's own, as a condition to AND: a conversation is private to
- * its author, whatever `runs:read-all` opens. Another member's, another organization's, a named
+ * its author, whatever `runs:read-all` opens. Another member's, another organization's, an agent
  * conversation and an unknown one all match nothing, so a list never tells which session ids exist.
  */
 export function ownConversation(orgId: string, chatSessionId: string, actor: Actor | null): SQL {

@@ -27,6 +27,7 @@ import { emitEvent } from "../../../src/lib/modules/module-loader.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { initRealtime } from "../../../src/services/realtime.ts";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import { chatSessions, runReads } from "@appstrate/db/schema";
 import { chatOf, useChatScript } from "../../helpers/chat.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
@@ -186,24 +187,25 @@ describe("chat_session_update SSE fan-out", () => {
       recipientId: who.user.id,
     });
     const messageField = "message";
-    const named = async (who = ctx) => {
+    const talk = async (who = ctx) => {
       const opener = await seedTurn(ctx, agent, { messageField });
       const last = await seedTurn(ctx, agent, { messageField, previous: opener });
       const [row] = await db
         .insert(chatSessions)
         .values({
-          id: `chs_${crypto.randomUUID().replaceAll("-", "")}`,
+          id: mintSessionId(),
           orgId: ctx.orgId,
           userId: who.user.id,
           spaceId: ctx.defaultSpaceId,
           exchangeId: opener.id,
+          headRunId: last.id,
         })
         .returning();
       await db.insert(runReads).values([recipient(opener.id, ctx), recipient(last.id, ctx)]);
       return { id: row!.id, last };
     };
-    const [one, two, three] = [await named(), await named(), await named()];
-    const theirs = await named(reader);
+    const [one, two, three] = [await talk(), await talk(), await talk()];
+    const theirs = await talk(reader);
     const alone = await seedTurn(ctx, agent);
     await db
       .insert(runReads)
@@ -250,10 +252,9 @@ describe("chat_session_update SSE fan-out", () => {
     const all = await told(() => call("PUT", "/api/runs/read-all"));
     expect(all).toHaveLength(1);
     expect([two.id, three.id]).toContain(all[0]!);
-    for (const change of [{ title: "Invoices" }, { listed: false }, { listed: true }]) {
-      const path = `/api/conversations/${one.id}`;
-      expect(await told(() => call("PATCH", path, change))).toEqual([one.id]);
-    }
+    const sessions = `/api/orgs/${ctx.orgId}/chat/sessions`;
+    const rename = () => call("PATCH", `${sessions}/${one.id}`, { title: "Invoices" });
+    expect(await told(rename)).toEqual([one.id]);
     // A reply, then the end of its run.
     const replied = await told(async () => {
       const body = { input: { message: "Go on" }, previous_response_id: one.last.id };
@@ -261,6 +262,15 @@ describe("chat_session_update SSE fan-out", () => {
       await waitForRunPipelineSettled();
     });
     expect(replied).toEqual([one.id, one.id]);
+    // Opened by its first message, then taken out of the chat.
+    const four = mintSessionId();
+    const opened = await told(async () => {
+      const body = { input: { message: "Hello" }, previous_response_id: one.last.id };
+      await call("POST", `/api/agents/${agent}/run`, { ...body, agent_conversation_id: four });
+      await waitForRunPipelineSettled();
+    });
+    expect(opened).toEqual([four, four]);
+    expect(await told(() => call("DELETE", `${sessions}/${four}`))).toEqual([four]);
     // Several deleted at once: one signal for each person, naming any of theirs.
     let toReader: string[] = [];
     const deleted = await told(async () => {

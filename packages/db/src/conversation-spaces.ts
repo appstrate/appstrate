@@ -19,10 +19,10 @@ export const touchedSpaces = sql`(
 )`;
 
 /**
- * The outer `chat_sessions` row is a conversation with the assistant, not the name of an exchange of
- * an agent's runs. What opens a conversation carries it, and a named one answers there as an id that
- * does not exist; what follows such a read does not repeat it. The chat's list and its read of one
- * conversation alone take both kinds.
+ * The outer `chat_sessions` row is a conversation with the assistant, not one with an agent. What
+ * opens a conversation carries it, and an agent conversation answers there as an id that does not
+ * exist; what follows such a read does not repeat it. The chat's list, its read of one conversation,
+ * renaming and removing alone take both kinds.
  */
 export const withAssistant: SQL = isNull(chatSessions.exchangeId);
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
+import { SESSION_ID_PATTERN } from "@appstrate/shared-types/chat/session-id";
 import {
   agentNotActiveContent,
   connectionConflictContent,
@@ -432,6 +433,13 @@ const canonicalRunsPaths = {
                     "- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\n" +
                     "The files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch.",
                 },
+                agent_conversation_id: {
+                  type: "string",
+                  pattern: SESSION_ID_PATTERN.source,
+                  description:
+                    "This run is a message of that agent conversation, in the caller's chat: it is opened on this run when no conversation has the id, which the caller mints, and moves to this run when its last message is the run of `previous_response_id`. Without it none is opened: one of the caller's that ends on the run continued, or replayed, moves to the new run.\n\n" +
+                    "Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat. `400` without `previous_response_id`, or when the run it names takes no messages from the caller (`can_message`). `409 chat_head_moved` when the conversation ends on another run, `404` when the id is any other conversation's: nothing is launched.",
+                },
                 modelId: {
                   type: "string",
                   description:
@@ -558,7 +566,7 @@ const canonicalRunsPaths = {
           description:
             "The launch is refused as written:\n" +
             "- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n" +
-            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, or a dependency override that is neither `draft` nor a version spec;\n" +
+            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or a `agent_conversation_id` with no run to continue or one that takes no messages from the caller;\n" +
             "- `locked_input_field`: the input sets a locked field;\n" +
             "- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n" +
             "- `model_not_configured`, `model_credential_missing`;\n" +
@@ -583,11 +591,11 @@ const canonicalRunsPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it).",
+            "Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it), and `dashboard_session_required` for a `agent_conversation_id` sent by any other credential.",
         },
         "404": {
           description:
-            "`agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).\n\nAlso answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id` is not found.",
+            "`agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).\n\nAlso answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id`, or the conversation of `agent_conversation_id`, is not found.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: agentNotActiveContent,
         },
@@ -599,6 +607,7 @@ const canonicalRunsPaths = {
             "- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n" +
             "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
             "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`;\n" +
+            "- `chat_head_moved`: see `agent_conversation_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
             "- `model_credential_required`: no connection of the model's configuration serves the caller;\n" +
             "- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
@@ -1647,6 +1656,12 @@ const canonicalRunsPaths = {
                   const: true,
                   description: "The run goes on without an answer.",
                 },
+                agent_conversation_id: {
+                  type: "string",
+                  pattern: SESSION_ID_PATTERN.source,
+                  description:
+                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400` when the run that asked takes no messages from the caller, an inline run among them.",
+                },
                 connection_overrides: {
                   ...runConnectionOverrides,
                   description:
@@ -1701,7 +1716,7 @@ const canonicalRunsPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space` included.",
+            "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space`, `dashboard_session_required` for `agent_conversation_id` included.",
         },
         "404": {
           description:

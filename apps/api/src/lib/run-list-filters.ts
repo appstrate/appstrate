@@ -19,12 +19,7 @@ import {
   parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
-import {
-  inConversation,
-  nameHolds,
-  runsOfConversation,
-  type NameReader,
-} from "./run-conversation.ts";
+import { inConversation, runsOfConversation } from "./run-conversation.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;
@@ -33,7 +28,7 @@ const MAX_RUN_NUMBER = 2_147_483_647;
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
  * type error. `inline_manifest`, `inline_prompt`, `final_message`, `can_reply`,
- * `can_message` and `question` only exist on the detail read.
+ * `can_message`, `agent_conversation_id` and `question` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -106,7 +101,13 @@ const RUN_LIST_FIELD_FLAGS = {
 } satisfies Record<
   Exclude<
     keyof EnrichedRun,
-    "inline_manifest" | "inline_prompt" | "final_message" | "can_reply" | "can_message" | "question"
+    | "inline_manifest"
+    | "inline_prompt"
+    | "final_message"
+    | "can_reply"
+    | "can_message"
+    | "agent_conversation_id"
+    | "question"
   >,
   true
 >;
@@ -128,9 +129,8 @@ export interface RunListFilters {
   status?: RunStatus[];
   /**
    * Free text: the agent a run executed (its scope and name, as stamped on the
-   * run), the error it ended on, the name of its conversation (`nameHolds`);
-   * digits also match the run number (`runSearchCondition`). A substring match,
-   * unindexed.
+   * run) and the error it ended on; digits also match the run number
+   * (`runSearchCondition`). A substring match, unindexed.
    */
   search?: string;
   /** Only the messages of conversations, or only the other runs (`inConversation`). */
@@ -219,18 +219,11 @@ export function runSearchCondition(search: string): SQL {
 }
 
 /** The conditions of `parseRunListFilters`' result; an absent filter adds none. */
-export function runListConditions(
-  filters: RunListFilters,
-  readable: SQL,
-  reader: NameReader,
-): SQL[] {
+export function runListConditions(filters: RunListFilters, readable: SQL): SQL[] {
   const conditions: SQL[] = [];
   // An empty list would be `IN ()`, SQL for "nothing", where the caller meant no filter.
   if (filters.status?.length) conditions.push(inArray(runs.status, filters.status));
-  if (filters.search) {
-    const named = nameHolds(filters.search, readable, reader);
-    conditions.push(or(runSearchCondition(filters.search), named)!);
-  }
+  if (filters.search) conditions.push(runSearchCondition(filters.search));
   if (filters.inConversation !== undefined) {
     const message = inConversation(readable);
     conditions.push(filters.inConversation ? message : not(message));

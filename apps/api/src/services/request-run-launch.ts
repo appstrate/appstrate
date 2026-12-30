@@ -34,6 +34,7 @@ import { getSpaceScope } from "../lib/scope.ts";
 import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { askedVersion, continuedManifest, optionsInForce, type AskedRun } from "./asked-run.ts";
+import { assertSendsInChat, notAMessage } from "./agent-conversations.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
@@ -107,6 +108,7 @@ interface AgentRunLaunch {
   body: RunRequestBody & {
     rerun_from?: string | undefined;
     previous_response_id?: string | undefined;
+    agent_conversation_id?: string | undefined;
   };
   /** The input, for a route that writes it from what the launched version takes; none for results alone. */
   inputFor?: (agent: LoadedPackage) => Record<string, unknown> | undefined;
@@ -180,6 +182,12 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     again: replayed && input === undefined ? eq(runs.id, replayed.runId) : undefined,
     resends: application !== undefined,
   });
+  // After the run continued, so that one the caller may not continue stays a missing one.
+  if (body.agent_conversation_id !== undefined) {
+    await assertSendsInChat(c, body.previous_response_id);
+  }
+  const fromDashboard = !application && isDashboardSession(c);
+  const lastRunId = replayed?.runId ?? previousRunId;
   const opening = application
     ? await openingResults(getSpaceScope(c), continuation, application.results)
     : { entries: [] };
@@ -218,7 +226,11 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     continuation,
     answer: answer ?? opening.answer ?? replayed?.answer,
     givenAnswer: answer,
-    fromDashboard: !application && isDashboardSession(c),
+    fromDashboard,
+    conversation:
+      fromDashboard && lastRunId !== undefined
+        ? { id: body.agent_conversation_id, lastRunId }
+        : undefined,
     launchedBy,
     // Empty for one that only answers calls: it is the application's to send again all the same.
     clientTools:
@@ -305,17 +317,29 @@ export async function launchAnswer(
   {
     reply,
     connectionOverrides,
-  }: { reply: QuestionReply; connectionOverrides?: ConnectionOverrides },
+    agentConversationId,
+  }: {
+    reply: QuestionReply;
+    connectionOverrides?: ConnectionOverrides;
+    agentConversationId?: string;
+  },
 ) {
   await assertAwaits(db, c.get("orgId"), asked, continuesAs(c));
   const body = { connection_overrides: connectionOverrides, previous_response_id: asked.id };
-  return agent
-    ? launchAgentRun(c, { agent, version: askedVersion(asked), body, answer: reply })
-    : launchInlineRun(
-        c,
-        { ...body, manifest: continuedManifest(asked.manifest), prompt: asked.prompt },
-        reply,
-      );
+  if (agent) {
+    return launchAgentRun(c, {
+      agent,
+      version: askedVersion(asked),
+      body: { ...body, agent_conversation_id: agentConversationId },
+      answer: reply,
+    });
+  }
+  if (agentConversationId !== undefined) throw notAMessage("An inline run takes no messages");
+  return launchInlineRun(
+    c,
+    { ...body, manifest: continuedManifest(asked.manifest), prompt: asked.prompt },
+    reply,
+  );
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */

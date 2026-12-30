@@ -1,5 +1,5 @@
 {
-  "id": "6dec1a79-53a9-43c6-b90b-92faffcf8e21",
+  "id": "54ec2766-33aa-4c2c-bc92-36e5ff5c18b2",
   "prevId": "e6b890a0-bacb-40a4-abc5-5e07062e9104",
   "version": "7",
   "dialect": "postgresql",
@@ -12383,13 +12383,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "unlisted": {
-          "name": "unlisted",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "restricted": {
           "name": "restricted",
           "type": "boolean",
@@ -12540,8 +12533,8 @@
           "method": "btree",
           "with": {}
         },
-        "uq_chat_sessions_exchange": {
-          "name": "uq_chat_sessions_exchange",
+        "idx_chat_sessions_exchange": {
+          "name": "idx_chat_sessions_exchange",
           "columns": [
             {
               "expression": "exchange_id",
@@ -12550,7 +12543,7 @@
               "nulls": "last"
             }
           ],
-          "isUnique": true,
+          "isUnique": false,
           "where": "\"chat_sessions\".\"exchange_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
@@ -12624,9 +12617,9 @@
           "name": "chat_sessions_restricted_needs_space",
           "value": "restricted = false OR space_id IS NOT NULL"
         },
-        "chat_sessions_named_holds_nothing": {
-          "name": "chat_sessions_named_holds_nothing",
-          "value": "(exchange_id IS NULL AND NOT unlisted) OR (\n        exchange_id IS NOT NULL AND space_id IS NOT NULL AND NOT restricted\n        AND head_run_id IS NULL AND model_id IS NULL AND generation IS NULL\n        AND last_answer_entry_id IS NULL AND last_read_entry_id IS NULL\n        AND skill_discovery AND pinned_skills = '{}'::text[]\n      )"
+        "chat_sessions_agent_holds_nothing": {
+          "name": "chat_sessions_agent_holds_nothing",
+          "value": "exchange_id IS NULL OR (\n        space_id IS NOT NULL AND head_run_id IS NOT NULL AND NOT restricted\n        AND model_id IS NULL AND generation IS NULL\n        AND last_answer_entry_id IS NULL AND last_read_entry_id IS NULL\n        AND skill_discovery AND pinned_skills = '{}'::text[]\n      )"
         }
       },
       "isRLSEnabled": false

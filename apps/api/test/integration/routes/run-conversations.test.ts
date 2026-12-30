@@ -8,8 +8,7 @@
 
 import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
-import { chatSessions, runReads, runs } from "@appstrate/db/schema";
-import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
+import { runReads, runs } from "@appstrate/db/schema";
 import { getTestApp } from "../../helpers/app.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import {
@@ -189,27 +188,6 @@ describe("run conversations", () => {
       ]);
     });
 
-    it("counts an unread answer once, its conversation named, off the chat list or neither", async () => {
-      const named = { orgId: owner.orgId, userId: member.user.id, spaceId: owner.defaultSpaceId };
-      const answers: string[] = [];
-      for (const name of [null, { title: "Invoices" }, { title: "Reports", unlisted: true }]) {
-        const opener = await seed();
-        const answer = await reply(opener);
-        answers.unshift(answer);
-        await unread(answer);
-        if (name) {
-          await db
-            .insert(chatSessions)
-            .values({ id: mintSessionId(), exchangeId: opener, ...named, ...name });
-        }
-        for (const path of bothLists("?limit=1&fold=conversation&unread=true")) {
-          const page = await list(member, path);
-          expect(page.total).toBe(answers.length);
-          expect(idsOf(page)).toEqual([answer]);
-        }
-      }
-    });
-
     it("folds each level apart when a conversation holds roots and sub-runs", async () => {
       const lead = await seed();
       const child = await under(lead, lead);
@@ -357,9 +335,10 @@ describe("run conversations", () => {
       const second = await reply(opener);
       const talk = await seed({ messageField: "request" });
       const orphan = await reply("run_deleted_opener", { previousRunId: null });
+      const messages = [orphan, talk, second, opener];
       for (const [value, kept] of [
-        ["true", [orphan, second, opener]],
-        ["false", [talk, alone]],
+        ["true", messages],
+        ["false", [alone]],
         ["", [orphan, talk, second, alone, opener]],
       ] as const) {
         for (const path of [
@@ -373,10 +352,11 @@ describe("run conversations", () => {
       }
       expect(idsOf(await list(owner, "/api/runs?in_conversation=true&fold=conversation"))).toEqual([
         orphan,
+        talk,
         second,
       ]);
       expect(idsOf(await list(owner, "/api/runs?in_conversation=false&fold=conversation"))).toEqual(
-        [talk, alone],
+        [alone],
       );
     });
 
@@ -471,9 +451,18 @@ describe("run conversations", () => {
   });
 
   describe("conversation", () => {
-    it("is null for a run in none, whether or not its agent names a message field", async () => {
-      expect(await conversationOf(owner, await seed())).toBeNull();
-      expect(await conversationOf(owner, await seed({ messageField: "request" }))).toBeNull();
+    it("is null for a run in none, and counts one message of an agent that names a message field", async () => {
+      const alone = await seed({ cost: 1 });
+      const talk = await seed({ messageField: "request", cost: 2 });
+      expect(await conversationOf(owner, alone)).toBeNull();
+      expect(await conversationOf(owner, talk)).toEqual({
+        total: 1,
+        active: 0,
+        failed: 0,
+        unread: false,
+        cost: 2,
+        cost_pricing_status: null,
+      });
     });
 
     it("adds up every message, whatever the list keeps, on each of its rows", async () => {
@@ -482,8 +471,6 @@ describe("run conversations", () => {
       await reply(opener, { status: "running" });
       const latest = await reply(opener, { status: "pending" });
       const whole = {
-        id: null,
-        title: null,
         total: 4,
         active: 2,
         failed: 2,
@@ -513,9 +500,12 @@ describe("run conversations", () => {
       expect(await conversationOf(owner, latest)).toMatchObject({ unread: false });
     });
 
-    it("costs what its messages and their sub-runs cost", async () => {
-      const root = await seed({ cost: 8, costPricingStatus: "priced" });
-      await reply(root, { cost: 1, costPricingStatus: "priced" });
+    it("costs one message what the run and its sub-runs cost", async () => {
+      const root = await seed({
+        messageField: "request",
+        cost: 8,
+        costPricingStatus: "priced",
+      });
       const middle = await under(root, root, { cost: 0.5, costPricingStatus: "partial" });
       await under(root, middle, { cost: 0.25, status: "failed" });
       const deleted = await under(root, root, { cost: 16 });
@@ -524,10 +514,12 @@ describe("run conversations", () => {
       await seed({ originRunId: root, cost: 32 });
       const [row] = (await list(owner, `/api/runs?id=${root}`)).data;
       expect(row!.sub_runs).toMatchObject({ total: 3, cost: 0.875 });
-      expect(row!.conversation).toMatchObject({
-        total: 2,
+      expect(row!.conversation).toEqual({
+        total: 1,
+        active: 0,
         failed: 0,
-        cost: 9.875,
+        unread: false,
+        cost: 8.875,
         cost_pricing_status: "partial",
       });
     });

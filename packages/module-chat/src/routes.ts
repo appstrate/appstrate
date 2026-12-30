@@ -13,10 +13,10 @@
  * Sessions are personal: every query filters by (orgId, userId), and only the dashboard's own
  * session reaches them (`requireDashboardSession`).
  *
- * The list and the read of one hold a second kind: the NAMED conversations, exchanges with an agent
- * their person replied to. The platform writes them, and what they show is read from their runs
- * (`ctx.services.chatMessages.namedStates`), so their person must read runs in their space too;
- * every other route answers one as an unknown id.
+ * A second kind is listed, read, renamed and deleted here: the AGENT conversations, whose messages
+ * are runs of an agent. The platform opens and moves them, and what they show is read from their
+ * last run (`ctx.services.chatMessages.agentConversationStates`), so their person must read runs in
+ * their space too; every other route answers one as an unknown id.
  *
  * These routes write the conversation's own row and nothing it says: `POST /api/orgs/:orgId/chat`
  * hands the message to the platform, which answers it with a run (`ctx.services.chatMessages`),
@@ -46,7 +46,7 @@ import type {
   PlatformServices,
   ReachableSpaceGrant,
 } from "@appstrate/core/module";
-import type { ChatConversationState, NamedConversationState } from "@appstrate/core/chat-contract";
+import type { AgentConversationState, ChatConversationState } from "@appstrate/core/chat-contract";
 import { submittedChatMessageSchema } from "@appstrate/core/chat-message";
 import { chatQuestionReplySchema } from "@appstrate/core/question";
 import {
@@ -268,11 +268,12 @@ function toSessionDto(
   };
 }
 
-function toNamedDto(row: SessionRow, state: NamedConversationState) {
+function toAgentDto(row: SessionRow, state: AgentConversationState) {
   return {
-    object: "named_conversation" as const,
+    object: "agent_conversation" as const,
     id: row.id,
     title: row.title,
+    runId: row.headRunId,
     ...state,
     spaceId: row.spaceId,
     createdAt: row.createdAt.toISOString(),
@@ -292,8 +293,8 @@ interface SessionScope {
 }
 
 /**
- * The conversations of both kinds its author can see: what the list and the read of one take. A named
- * one shows its runs, so it goes with the right to read them.
+ * The conversations of both kinds its author can see: what the list, the read of one, renaming and
+ * deleting take. One with an agent shows its runs, so it goes with the right to read them.
  */
 const visibleTo = (scope: SessionScope): SQL =>
   and(
@@ -333,8 +334,13 @@ export async function conversationReadable(params: ConversationAccessParams): Pr
 
 const SESSION_NOT_FOUND = "Chat session not found";
 
-async function getOwnedSession(id: string, scope: SessionScope): Promise<SessionRow> {
-  const session = await findSession(id, openableBy(scope));
+/** The conversation with the assistant `id`, unless `among` takes both kinds ({@link visibleTo}). */
+async function getOwnedSession(
+  id: string,
+  scope: SessionScope,
+  among = openableBy,
+): Promise<SessionRow> {
+  const session = await findSession(id, among(scope));
   if (!session) throw notFound(SESSION_NOT_FOUND);
   return session;
 }
@@ -528,26 +534,26 @@ function modelChoice(
 /** The session handlers — CRUD, transcript page, read marker, stop. */
 function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
   /**
-   * The DTOs of `rows`, conversations of one person, in one round of queries. A named one whose runs
-   * went since is left out.
+   * The DTOs of `rows`, conversations of one person, in one round of queries. One with an agent that
+   * was deleted since, with its runs, is left out.
    */
   const toDtos = async (
     { orgId, userId }: Pick<SessionRow, "orgId" | "userId">,
     rows: SessionRow[],
   ) => {
     const ids = rows.flatMap((row) => (row.exchangeId === null ? row.id : []));
-    const exchangeIds = rows.flatMap((row) => row.exchangeId ?? []);
-    const [touched, states, named] = await Promise.all([
+    const headRunIds = rows.flatMap((row) => (row.exchangeId === null ? [] : row.headRunId!));
+    const [touched, states, agentStates] = await Promise.all([
       touchedSpaceIds(ids),
       messages.states(orgId, ids),
-      messages.namedStates(orgId, userId, exchangeIds),
+      messages.agentConversationStates(orgId, userId, headRunIds),
     ]);
     return rows.flatMap((row) => {
       if (row.exchangeId === null) {
         return toSessionDto(row, touched.get(row.id) ?? [], states.get(row.id) ?? QUIET);
       }
-      const state = named.get(row.exchangeId);
-      return state ? toNamedDto(row, state) : [];
+      const state = agentStates.get(row.headRunId!);
+      return state ? toAgentDto(row, state) : [];
     });
   };
   return {
@@ -564,7 +570,6 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
       }
       const listed = and(
         visibleTo(scope),
-        eq(chatSessions.unlisted, false),
         spaceId === undefined ? undefined : touchedUnder(spaceId),
       )!;
       const conditions: SQL[] = [listed];
@@ -630,15 +635,14 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
     },
 
     // GET …/sessions/:id — the conversation, its current path and what its turns consumed, those of
-    // every path; a named one as the list serves it, on the list or not
+    // every path; one with an agent as the list serves it
     get: async (c: Context<ChatEnv>) => {
       const scope = sessionScope(c);
-      const session = await findSession(c.req.param("id")!, visibleTo(scope));
-      if (!session) throw notFound(SESSION_NOT_FOUND);
+      const session = await getOwnedSession(c.req.param("id")!, scope, visibleTo);
       if (session.exchangeId !== null) {
-        const [named] = await toDtos(scope, [session]);
-        if (!named) throw notFound(SESSION_NOT_FOUND);
-        return c.json(named);
+        const [dto] = await toDtos(scope, [session]);
+        if (!dto) throw notFound(SESSION_NOT_FOUND);
+        return c.json(dto);
       }
       const [[dto], path, spend] = await Promise.all([
         toDtos(session, [session]),
@@ -676,16 +680,14 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
     },
 
     // PATCH …/sessions/:id — rename, choose the model that answers, limit to the origin space
-    // (giving one to a conversation without it), or lift the limit
+    // (giving one to a conversation without it), or lift the limit. One with an agent has a name alone.
     update: async (c: Context<ChatEnv>) => {
-      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      const {
-        title,
-        restricted,
-        spaceId,
-        model_id: modelId,
-        generation,
-      } = await readJsonBody(c, updateSessionSchema);
+      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c), visibleTo);
+      const { title, ...settings } = await readJsonBody(c, updateSessionSchema);
+      if (session.exchangeId !== null && Object.keys(settings).length > 0) {
+        throw notFound(SESSION_NOT_FOUND);
+      }
+      const { restricted, spaceId, model_id: modelId, generation } = settings;
       const reachable = c.get("reachable");
       // The origin is immutable once set: a conversation without one takes it by being limited.
       if (spaceId !== undefined) {
@@ -753,7 +755,7 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
         });
       const updated = await (spaceId === undefined ? write() : writingOriginSpace(write));
       if (updated.length === 0) {
-        const latest = await getOwnedSession(session.id, sessionScope(c));
+        const latest = await getOwnedSession(session.id, sessionScope(c), visibleTo);
         // Another request gave the conversation its origin first.
         if (spaceId !== undefined && latest.spaceId !== null) {
           throw invalidRequest(
@@ -799,10 +801,16 @@ function createSessionHandlers({ publicOrigin, messages }: ChatDeps) {
       return c.body(null, 204);
     },
 
-    // DELETE …/sessions/:id — delete a session, its messages and its files
+    // DELETE …/sessions/:id — delete a session, its messages and its files; one with an agent leaves
+    // its runs
     remove: async (c: Context<ChatEnv>) => {
-      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c));
-      await messages.remove(session.orgId, session.id);
+      const session = await getOwnedSession(c.req.param("id")!, sessionScope(c), visibleTo);
+      if (session.exchangeId === null) {
+        await messages.remove(session.orgId, session.id);
+      } else {
+        await db.delete(chatSessions).where(eq(chatSessions.id, session.id));
+        notifySessionUpdate(session.id, session.orgId, session.userId);
+      }
       return c.body(null, 204);
     },
 

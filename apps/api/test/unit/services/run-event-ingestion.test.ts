@@ -39,7 +39,6 @@ function makeRun(overrides: Partial<RunSinkContext> = {}): RunSinkContext {
     userId: null,
     endUserId: null,
     messageSessionId: null,
-    conversationId: null,
     ofAssistant: false,
     runOrigin: "remote",
     sinkSecretEncrypted: encrypt("s".repeat(32)),

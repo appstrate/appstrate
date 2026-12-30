@@ -95,7 +95,7 @@ export const parameters = {
     in: "query" as const,
     required: false,
     description:
-      "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
+      "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
     schema: { type: "string", maxLength: 200 },
   },
   RunInConversation: {
@@ -103,7 +103,7 @@ export const parameters = {
     in: "query" as const,
     required: false,
     description:
-      "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+      "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
     schema: { type: "boolean" },
   },
   RunConversationId: {

@@ -47,7 +47,6 @@ const SPACE_SCOPED_PREFIXES = [
   "/api/packages",
   "/api/integrations",
   "/api/connection-requests",
-  "/api/conversations",
   "/api/uploads",
   "/api/files",
 ] as const;

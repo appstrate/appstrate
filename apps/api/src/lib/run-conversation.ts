@@ -6,28 +6,13 @@
  * though its messages, for the one reader of them, continue one another as any run does.
  */
 
-import {
-  and,
-  eq,
-  exists,
-  ilike,
-  inArray,
-  isNotNull,
-  isNull,
-  notExists,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
+import { and, eq, exists, isNotNull, isNull, not, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Actor } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
-import { likeContains } from "@appstrate/db/like-pattern";
-import { chatSessions, packages, runs } from "@appstrate/db/schema";
+import { packages, runs } from "@appstrate/db/schema";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { actorOwns } from "./actor.ts";
-import { readsAgentContent, type SpaceGrant } from "./permissions.ts";
-import { canReadEveryRun } from "./run-visibility.ts";
 
 /** The id of the run that opened the conversation, which may be deleted. */
 export const conversationKey = sql<string>`coalesce(${runs.conversationId}, ${runs.id})`;
@@ -76,9 +61,10 @@ export function takesMessages<R extends MessagedRun>(
 }
 
 /**
- * Whether a run is a message: it is one of a chat session, it continues a run, or one of `readable`
- * continues it. Never NULL, so `not()` is its complement. The inner `runs` is wrapped: `readable` is
- * written on `runs` and would capture the outer row.
+ * Whether a run is a message: its agent names a message field (an assistant is talked to in the
+ * chat, whatever its manifest says), it is one of a chat session, it continues a run, or one of
+ * `readable` continues it. Never NULL, so `not()` is its complement. The
+ * inner `runs` is wrapped: `readable` is written on `runs` and would capture the outer row.
  */
 export function inConversation(readable: SQL): SQL {
   const continuing = db
@@ -88,6 +74,7 @@ export function inConversation(readable: SQL): SQL {
     .where(and(isNotNull(runs.conversationId), readable))
     .as("continuing");
   return or(
+    and(isNotNull(runs.messageField), not(runs.ofAssistant)),
     isNotNull(runs.messageSessionId),
     isNotNull(runs.conversationId),
     exists(
@@ -96,53 +83,6 @@ export function inConversation(readable: SQL): SQL {
         .from(continuing)
         .where(eq(continuing.conversationId, runs.id)),
     ),
-  )!;
-}
-
-/** Who is told the name of a conversation. */
-export interface NameReader {
-  orgId: string;
-  actor: Actor | null;
-  grants: readonly SpaceGrant[];
-}
-
-/** Whether the named conversation of a `chat_sessions` row is the actor's own. */
-export function ownName(actor: Actor | null): SQL {
-  return actor?.type === "user" ? eq(chatSessions.userId, actor.id) : sql`false`;
-}
-
-/**
- * Whether the reader is told the name a `chat_sessions` row holds: its person, and who reads the
- * input of all their runs, where it comes from. A run of the reader's own in the exchange gives them
- * nothing of its person's.
- */
-export function nameServed({ actor, grants }: NameReader): SQL {
-  const spaceIds = grants
-    .filter((g) => canReadEveryRun(g.permissions) && readsAgentContent(g.permissions))
-    .map((g) => g.spaceId);
-  return or(ownName(actor), inArray(chatSessions.spaceId, spaceIds))!;
-}
-
-/**
- * Whether a run is a message of a conversation whose name holds `text`, for who is told that name
- * beside the runs of `readable`.
- */
-export function nameHolds(text: string, readable: SQL, reader: NameReader): SQL {
-  return and(
-    exists(
-      db
-        .select({ one: sql`1` })
-        .from(chatSessions)
-        .where(
-          and(
-            eq(chatSessions.exchangeId, conversationKey),
-            eq(chatSessions.orgId, reader.orgId),
-            nameServed(reader),
-            ilike(chatSessions.title, likeContains(text)),
-          ),
-        ),
-    ),
-    inConversation(readable),
   )!;
 }
 

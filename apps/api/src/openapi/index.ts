@@ -30,7 +30,6 @@ import { orgIntegrationsPaths } from "./paths/org-integrations.ts";
 import { orgPackagesPaths } from "./paths/org-packages.ts";
 import { assistantPaths } from "./paths/assistant.ts";
 import { connectionRequestsPaths } from "./paths/connection-requests.ts";
-import { conversationsPaths } from "./paths/conversations.ts";
 import { modelsPaths } from "./paths/models.ts";
 import { modelConfigsPaths } from "./paths/model-configs.ts";
 import { modelProviderCredentialsPaths } from "./paths/model-provider-credentials.ts";
@@ -70,7 +69,6 @@ const corePaths = {
   ...orgPackagesPaths,
   ...assistantPaths,
   ...connectionRequestsPaths,
-  ...conversationsPaths,
   ...modelsPaths,
   ...modelConfigsPaths,
   ...modelProviderCredentialsPaths,

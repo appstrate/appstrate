@@ -34,6 +34,7 @@ import {
 } from "./run-context-builder.ts";
 import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-spawn-resolver.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
+import type { ConversationMove } from "./agent-conversations.ts";
 import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { warningStep } from "./state/transcript.ts";
 import { assistantOwner } from "./assistant/lock.ts";
@@ -172,6 +173,8 @@ export interface RunPipelineParams {
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
   /** The reply given in this request to the question of the run it continues. */
   givenAnswer?: QuestionReply | undefined;
+  /** For a launch from the dashboard: the agent conversation it may be a message of. */
+  conversation?: ConversationMove | undefined;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`) or the firing schedule's
@@ -637,6 +640,7 @@ export async function prepareAndExecuteRun(
         clientTools: params.clientTools,
         openingEntries: params.openingEntries,
         givenAnswer: params.givenAnswer,
+        conversation: params.conversation,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         messageField: agentDenorm.messageField,

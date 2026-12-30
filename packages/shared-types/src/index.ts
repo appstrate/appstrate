@@ -277,10 +277,6 @@ export interface ConversationSummary extends Pick<
 > {
   /** One of them is unread by the caller. */
   unread: boolean;
-  /** Its named conversation, for the person who holds it alone: null for anyone else, and without one. */
-  id: string | null;
-  /** The name of it, for that person and whoever reads every run of the space and its input. Null when it has none too. */
-  title: string | null;
 }
 
 /**
@@ -375,6 +371,8 @@ export type EnrichedRun = RunWireDto & {
    * whatever state it is in. The agent's input says what else the launch requires.
    */
   can_message?: boolean;
+  /** Detail read only — the agent conversation of the caller's this run is a message of, in their chat. */
+  agent_conversation_id?: string | null;
   /** Detail read only — what the run asked before it ended; null for a run that ended on no question. */
   question?: RunQuestion | null;
 };

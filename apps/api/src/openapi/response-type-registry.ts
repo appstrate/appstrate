@@ -369,7 +369,7 @@ export const EXEMPT_SCHEMAS: Record<string, string> = {
   ChatSession:
     "module-chat wire DTO; ISO timestamps, no shared-type (UI uses the generated spec type)",
   ChatSessionDetail: "module-chat wire DTO; a ChatSession with its path and usage, no shared-type",
-  NamedConversation: "module-chat wire DTO; a conversation with an agent, no shared-type",
+  AgentConversation: "module-chat wire DTO; a conversation with an agent, no shared-type",
   ChatCommands: "module-chat wire DTO; the composer's `/` menu, no shared-type",
   ChatSessionIntegration:
     "module-chat wire DTO; an integration a conversation reached, no shared-type",

@@ -1212,30 +1212,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/conversations/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Rename a conversation held with an agent, or take it off the chat list
-         * @description `title` names the exchange of runs that `conversation.id` of a run stands for; the name never changes by itself. `listed: false` takes the conversation off its person's chat list (`GET /api/orgs/{orgId}/chat/sessions`), which deletes nothing, and `true` puts it back, as their next reply does. Neither moves it in a list. Supply at least one.
-         *
-         *     Its person alone does: anyone else's id, one of another space and a conversation with the assistant (`PATCH /api/orgs/{orgId}/chat/sessions/{id}`) are a 404.
-         *
-         *     Requires `runs:read`. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.
-         */
-        patch: operations["updateConversation"];
-        trace?: never;
-    };
     "/api/credential-proxy/connections": {
         parameters: {
             query?: never;
@@ -5058,7 +5034,7 @@ export interface paths {
         };
         /**
          * List chat sessions
-         * @description List the caller's conversations of the organization, most recent activity (`updatedAt`) first: those with the assistant (`object: "chat_session"`) and those with an agent (`object: "named_conversation"`), except those taken off the list. One is listed while the caller reaches every space it touched with `chat:read`: a conversation with an agent touches the space of its runs, and also needs `runs:read` or `runs:read-all` there. With `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).
+         * @description List the caller's conversations of the organization, most recent activity (`updatedAt`) first: those with the assistant (`object: "chat_session"`) and those with an agent (`object: "agent_conversation"`). One is listed while the caller reaches every space it touched with `chat:read`: a conversation with an agent touches the space of its runs, and also needs `runs:read` or `runs:read-all` there. With `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).
          *
          *     Ignores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard's own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session's `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.
          */
@@ -5090,21 +5066,21 @@ export interface paths {
         };
         /**
          * Get a chat session
-         * @description One conversation with the assistant, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. Or one with an agent (`object: "named_conversation"`), as the list serves it, on the list or not: every other operation of the chat answers its id with a 404. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its spaces, or, for one with an agent, the runs of its space.
+         * @description One conversation with the assistant, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. Or one with an agent (`object: "agent_conversation"`), as the list serves it: it is renamed and deleted as the others, and every other operation of the chat answers its id with a 404. The caller's own conversations only: a 404 otherwise, or once the caller no longer reads one of its spaces, or, for one with an agent, the runs of its space.
          */
         get: operations["getChatSession"];
         put?: never;
         post?: never;
         /**
          * Delete a chat session
-         * @description Deletes the conversation, its messages, their transcript and the files attached to it. A message being answered is stopped first. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. Cannot be undone.
+         * @description Deletes the conversation, its messages, their transcript and the files attached to it. A message being answered is stopped first. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. A conversation with an agent leaves the chat alone: its runs, their transcript and their files stay in Runs. Cannot be undone.
          */
         delete: operations["deleteChatSession"];
         options?: never;
         head?: never;
         /**
          * Rename a chat session, choose its model or change its limit
-         * @description `title` renames the conversation.
+         * @description `title` renames the conversation, with the assistant or with an agent. The other fields are those of a conversation with the assistant: with any of them, one with an agent answers 404. Renaming never reorders the list.
          *
          *     `model_id` chooses the model that answers its messages, with the settings of `generation`; either one can be null to go back to the assistant's, then the organization's. A new `model_id` without `generation` starts from that model's own settings. Allowed while a message is being answered: the next one reads it.
          *
@@ -8590,6 +8566,45 @@ export interface components {
                 resolution: components["schemas"]["IntegrationAgentResolution"];
             }[];
         };
+        /** @description A conversation the caller holds with an agent. Its messages are runs of that agent: `runId`, then those before it along `previous_run_id`, back to the first one sent in it. It holds no message, model, skill or limit of its own. One is opened by launching a run with `agent_conversation_id` (`POST /api/agents/{scope}/{name}/run`), and only so. */
+        AgentConversation: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            object: "agent_conversation";
+            /** @description `chs_` prefix: the `agent_conversation_id` of each run that is one of its messages. */
+            id: string;
+            /** @description The first message the caller sent in it, cut, until they rename it. Null when that message had no text. */
+            title: string | null;
+            agent: {
+                /** @description Null once the agent is deleted. */
+                packageId: string | null;
+                /** @description The agent's current name; the one it had at the run `runId` when it is deleted or no longer in the space. Null when that run recorded none. */
+                display_name: string | null;
+                /** @description The agent's `icon`. Null when it has none, is deleted or is no longer in the space. */
+                icon: string | null;
+                /** @description The palette key of the agent's color, null as `icon` is. */
+                color: string | null;
+            };
+            /** @description The space of its runs. */
+            spaceId: string;
+            /** @description Its last message: the run the next message continues (`previous_response_id`). */
+            runId: string;
+            /** @description The number of `runId`. */
+            runNumber: number | null;
+            /** @description Whether `runId` is pending or running. */
+            generating: boolean;
+            /** @description Whether `runId` is unread. Reading that run clears it (`PUT /api/runs/{id}/read`). */
+            unread: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Moves with each message and when `runId` ends. Reading and renaming never move it.
+             */
+            updatedAt: string;
+        };
         AgentDetail: {
             id: string;
             /**
@@ -10425,45 +10440,6 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description A conversation the caller holds with an agent: they replied from the dashboard to one of their own runs. It is made of runs, and holds no message, model, skill or limit of its own. `GET /api/runs?conversation_id=` lists them: the key is the `conversation_id` of the run `runId`, or `runId` itself when that run has none, not this `id`. `PATCH /api/conversations/{id}` renames it, or takes it off the list. */
-        NamedConversation: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            object: "named_conversation";
-            /** @description `chs_` prefix: the `conversation.id` of each of its runs. */
-            id: string;
-            /** @description Null when the caller wrote no text in it and gave it no name. */
-            title: string | null;
-            agent: {
-                /** @description Null once the agent is deleted. */
-                packageId: string | null;
-                /** @description The agent's current name; the one it had at the run `runId` when it is deleted or no longer in the space. Null when that run recorded none. */
-                display_name: string | null;
-                /** @description The agent's `icon`. Null when it has none, is deleted or is no longer in the space. */
-                icon: string | null;
-                /** @description The palette key of the agent's color, null as `icon` is. */
-                color: string | null;
-            };
-            /** @description The space of its runs. */
-            spaceId: string;
-            /** @description The last run the caller sent in it, on whichever branch. A sub-run and a run the assistant launched are none. */
-            runId: string;
-            /** @description The number of `runId`. */
-            runNumber: number | null;
-            /** @description Whether `runId` is pending or running. */
-            generating: boolean;
-            /** @description Whether the caller has an unread run in it, on any branch. Reading the runs clears it (`PUT /api/runs/{id}/read`). */
-            unread: boolean;
-            /** Format: date-time */
-            createdAt: string;
-            /**
-             * Format: date-time
-             * @description Moves when the caller replies and when one of their runs in it ends.
-             */
-            updatedAt: string;
-        };
         OAuthClientObject: {
             id: string;
             clientId: string;
@@ -11737,6 +11713,8 @@ export interface components {
              *     False for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.
              */
             can_message?: boolean;
+            /** @description Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A run a conversation started from is not one of its messages. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space. */
+            agent_conversation_id?: string | null;
             /** @description Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question. */
             question?: {
                 /** @description Null once the run's transcript was deleted: it can only be abandoned. */
@@ -11864,12 +11842,8 @@ export interface components {
                 /** @description The sum of their `tool_call_count`. Null as soon as one of them has none recorded. */
                 tool_call_count: number | null;
             } | null;
-            /** @description The run conversation this run is a message of: an exchange in which a run continues another, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: it continues no run, no run the caller may read continues it, and it is no chat message (`message_session_id`). Chat messages are added up only where `include_messages` lists them. */
+            /** @description The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them. */
             conversation: {
-                /** @description The conversation as its person keeps it, which `PATCH /api/conversations/{id}` renames: made when they reply, from the dashboard, in an exchange one of their own runs opened. Null for anyone else, and for an exchange held otherwise, through the API for one. */
-                id: string | null;
-                /** @description The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads every run of the space (`runs:read-all`) and their `input` (`agents:read`). Null for anyone else, and when it has none. */
-                title: string | null;
                 /** @description How many messages: the runs of the conversation, without their sub-runs. */
                 total: number;
                 /** @description The messages not terminal yet. */
@@ -12159,12 +12133,8 @@ export interface components {
                 /** @description The sum of their `tool_call_count`. Null as soon as one of them has none recorded. */
                 tool_call_count: number | null;
             } | null;
-            /** @description The run conversation this run is a message of: an exchange in which a run continues another, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: it continues no run, no run the caller may read continues it, and it is no chat message (`message_session_id`). Chat messages are added up only where `include_messages` lists them. */
+            /** @description The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them. */
             conversation?: {
-                /** @description The conversation as its person keeps it, which `PATCH /api/conversations/{id}` renames: made when they reply, from the dashboard, in an exchange one of their own runs opened. Null for anyone else, and for an exchange held otherwise, through the API for one. */
-                id: string | null;
-                /** @description The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads every run of the space (`runs:read-all`) and their `input` (`agents:read`). Null for anyone else, and when it has none. */
-                title: string | null;
                 /** @description How many messages: the runs of the conversation, without their sub-runs. */
                 total: number;
                 /** @description The messages not terminal yet. */
@@ -13435,9 +13405,9 @@ export interface components {
         Offset: number;
         /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
         RunStatusFilter: ("pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled")[];
-        /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
+        /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
         RunSearch: string;
-        /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+        /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
         RunInConversation: boolean;
         /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
         RunConversationId: string;
@@ -14858,6 +14828,12 @@ export interface operations {
                      *     The files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch.
                      */
                     previous_response_id?: string;
+                    /**
+                     * @description This run is a message of that agent conversation, in the caller's chat: it is opened on this run when no conversation has the id, which the caller mints, and moves to this run when its last message is the run of `previous_response_id`. Without it none is opened: one of the caller's that ends on the run continued, or replayed, moves to the new run.
+                     *
+                     *     Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat. `400` without `previous_response_id`, or when the run it names takes no messages from the caller (`can_message`). `409 chat_head_moved` when the conversation ends on another run, `404` when the id is any other conversation's: nothing is launched.
+                     */
+                    agent_conversation_id?: string;
                     /** @description Model ID override for this run — a system model key or an org-model UUID. Pins THIS run to that model, taking priority over the full resolution cascade (request `modelId` > agent model setting > org default model > system default). Without it, the org default is resolved at run creation — not ahead of time — so changing the org default between triggers silently changes the model used by subsequent runs. Returns 404 when the referenced model does not exist. The response echoes the resolved `model_label` + `model_source` so callers can verify which model the run actually uses. */
                     modelId?: string;
                     /** @description Per-run temperature/reasoning override. A custom temperature is rejected only when explicitly unsupported; a reasoning level is accepted only when explicitly supported. Omitted properties inherit the agent defaults. */
@@ -14995,7 +14971,7 @@ export interface operations {
             /**
              * @description The launch is refused as written:
              *     - `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;
-             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, or a dependency override that is neither `draft` nor a version spec;
+             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or a `agent_conversation_id` with no run to continue or one that takes no messages from the caller;
              *     - `locked_input_field`: the input sets a locked field;
              *     - `empty_prompt`, `missing_skill`: the agent is not ready to run;
              *     - `model_not_configured`, `model_credential_missing`;
@@ -15020,12 +14996,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it). */
+            /** @description Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it), and `dashboard_session_required` for a `agent_conversation_id` sent by any other credential. */
             403: components["responses"]["Forbidden"];
             /**
              * @description `agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).
              *
-             *     Also answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id` is not found.
+             *     Also answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id`, or the conversation of `agent_conversation_id`, is not found.
              */
             404: {
                 headers: {
@@ -15043,6 +15019,7 @@ export interface operations {
              *     - `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;
              *     - `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;
              *     - `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`;
+             *     - `chat_head_moved`: see `agent_conversation_id`;
              *     - `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;
              *     - `model_credential_required`: no connection of the model's configuration serves the caller;
              *     - `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.
@@ -15285,9 +15262,9 @@ export interface operations {
                 startingAfter?: string;
                 /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
                 status?: components["parameters"]["RunStatusFilter"];
-                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
+                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -17532,51 +17509,6 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["ContextRequired"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    updateConversation: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Organization ID. Required for cookie auth. Not needed for API key auth (org resolved from key). */
-                "X-Org-Id"?: components["parameters"]["XOrgId"];
-                /** @description Space ID. Required for space-scoped routes (agents, runs, schedules, and space-scoped module routes). Not needed for API key auth (space resolved from key). */
-                "X-Space-Id"?: components["parameters"]["XSpaceId"];
-            };
-            path: {
-                /** @description The conversation: `conversation.id` of one of its runs. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                /**
-                 * @example {
-                 *       "title": "Invoices of November"
-                 *     }
-                 */
-                "application/json": {
-                    title?: string;
-                    /** @description Whether the conversation is in its person's chat list. */
-                    listed?: boolean;
-                };
-            };
-        };
-        responses: {
-            /** @description Conversation updated */
-            204: {
-                headers: {
-                    "Request-Id": components["headers"]["RequestId"];
-                    "Appstrate-Version": components["headers"]["AppstrateVersion"];
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -33485,7 +33417,7 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         object: "list";
-                        data: (components["schemas"]["ChatSession"] | components["schemas"]["NamedConversation"])[];
+                        data: (components["schemas"]["ChatSession"] | components["schemas"]["AgentConversation"])[];
                         /** @description True when older sessions follow this page. */
                         hasMore: boolean;
                     };
@@ -33572,7 +33504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ChatSessionDetail"] | components["schemas"]["NamedConversation"];
+                    "application/json": components["schemas"]["ChatSessionDetail"] | components["schemas"]["AgentConversation"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -36062,9 +35994,9 @@ export interface operations {
                 spaceId?: string[];
                 /** @description Return only the runs of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 packageId?: string;
-                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
+                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -36159,9 +36091,9 @@ export interface operations {
                 spaceId?: string[];
                 /** @description Return only the runs of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 packageId?: string;
-                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
+                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -40559,9 +40491,9 @@ export interface operations {
                 spaceId?: string[];
                 /** @description Return only the runs of this agent (`@scope/name`). A package the caller cannot read yields an empty page, not a refusal. A value that is not a package id is rejected with `400`; an empty value reads as absent. */
                 packageId?: string;
-                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
+                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];
@@ -41431,6 +41363,8 @@ export interface operations {
                      * @constant
                      */
                     skipped?: true;
+                    /** @description This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400` when the run that asked takes no messages from the caller, an inline run among them. */
+                    agent_conversation_id?: string;
                     /** @description Connections to launch with, by integration, instead of those the run that asked was launched with: what a `missing_integration_connection` refusal asks to choose. An integration left out keeps its own. */
                     connection_overrides?: {
                         [key: string]: string[];
@@ -41472,7 +41406,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space` included. */
+            /** @description `run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space`, `dashboard_session_required` for `agent_conversation_id` included. */
             403: components["responses"]["Forbidden"];
             /** @description The run does not exist here or is not one the caller may continue. Or its agent is gone from this space (`agent_not_found`), switched off (`agent_not_active_in_space`), or no longer has that version. */
             404: {
@@ -42617,9 +42551,9 @@ export interface operations {
                 startingAfter?: string;
                 /** @description Filter runs by lifecycle status: one or several of `pending`, `running`, `success`, `input_required`, `failed`, `timeout`, `cancelled`, comma-separated on the wire (`status=failed,timeout` returns both). Omit (or send an empty value) for every status. Any value outside the set is rejected with `400` — for the whole list, never by dropping the offending member, so a filtered response is never silently widened. */
                 status?: components["parameters"]["RunStatusFilter"];
-                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
+                /** @description Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`. */
                 q?: components["parameters"]["RunSearch"];
-                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
+                /** @description `true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 in_conversation?: components["parameters"]["RunInConversation"];
                 /** @description Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing. */
                 conversation_id?: components["parameters"]["RunConversationId"];

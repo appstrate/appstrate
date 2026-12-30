@@ -68,14 +68,12 @@ export interface ChatConversationState {
   pins: Readonly<Record<string, { status: string; chars?: number | null }>>;
 }
 
-/** What the runs of an exchange with an agent say of the conversation that names it. */
-export interface NamedConversationState {
-  /** The last run its person sent in it, on whichever branch. */
-  runId: string;
+/** What the last message of an agent conversation says of it. */
+export interface AgentConversationState {
   runNumber: number | null;
   /** That run is not over. */
   generating: boolean;
-  /** Its person has an unread run in it, on any branch. */
+  /** Its person has not read that run. */
   unread: boolean;
   /** `packageId` is null once the agent is deleted; `display_name` is then the name it had. */
   agent: {

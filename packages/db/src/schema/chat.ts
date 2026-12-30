@@ -31,9 +31,9 @@ import { runs } from "./runs.ts";
 // `packages/module-chat`.
 
 /**
- * The conversations of a person: with their assistant (`exchange_id` NULL), or the name of an
- * exchange of an agent's runs, empty of what the first kind alone holds
- * (`chat_sessions_named_holds_nothing`). `withAssistant` (`conversation-spaces.ts`) keeps the first.
+ * The conversations of a person: with their assistant (`exchange_id` NULL), or with an agent, whose
+ * messages are its runs and which is empty of what the first kind alone holds
+ * (`chat_sessions_agent_holds_nothing`). `withAssistant` (`conversation-spaces.ts`) keeps the first.
  */
 export const chatSessions = pgTable(
   "chat_sessions",
@@ -58,16 +58,15 @@ export const chatSessions = pgTable(
      * depend on it. It gives the default space of a request naming none, and the space a
      * limited conversation is confined to. Deleting the space detaches the
      * conversation (NULL, and `restricted` false: `deleteSpace` writes both in its transaction).
-     * A named conversation's is that of its runs, and it is deleted with it.
+     * An agent conversation's is that of its runs, and it is deleted with it.
      */
     spaceId: text("space_id"),
     /**
-     * The exchange it names: the id of the run that opened it (`runs.conversation_id`). No FK: the
-     * exchange outlives that run.
+     * Of an agent conversation, the exchange its messages are in: the id of the run that opened it
+     * (`runs.conversation_id`). No FK: the exchange outlives that run. Several conversations may be
+     * in one exchange, each on its own branch.
      */
     exchangeId: text("exchange_id"),
-    /** A named conversation its person took off the chat list; their next reply puts it back. */
-    unlisted: boolean("unlisted").notNull().default(false),
     /** Confined to its origin space (its turns' allowlist is that space alone); needs an origin space. */
     restricted: boolean("restricted").notNull().default(false),
     title: text("title"),
@@ -79,7 +78,7 @@ export const chatSessions = pgTable(
     generation: jsonb("generation").$type<ModelGenerationSettings>(),
     // `active_stream_id`, `skill_status` and `turn_choices` are dropped by the release that follows
     // the one whose conversations are runs: only that release's predecessor writes them. The CHECK of
-    // the named ones leaves them out: PostgreSQL drops a constraint with any column it names.
+    // agent conversations leaves them out: PostgreSQL drops a constraint with any column it names.
     activeStreamId: text("active_stream_id"),
     // Read-state watermarks as POSITIONS of the conversation's transcript
     // (`transcript_entries.id`), the read-marker model of Slack/Discord/Matrix:
@@ -113,20 +112,21 @@ export const chatSessions = pgTable(
   (table): PgTableExtraConfigValue[] => [
     index("idx_chat_sessions_org_user").on(table.orgId, table.userId),
     index("idx_chat_sessions_space_user").on(table.spaceId, table.userId),
-    // Referencing-side index: deleting a run clears it from its conversation.
+    // Referencing-side index: deleting a run clears it from its conversation. An agent conversation,
+    // which cannot be without its last message, is deleted first (`deleteAgentConversations`).
     index("idx_chat_sessions_head_run")
       .on(table.headRunId)
       .where(sql`${table.headRunId} IS NOT NULL`),
-    // One name per exchange, its forks included.
-    uniqueIndex("uq_chat_sessions_exchange")
+    // The conversation a run is a message of, on the read of that run.
+    index("idx_chat_sessions_exchange")
       .on(table.exchangeId)
       .where(sql`${table.exchangeId} IS NOT NULL`),
     check("chat_sessions_restricted_needs_space", sql`restricted = false OR space_id IS NOT NULL`),
     check(
-      "chat_sessions_named_holds_nothing",
-      sql`(exchange_id IS NULL AND NOT unlisted) OR (
-        exchange_id IS NOT NULL AND space_id IS NOT NULL AND NOT restricted
-        AND head_run_id IS NULL AND model_id IS NULL AND generation IS NULL
+      "chat_sessions_agent_holds_nothing",
+      sql`exchange_id IS NULL OR (
+        space_id IS NOT NULL AND head_run_id IS NOT NULL AND NOT restricted
+        AND model_id IS NULL AND generation IS NULL
         AND last_answer_entry_id IS NULL AND last_read_entry_id IS NULL
         AND skill_discovery AND pinned_skills = '{}'::text[]
       )`,

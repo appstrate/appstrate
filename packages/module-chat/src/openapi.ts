@@ -173,13 +173,13 @@ const eitherKind = (session: "ChatSession" | "ChatSessionDetail") =>
   ({
     oneOf: [
       { $ref: `#/components/schemas/${session}` },
-      { $ref: "#/components/schemas/NamedConversation" },
+      { $ref: "#/components/schemas/AgentConversation" },
     ],
     discriminator: {
       propertyName: "object",
       mapping: {
         chat_session: `#/components/schemas/${session}`,
-        named_conversation: "#/components/schemas/NamedConversation",
+        agent_conversation: "#/components/schemas/AgentConversation",
       },
     },
   }) as const;
@@ -307,10 +307,10 @@ export const chatComponentSchemas = {
       },
     ],
   },
-  NamedConversation: {
+  AgentConversation: {
     type: "object",
     description:
-      "A conversation the caller holds with an agent: they replied from the dashboard to one of their own runs. It is made of runs, and holds no message, model, skill or limit of its own. `GET /api/runs?conversation_id=` lists them: the key is the `conversation_id` of the run `runId`, or `runId` itself when that run has none, not this `id`. `PATCH /api/conversations/{id}` renames it, or takes it off the list.",
+      "A conversation the caller holds with an agent. Its messages are runs of that agent: `runId`, then those before it along `previous_run_id`, back to the first one sent in it. It holds no message, model, skill or limit of its own. One is opened by launching a run with `agent_conversation_id` (`POST /api/agents/{scope}/{name}/run`), and only so.",
     required: [
       "object",
       "id",
@@ -325,14 +325,16 @@ export const chatComponentSchemas = {
       "updatedAt",
     ],
     properties: {
-      object: { type: "string", enum: ["named_conversation"] },
+      object: { type: "string", enum: ["agent_conversation"] },
       id: {
         type: "string",
-        description: "`chs_` prefix: the `conversation.id` of each of its runs.",
+        description:
+          "`chs_` prefix: the `agent_conversation_id` of each run that is one of its messages.",
       },
       title: {
         type: ["string", "null"],
-        description: "Null when the caller wrote no text in it and gave it no name.",
+        description:
+          "The first message the caller sent in it, cut, until they rename it. Null when that message had no text.",
       },
       agent: {
         type: "object",
@@ -362,20 +364,21 @@ export const chatComponentSchemas = {
       runId: {
         type: "string",
         description:
-          "The last run the caller sent in it, on whichever branch. A sub-run and a run the assistant launched are none.",
+          "Its last message: the run the next message continues (`previous_response_id`).",
       },
       runNumber: { type: ["integer", "null"], description: "The number of `runId`." },
       generating: { type: "boolean", description: "Whether `runId` is pending or running." },
       unread: {
         type: "boolean",
         description:
-          "Whether the caller has an unread run in it, on any branch. Reading the runs clears it (`PUT /api/runs/{id}/read`).",
+          "Whether `runId` is unread. Reading that run clears it (`PUT /api/runs/{id}/read`).",
       },
       createdAt: { type: "string", format: "date-time" },
       updatedAt: {
         type: "string",
         format: "date-time",
-        description: "Moves when the caller replies and when one of their runs in it ends.",
+        description:
+          "Moves with each message and when `runId` ends. Reading and renaming never move it.",
       },
     },
   },
@@ -510,7 +513,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "List chat sessions",
       description:
-        'List the caller\'s conversations of the organization, most recent activity (`updatedAt`) first: those with the assistant (`object: "chat_session"`) and those with an agent (`object: "named_conversation"`), except those taken off the list. One is listed while the caller reaches every space it touched with `chat:read`: a conversation with an agent touches the space of its runs, and also needs `runs:read` or `runs:read-all` there. With `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard\'s own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session\'s `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.',
+        'List the caller\'s conversations of the organization, most recent activity (`updatedAt`) first: those with the assistant (`object: "chat_session"`) and those with an agent (`object: "agent_conversation"`). One is listed while the caller reaches every space it touched with `chat:read`: a conversation with an agent touches the space of its runs, and also needs `runs:read` or `runs:read-all` there. With `?spaceId=`, those whose touched spaces include that space, or that touched none yet (a conversation that has acted nowhere holds no space data).\n\nIgnores `X-Space-Id` (like every `/api/orgs/{orgId}` route); admitted when some reachable space grants `chat:read`. Only the dashboard\'s own session is served (403 `dashboard_session_required`). Keyset-paginated: when `hasMore` is `true`, pass the last session\'s `id` as `?startingAfter=`, or follow the RFC 5988 `Link: <…>; rel="next"` response header. A session whose activity moves it to the head while you page is not repeated later in that walk; re-read the first page to see it.',
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
         {
@@ -640,7 +643,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Get a chat session",
       description:
-        'One conversation with the assistant, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. Or one with an agent (`object: "named_conversation"`), as the list serves it, on the list or not: every other operation of the chat answers its id with a 404. The caller\'s own conversations only: a 404 otherwise, or once the caller no longer reads one of its spaces, or, for one with an agent, the runs of its space.',
+        'One conversation with the assistant, with its current path and the tokens and cost of its own messages, those of every path. The runs it launched are not counted here. Or one with an agent (`object: "agent_conversation"`), as the list serves it: it is renamed and deleted as the others, and every other operation of the chat answers its id with a 404. The caller\'s own conversations only: a 404 otherwise, or once the caller no longer reads one of its spaces, or, for one with an agent, the runs of its space.',
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "200": {
@@ -664,7 +667,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Rename a chat session, choose its model or change its limit",
       description:
-        "`title` renames the conversation.\n\n`model_id` chooses the model that answers its messages, with the settings of `generation`; either one can be null to go back to the assistant's, then the organization's. A new `model_id` without `generation` starts from that model's own settings. Allowed while a message is being answered: the next one reads it.\n\n`restricted: true` limits it to its origin space, which the caller must be able to act in; `false` lifts the limit and keeps the origin. `spaceId` sets the origin of a conversation without one: once, only together with `restricted: true`, and only to a space the conversation can act in. The conversation is then listed under that space; the spaces it touched before stay recorded.\n\nChanging the limit is refused while a message is being answered (409 `chat_turn_in_flight`): that message keeps the reach it started with.",
+        "`title` renames the conversation, with the assistant or with an agent. The other fields are those of a conversation with the assistant: with any of them, one with an agent answers 404. Renaming never reorders the list.\n\n`model_id` chooses the model that answers its messages, with the settings of `generation`; either one can be null to go back to the assistant's, then the organization's. A new `model_id` without `generation` starts from that model's own settings. Allowed while a message is being answered: the next one reads it.\n\n`restricted: true` limits it to its origin space, which the caller must be able to act in; `false` lifts the limit and keeps the origin. `spaceId` sets the origin of a conversation without one: once, only together with `restricted: true`, and only to a space the conversation can act in. The conversation is then listed under that space; the spaces it touched before stay recorded.\n\nChanging the limit is refused while a message is being answered (409 `chat_turn_in_flight`): that message keeps the reach it started with.",
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       requestBody: {
         required: true,
@@ -723,7 +726,7 @@ export const chatPaths = {
       tags: ["Chat"],
       summary: "Delete a chat session",
       description:
-        "Deletes the conversation, its messages, their transcript and the files attached to it. A message being answered is stopped first. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. Cannot be undone.",
+        "Deletes the conversation, its messages, their transcript and the files attached to it. A message being answered is stopped first. An attached file is kept only when a run in the file's own space still uses it. Files produced by the runs it launched stay with those runs. A conversation with an agent leaves the chat alone: its runs, their transcript and their files stay in Runs. Cannot be undone.",
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, sessionIdPath],
       responses: {
         "204": { description: "Session deleted, with its messages and transcript" },

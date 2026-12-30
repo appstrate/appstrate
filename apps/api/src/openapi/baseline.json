@@ -2628,6 +2628,11 @@
                     "minLength": 1,
                     "description": "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\nA run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n- `409 previous_run_agent_mismatch`: a run of another agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch."
                   },
+                  "agent_conversation_id": {
+                    "type": "string",
+                    "pattern": "^chs_[0-9a-f]{32}$",
+                    "description": "This run is a message of that agent conversation, in the caller's chat: it is opened on this run when no conversation has the id, which the caller mints, and moves to this run when its last message is the run of `previous_response_id`. Without it none is opened: one of the caller's that ends on the run continued, or replayed, moves to the new run.\n\nTakes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat. `400` without `previous_response_id`, or when the run it names takes no messages from the caller (`can_message`). `409 chat_head_moved` when the conversation ends on another run, `404` when the id is any other conversation's: nothing is launched."
+                  },
                   "modelId": {
                     "type": "string",
                     "description": "Model ID override for this run — a system model key or an org-model UUID. Pins THIS run to that model, taking priority over the full resolution cascade (request `modelId` > agent model setting > org default model > system default). Without it, the org default is resolved at run creation — not ahead of time — so changing the org default between triggers silently changes the model used by subsequent runs. Returns 404 when the referenced model does not exist. The response echoes the resolved `model_label` + `model_source` so callers can verify which model the run actually uses."
@@ -2789,7 +2794,7 @@
             }
           },
           "400": {
-            "description": "The launch is refused as written:\n- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, or a dependency override that is neither `draft` nor a version spec;\n- `locked_input_field`: the input sets a locked field;\n- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n- `model_not_configured`, `model_credential_missing`;\n- `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported`, `temperature_with_reasoning_unsupported`: the model refuses a `generation` setting;\n- `invalid_idempotency_key`.",
+            "description": "The launch is refused as written:\n- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or a `agent_conversation_id` with no run to continue or one that takes no messages from the caller;\n- `locked_input_field`: the input sets a locked field;\n- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n- `model_not_configured`, `model_credential_missing`;\n- `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported`, `temperature_with_reasoning_unsupported`: the model refuses a `generation` setting;\n- `invalid_idempotency_key`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2813,10 +2818,10 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it)."
+            "description": "Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it), and `dashboard_session_required` for a `agent_conversation_id` sent by any other credential."
           },
           "404": {
-            "description": "`agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).\n\nAlso answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id` is not found.",
+            "description": "`agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).\n\nAlso answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id`, or the conversation of `agent_conversation_id`, is not found.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -2838,7 +2843,7 @@
             }
           },
           "409": {
-            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
+            "description": "The launch conflicts with the current state:\n- `idempotency_in_progress`: the same `Idempotency-Key` is still being processed;\n- `org_deleting`: the organization is being deleted, so no new work is admitted;\n- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`;\n- `chat_head_moved`: see `agent_conversation_id`;\n- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n- `model_credential_required`: no connection of the model's configuration serves the caller;\n- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -5336,6 +5341,11 @@
                     "const": true,
                     "description": "The run goes on without an answer."
                   },
+                  "agent_conversation_id": {
+                    "type": "string",
+                    "pattern": "^chs_[0-9a-f]{32}$",
+                    "description": "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400` when the run that asked takes no messages from the caller, an inline run among them."
+                  },
                   "connection_overrides": {
                     "type": "object",
                     "description": "Connections to launch with, by integration, instead of those the run that asked was launched with: what a `missing_integration_connection` refusal asks to choose. An integration left out keeps its own.",
@@ -5427,7 +5437,7 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden",
-            "description": "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space` included."
+            "description": "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space`, `dashboard_session_required` for `agent_conversation_id` included."
           },
           "404": {
             "description": "The run does not exist here or is not one the caller may continue. Or its agent is gone from this space (`agent_not_found`), switched off (`agent_not_active_in_space`), or no longer has that version.",
@@ -22420,82 +22430,6 @@
           },
           "400": {
             "$ref": "#/components/responses/ContextRequired"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        }
-      }
-    },
-    "/api/conversations/{id}": {
-      "patch": {
-        "operationId": "updateConversation",
-        "tags": ["Runs"],
-        "summary": "Rename a conversation held with an agent, or take it off the chat list",
-        "description": "`title` names the exchange of runs that `conversation.id` of a run stands for; the name never changes by itself. `listed: false` takes the conversation off its person's chat list (`GET /api/orgs/{orgId}/chat/sessions`), which deletes nothing, and `true` puts it back, as their next reply does. Neither moves it in a list. Supply at least one.\n\nIts person alone does: anyone else's id, one of another space and a conversation with the assistant (`PATCH /api/orgs/{orgId}/chat/sessions/{id}`) are a 404.\n\nRequires `runs:read`. Made from the dashboard, signed in as a person: any other credential is a 403 `dashboard_session_required`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XOrgId"
-          },
-          {
-            "$ref": "#/components/parameters/XSpaceId"
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "The conversation: `conversation.id` of one of its runs.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "minProperties": 1,
-                "additionalProperties": false,
-                "properties": {
-                  "title": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "listed": {
-                    "type": "boolean",
-                    "description": "Whether the conversation is in its person's chat list."
-                  }
-                }
-              },
-              "example": {
-                "title": "Invoices of November"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Conversation updated",
-            "headers": {
-              "Request-Id": {
-                "$ref": "#/components/headers/RequestId"
-              },
-              "Appstrate-Version": {
-                "$ref": "#/components/headers/AppstrateVersion"
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/ValidationError"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -50367,7 +50301,7 @@
         "name": "q",
         "in": "query",
         "required": false,
-        "description": "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run), the error it ended on, and the name of its conversation (`conversation.title`) where the caller is served that name, case-insensitively and anywhere in the value. A name matches every run of its conversation. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
+        "description": "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
         "schema": {
           "type": "string",
           "maxLength": 200
@@ -50377,7 +50311,7 @@
         "name": "in_conversation",
         "in": "query",
         "required": false,
-        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others, a run that no other continues included. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
+        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
         "schema": {
           "type": "boolean"
         }
@@ -53204,6 +53138,10 @@
             "type": "boolean",
             "description": "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and the text in `message_field`. The agent may require other fields that have no value yet, which that launch gives too: they are read from its `input`, as for any launch. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue."
           },
+          "agent_conversation_id": {
+            "type": ["string", "null"],
+            "description": "Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A run a conversation started from is not one of its messages. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space."
+          },
           "question": {
             "type": ["object", "null"],
             "description": "Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question.",
@@ -53520,26 +53458,9 @@
           },
           "conversation": {
             "type": ["object", "null"],
-            "description": "The run conversation this run is a message of: an exchange in which a run continues another, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: it continues no run, no run the caller may read continues it, and it is no chat message (`message_session_id`). Chat messages are added up only where `include_messages` lists them.",
-            "required": [
-              "id",
-              "title",
-              "total",
-              "active",
-              "failed",
-              "unread",
-              "cost",
-              "cost_pricing_status"
-            ],
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
             "properties": {
-              "id": {
-                "type": ["string", "null"],
-                "description": "The conversation as its person keeps it, which `PATCH /api/conversations/{id}` renames: made when they reply, from the dashboard, in an exchange one of their own runs opened. Null for anyone else, and for an exchange held otherwise, through the API for one."
-              },
-              "title": {
-                "type": ["string", "null"],
-                "description": "The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads every run of the space (`runs:read-all`) and their `input` (`agents:read`). Null for anyone else, and when it has none."
-              },
               "total": {
                 "type": "integer",
                 "minimum": 1,
@@ -62256,26 +62177,9 @@
           },
           "conversation": {
             "type": ["object", "null"],
-            "description": "The run conversation this run is a message of: an exchange in which a run continues another, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: it continues no run, no run the caller may read continues it, and it is no chat message (`message_session_id`). Chat messages are added up only where `include_messages` lists them.",
-            "required": [
-              "id",
-              "title",
-              "total",
-              "active",
-              "failed",
-              "unread",
-              "cost",
-              "cost_pricing_status"
-            ],
+            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
+            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
             "properties": {
-              "id": {
-                "type": ["string", "null"],
-                "description": "The conversation as its person keeps it, which `PATCH /api/conversations/{id}` renames: made when they reply, from the dashboard, in an exchange one of their own runs opened. Null for anyone else, and for an exchange held otherwise, through the API for one."
-              },
-              "title": {
-                "type": ["string", "null"],
-                "description": "The name of that conversation: the first message its person wrote, cut, until they rename it. Read by that person, and by whoever reads every run of the space (`runs:read-all`) and their `input` (`agents:read`). Null for anyone else, and when it has none."
-              },
               "total": {
                 "type": "integer",
                 "minimum": 1,

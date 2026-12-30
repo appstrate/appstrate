@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Chat sessions, served at `/api/orgs/:orgId/chat/*`, and the named conversations (the exchanges
- * held with an agent), which the list and the read of one serve too.
+ * Chat sessions, served at `/api/orgs/:orgId/chat/*`, and the agent conversations, which the list,
+ * the read of one, its renaming and its removal serve too. How a message opens and moves one:
+ * `apps/api/test/integration/routes/agent-conversations.test.ts`.
  *
  * A conversation with the assistant belongs to the organization and its author. Its nullable origin space
  * (`chat_sessions.space_id`) is not an owner: the touched set (the origin space plus
@@ -18,7 +19,6 @@ import {
   chatSessions,
   chatSessionSpaces,
   packages,
-  runReads,
   runs,
   spaceMembers,
   spaces,
@@ -1128,15 +1128,15 @@ describe("touchSessionSpaces", () => {
   });
 });
 
-describe("a named conversation, the name of an exchange with an agent", () => {
-  const NAMED = `chs_${"a".repeat(32)}`;
+describe("an agent conversation, to the routes of the assistant", () => {
+  const TALK = `chs_${"a".repeat(32)}`;
   const UNKNOWN = `chs_${"b".repeat(32)}`;
   let ctx: TestContext;
   let theirs: string;
 
   beforeEach(async () => {
     await truncateAll();
-    ctx = await createTestContext({ orgSlug: "namedclosed" });
+    ctx = await createTestContext({ orgSlug: "agenttalk" });
     const run = await seedRun({
       packageId: null,
       orgId: ctx.orgId,
@@ -1145,11 +1145,12 @@ describe("a named conversation, the name of an exchange with an agent", () => {
       status: "success",
     });
     await db.insert(chatSessions).values({
-      id: NAMED,
+      id: TALK,
       orgId: ctx.orgId,
       userId: ctx.user.id,
       spaceId: ctx.defaultSpaceId,
       exchangeId: run.id,
+      headRunId: run.id,
       title: "Invoices",
     });
     const colleague = await memberContext(ctx, "member", "operator");
@@ -1158,7 +1159,7 @@ describe("a named conversation, the name of an exchange with an agent", () => {
 
   /** What each request of the chat that names a conversation sends, for the routes that read a body. */
   const BODIES: Record<string, object> = {
-    "PATCH /": { title: "Mine" },
+    "PATCH /": { restricted: true },
     "PATCH /skills": { skill_discovery: false },
     "PUT /head": { turn_id: "run_a", head_turn_id: "run_b" },
   };
@@ -1171,16 +1172,16 @@ describe("a named conversation, the name of an exchange with an agent", () => {
       .replaceAll(ctx.orgId, "ORG"),
   });
 
-  it("is no conversation of any other chat route: each answers as for an unknown id", async () => {
+  it("is unknown to each of them", async () => {
     const prefix = "/api/orgs/:orgId/chat/sessions/:id";
     const routes = new Set(
       app.routes
         .filter(({ path, method }) => path.startsWith(prefix) && method !== "ALL")
         .map(({ path, method }) => `${method} ${path.slice(prefix.length) || "/"}`),
     );
-    // The read of one, which serves both kinds.
-    expect(routes.delete("GET /")).toBe(true);
-    expect(routes.size).toBeGreaterThanOrEqual(8);
+    // Those that serve both kinds; the renaming alone of what the third one changes.
+    expect(["GET /", "DELETE /"].map((route) => routes.delete(route))).toEqual([true, true]);
+    expect(routes.size).toBeGreaterThanOrEqual(7);
     const before = await db.select().from(chatSessions);
     for (const route of routes) {
       const [method, path] = route.split(" ") as [string, string];
@@ -1192,9 +1193,9 @@ describe("a named conversation, the name of an exchange with an agent", () => {
         });
         return said(res, id);
       };
-      const named = await ask(NAMED);
-      expect(named.status, route).toBe(404);
-      expect(named, route).toEqual(await ask(UNKNOWN));
+      const refused = await ask(TALK);
+      expect(refused.status, route).toBe(404);
+      expect(refused, route).toEqual(await ask(UNKNOWN));
     }
     expect(await db.select().from(chatSessions)).toEqual(before);
   });
@@ -1210,7 +1211,7 @@ describe("a named conversation, the name of an exchange with an agent", () => {
       { answer: { runId: "run_a", skipped: true }, head_turn_id: "run_a" },
       { replaces_turn_id: "run_a", head_turn_id: "run_a" },
     ]) {
-      const refused = await send(NAMED, body);
+      const refused = await send(TALK, body);
       expect(refused.status, refused.body).toBe(404);
       expect(refused).toEqual(await send(theirs, body));
     }
@@ -1229,7 +1230,7 @@ describe("a named conversation, the name of an exchange with an agent", () => {
     ]) {
       const ask = async (id: string) =>
         said(await app.request(path(id), { headers: authHeaders(ctx) }), id);
-      expect(await ask(NAMED), path("ID")).toEqual(await ask(UNKNOWN));
+      expect(await ask(TALK), path("ID")).toEqual(await ask(UNKNOWN));
     }
   });
 });
@@ -1258,8 +1259,8 @@ describe("the list of conversations, with the assistant and with agents", () => 
   });
 
   type RunFields = Partial<Parameters<typeof seedRun>[0]>;
-  /** A run of the agent by the reader, a minute after the one before, in the exchange `opener`. */
-  const sent = (opener: { id: string } | null, fields: RunFields = {}) =>
+  /** A run of the agent by the reader, a minute after the one before. */
+  const sent = (fields: RunFields = {}) =>
     seedRun({
       packageId: agent,
       agentName: "Sorter then",
@@ -1269,19 +1270,11 @@ describe("the list of conversations, with the assistant and with agents", () => 
       status: "success",
       runNumber: ++minute,
       startedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)),
-      ...(opener && { previousRunId: opener.id, conversationId: opener.id }),
       ...fields,
     });
-  const unread = ({ id: runId }: { id: string }, reader = ctx) =>
-    db.insert(runReads).values({
-      runId,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      recipientType: "user",
-      recipientId: reader.user.id,
-    });
-  const named = async (
-    opener: { id: string },
+  /** The conversation that ends on `last`. */
+  const talk = async (
+    last: { id: string },
     fields: Partial<typeof chatSessions.$inferInsert> = {},
   ) => {
     const [row] = await db
@@ -1291,7 +1284,8 @@ describe("the list of conversations, with the assistant and with agents", () => 
         orgId: ctx.orgId,
         userId: ctx.user.id,
         spaceId: ctx.defaultSpaceId,
-        exchangeId: opener.id,
+        exchangeId: last.id,
+        headRunId: last.id,
         title: "Invoices",
         ...fields,
       })
@@ -1299,7 +1293,7 @@ describe("the list of conversations, with the assistant and with agents", () => 
     return row!;
   };
 
-  interface NamedDto {
+  interface TalkDto {
     object: string;
     runId: string;
     generating: boolean;
@@ -1309,23 +1303,22 @@ describe("the list of conversations, with the assistant and with agents", () => 
   const open = async (id: string, who = ctx) => {
     const res = await orgCallAs(who, id);
     expect(res.status, await res.clone().text()).toBe(200);
-    return (await res.json()) as NamedDto;
+    return (await res.json()) as TalkDto;
   };
   const rowsOf = async (query = "") =>
-    ((await (await orgCall(ctx, `/sessions${query}`)).json()) as { data: NamedDto[] }).data;
+    ((await (await orgCall(ctx, `/sessions${query}`)).json()) as { data: TalkDto[] }).data;
 
   it("says of one with an agent what its runs do, in the list as opened", async () => {
-    const opener = await sent(null);
-    const last = await sent(opener);
-    const row = await named(opener);
+    const last = await sent();
+    const row = await talk(last);
     const dto = {
-      object: "named_conversation",
+      object: "agent_conversation",
       id: row.id,
       title: "Invoices",
       agent: { packageId: agent, display_name: "Sorter", icon: "lucide:inbox", color: "blue" },
       spaceId: ctx.defaultSpaceId,
       runId: last.id,
-      runNumber: 2,
+      runNumber: 1,
       generating: false,
       unread: false,
       createdAt: row.createdAt.toISOString(),
@@ -1333,7 +1326,7 @@ describe("the list of conversations, with the assistant and with agents", () => 
     };
     const assistant = await createSession(ctx);
     const rows = await rowsOf();
-    expect(rows.map(({ object }) => object)).toEqual(["chat_session", "named_conversation"]);
+    expect(rows.map(({ object }) => object)).toEqual(["chat_session", "agent_conversation"]);
     expect(rows[0]).toMatchObject({ id: assistant.id, restricted: false });
     expect(rows[1] as unknown).toEqual(dto);
     expect((await open(row.id)) as unknown).toEqual(dto);
@@ -1350,15 +1343,15 @@ describe("the list of conversations, with the assistant and with agents", () => 
         .where(eq(chatSessions.id, id));
       return id;
     };
-    const exchange = async (title: string, hour: number, spaceId: string) =>
-      (await named(await sent(null, { spaceId }), { title, updatedAt: at(hour), spaceId })).id;
+    const withAgent = async (title: string, hour: number, spaceId: string) =>
+      (await talk(await sent({ spaceId }), { title, updatedAt: at(hour), spaceId })).id;
     const here = ctx.defaultSpaceId;
     const ids = [
-      await exchange("Invoices of May", 5, here),
+      await withAgent("Invoices of May", 5, here),
       await chat("Invoices, how to", 4, here),
-      await exchange("Invoices of April", 3, second.id),
+      await withAgent("Invoices of April", 3, second.id),
       await chat("Weather", 2, second.id),
-      await exchange("Contracts", 1, here),
+      await withAgent("Contracts", 1, here),
     ];
     const pick = (...at: number[]) => at.map((n) => ids[n]!);
 
@@ -1374,20 +1367,11 @@ describe("the list of conversations, with the assistant and with agents", () => 
     expect(outside.status).toBe(400);
   });
 
-  it("leaves out one taken off it, which still opens", async () => {
-    const row = await named(await sent(null), { unlisted: true });
-    const assistant = await createSession(ctx);
-    expect(await listSessionIds(ctx)).toEqual([assistant.id]);
-    expect(await listSessionIds(ctx, "?q=Invoices")).toEqual([]);
-    expect(await open(row.id)).toMatchObject({ object: "named_conversation", title: "Invoices" });
-    expect(await listSessionIds(ctx)).toEqual([assistant.id]);
-  });
-
   it("is its person's alone, while they reach the space of its runs", async () => {
     const closed = await seedSpace({ orgId: ctx.orgId, name: "Closed", visibility: "closed" });
     const member = await memberContext(ctx, "member", "operator");
     const mine = { userId: member.user.id, spaceId: closed.id };
-    const { id } = await named(await sent(null, mine), mine);
+    const { id } = await talk(await sent(mine), mine);
     const join = () => seedSpaceMember({ spaceId: closed.id, userId: member.user.id });
     const reads = async (who: TestContext) => [
       (await orgCallAs(who, id)).status,
@@ -1412,8 +1396,8 @@ describe("the list of conversations, with the assistant and with agents", () => 
   ] as const)("is read as its runs are, with chat:read and %s: %p", async (right, status) => {
     const reader = await memberHolding(ctx, ["chat:read", ...(right ? [right] : [])]);
     const mine = { userId: reader.user.id };
-    const run = await sent(null, mine);
-    const { id } = await named(run, mine);
+    const run = await sent(mine);
+    const { id } = await talk(run, mine);
     const assistant = `chs_${"c".repeat(32)}`;
     const older = new Date(Date.UTC(2026, 0, 1));
     await db.insert(chatSessions).values({
@@ -1437,27 +1421,6 @@ describe("the list of conversations, with the assistant and with agents", () => 
     expect(after.status).toBe(seen ? 200 : 400);
   });
 
-  it("opens on the last run its person sent, whoever acted after them", async () => {
-    const opener = await sent(null);
-    const { id } = await named(opener);
-    const colleague = await memberContext(ctx, "admin");
-    const chat = await createSession(ctx);
-    const mine = await sent(opener, { status: "running" });
-    for (const fields of [
-      { userId: colleague.user.id },
-      { userId: null },
-      { originRunId: mine.id, rootRunId: mine.id },
-      { originChatSessionId: chat.id },
-    ]) {
-      await sent(opener, fields);
-    }
-    expect(await open(id)).toMatchObject({ runId: mine.id, runNumber: 2, generating: true });
-
-    // Another branch, sent later: the one before still works, and is not the last.
-    const later = await sent(opener);
-    expect(await open(id)).toMatchObject({ runId: later.id, generating: false });
-  });
-
   it.each([
     ["pending", true],
     ["running", true],
@@ -1466,36 +1429,11 @@ describe("the list of conversations, with the assistant and with agents", () => 
     ["failed", false],
     ["cancelled", false],
   ] as const)("on a last run that is %s, is working: %p", async (status, generating) => {
-    const opener = await sent(null);
-    await sent(opener, { status });
-    expect(await open((await named(opener)).id)).toMatchObject({ generating });
-  });
-
-  it("is unread while its person has an unread run on any of its branches", async () => {
-    const colleague = await memberContext(ctx, "admin");
-    const opener = await sent(null);
-    const { id } = await named(opener);
-    const branches = [await sent(opener), await sent(opener)];
-    await unread(branches[0]!, colleague);
-    expect((await open(id)).unread).toBe(false);
-    for (const branch of branches) await unread(branch);
-    expect((await rowsOf()).map((row) => row.unread)).toEqual([true]);
-
-    const read = async (run: { id: string }) => {
-      const res = await app.request(`/api/runs/${run.id}/read`, {
-        method: "PUT",
-        headers: authHeaders(ctx),
-      });
-      expect(res.status).toBe(204);
-      return (await open(id)).unread;
-    };
-    // Opening a branch reads what came before it, so the first leaves the second.
-    expect(await read(branches[0]!)).toBe(true);
-    expect(await read(branches[1]!)).toBe(false);
+    expect(await open((await talk(await sent({ status }))).id)).toMatchObject({ generating });
   });
 
   it("keeps the name its agent had once the space holds it no more", async () => {
-    const { id } = await named(await sent(null));
+    const { id } = await talk(await sent());
     const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
     const gone = { display_name: "Sorter then", icon: null, color: null };
     await db.update(packages).set({ homeSpaceId: elsewhere.id }).where(eq(packages.id, agent));

@@ -87,7 +87,6 @@ import { createIntegrationsRouter } from "../../src/routes/integrations.ts";
 import { createOrgIntegrationsRouter } from "../../src/routes/org-integrations.ts";
 import { createOrgPackagesRouter } from "../../src/routes/org-packages.ts";
 import { createConnectionRequestsRouter } from "../../src/routes/connection-requests.ts";
-import { createConversationsRouter } from "../../src/routes/conversations.ts";
 import { createCrossSpaceReadsRouter } from "../../src/routes/cross-space-reads.ts";
 import { createAssistantRouter } from "../../src/routes/assistant.ts";
 import orgsRouter from "../../src/routes/organizations.ts";
@@ -363,7 +362,6 @@ export function getTestApp(options?: GetTestAppOptions): Hono<AppEnv> {
   app.route("/api/org-integrations", createOrgIntegrationsRouter());
   app.route("/api/org-packages", createOrgPackagesRouter());
   app.route("/api/connection-requests", createConnectionRequestsRouter());
-  app.route("/api/conversations", createConversationsRouter());
   app.route("/api/credential-proxy", createCredentialProxyRouter());
   app.route(LLM_PROXY_MOUNT, createLlmProxyRouter());
   app.route("/invite", invitationsRouter);

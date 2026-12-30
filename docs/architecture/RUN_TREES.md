@@ -130,8 +130,8 @@ The key of a run's conversation is `coalesce(conversation_id, id)`. The opener i
 its conversation, so a later one always carries `conversation_id`. The conditions are in
 `lib/run-conversation.ts`, and mean nothing to a chat session (`chat_session_id`).
 
-- **A message** is a run that continues another, or that a run the caller may read continues
-  (`inConversation`). A run alone is none, whether or not its agent names a message field.
+- **A message** is a run whose version named a message field (`runs.message_field`), that continues
+  another, or that a run the caller may read continues (`inConversation`).
   `in_conversation=true|false` splits any list in two on it; `conversation_id=<key>` keeps one
   conversation. Both also filter the summary.
 - **`fold=conversation`** keeps a run when no later run of its conversation passes the same filter
@@ -145,8 +145,7 @@ its conversation, so a later one always carries `conversation_id`. The condition
   `total`, `active`, `failed`, `unread`. `cost` and `cost_pricing_status` also cover the runs below
   them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
   `services/state/run-conversations.ts`), from the keys of its rows, over the trees `sub_runs` reads
-  (`subRunsOf`); none when `?fields=` leaves it out. `id` and `title` are the exchange's name
-  ([below](#the-name-of-a-conversation)), joined in the same query.
+  (`subRunsOf`); none when `?fields=` leaves it out.
 - **Read state.** A message reads the ones before it, in the order of the lists
   (`earlierMessages`, `services/state/run-reads.ts`): when it finishes, for its own recipients, and
   when its reader opens it. A run launched by a chat session does so though it records no read state
@@ -154,43 +153,43 @@ its conversation, so a later one always carries `conversation_id`. The condition
   acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
   says so on the folded row.
 
-### The name of a conversation
+### Agent conversations
 
-An exchange its person goes on with from the dashboard has a name: a row of `chat_sessions` whose
-`exchange_id` is the key above, and nothing else. It stores no message and no setting (the CHECK
-`chat_sessions_named_holds_nothing`): all it says of the exchange is read from the runs.
-`apps/api/src/services/named-conversations.ts` writes it.
+A person takes a run to their chat to go on with it there: an agent conversation, a row of
+`chat_sessions` whose `exchange_id` is the key above. It follows one branch, by its last message
+(`head_run_id`), as a conversation with the assistant follows its own. It holds a name, a space (that of
+its runs) and nothing else (the CHECK `chat_sessions_agent_holds_nothing`): the rest is read from the
+runs. An exchange holds as many as its people opened. `apps/api/src/services/agent-conversations.ts`
+writes them.
 
-- **It is made with the run that replies**, in its transaction (`nameExchange`): launched by the
-  person's own session at the dashboard (`fromDashboard`, decided at the door), with a message, an
-  answer or a relaunch. No other credential makes one, the Responses API neither. The run that opened
-  the exchange and the one continued must both take that person's messages, by the rule `can_message`
-  reads (`takesMessages`, `lib/run-conversation.ts`).
-- **One for an exchange**, by a unique index: the next reply finds it, puts it back in its person's list
-  (`unlisted`) and moves its `updated_at`, as the end of a run of theirs does (`recordExchangeEnd`).
-  A run they send into it with an API key makes none and puts none back, but it is theirs: its end moves
-  the conversation up, and the chat opens on it when it is the last they sent.
-- **Its first name is the person's own words**: the first message `runs.authored_fields` says they
-  wrote ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), else the text they reply with. Never
-  what a schedule, a colleague or the agent wrote, even relaunched from the form, nor a default left as
-  it was; with none, it has no name. `PATCH /api/conversations/{id}` renames it, and takes it
-  off the chat list or puts it back (`listed`), from the dashboard alone, without moving it.
-- **The name is shown to its person and to whoever reads every run of the space with its input**
-  (`runs:read-all` and `agents:read`), where it may come from; a run of one's own in the exchange is
-  not enough. `id` is shown to its person alone. An exchange without a name and one whose name is kept read the same.
-  The search of the run lists matches it for them alone, by the same rule (`nameServed`,
-  `lib/run-conversation.ts`).
-- **The chat lists it and opens it, and does nothing else with it**
-  ([CHAT.md](CHAT.md#the-list-holds-two-kinds)). Every other reader of a conversation with the
-  assistant asks for `withAssistant` (`@appstrate/db/conversation-spaces`): on a named one, each other
-  route of the chat answers as for an unknown id.
+- **It is opened by its first message alone**: a launch or an answer that carries `agent_conversation_id`,
+  an id the page mints. An id that names one of the caller's moves it, when it ends on the run
+  continued (else `409 chat_head_moved`); any other answers as an unknown one.
+- **It moves to each run its person launches after its last message**, from the page of that run too:
+  a reply, an answer, or a relaunch, which takes its place. What goes on from an earlier run is another
+  branch, which no conversation follows.
+- **Only its person moves it, and only from the dashboard's own session** (`fromDashboard`, decided at
+  the door). What an API key, MCP, the CLI, a schedule, a run or a colleague launches in the exchange
+  opens none and moves none.
+- **It is written with the run**, in its transaction (`holdConversation`, `moveConversation`), so a
+  refused launch leaves it as it was, and the same message sent twice launches one run. The end of its
+  last message moves its last activity once committed (`recordLastMessageEnd`); reading and renaming never
+  do.
+- **Its messages are the runs of its branch since it was opened**: the run it started from is none. The
+  read of one run names it to its person (`agent_conversation_id`, `conversationOfRun`).
+- **Its name is the person's own words**: the text of its first message, when `runs.authored_fields` says
+  they wrote it ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
+  With none, it has no name. No run carries the name, nor does the search of Runs match it.
 - **It goes with its runs**, its space or its person ([ASSISTANT.md](ASSISTANT.md#when-its-owner-leaves)),
-  and stays when its agent is deleted, as the runs do.
+  and stays when its agent is deleted, as the runs do. Taking it out of the chat deletes the row and no
+  run.
+
+What the chat does with one: [CHAT.md](CHAT.md#the-list-holds-two-kinds).
 
 ### A conversation in the Journal
 
-The web app draws a conversation from the reads above, in the Journal of each of its runs, and in the chat
-once it is named ([CHAT.md](CHAT.md#drawn-by-the-web-app-not-by-the-module))
+The web app draws a conversation from the reads above, in the Journal of each of its runs and in the
+chat ([CHAT.md](CHAT.md#drawn-by-the-web-app-not-by-the-module))
 (`apps/web/src/components/run-thread/`): the whole branch that run is on. What was drawn
 stays while the reader moves along the conversation (`RunThread`), and a run is drawn the same whether
 the page is its own or not: what the platform wrote to the agent and its routine steps are in the Trace
@@ -237,9 +236,8 @@ of each run, never here.
 - **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`): the one
   the page's run is on, down to the run started last under it, as in the chat (`branchEnd`,
   `@appstrate/core/run-branch`), or under the end it had while something is written after it
-  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). A conversation of the chat ends on the last
-  of those runs its own sender launched: a colleague who goes on from it takes neither its end nor its
-  box, and what they add is read on the page of a run. The parent of a message is the run it
+  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). An agent conversation
+  ends on its last message, whatever continues it: what a colleague adds is read on the page of a run. The parent of a message is the run it
   continues, when the reader may read it; else the message just before it in the order of the lists,
   with a gap between the two. Messages that continue the same unreadable run still compete for one
   place, since `previous_response_id` names it.

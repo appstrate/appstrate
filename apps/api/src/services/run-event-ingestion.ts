@@ -18,7 +18,7 @@
 
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
 import { recordAnswer } from "./chat-messages/conversation.ts";
-import { recordExchangeEnd } from "./named-conversations.ts";
+import { recordLastMessageEnd } from "./agent-conversations.ts";
 import { cutMessageEnd } from "./chat-messages/turn-end.ts";
 import { cancelLivingChildren } from "./run-tree.ts";
 import { settleHostedSink } from "./run-tracker.ts";
@@ -173,7 +173,6 @@ export async function getRunSinkContext(runId: string): Promise<RunSinkContext |
       userId: runs.userId,
       endUserId: runs.endUserId,
       messageSessionId: runs.messageSessionId,
-      conversationId: runs.conversationId,
       ofAssistant: runs.ofAssistant,
       runOrigin: runs.runOrigin,
       sinkSecretEncrypted: runs.sinkSecretEncrypted,
@@ -762,7 +761,7 @@ async function finalizeRunImpl(input: FinalizeRunInput): Promise<boolean> {
     });
   }
   if (!message) {
-    await recordExchangeEnd(run).catch((err) => {
+    await recordLastMessageEnd(run).catch((err) => {
       logger.error("finalize: the conversation of a run was not moved up", {
         runId: run.id,
         err: getErrorMessage(err),
