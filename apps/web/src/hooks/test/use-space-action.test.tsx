@@ -6,7 +6,7 @@
  * what the act opens there first (`prepare`). In a space it acts there, never asking.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import type { SpaceStepRequest } from "../use-space-step.tsx";
@@ -18,17 +18,15 @@ const { learnOrgSlugs } = await import("../../lib/request-scope.ts");
 
 const stepModule = await import("../use-space-step.tsx");
 const asked: SpaceStepRequest[] = [];
+let step: ReturnType<typeof spyOn>;
 beforeAll(() => {
-  mock.module("../use-space-step.tsx", () => ({
-    ...stepModule,
-    useSpaceStep: () => ({
-      ask: (request: SpaceStepRequest) => asked.push(request),
-      node: null,
-      pending: false,
-    }),
-  }));
+  step = spyOn(stepModule, "useSpaceStep").mockReturnValue({
+    ask: (request: SpaceStepRequest) => asked.push(request),
+    node: null,
+    pending: false,
+  });
 });
-afterAll(() => mock.module("../use-space-step.tsx", () => stepModule));
+afterAll(() => step.mockRestore());
 
 const { useSpaceAction } = await import("../use-space-action.tsx");
 

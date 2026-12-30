@@ -87,8 +87,6 @@ interface RunListFilters {
   spaceKind?: RunSpaceScope["spaceKind"];
   spaceIds?: string;
   level?: "root" | "sub";
-  inConversation?: boolean;
-  fold?: "conversation";
   fields?: string;
   search?: string;
 }
@@ -110,11 +108,11 @@ export const runTreeKeys = {
   of: (orgId: Id, rootId: string) => ["run-tree", orgId, rootId] as const,
 };
 
-/** The messages of one conversation held with runs, named by the run that opened it. */
-export const runConversationKeys = {
-  all: ["run-conversation"] as const,
-  inOrg: (orgId: Id) => ["run-conversation", orgId] as const,
-  of: (orgId: Id, key: string) => ["run-conversation", orgId, key] as const,
+/** The runs of one exchange, named by the run that opened it. */
+export const runExchangeKeys = {
+  all: ["run-exchange"] as const,
+  inOrg: (orgId: Id) => ["run-exchange", orgId] as const,
+  of: (orgId: Id, key: string) => ["run-exchange", orgId, key] as const,
 };
 
 /** Package caches; `path` is the plural route segment (`"agents"`, `"skills"`, …), NOT the singular type. */

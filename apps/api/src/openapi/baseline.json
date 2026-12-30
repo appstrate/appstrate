@@ -2626,12 +2626,12 @@
                   "previous_response_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\nA run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n- `409 previous_run_agent_mismatch`: a run of another agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch."
+                    "description": "Id of a finished run of this agent to continue, whatever its status: the new run joins its exchange (`exchange_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\nA run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n- `409 previous_run_agent_mismatch`: a run of another agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch."
                   },
                   "agent_conversation_id": {
                     "type": "string",
                     "pattern": "^chs_[0-9a-f]{32}$",
-                    "description": "This run is a message of that agent conversation, in the caller's chat: it is opened on this run when no conversation has the id, which the caller mints, and moves to this run when its last message is the run of `previous_response_id`. Without it none is opened: one of the caller's that ends on the run continued, or replayed, moves to the new run.\n\nTakes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat. `400` without `previous_response_id`, or when the run it names takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant. `409 chat_head_moved` when the conversation ends on another run, `404` when the id is any other conversation's: nothing is launched."
+                    "description": "This run is a message of that agent conversation, in the caller's chat. The run it goes after is the one of `previous_response_id`, or of `rerun_from`; a first message goes after none.\n- No conversation has the id, which the caller mints: it is opened on this run, or `404` with `rerun_from`.\n- A conversation of the caller with an agent, in this space, that ends on the run it goes after: it moves to this run.\n- Any other of theirs in this space: `409 chat_head_moved`.\n- Any other conversation: `404`.\n\nNothing is launched on a refusal, so the same request sent twice launches one run. Without the field no conversation is opened: one of the caller's that ends on the run continued or replayed moves to the new run, only when the agent still takes a message.\n\nTakes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat, and `runs:read`.\n\n`400 agent_takes_no_message` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant; an agent that is not ready to run is refused for that first, and the input is judged after. `400 invalid_request` when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant."
                   },
                   "modelId": {
                     "type": "string",
@@ -2763,7 +2763,7 @@
                   "origin_tool_call_id": null,
                   "root_run_id": null,
                   "previous_response_id": null,
-                  "conversation_id": null,
+                  "exchange_id": null,
                   "message_session_id": null,
                   "message_field": null,
                   "of_assistant": false,
@@ -2787,14 +2787,13 @@
                   "answered": false,
                   "answered_by_run_id": null,
                   "sub_runs": null,
-                  "conversation": null,
                   "warnings": []
                 }
               }
             }
           },
           "400": {
-            "description": "The launch is refused as written:\n- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` with no run to continue or one that takes no messages from the caller;\n- `locked_input_field`: the input sets a locked field;\n- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n- `model_not_configured`, `model_credential_missing`;\n- `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported`, `temperature_with_reasoning_unsupported`: the model refuses a `generation` setting;\n- `invalid_idempotency_key`.",
+            "description": "The launch is refused as written:\n- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;\n- `agent_takes_no_message`: see `agent_conversation_id`;\n- `locked_input_field`: the input sets a locked field;\n- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n- `model_not_configured`, `model_credential_missing`;\n- `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported`, `temperature_with_reasoning_unsupported`: the model refuses a `generation` setting;\n- `invalid_idempotency_key`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2929,7 +2928,7 @@
         "operationId": "listAgentRuns",
         "tags": ["Runs"],
         "summary": "List runs for an agent",
-        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation`, `conversation_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "description": "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `exchange_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -2985,16 +2984,10 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
-            "$ref": "#/components/parameters/RunInConversation"
-          },
-          {
-            "$ref": "#/components/parameters/RunConversationId"
+            "$ref": "#/components/parameters/RunExchangeId"
           },
           {
             "$ref": "#/components/parameters/RunAwaitingAnswer"
-          },
-          {
-            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -3043,7 +3036,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation`, `awaiting_answer` or `fold`, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status` or `awaiting_answer`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -3226,7 +3219,7 @@
                   "previous_response_id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\nA run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n- `409 previous_run_agent_mismatch`: a run of a saved agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript (an inline run's is kept for `INLINE_RUN_LIMITS.retention_days`), ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run as on `runAgent`."
+                    "description": "Id of a finished inline run to continue, whatever its status: the new run joins its exchange (`exchange_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\nA run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\nRefused in this order, before a run is created or a file consumed:\n- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n- `409 run_already_answered`: it ended on a question that another run answered (`answered_by_run_id`);\n- `409 previous_run_agent_mismatch`: a run of a saved agent;\n- `409 previous_run_not_finished`;\n- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript (an inline run's is kept for `INLINE_RUN_LIMITS.retention_days`), ran outside the platform or is one the caller may not continue.\n\nThe files of earlier turns are given back to the run as on `runAgent`."
                   }
                 },
                 "additionalProperties": false
@@ -3330,7 +3323,7 @@
                   "origin_tool_call_id": null,
                   "root_run_id": null,
                   "previous_response_id": null,
-                  "conversation_id": null,
+                  "exchange_id": null,
                   "message_session_id": null,
                   "message_field": null,
                   "of_assistant": false,
@@ -3354,7 +3347,6 @@
                   "answered": false,
                   "answered_by_run_id": null,
                   "sub_runs": null,
-                  "conversation": null,
                   "inline_manifest": {
                     "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
                     "name": "@inline/summarize-attached-file",
@@ -3838,10 +3830,7 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
-            "$ref": "#/components/parameters/RunInConversation"
-          },
-          {
-            "$ref": "#/components/parameters/RunConversationId"
+            "$ref": "#/components/parameters/RunExchangeId"
           },
           {
             "$ref": "#/components/parameters/RunAwaitingAnswer"
@@ -3871,9 +3860,6 @@
               "type": "string"
             },
             "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
-          },
-          {
-            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -4108,10 +4094,7 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
-            "$ref": "#/components/parameters/RunInConversation"
-          },
-          {
-            "$ref": "#/components/parameters/RunConversationId"
+            "$ref": "#/components/parameters/RunExchangeId"
           },
           {
             "$ref": "#/components/parameters/RunAwaitingAnswer"
@@ -4141,9 +4124,6 @@
               "type": "string"
             },
             "description": "Cursor: the id of the last run of the previous page. Follow the `Link; rel=\"next\"` header instead of building it."
-          },
-          {
-            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -4375,10 +4355,7 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
-            "$ref": "#/components/parameters/RunInConversation"
-          },
-          {
-            "$ref": "#/components/parameters/RunConversationId"
+            "$ref": "#/components/parameters/RunExchangeId"
           },
           {
             "$ref": "#/components/parameters/RunAwaitingAnswer"
@@ -4721,7 +4698,7 @@
                   "origin_tool_call_id": null,
                   "root_run_id": null,
                   "previous_response_id": null,
-                  "conversation_id": null,
+                  "exchange_id": null,
                   "message_session_id": null,
                   "message_field": null,
                   "of_assistant": false,
@@ -4744,8 +4721,7 @@
                   "previous_run": null,
                   "answered": false,
                   "answered_by_run_id": null,
-                  "sub_runs": null,
-                  "conversation": null
+                  "sub_runs": null
                 }
               }
             }
@@ -4904,7 +4880,7 @@
                   "origin_tool_call_id": null,
                   "root_run_id": null,
                   "previous_response_id": null,
-                  "conversation_id": null,
+                  "exchange_id": null,
                   "message_session_id": null,
                   "message_field": null,
                   "of_assistant": false,
@@ -4927,8 +4903,7 @@
                   "previous_run": null,
                   "answered": false,
                   "answered_by_run_id": null,
-                  "sub_runs": null,
-                  "conversation": null
+                  "sub_runs": null
                 }
               }
             }
@@ -5344,7 +5319,7 @@
                   "agent_conversation_id": {
                     "type": "string",
                     "pattern": "^chs_[0-9a-f]{32}$",
-                    "description": "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400` when the run that asked takes no messages from the caller, an inline run among them."
+                    "description": "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent takes no message any more, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them."
                   },
                   "connection_overrides": {
                     "type": "object",
@@ -5600,7 +5575,7 @@
                   "origin_tool_call_id": null,
                   "root_run_id": null,
                   "previous_response_id": null,
-                  "conversation_id": null,
+                  "exchange_id": null,
                   "message_session_id": null,
                   "message_field": null,
                   "of_assistant": false,
@@ -5623,8 +5598,7 @@
                   "previous_run": null,
                   "answered": false,
                   "answered_by_run_id": null,
-                  "sub_runs": null,
-                  "conversation": null
+                  "sub_runs": null
                 }
               }
             }
@@ -9527,16 +9501,10 @@
             "$ref": "#/components/parameters/RunSearch"
           },
           {
-            "$ref": "#/components/parameters/RunInConversation"
-          },
-          {
-            "$ref": "#/components/parameters/RunConversationId"
+            "$ref": "#/components/parameters/RunExchangeId"
           },
           {
             "$ref": "#/components/parameters/RunAwaitingAnswer"
-          },
-          {
-            "$ref": "#/components/parameters/RunFold"
           },
           {
             "$ref": "#/components/parameters/RunFields"
@@ -9585,7 +9553,7 @@
           },
           "400": {
             "$ref": "#/components/responses/ValidationError",
-            "description": "Unknown query parameter, limit outside its range, unrecognized `status`, `in_conversation`, `awaiting_answer` or `fold`, or search longer than 200 characters."
+            "description": "Unknown query parameter, limit outside its range, unrecognized `status` or `awaiting_answer`, or search longer than 200 characters."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -50307,20 +50275,11 @@
           "maxLength": 200
         }
       },
-      "RunInConversation": {
-        "name": "in_conversation",
+      "RunExchangeId": {
+        "name": "exchange_id",
         "in": "query",
         "required": false,
-        "description": "`true`: only the runs that are messages of a run conversation (`conversation` is not null on the row): the agent names a message field (a personal assistant aside, talked to in the chat: `of_assistant`), the run continues another, or a run the caller may read continues it; the messages `include_messages` adds are too. `false`: only the others. Not about the runs a chat session launched (`chat_session_id`). Omit (or send an empty value) for every run. Any other value is rejected with `400`.",
-        "schema": {
-          "type": "boolean"
-        }
-      },
-      "RunConversationId": {
-        "name": "conversation_id",
-        "in": "query",
-        "required": false,
-        "description": "Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
+        "description": "Return only the runs of this exchange, the runs that continue each other: the one that opened it, whose id is the exchange's, and every later one, on any branch. The id of a later run names no exchange. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
         "schema": {
           "type": "string"
         }
@@ -50333,16 +50292,6 @@
         "schema": {
           "type": "string",
           "enum": ["me"]
-        }
-      },
-      "RunFold": {
-        "name": "fold",
-        "in": "query",
-        "required": false,
-        "description": "`conversation`: one row per run conversation, its most recent run among those the other filters keep and the caller may read. A run in no conversation keeps its row. `total`, `hasMore` and the cursor then count these rows; `conversation` on a row describes the whole conversation, whatever the filters. Omit (or send an empty value) for one row per run. Any other value is rejected with `400`.\n\nA conversation that receives a message between two pages moves to the head of the list, so the pages that follow do not return it. To export every run, list without `fold`.",
-        "schema": {
-          "type": "string",
-          "enum": ["conversation"]
         }
       },
       "RunFields": {
@@ -52056,6 +52005,14 @@
             },
             "description": "The spaces of the index where the package is ACTIVE (spc_ prefix): the request's space on a single-space index; on a list spanning spaces, those among the spaces it reads, the package's home first when it is one of them, then in the order of `GET /api/spaces`."
           },
+          "message_space_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only."
+          },
           "icon": {
             "type": ["string", "null"],
             "description": "The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`).\n\nAn agent's is its manifest `icon`, read as written: it may also be another Iconify id (`<prefix>:<name>`) or an image URL, and a client draws nothing for a value it cannot parse."
@@ -52524,6 +52481,14 @@
               "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             },
             "description": "The spaces the caller reaches where the agent is ACTIVE (spc_ prefix), as the agent's row of `GET /api/orgs/{orgId}/agents` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted."
+          },
+          "message_space_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^spc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only."
           }
         }
       },
@@ -52784,7 +52749,7 @@
           "origin_tool_call_id",
           "root_run_id",
           "previous_response_id",
-          "conversation_id",
+          "exchange_id",
           "message_session_id",
           "message_field",
           "of_assistant",
@@ -52805,8 +52770,7 @@
           "previous_run",
           "answered",
           "answered_by_run_id",
-          "sub_runs",
-          "conversation"
+          "sub_runs"
         ],
         "properties": {
           "id": {
@@ -53140,7 +53104,7 @@
           },
           "agent_conversation_id": {
             "type": ["string", "null"],
-            "description": "Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A run a conversation started from is not one of its messages. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space."
+            "description": "Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A first message that continues no run is one of them; a run a conversation started from is not. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space."
           },
           "question": {
             "type": ["object", "null"],
@@ -53284,11 +53248,11 @@
           },
           "previous_response_id": {
             "type": ["string", "null"],
-            "description": "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set."
+            "description": "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `exchange_id` is then still set."
           },
-          "conversation_id": {
+          "exchange_id": {
             "type": ["string", "null"],
-            "description": "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens."
+            "description": "The exchange this run is in, the runs that continue each other: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the exchange it opens."
           },
           "message_session_id": {
             "type": ["string", "null"],
@@ -53453,41 +53417,6 @@
                 "type": ["integer", "null"],
                 "minimum": 0,
                 "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
-              }
-            }
-          },
-          "conversation": {
-            "type": ["object", "null"],
-            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
-            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
-            "properties": {
-              "total": {
-                "type": "integer",
-                "minimum": 1,
-                "description": "How many messages: the runs of the conversation, without their sub-runs."
-              },
-              "active": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "The messages not terminal yet."
-              },
-              "failed": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "The messages that ended `failed` or `timeout`."
-              },
-              "unread": {
-                "type": "boolean",
-                "description": "Whether the caller has not read one of the messages."
-              },
-              "cost": {
-                "type": ["number", "null"],
-                "description": "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost."
-              },
-              "cost_pricing_status": {
-                "type": ["string", "null"],
-                "enum": ["priced", "partial", "unpriced", null],
-                "description": "The worst `cost_pricing_status` among the runs `cost` adds up."
               }
             }
           },
@@ -59529,7 +59458,7 @@
           "previousResponseId": {
             "type": ["string", "null"]
           },
-          "conversationId": {
+          "exchangeId": {
             "type": ["string", "null"]
           },
           "error": {
@@ -59596,7 +59525,7 @@
           "scheduleId",
           "rootRunId",
           "previousResponseId",
-          "conversationId",
+          "exchangeId",
           "error",
           "modelError",
           "startedAt",
@@ -62003,11 +61932,11 @@
           },
           "previous_response_id": {
             "type": ["string", "null"],
-            "description": "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set."
+            "description": "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `exchange_id` is then still set."
           },
-          "conversation_id": {
+          "exchange_id": {
             "type": ["string", "null"],
-            "description": "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens."
+            "description": "The exchange this run is in, the runs that continue each other: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the exchange it opens."
           },
           "message_session_id": {
             "type": ["string", "null"],
@@ -62172,41 +62101,6 @@
                 "type": ["integer", "null"],
                 "minimum": 0,
                 "description": "The sum of their `tool_call_count`. Null as soon as one of them has none recorded."
-              }
-            }
-          },
-          "conversation": {
-            "type": ["object", "null"],
-            "description": "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
-            "required": ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
-            "properties": {
-              "total": {
-                "type": "integer",
-                "minimum": 1,
-                "description": "How many messages: the runs of the conversation, without their sub-runs."
-              },
-              "active": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "The messages not terminal yet."
-              },
-              "failed": {
-                "type": "integer",
-                "minimum": 0,
-                "description": "The messages that ended `failed` or `timeout`."
-              },
-              "unread": {
-                "type": "boolean",
-                "description": "Whether the caller has not read one of the messages."
-              },
-              "cost": {
-                "type": ["number", "null"],
-                "description": "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost."
-              },
-              "cost_pricing_status": {
-                "type": ["string", "null"],
-                "enum": ["priced", "partial", "unpriced", null],
-                "description": "The worst `cost_pricing_status` among the runs `cost` adds up."
               }
             }
           },

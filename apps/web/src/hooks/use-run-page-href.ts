@@ -16,7 +16,7 @@ export const ShownRunTabContext = createContext<RunPanelTab | null>(null);
 
 /** What a navigation to a run's page tells it beside its address. */
 export interface RunPageState {
-  /** The `conversationKey` of its exchange, before the run is read. */
+  /** The `exchangeKey` of its exchange, before the run is read. */
   exchange?: string;
   /** To a line of its Trace: the line there, not its page. */
   inPlace?: true;

@@ -67,6 +67,15 @@ describe("spaceSwitchTarget", () => {
     expect(spaceSwitchTarget(start, "all")).toBe("/o/acme/s/all/chat?run=run_1");
   });
 
+  it("keeps the agent a conversation was about to start with where its space still is", () => {
+    const inSpace = at("/o/acme/s/spc_1/chat", "?agent=%40acme%2Fcontrats");
+    const across = at("/o/acme/s/all/chat", "?agent=%40acme%2Fcontrats&space=spc_1");
+    expect(spaceSwitchTarget(inSpace, "all")).toBe(across.pathname + across.search);
+    expect(spaceSwitchTarget(across, "spc_1")).toBe(inSpace.pathname + inSpace.search);
+    expect(spaceSwitchTarget(inSpace, "spc_2")).toBe("/o/acme/s/spc_2/chat");
+    expect(spaceSwitchTarget(across, "spc_2")).toBe("/o/acme/s/spc_2/chat");
+  });
+
   it("keeps My assistant open: it is the same from every space", () => {
     const from = { pathname: "/o/acme/s/spc_1/assistant", search: "", hash: "" };
     expect(spaceSwitchTarget(from, "spc_2")).toBe("/o/acme/s/spc_2/assistant");

@@ -8,7 +8,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useCanReach } from "./use-can-reach";
-import type { MessageRun } from "./use-run-conversation";
+import type { MessageRun } from "./use-run-exchange";
 import { useSpaces } from "./use-spaces";
 import { spacesWhere } from "../lib/space-lists";
 import { canReadRuns } from "@appstrate/core/permissions";
@@ -23,7 +23,7 @@ import { useViewAsHeader } from "../stores/view-as-store";
 import {
   runKeys,
   paginatedRunsKeys,
-  runConversationKeys,
+  runExchangeKeys,
   runTreeKeys,
   packageKeys,
   agentsKeys,
@@ -274,7 +274,7 @@ export function orgRunKeys(orgId: string): readonly (readonly unknown[])[] {
     packageKeys.familyInOrg("agents", orgId),
     ...ORG_WIDE_RUN_READS,
     runTreeKeys.all,
-    runConversationKeys.all,
+    runExchangeKeys.all,
   ];
 }
 
@@ -376,8 +376,8 @@ export function handleSSEMessage(
   broad.schedule(runTreeKeys.of(orgId, evt.rootRunId ?? evt.id));
   // Its own exchange, and those with a message in its tree: a message counts the runs below it, whose
   // frames name the tree's root alone. One not read yet cannot say what it holds.
-  const exchange = runConversationKeys.of(orgId, evt.conversationId ?? evt.id);
-  const held = qc.getQueriesData<MessageRun[]>({ queryKey: runConversationKeys.inOrg(orgId) });
+  const exchange = runExchangeKeys.of(orgId, evt.exchangeId ?? evt.id);
+  const held = qc.getQueriesData<MessageRun[]>({ queryKey: runExchangeKeys.inOrg(orgId) });
   for (const [key, runs] of held) {
     const inTree = runs?.some((run) => (run.root_run_id ?? run.id) === evt.rootRunId);
     if (!runs || inTree || partialMatchKey(key, exchange)) broad.schedule(key);
@@ -396,7 +396,7 @@ export function handleSSEMessage(
     qc.invalidateQueries({ queryKey: scheduleKeys.list(orgId, ACROSS_SPACES) });
   }
 
-  if (ended && evt.conversationId) {
+  if (ended && evt.exchangeId) {
     // It has read the messages it follows, which any schedule of the space may have launched.
     for (const space of [spaceId, ACROSS_SPACES]) broad.schedule(scheduleKeys.list(orgId, space));
     broad.schedule(scheduleKeys.detailsInSpace(orgId, spaceId));
@@ -454,7 +454,7 @@ function useOrgStream(channels: string | null) {
           chatSessions.schedule(parseChatSessionId(data));
           // No `run_update` carries a conversation's message: the lists that show it, and the run
           // whose question it may answer, are read again.
-          for (const { inOrg } of [paginatedRunsKeys, runConversationKeys, runKeys]) {
+          for (const { inOrg } of [paginatedRunsKeys, runExchangeKeys, runKeys]) {
             broad.schedule(inOrg(orgId));
           }
         }

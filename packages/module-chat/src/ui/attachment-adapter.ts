@@ -60,6 +60,9 @@ export function attachUnavailableKey(reason: AttachUnavailable): string {
   return ATTACH_UNAVAILABLE_KEY[reason];
 }
 
+/** Over the size any upload takes. */
+export const isTooLarge = (file: File) => file.size > UPLOAD_MAX_BYTES;
+
 export function createChatAttachmentAdapter(deps: {
   upload: UploadFile;
   t: ChatTranslate;
@@ -67,15 +70,14 @@ export function createChatAttachmentAdapter(deps: {
   attachTarget: () => AttachTarget;
 }): AttachmentAdapter {
   const { upload, t, attachTarget } = deps;
-  const maxBytes = UPLOAD_MAX_BYTES;
   const tooLarge = () =>
-    new Error(t("upload.tooLarge", { max: Math.round(maxBytes / 1024 / 1024) }));
+    new Error(t("upload.tooLarge", { max: Math.round(UPLOAD_MAX_BYTES / 1024 / 1024) }));
   return {
     // Any file type — the composer accepts arbitrary files (the agent's
     // input schema, not the composer, decides what a run will accept).
     accept: "*",
     add({ file }): Promise<PendingAttachment> {
-      if (file.size > maxBytes) return Promise.reject(tooLarge());
+      if (isTooLarge(file)) return Promise.reject(tooLarge());
       const target = attachTarget();
       if ("unavailable" in target) {
         return Promise.reject(new Error(t(attachUnavailableKey(target.unavailable))));
@@ -90,7 +92,7 @@ export function createChatAttachmentAdapter(deps: {
       });
     },
     async send(attachment): Promise<CompleteAttachment> {
-      if (attachment.file.size > maxBytes) throw tooLarge();
+      if (isTooLarge(attachment.file)) throw tooLarge();
       const target = attachTarget();
       if ("unavailable" in target) throw new Error(t(attachUnavailableKey(target.unavailable)));
       let uri: string;

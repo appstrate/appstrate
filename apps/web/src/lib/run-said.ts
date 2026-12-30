@@ -29,24 +29,26 @@ function valueText(value: unknown): string | null {
   return text.trim() ? text : null;
 }
 
+/** Whether a launch of `run` is told something: its agent names a field for it, or it is a prompt. */
+export const takesWords = (run: Pick<EnrichedRun, "message_field" | "package_ephemeral">) =>
+  run.message_field !== null || run.package_ephemeral;
+
 /**
  * What a person said to launch `run`, its detail (`GET /api/runs/{id}`): an inline run's prompt, or
  * the value of its message field, when the reader is served it. `null` when they said nothing, as to
  * a task agent: its input is values (`PersonSide`).
  */
 export function runSaid(run: EnrichedRun): RunSaid | null {
-  const field = run.message_field;
-  const inline = run.package_ephemeral;
-  if (field === null && !inline) return null;
+  if (!takesWords(run)) return null;
   const input = asRecord(run.input);
   const inlineFileNames = Object.values(input)
     .flatMap(listed)
     .flatMap((value) => inlineFileName(value) ?? []);
-  if (inline) {
+  if (run.package_ephemeral) {
     const text = run.inline_prompt || null;
     return { text, expired: !text, inlineFileNames };
   }
-  return { text: valueText(input[field!]), expired: false, inlineFileNames };
+  return { text: valueText(input[run.message_field!]), expired: false, inlineFileNames };
 }
 
 /**

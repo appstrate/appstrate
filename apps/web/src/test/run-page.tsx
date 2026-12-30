@@ -13,9 +13,10 @@ import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
+import type { OrgModelInfo } from "../hooks/use-models.ts";
 import type { RunPageState } from "../hooks/use-run-page-href.ts";
-import { chatRest, chatStartRest, runRest, studioPath } from "../lib/addresses.ts";
-import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
+import { chatAgentRest, chatRest, chatStartRest, runRest, studioPath } from "../lib/addresses.ts";
+import { runExchangeKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
@@ -52,8 +53,8 @@ export const message = (
     cost: 0.01,
     unread: false,
     ...(after === null
-      ? { previous_response_id: null, previous_run: null, conversation_id: null }
-      : { ...continuing({ id: `run_${after}`, runNumber: after }), conversation_id: "run_1" }),
+      ? { previous_response_id: null, previous_run: null, exchange_id: null }
+      : { ...continuing({ id: `run_${after}`, runNumber: after }), exchange_id: "run_1" }),
     ...over,
   });
 
@@ -71,6 +72,15 @@ interface Posted {
   body: Record<string, unknown>;
 }
 
+interface ListedAgent {
+  id: string;
+  display_name?: string;
+  icon?: string;
+  color?: string;
+  is_assistant?: boolean;
+  message_space_ids?: string[];
+}
+
 interface Shown {
   permissions?: string[];
   /** The run whose page it is; the last one by default. */
@@ -84,22 +94,24 @@ interface Shown {
   files?: { id?: string; runId?: string | null }[];
   /** The runs below those of the exchange, in one tree. */
   tree?: EnrichedRun[];
-  /** The agents of every space the reader reaches. */
-  agents?: { id: string; icon?: string; color?: string }[];
+  /** The agents of every space the reader reaches; a function answers instead (a failure, a wait). */
+  agents?: ListedAgent[] | (() => ListedAgent[] | Promise<ListedAgent[]>);
+  /** Their list is answered once this settles. */
+  agentsHeld?: Promise<unknown>;
   /** The agents the chat offers, in every space it acts in (`null`) or in the one it is limited to. */
   commands?: (spaceId: string | null) => ChatAgentCommand[];
   /** The space the chat conversation is limited to; none by default. */
   limitedTo?: string;
   /** What the reader may do in the other space, when it is not `permissions`. */
   elsewhere?: string[];
-  /** The runs of the exchange cannot be read, or are never answered. */
-  exchange?: "failed" | "held";
+  /** The runs of the exchange cannot be read, are never answered, or are once this settles. */
+  exchange?: "failed" | "held" | Promise<unknown>;
   /** The runs that cannot be read by themselves, and why; read at each read. */
   unread?: Record<string, Error>;
   /** The runs whose own read is answered once this settles. */
   held?: Record<string, Promise<unknown>>;
-  /** What else its agent's detail says; a function answers instead, for the version asked. */
-  agent?: object | ((version?: string) => unknown);
+  /** What else its agent's detail says; a function answers instead, for the version and the name asked. */
+  agent?: object | ((version?: string, name?: string) => unknown);
   /** The agents of the organization's library. */
   library?: unknown[];
   /** The parts near the screen as the page opens; all of them by default. */
@@ -114,6 +126,10 @@ interface Shown {
   chat?: AgentConversationRow[];
   /** Opened in the chat on a new conversation that starts from this run. */
   startsFrom?: string;
+  /** Opened in the chat on a new conversation with an agent, at the address its reader follows. */
+  startsWith?: { agent: string; space?: string };
+  /** The models of the organization; none by default. */
+  models?: OrgModelInfo[];
   /** The chat's list, and the conversation's own read, are answered once this settles. */
   chatHeld?: Promise<unknown>;
   /** What else is said of the space `spc_a`. */
@@ -250,15 +266,18 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
     };
     const get = spyOn(client, "GET").mockImplementation((async (
       path: string,
-      { params }: { params: { path?: { id?: string }; query?: Record<string, unknown> } },
+      {
+        params,
+      }: { params: { path?: { id?: string; name?: string }; query?: Record<string, unknown> } },
     ) => {
       const id = params.path?.id ?? "";
       const { agent } = shown;
       const answer = async () => {
-        if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
+        if (path === "/api/orgs/{orgId}/runs" && params.query?.exchange_id) {
           reads.push("exchange");
           if (shown.exchange === "held") return new Promise(() => {});
-          if (shown.exchange) throw new ApiError("forbidden", "no", 403);
+          if (shown.exchange === "failed") throw new ApiError("forbidden", "no", 403);
+          await shown.exchange;
           const fields = String(params.query.fields).split(",");
           const row = (run: EnrichedRun) =>
             Object.fromEntries(Object.entries(run).filter(([name]) => fields.includes(name)));
@@ -270,7 +289,9 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         }
         if (path === "/api/agents" || path === "/api/orgs/{orgId}/agents") {
           reads.push("agents");
-          return list(shown.agents ?? []);
+          await shown.agentsHeld;
+          const { agents = [] } = shown;
+          return list(typeof agents === "function" ? await agents() : agents);
         }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);
@@ -314,10 +335,14 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
             },
             manifest: {},
             ...(typeof agent === "function"
-              ? await (agent as (version?: unknown) => object)(params.query?.version)
+              ? await (agent as (...asked: unknown[]) => object)(
+                  params.query?.version,
+                  params.path?.name,
+                )
               : agent),
           };
         }
+        if (path === "/api/models") return list(shown.models ?? []);
         if (path === "/api/agents/{scope}/{name}/model") {
           return { in_force: { value: { modelId: null } } };
         }
@@ -376,11 +401,13 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       ],
       studioPath(
         { org: "acme", space },
-        shown.startsFrom
-          ? chatStartRest(shown.startsFrom)
-          : shown.chat
-            ? chatRest(shown.chat[0]?.id ?? "chs_1")
-            : runRest("@acme/reporter", at),
+        shown.startsWith
+          ? chatAgentRest(shown.startsWith.agent, shown.startsWith.space ?? "spc_a", space)
+          : shown.startsFrom
+            ? chatStartRest(shown.startsFrom)
+            : shown.chat
+              ? chatRest(shown.chat[0]?.id ?? "chs_1")
+              : runRest("@acme/reporter", at),
       ) + rest,
     );
     leave = () => {
@@ -442,7 +469,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       moves: async (change: () => void) => {
         change();
         await act(async () => {
-          await mounted.queryClient.invalidateQueries({ queryKey: runConversationKeys.all });
+          await mounted.queryClient.invalidateQueries({ queryKey: runExchangeKeys.all });
           await mounted.queryClient.invalidateQueries({ queryKey: runKeys.all });
         });
         await settle();

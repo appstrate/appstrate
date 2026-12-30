@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Lines unfolding their sub-runs in place, or opening their conversation, over the shared table. */
+/** Lines unfolding their sub-runs in place, over the shared table. */
 
 import { describe, expect, it } from "bun:test";
 import type { QueryClient } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import { runTreeQuery, type TreeRun } from "../../hooks/use-run-tree.ts";
 import { useUnfoldedRuns } from "../../hooks/use-unfolded-runs.ts";
 import { runTreeKeys } from "../../lib/query-keys.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
-import { continuing, makeConversation, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
+import { continuing, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import { memberSpaceClient, renderInSpace, testSpace, TEST_ORG } from "../../test/space-context.ts";
 import { useRunColumns } from "../run-columns.tsx";
 import { RunsTable } from "../runs-table.tsx";
@@ -141,7 +141,7 @@ describe("an unfolded root", () => {
   });
 
   it("unfolds a second level from the same read, an inline run by its name alone", () => {
-    const { labels, reads } = table({ unfolded: ["root", "sub:Rapport"], seed: loaded(TREE) });
+    const { labels, reads } = table({ unfolded: ["root", "Rapport"], seed: loaded(TREE) });
     expect(labels[2]).toBe("Fiche, sous-run de niveau 2");
     expect(labels).toHaveLength(5);
     expect(reads).toBe(1);
@@ -200,69 +200,47 @@ describe("a flat list", () => {
   });
 });
 
-describe("a line that stands for a conversation", () => {
-  /** Its third message, the last one, with sub-runs of its own. */
-  const TALK = makeRun({
+describe("a run that continues another", () => {
+  /** The third of its exchange, with sub-runs of its own. */
+  const REPLY = makeRun({
     ...continuing({ id: "m2", runNumber: 52 }),
     id: "m3",
     runNumber: 53,
     agent_name: "Assistant",
-    conversation_id: "m1",
+    exchange_id: "m1",
     message_field: "message",
-    unread: false,
-    sub_runs: makeSubRuns(),
-    conversation: makeConversation({ total: 3, failed: 1, active: 1, cost: 2, unread: true }),
+    cost: 0.5,
+    cost_pricing_status: "priced",
+    unread: true,
+    sub_runs: makeSubRuns({ total: 2, failed: 1, cost: 0.25, cost_pricing_status: "priced" }),
   });
-  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/m3";
-  const text = (html = "") => html.replace(/<[^>]*>/g, "");
+  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/";
 
-  it("opens the page of its newest run, and unfolds nothing beside a run that does", () => {
-    const { labels, buttons, hrefs } = table({ runs: [TALK, ROOT], unfolded: [] });
-    // Its runs are counted, not the sub-runs of the last one.
+  it("is a line like another: its page, its sub-runs and the button that unfolds them", () => {
+    const { labels, buttons, hrefs } = table({ runs: [REPLY, ROOT], unfolded: [] });
     expect(labels).toEqual([
-      "Run #53 (Assistant), 3 runs, 1 échec, 1 en cours",
+      "Run #53 (Assistant), 2 sous-runs, 1 échec",
       "Run #42 (Veille), 3 sous-runs, 1 échec",
     ]);
-    expect(hrefs).toEqual([PAGE, "/o/acme/s/spc_a/agents/@acme/reporter/runs/root"]);
-    expect(buttons).toEqual(["Sous-runs de Veille #42: false"]);
+    expect(hrefs).toEqual([`${PAGE}m3`, `${PAGE}root`]);
+    expect(buttons).toEqual([
+      "Sous-runs de Assistant #53: false",
+      "Sous-runs de Veille #42: false",
+    ]);
   });
 
-  it("says who launched it, the cost of the whole and that a message is unread", () => {
-    const [row] = table({ runs: [TALK], unfolded: [] }).rows.slice(1);
-    const cell = (column: string) =>
-      row!.match(new RegExp(`<td[^>]*data-column="${column}"[^>]*>([\\s\\S]*?)</td>`))![1];
-    expect(text(cell("trigger"))).toBe("Alice");
-    expect(text(cell("cost"))).toStartWith("2,0000");
-    expect(cell("status")).toContain("bg-destructive absolute");
-    expect(text(row)).not.toContain("sous-run");
+  it("says who launched it, what it cost with its sub-runs, and that it is unread", () => {
+    const { cell } = table({ runs: [REPLY], unfolded: [] });
+    const text = (column: string) => cell("m3", column)!.replace(/<[^>]*>/g, "");
+    expect(text("trigger")).toBe("Alice");
+    expect(text("cost")).toStartWith("0,7500");
+    expect(cell("m3", "status")).toContain("bg-destructive absolute");
   });
 
   it("of the reader's chat opens the chat", () => {
-    const { hrefs, buttons } = table({
-      runs: [{ ...TALK, message_session_id: "chs_1" }],
-      unfolded: [],
-    });
+    const message = { ...REPLY, message_session_id: "chs_1", sub_runs: null };
+    const { hrefs, buttons } = table({ runs: [message], unfolded: [] });
     expect(new Set(hrefs)).toEqual(new Set(["/o/acme/s/all/chat/chs_1"]));
     expect(buttons).toEqual([]);
-  });
-
-  it("does so from the first message, uncounted", () => {
-    const first = { ...TALK, id: "m1", conversation_id: null };
-    const { labels, buttons, hrefs, html } = table({
-      runs: [{ ...first, conversation: makeConversation({ total: 1 }) }],
-      unfolded: [],
-    });
-    expect(labels).toEqual(["Run #53 (Assistant)"]);
-    expect(hrefs).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/m1"]);
-    expect(buttons).toEqual([]);
-    // No line of the list unfolds: none keeps the room of a button.
-    expect(html).not.toContain("size-6");
-  });
-
-  it("folds a line once a message takes it", () => {
-    const answered = { ...TALK, conversation_id: "root", conversation: makeConversation() };
-    const { labels, reads } = table({ runs: [answered], unfolded: ["root"], seed: loaded(TREE) });
-    expect(labels).toHaveLength(1);
-    expect(reads).toBe(1);
   });
 });

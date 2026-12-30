@@ -112,7 +112,7 @@ A finished run, notified or not, becomes **unread** for its recipients (the same
 
 In a [conversation held with runs](/features/continuing-runs#following-the-conversation), a message reads the ones it follows (Preview). When a run that continues another finishes, the runs it follows become read for its recipients, even when a chat launched it. A child run that continues another changes nothing. Opening a run also reads the runs it follows. Two runs that continue the same run do not read each other. The failure notices of the runs read this way stay unread until you open those runs.
 
-In the web app, the badge of **Runs** counts a conversation once, however many of its runs are unread. Your [conversations with agents](/using-appstrate/chat#conversations-with-agents) in the chat have a dot while their last run is unread, and opening one there reads the same runs. The badge of **Chat** leaves them out.
+In the web app, the badge of **Runs** counts your unread runs. A conversation whose runs follow each other adds one at most, since a reply reads the runs before it. When several runs continue the same one, each version with an unread answer adds one. Your [conversations with agents](/using-appstrate/chat#conversations-with-agents) in the chat have a dot while their last run is unread, and opening one there reads the same runs. The badge of **Chat** leaves them out.
 
 That state is served with the runs, computed for the caller:
 

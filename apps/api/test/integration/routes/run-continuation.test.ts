@@ -49,7 +49,7 @@ const app = getTestApp();
 interface RunBody {
   id: string;
   previous_response_id: string | null;
-  conversation_id: string | null;
+  exchange_id: string | null;
   previous_run: { id: string } | null;
 }
 interface Problem {
@@ -175,7 +175,7 @@ describe("previous_response_id", () => {
       expect(first).toMatchObject({
         previous_response_id: null,
         previous_run: null,
-        conversation_id: null,
+        exchange_id: null,
       });
 
       const opening = await seedTurn(ctx, agentId);
@@ -185,12 +185,12 @@ describe("previous_response_id", () => {
       expect(second).toMatchObject({
         previous_response_id: opening.id,
         previous_run: { id: opening.id },
-        conversation_id: opening.id,
+        exchange_id: opening.id,
       });
       const read = await app.request(`/api/runs/${second.id}`, { headers: authHeaders(ctx) });
       expect(await read.json()).toMatchObject({
         previous_response_id: opening.id,
-        conversation_id: opening.id,
+        exchange_id: opening.id,
       });
     });
 
@@ -206,12 +206,12 @@ describe("previous_response_id", () => {
       for (const fork of forks) {
         expect(fork).toMatchObject({
           previous_response_id: second.id,
-          conversation_id: opening.id,
+          exchange_id: opening.id,
         });
       }
       expect(third).toMatchObject({
         previous_response_id: opening.id,
-        conversation_id: opening.id,
+        exchange_id: opening.id,
       });
     });
 
@@ -258,7 +258,7 @@ describe("previous_response_id", () => {
       const run = await launched(await launch({ previous_response_id: previous.id }));
       expect(run).toMatchObject({
         previous_response_id: previous.id,
-        conversation_id: opening.id,
+        exchange_id: opening.id,
       });
     }, 60_000);
   });
@@ -380,7 +380,7 @@ describe("previous_response_id", () => {
       const fourth = await seedTurn(ctx, agentId, { previous: third });
       await db.delete(runs).where(eq(runs.id, second.id));
       const [broken] = await db.select().from(runs).where(eq(runs.id, third.id));
-      expect(broken).toMatchObject({ previousRunId: null, conversationId: first.id });
+      expect(broken).toMatchObject({ previousRunId: null, exchangeId: first.id });
       for (const id of [third.id, fourth.id]) {
         expect(await refusal({ previous_response_id: id })).toMatchObject(unavailable);
       }
@@ -487,7 +487,7 @@ describe("previous_response_id", () => {
       const own = await seedTurn(ctx, agentId, as(endUser.id));
       const theirs = await seedTurn(ctx, agentId, as(other.id));
       const run = await launched(await launch({ previous_response_id: own.id }, { headers }));
-      expect(run.conversation_id).toBe(own.id);
+      expect(run.exchange_id).toBe(own.id);
       for (const id of [theirs.id, (await seedTurn(ctx, agentId)).id]) {
         expect(await refusal({ previous_response_id: id }, { headers })).toMatchObject({
           status: 404,
@@ -506,7 +506,7 @@ describe("previous_response_id", () => {
       const replay = await launched(await launch({ rerun_from: second.id }));
       expect(replay).toMatchObject({
         previous_response_id: opening.id,
-        conversation_id: opening.id,
+        exchange_id: opening.id,
         input: { message: "Et en anglais ?" },
       });
       // Under another input, it keeps its place.
@@ -516,7 +516,7 @@ describe("previous_response_id", () => {
         input,
       });
       const first = await launched(await launch({ rerun_from: opening.id }));
-      expect(first).toMatchObject({ previous_response_id: null, conversation_id: null });
+      expect(first).toMatchObject({ previous_response_id: null, exchange_id: null });
     });
 
     it("replays, by API key, what the key may continue: its creator's runs, others' with `agents:read`", async () => {
@@ -590,7 +590,7 @@ describe("previous_response_id", () => {
         expect(all.map((run) => run.id).sort()).toEqual([mine.id, theirs.id].sort());
         expect(all[0]).toMatchObject({
           previous_response_id: opening.id,
-          conversation_id: opening.id,
+          exchange_id: opening.id,
         });
         const own = await listed(url, authHeaders(operator));
         expect(own.map((run) => run.id)).toEqual([theirs.id]);
@@ -618,14 +618,14 @@ describe("previous_response_id", () => {
       const second = await seedTurn(ctx, agentId, { previous: opening });
       expect(
         await listed(
-          `/api/runs?previous_response_id=${opening.id}&fields=previous_response_id,previous_run,conversation_id`,
+          `/api/runs?previous_response_id=${opening.id}&fields=previous_response_id,previous_run,exchange_id`,
         ),
       ).toEqual([
         {
           id: second.id,
           previous_response_id: opening.id,
           previous_run: expect.objectContaining({ id: opening.id }),
-          conversation_id: opening.id,
+          exchange_id: opening.id,
         },
       ]);
     });
@@ -662,7 +662,7 @@ describe("previous_response_id", () => {
       expect(second).toMatchObject({
         previous_response_id: first.id,
         previous_run: { id: first.id },
-        conversation_id: first.id,
+        exchange_id: first.id,
       });
       // Each has a definition of its own, purged with it.
       expect(await packageOf(second.id)).not.toBe(await packageOf(first.id));
@@ -681,7 +681,7 @@ describe("previous_response_id", () => {
         await post("/api/runs/inline", inline("Now their total.", second.id)),
       );
       await waitForRunPipelineSettled();
-      expect(third.conversation_id).toBe(first.id);
+      expect(third.exchange_id).toBe(first.id);
       expect(bodies.at(-1)!.split("Now their total.")).toHaveLength(3);
     });
 

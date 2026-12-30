@@ -6,10 +6,11 @@
  */
 
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { chatSessions, runs } from "@appstrate/db/schema";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import type { SpaceScope } from "../../../src/lib/scope.ts";
+import type { ConversationMove } from "../../../src/services/agent-conversations.ts";
 import { resolveRunContinuation } from "../../../src/services/run-continuation.ts";
 import { initRunLimits } from "../../../src/services/run-limits.ts";
 import { deleteSpace } from "../../../src/services/spaces.ts";
@@ -56,18 +57,13 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
     input: { message: "Hello" },
     authoredFields: ["message"],
   });
-  const previous = () => ({ id: opener, conversationId: null });
+  const previous = () => ({ id: opener, exchangeId: null });
 
-  /** A message of the person to `lastRunId`, in the conversation `id` if given, judged as its door does. */
-  async function sending(lastRunId: string, id?: string) {
+  const creating = (
+    conversation: ConversationMove,
+    continuation?: Awaited<ReturnType<typeof resolveRunContinuation>>,
+  ) => {
     const actor = { type: "user" as const, id: ctx.user.id };
-    const continuation = await resolveRunContinuation(scope, {
-      saved: { agent: { id: agent, source: "local" } as never, overrideVersionLabel: undefined },
-      previousRunId: lastRunId,
-      mayContinue: () => true,
-      by: { actor, runId: null },
-      resends: false,
-    });
     return () =>
       createRun(scope, {
         id: `run_${crypto.randomUUID()}`,
@@ -80,8 +76,20 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
         inferenceRoute: null,
         versionRef: "draft",
         continuation,
-        conversation: { id, lastRunId },
+        conversation,
       });
+  };
+  /** A message of the person to `lastRunId`, in the conversation `id` if given, judged as its door does. */
+  async function sending(lastRunId: string, id?: string) {
+    const continuation = await resolveRunContinuation(scope, {
+      saved: { agent: { id: agent, source: "local" } as never, overrideVersionLabel: undefined },
+      previousRunId: lastRunId,
+      mayContinue: () => true,
+      by: { actor: { type: "user", id: ctx.user.id }, runId: null },
+      resends: false,
+    });
+    const conversation = id === undefined ? { lastRunId } : { id, lastRunId, opens: true };
+    return creating(conversation, continuation);
   }
   /** A conversation of the person that ends on `headRunId`. */
   const conversationOn = async (headRunId: string) => {
@@ -146,6 +154,24 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
     const [run, ...more] = await continuing(opener);
     expect(more).toEqual([]);
     expect(await stored()).toMatchObject([{ id, headRunId: run!.id }]);
+  });
+
+  it("the same message that opens an exchange, sent twice: one run, one conversation", async () => {
+    const id = mintSessionId();
+    const sends = [1, 2].map(() => creating({ id, opens: true }));
+    expect(await together(sends)).toEqual(["chat_head_moved", "sent"]);
+    const [run, ...more] = await db.select({ id: runs.id }).from(runs).where(ne(runs.id, opener));
+    expect(more).toEqual([]);
+    expect(await stored()).toMatchObject([{ id, exchangeId: run!.id, headRunId: run!.id }]);
+  });
+
+  it("the same relaunch sent twice, naming the conversation: one run", async () => {
+    const id = await conversationOn(opener);
+    const sends = [1, 2].map(() => creating({ id, lastRunId: opener, opens: false }));
+    expect(await together(sends)).toEqual(["chat_head_moved", "sent"]);
+    const [run, ...more] = await db.select({ id: runs.id }).from(runs).where(ne(runs.id, opener));
+    expect(more).toEqual([]);
+    expect(await stored()).toMatchObject([{ id, exchangeId: run!.id, headRunId: run!.id }]);
   });
 
   it("two first messages from one run: two conversations, each on its own run", async () => {

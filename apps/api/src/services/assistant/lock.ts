@@ -11,6 +11,7 @@
  */
 
 import { and, eq, sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Context } from "hono";
 import { db } from "@appstrate/db/client";
 import { packages, spaces } from "@appstrate/db/schema";
@@ -129,10 +130,10 @@ export function assistantHasNoVersion(): ApiError {
 }
 
 /**
- * Whether the run about to be created is one of a person's assistant (`runs.of_assistant`). A fact of
- * that moment, kept on the row: the assistant can be deleted, its runs stay private.
+ * Whether a package is a person's assistant. A run keeps the answer of its creation
+ * (`runs.of_assistant`): the assistant can be deleted, its runs stay private.
  */
-export function ofAssistantSql(packageId: string): SQL<boolean> {
+export function ofAssistantSql(packageId: string | AnyPgColumn): SQL<boolean> {
   return sql<boolean>`EXISTS (SELECT 1 FROM ${spaces} WHERE ${eq(spaces.assistantPackageId, packageId)})`;
 }
 

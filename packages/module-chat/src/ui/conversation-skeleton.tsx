@@ -16,6 +16,7 @@ import {
 import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
+  COMPOSER_HEAD_CLASS,
   COMPOSER_ROW_CLASS,
   COMPOSER_SEND_CLASS,
   COMPOSER_TOOLS_CLASS,
@@ -80,15 +81,19 @@ export function ConversationSkeleton({
  * the welcome screen's.
  */
 export function ComposerSkeleton({
+  head,
   placeholder,
   limited = false,
 }: {
+  /** Over the input line: whom a new conversation is for (`RecipientSlot`). */
+  head?: ReactNode;
   placeholder: ReactNode;
   /** The limit chip is drawn: a new conversation started in a selected space is limited to it. */
   limited?: boolean;
 }) {
   return (
     <div className={cn(COMPOSER_FRAME_CLASS, "gap-1")}>
+      <div className={COMPOSER_HEAD_CLASS}>{head}</div>
       <div className={COMPOSER_ROW_CLASS}>
         <div className={COMPOSER_TOOLS_CLASS}>
           <div className="flex items-center gap-1.5">

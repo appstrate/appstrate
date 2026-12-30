@@ -16,7 +16,7 @@ import {
   toolResultEntry,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
-import { conversationRuns, stubRunTree } from "../../helpers/run-tree.ts";
+import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
 
 const AGENT = "Assistant de rédaction";
 const runPage = (id: string) => runRest("@acme/assistant", id);
@@ -44,7 +44,7 @@ const MESSAGES = [
   { id: "quatrieme", runNumber: 54, asked: `Ajoute ${"x".repeat(200)}`, answer: long(WIDE) },
   { id: "dernier", runNumber: 55, asked: "Merci", answer: "Avec plaisir." },
 ];
-const EDGES: Record<string, Partial<Parameters<typeof conversationRuns>[1][number]>> = {
+const EDGES: Record<string, Partial<Parameters<typeof exchangeRuns>[1][number]>> = {
   deuxieme: { status: "failed", error: "Quota du modèle épuisé" },
   variante: { previous_response_id: "premier" },
   dernier: { previous_response_id: null },
@@ -53,7 +53,7 @@ const EDGES: Record<string, Partial<Parameters<typeof conversationRuns>[1][numbe
 async function stubConversation(page: Page, spaceId: string) {
   const { runs } = await stubRunTree(page, spaceId);
   runs.push(
-    ...conversationRuns(
+    ...exchangeRuns(
       {
         spaceId,
         agent_name: AGENT,
@@ -106,7 +106,7 @@ async function expectOpenedOn(page: Page, id: string, above: Locator) {
     .toBeLessThanOrEqual(1);
 }
 
-test("an exchange's line opens the page of its newest run, one branch at a time, and Back returns to the list", async ({
+test("the line of an exchange's newest run opens its page, one branch at a time, and Back returns to the list", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -115,7 +115,8 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await page.goto(studio("runs"));
   await page
     .getByRole("table", { name: "Liste des runs" })
-    .getByRole("link", { name: `Run #55 (${AGENT}), 5 runs, 1 échec`, exact: true })
+    .getByRole("link", { name: `Run #55 (${AGENT})`, exact: true })
+    .getByText(AGENT, { exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`${studio(runPage("dernier"))}$`));
 
@@ -636,7 +637,7 @@ test.describe("on a phone", () => {
     const numbers = [7, 128, 12845, 128456];
     const agent = { agent_name: AGENT, packageId: "@acme/assistant", message_field: "message" };
     runs.push(
-      ...conversationRuns(
+      ...exchangeRuns(
         { spaceId: org.defaultSpaceId, ...agent },
         numbers.map((runNumber) => ({
           id: `run${"abcd"[numbers.indexOf(runNumber)]}`,

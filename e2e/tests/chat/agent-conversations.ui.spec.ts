@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A conversation with an agent, opened from a run and gone on with in the chat, for real: saved
- * agents, a local model and the platform between them.
+ * A conversation with an agent, opened from a run or by writing to the agent, and gone on with in the
+ * chat, for real: saved agents, a local model and the platform between them.
  */
 
 import { randomUUID } from "node:crypto";
@@ -170,6 +170,16 @@ const expectAtEnd = (page: Page) =>
     .poll(() => threadOf(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThanOrEqual(1);
 
+/** Goes up to each run, which is read only once near the screen, then back to the end. */
+async function readAll(page: Page) {
+  for (const part of (await parts(page).all()).reverse()) {
+    await part.scrollIntoViewIfNeeded();
+    await expect(part.getByText("Paragraphe 30.", { exact: true })).toBeAttached();
+  }
+  await threadOf(page).evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await expectAtEnd(page);
+}
+
 /** The first line that starts in view: whose it is, its words, and how far down the thread it stands. */
 const lineRead = (page: Page) =>
   threadOf(page).evaluate((el) => {
@@ -266,6 +276,46 @@ test("a scheduled report opens two conversations, each with its own thread", asy
     await expect(threadOf(page)).not.toContainText("Demande tresorerie");
     await expect(page).toHaveURL(late);
     await expect(rows).toHaveCount(2);
+  });
+});
+
+test("an agent chosen in the chat is written to, and the conversation goes on after a reload", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const rows = page.locator('[data-sidebar="menu-item"]', { hasText: "Demande" });
+    await page.goto(addressesOf(org).chat(org.defaultSpaceId));
+
+    await page.getByRole("button", { name: "À : Mon assistant", exact: true }).click();
+    await page.getByPlaceholder("Rechercher un agent…", { exact: true }).fill("contr");
+    await page.getByRole("option", { name: "Contrats" }).click();
+    const recipient = page.getByRole("button", { name: "À : Contrats", exact: true });
+    await expect(recipient).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/chat\\?agent=${encodeURIComponent(agent)}$`));
+    await expect(box(page)).toBeFocused();
+    await expect(rows).toHaveCount(0);
+
+    await say(page, "Demande un");
+    await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
+    const conversation = page.url();
+    await expect(parts(page)).toHaveCount(1);
+    await expect(parts(page).last()).toContainText("Réponse un");
+    await expect(recipient).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    await expect(rowOf(page, "Demande un")).toBeVisible();
+
+    await page.reload();
+    await expect(parts(page)).toHaveCount(1);
+    await expect(parts(page).last()).toContainText("Réponse un");
+    await say(page, "Demande deux");
+    await expect(parts(page)).toHaveCount(2);
+    await expect(parts(page).last()).toContainText("Réponse deux");
+    await expect(page).toHaveURL(conversation);
+    await expect(rows).toHaveCount(1);
   });
 });
 
@@ -558,7 +608,7 @@ test("a file and a required setting go with one message, and the next one starts
     await expect(send).toBeEnabled();
     await send.click();
     await expect(parts(page).last()).toContainText("Réponse trois");
-    const { data } = await (await apiClient.get(`/runs?conversation_id=${first}`)).json();
+    const { data } = await (await apiClient.get(`/runs?exchange_id=${first}`)).json();
     const inputs = (data as { id: string; input: unknown }[]).map(({ input }) => input);
     expect(inputs.slice(0, 2)).toEqual([
       { message: "Demande trois", periode: "T3" },
@@ -597,6 +647,7 @@ test("a long conversation opens at its end in the chat, and stays where its read
       // Nothing of the assistant's is asked for it.
       expect(chatReads.filter((path) => !path.endsWith(id))).toEqual([]);
 
+      await readAll(page);
       // Read from above, the next message leaves the reader where they are until they send it.
       await threadOf(page).hover();
       await page.mouse.wheel(0, -2000);
@@ -764,6 +815,7 @@ test("who leaves the end while an answer is written is not taken back to it", as
       await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
       await expectAtEnd(page);
+      await readAll(page);
       await say(page, "Demande trois lentement");
       await expect(parts(page)).toHaveCount(3);
       await expect(parts(page).last()).toContainText("Paragraphe 2.");

@@ -258,8 +258,7 @@ export async function lastAgentRuns(
 ): Promise<AgentRun[]> {
   const { orgId, sessionId } = conversation;
   const named = alias(runs, "named");
-  const exchange = (run: typeof runs | typeof named) =>
-    sql`coalesce(${run.conversationId}, ${run.id})`;
+  const exchange = (run: typeof runs | typeof named) => sql`coalesce(${run.exchangeId}, ${run.id})`;
   const key = sql`case when ${packages.ephemeral} then ${exchange(runs)} else ${runs.packageId} end`;
   // No parameter: DISTINCT ON and ORDER BY would not match.
   const waitingId = sql`case when ${runs.status} = 'input_required' and ${not(isContinued())} then ${runs.id} end`;

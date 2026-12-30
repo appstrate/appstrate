@@ -94,12 +94,11 @@ describe("fetchRunPage", () => {
     ]);
   });
 
-  it("folds the conversations and names their side on every door, a schedule's included", async () => {
+  it("names the fields a read asks for on every door, a schedule's included", async () => {
     for (const door of [{}, { acrossOrgId: "org_1" }, { scheduleId: "sch_1" }]) {
       await fetchRunPage({
         acrossOrgId: null,
-        fold: "conversation",
-        inConversation: false,
+        fields: "status,cost",
         limit: 25,
         ...door,
       });
@@ -111,7 +110,7 @@ describe("fetchRunPage", () => {
       "/api/schedules/{id}/runs",
     ]);
     for (const [, init] of asked) {
-      expect(init.params.query).toMatchObject({ fold: "conversation", in_conversation: false });
+      expect(init.params.query).toMatchObject({ fields: "status,cost" });
     }
   });
 

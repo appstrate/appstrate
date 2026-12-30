@@ -7,6 +7,11 @@ import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { runReference } from "../../lib/run-title";
 
+/** A conversation with an agent as its page shows it: `runId` is null until it has a first message. */
+export type OpenAgentConversation =
+  | AgentConversationRow
+  | (Omit<AgentConversationRow, "runId" | "runNumber"> & { runId: null; runNumber: null });
+
 /** What to call the agent of a conversation, which may be deleted since. */
 export function useConversationAgentName(): (agent: AgentConversationRow["agent"]) => string {
   const { t } = useTranslation("agents");

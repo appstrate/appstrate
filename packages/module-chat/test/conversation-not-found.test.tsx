@@ -59,6 +59,7 @@ const {
   useSpaceLabelOf,
 } = testHost();
 const HOST_PROPS = {
+  newConversationId: "chs_new",
   assistantModel: null,
   onOpenFile: () => {},
   onOpenThreadItem: openThreadItem,
@@ -128,7 +129,7 @@ describe("a conversation URL the caller has no conversation for", () => {
   });
 
   it("never calls a conversation minted on this page not found", () => {
-    // Bare `/chat`: the id is minted here and has no row until its first turn
+    // Bare `/chat`: the id is the host's and has no row until its first turn
     // is admitted. A refused first send leaves the list row behind, and the
     // detail reconcile then writes its 404 (`null`) into this cache entry —
     // which must not replace the user's message, its error and Retry.

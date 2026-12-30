@@ -11,7 +11,7 @@ import { useInAppLinks } from "../hooks/use-in-app-links";
 import { useRun } from "../hooks/use-runs";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { ShownRunTabContext, useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
-import { useExchange, type MessageRun } from "../hooks/use-run-conversation";
+import { spendOfTurns, useExchange, type MessageRun } from "../hooks/use-run-exchange";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
@@ -21,8 +21,8 @@ import { useUrlModal } from "../hooks/use-url-modal";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { isUnreadable } from "../api/errors";
 import { formatDateField } from "../lib/format-date";
-import { conversationKey } from "../lib/run-conversation";
-import { runConversationKeys } from "../lib/query-keys";
+import { exchangeKey } from "../lib/run-exchange";
+import { runExchangeKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
 import { shownRunStatus } from "../lib/shown-run-status";
 import { RunActions } from "../components/run-detail/run-actions";
@@ -72,24 +72,31 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
   const { exchange } = (useLocation().state ?? {}) as RunPageState;
   const isOfExchange = (key: string) =>
     exchange === key ||
-    !!qc
-      .getQueryData<MessageRun[]>(runConversationKeys.of(orgId, key))
-      ?.some(({ id }) => id === runId);
+    !!qc.getQueryData<MessageRun[]>(runExchangeKeys.of(orgId, key))?.some(({ id }) => id === runId);
   const held =
-    last && (inFlight || isPlaceholderData) && isOfExchange(conversationKey(last)) ? last : null;
+    last && (inFlight || isPlaceholderData) && isOfExchange(exchangeKey(last)) ? last : null;
   if (inFlight && !held) return <RunDetailSkeleton panel={panel} />;
   const run = held ?? data;
   // A run on screen outlives a read that failed for another reason: what is being written stays.
   if (!run || isUnreadable(error)) return <UnreadableDetail kind="run" id={runId} error={error} />;
   return (
-    <ExchangeScope key={conversationKey(run)}>
-      <RunDetailBody run={run} panel={panel} />
+    <ExchangeScope key={exchangeKey(run)}>
+      <RunDetailBody run={run} standIn={!held && isPlaceholderData} panel={panel} />
     </ExchangeScope>
   );
 }
 
 /** The Journal of the run's exchange, and beside it what `panel` shows of the run. */
-function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
+function RunDetailBody({
+  run,
+  standIn,
+  panel,
+}: {
+  run: EnrichedRun;
+  /** The row of a list, until the run is read. */
+  standIn: boolean;
+  panel: RunPanel;
+}) {
   const { t } = useTranslation(["agents", "common"]);
   const studio = useStudioPath();
   const {
@@ -118,7 +125,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const shown = state.pagesOf === runId ? shownPage(state.pages) : null;
   const view = useRunView(run, { memories: state.open });
   const { run: enrichedRun, ancestors } = view;
-  const thread = useThread(useExchange(enrichedRun), runId);
+  const thread = useThread(useExchange(enrichedRun, { standIn }), runId);
   const runHref = useRunPageLink();
   const agentName = useRunAgentName({ enabled: run.root_run_id != null });
   const turns = useUrlModal(TURNS_PARAM);
@@ -243,6 +250,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
         <RunTab
           tab={panel.tab}
           view={view}
+          threadSpend={spendOfTurns(thread.turns)}
           title={title}
           turnsDetail={{
             open: turns.value !== null,

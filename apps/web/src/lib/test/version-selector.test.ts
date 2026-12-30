@@ -13,7 +13,12 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { defaultRunVersion, replayVersion, VERSION_DRAFT } from "../version-selector.ts";
+import {
+  defaultRunVersion,
+  replayVersion,
+  servedVersion,
+  VERSION_DRAFT,
+} from "../version-selector.ts";
 
 describe("defaultRunVersion", () => {
   it("runs the working copy for a caller who can write the package in its home", () => {
@@ -45,5 +50,13 @@ describe("replayVersion", () => {
     // The case the whole rule exists for: a runner re-running someone's draft
     // run sent `version=draft` verbatim and now gets `403 draft_not_writable`.
     expect(replayVersion(VERSION_DRAFT, false)).toBeUndefined();
+  });
+});
+
+describe("servedVersion", () => {
+  it("names the definition a detail served: the draft, else its version", () => {
+    expect(servedVersion({ definition: "draft", version: "1.2.0" })).toBe(VERSION_DRAFT);
+    expect(servedVersion({ definition: "published", version: "1.2.0" })).toBe("1.2.0");
+    expect(servedVersion({ definition: "published", version: null })).toBeUndefined();
   });
 });

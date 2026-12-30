@@ -103,7 +103,7 @@ for (const { writes, format } of [
         scheduleId: null,
         rootRunId: "veille",
         previousResponseId: null,
-        conversationId: null,
+        exchangeId: null,
         error: null,
         modelError: null,
         startedAt: null,

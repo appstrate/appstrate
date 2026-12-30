@@ -39,7 +39,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { COMPOSER_FRAME_CLASS, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
+import {
+  AgentTurn,
+  COMPOSER_FRAME_CLASS,
+  THREAD_COLUMN_CLASS,
+} from "@appstrate/ui/transcript/turn";
+import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
 import { SETTINGS_PAGE_WIDTH } from "./settings/rail-shell";
@@ -61,6 +66,7 @@ import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions, useWritesInChat } from "../hooks/use-permissions";
 import { useChatFilter } from "../modules/chat/use-chat-runtime";
+import { useRecipients } from "../modules/chat/use-recipients";
 import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
 import { useAgentReach } from "../hooks/use-agent-reach";
@@ -73,8 +79,9 @@ import { ShellHeaderActions } from "./shell-header-slots";
 import { ShellPageHeading } from "./shell-page-heading";
 import { PageHeading } from "./page-header";
 import { CONTENT_TAB_RULE } from "./detail-tabs";
-import { SpaceSettingsHeading } from "./space-name";
-import { SpaceReadersNote } from "./space-readers";
+import { SpaceSettingsHeading, WorkingSpaceName } from "./space-name";
+import { SpaceReadersIcon, SpaceReadersNote } from "./space-readers";
+import { AgentWelcomeFrame } from "./run-thread/agent-welcome-frame";
 import { SPACE_SETTINGS_ENTRY_COUNT } from "../pages/settings/navigation";
 import { ACROSS_SPACES, packageKeys } from "../lib/query-keys";
 import { usePackageListCrumb } from "../hooks/use-package-list-crumb";
@@ -89,7 +96,7 @@ import {
   useCurrentOrgId,
   useOrgPath,
 } from "../hooks/use-scope";
-import { chatConversationOf, isChatAddress } from "../lib/addresses";
+import { chatConversationOf, isChatAddress, startAgentOf } from "../lib/addresses";
 import type { RunPanelTab } from "../lib/run-panel";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
@@ -351,16 +358,30 @@ export function ThreadAnswerSkeleton() {
 
 /**
  * A run's thread, on its way, in `ThreadScroller`'s box, which keeps the room of its scrollbar.
- * `numbered`, as its parts are.
+ * `numbered`, as its parts are; `wordless`: its run was told nothing, and opens on what it did.
  */
-export function ThreadSkeleton({ numbered = true }: { numbered?: boolean }) {
+export function ThreadSkeleton({
+  numbered = true,
+  wordless = false,
+}: {
+  numbered?: boolean;
+  wordless?: boolean;
+}) {
+  // Which run it is.
+  const row = numbered && <SkeletonLine className="ml-auto w-24 text-xs" />;
   return (
     <Waiting className="min-h-0 flex-1 [scrollbar-gutter:stable_both-edges] overflow-hidden">
       <ThreadColumn>
-        <ExchangeSkeleton said="w-2/5" {...ANSWER}>
-          {/* Which run it is. */}
-          {numbered && <SkeletonLine className="ml-auto w-24 text-xs" />}
-        </ExchangeSkeleton>
+        {wordless ? (
+          <AgentTurn>
+            <ThreadAnswerSkeleton />
+            <TurnFooter>{row}</TurnFooter>
+          </AgentTurn>
+        ) : (
+          <ExchangeSkeleton said="w-2/5" {...ANSWER}>
+            {row}
+          </ExchangeSkeleton>
+        )}
       </ThreadColumn>
     </Waiting>
   );
@@ -1288,7 +1309,7 @@ export function WorkScopeSkeleton() {
   if (address.level === "work" && address.rest === "assistant") return <AssistantSkeleton />;
   if (!isChatAddress(address)) return <DashboardSkeleton />;
   return chatConversationOf(address) === null ? (
-    <ChatPanelSkeleton />
+    <NewConversationSkeleton />
   ) : (
     <ChatConversationSkeleton />
   );
@@ -1529,6 +1550,7 @@ export function ChatPanelSkeleton() {
   const canWrite = usePermissions().can("chat:write");
   // A new conversation in a space is limited to it, and its composer shows the chip.
   const limited = useChatFilter().spaceId !== null;
+  const recipients = useRecipients();
   return (
     <Waiting className="flex h-full min-h-0 flex-col items-center overflow-y-auto px-4 md:justify-center-safe">
       <ChatHeaderActionsBlocks conversation={false} />
@@ -1543,7 +1565,11 @@ export function ChatPanelSkeleton() {
           </div>
         </div>
         {canWrite ? (
-          <ComposerSkeleton placeholder={<Skeleton className="h-4 w-48" />} limited={limited} />
+          <ComposerSkeleton
+            head={(recipients.pending || recipients.agents.length > 0) && <RecipientLineSkeleton />}
+            placeholder={<Skeleton className="h-4 w-48" />}
+            limited={limited}
+          />
         ) : (
           // A reader's composer is a read-only note.
           <Skeleton className="h-[46px] w-full rounded-xl" />
@@ -1597,19 +1623,75 @@ export function AgentConversationSkeleton({
       <ThreadSkeleton numbered={false} />
       {box && (
         <div aria-hidden className={cn("pb-4", THREAD_COLUMN_CLASS)}>
-          <div className={cn(COMPOSER_FRAME_CLASS, "gap-2")}>
-            <div className="min-h-14 px-2 py-2">
-              <SkeletonLine className="w-40 text-sm" />
-            </div>
-            <div className="desktop-pointer:min-h-9 flex min-h-12 items-center justify-end">
-              <Skeleton className="h-10 w-20 rounded-md sm:h-9" />
-            </div>
-          </div>
-          <SpaceReadersNote spaceId={spaceId} />
+          <MessageBoxBlocks spaceId={spaceId} />
         </div>
       )}
     </div>
   );
+}
+
+/** Whom a new conversation is for (`RecipientLine`), while it is read; `children`: what is known of it. */
+export function RecipientLineSkeleton({ children }: { children?: ReactNode }) {
+  return (
+    <div className="desktop-pointer:h-8 flex h-11 items-center gap-2 px-2" aria-hidden>
+      <SkeletonLine className="w-40 text-sm" />
+      {children}
+    </div>
+  );
+}
+
+/** The box of a conversation with an agent; what it says of its space is known. */
+function MessageBoxBlocks({ spaceId, head }: { spaceId: string | null; head?: ReactNode }) {
+  return (
+    <>
+      <div className={cn(COMPOSER_FRAME_CLASS, "gap-2")}>
+        {head}
+        <div className="min-h-14 px-2 py-2">
+          <SkeletonLine className="w-40 text-sm" />
+        </div>
+        <div className="desktop-pointer:min-h-9 flex min-h-12 items-center justify-end">
+          <Skeleton className="h-10 w-20 rounded-md sm:h-9" />
+        </div>
+      </div>
+      <SpaceReadersNote spaceId={spaceId} />
+    </>
+  );
+}
+
+/** A new conversation with an agent while the agent is read: `AgentWelcome`. */
+export function AgentWelcomeSkeleton({ spaceId }: { spaceId: string }) {
+  return (
+    <Waiting className="bg-canvas flex size-full min-h-0 flex-col">
+      <ShellHeaderActions>
+        <SpaceReadersIcon spaceId={spaceId} />
+      </ShellHeaderActions>
+      <AgentWelcomeFrame
+        icon={<Skeleton className="size-10 rounded-[10px]" />}
+        name={<SkeletonLine className="w-44" />}
+        description={<SkeletonLine className="w-80 max-w-full" />}
+        box={
+          <div>
+            <MessageBoxBlocks
+              spaceId={spaceId}
+              head={
+                <RecipientLineSkeleton>
+                  <WorkingSpaceName spaceId={spaceId} />
+                </RecipientLineSkeleton>
+              }
+            />
+          </div>
+        }
+      />
+    </Waiting>
+  );
+}
+
+/** `/o/:org/s/:space/chat` while its code loads: a new conversation, with the agent its address names. */
+export function NewConversationSkeleton() {
+  const address = useAddress();
+  const { search } = useLocation();
+  const start = address.level === "work" ? startAgentOf(search, address.space) : null;
+  return start?.spaceId ? <AgentWelcomeSkeleton spaceId={start.spaceId} /> : <ChatPanelSkeleton />;
 }
 
 /** Two rows of a list of My assistant; `integrations`: each between its icon and its status. */

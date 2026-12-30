@@ -122,8 +122,8 @@ acts for the owner or is refused.
   (`RESPONSES_API.md`): a client of that format talks to it unmodified, as its owner, and gets the
   instructions, the memory and the integrations of its own list, as on a schedule. A schedule and a
   launch give their request in `message` too, which its runs return as their `message_field`. It is
-  talked to in the chat: whatever its manifest names, `of_assistant` keeps those runs out of the
-  run conversations (`in_conversation`). Such a run can ask with `ask_user` too, and ends on its
+  talked to in the chat: whatever its manifest names, a run with `of_assistant` takes no message on its
+  page (`takesMessages`, `lib/run-exchange.ts`). Such a run can ask with `ask_user` too, and ends on its
   question.
 
 ## Memory
@@ -246,7 +246,8 @@ reference. A writer skips the steps it does not need and takes none out of order
    organization, and with it a transaction that already holds a message.
 4. `runs` rows of the messages, in id order.
 5. `chat_sessions` rows, in id order; the agent conversations deleted together, in any order: whoever
-   else locks several holds 1.
+   else locks several holds 1. One that a launch opens is inserted after its run, with files already
+   held: no other writer can hold it yet.
 6. `runs` rows that are no message, in id order: those a conversation launched, or the one that asked
    and that a run answers.
 7. The rest: the transcript's advisory lock, files, proposals, the space's row, and the notice of the

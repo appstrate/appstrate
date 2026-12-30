@@ -217,8 +217,8 @@ export interface RunWireDto {
   root_run_id: string | null;
   /** The run this one continues (`previous_response_id` at its launch); null also once it is deleted. */
   previous_response_id: string | null;
-  /** The run that opened the conversation this run continues; null on a run that continues none. */
-  conversation_id: string | null;
+  /** The run that opened the exchange this run is in; null on a run that continues none. */
+  exchange_id: string | null;
   /** The chat conversation this run is a message of; null on every other run. */
   message_session_id: string | null;
   /**
@@ -265,18 +265,6 @@ export interface SubRunsSummary {
   cost_pricing_status: _PricingStatus | null;
   /** Null as soon as one of them has none recorded; 0 for no run. */
   tool_call_count: number | null;
-}
-
-/**
- * A conversation held with runs (not a chat session), over its runs the caller may read: the counts
- * are of its messages, the cost is also that of every run below them.
- */
-export interface ConversationSummary extends Pick<
-  SubRunsSummary,
-  "total" | "active" | "failed" | "cost" | "cost_pricing_status"
-> {
-  /** One of them is unread by the caller. */
-  unread: boolean;
 }
 
 /**
@@ -351,11 +339,6 @@ export type EnrichedRun = RunWireDto & {
   answered_by_run_id: string | null;
   /** Null for a run with none below it. A run launched through the MCP server is below no run. */
   sub_runs: SubRunsSummary | null;
-  /**
-   * Null for a run in none: no chat message, an agent that names no message field, continuing no run and continued by
-   * none the caller may read.
-   */
-  conversation: ConversationSummary | null;
   /** True if the run's source package is an inline/ephemeral shadow (POST /api/runs/inline). */
   package_ephemeral: boolean;
   /** For inline runs only — snapshot of the manifest submitted at run time. Null after compaction. */
@@ -784,6 +767,8 @@ export interface AgentListIntegration {
 export interface AgentListItem extends BasePackageListItem {
   /** The spaces of the index where the agent is active, its home first when it is one of them, then in the order of the space listing. */
   space_ids: string[];
+  /** The spaces of `space_ids` where the caller may write the agent a first message; a dashboard session only. */
+  message_space_ids?: string[];
   /** The home space when the caller reaches it, `null` otherwise (system package, withheld home). */
   home_space_id: string | null;
   /** AFPS manifest `icon`, read as written (the client parses it); `null` when absent. */
@@ -997,6 +982,8 @@ export interface AgentDetail {
    * the order of the space listing. Empty when it is active in none.
    */
   space_ids: string[];
+  /** The spaces of `space_ids` where the caller may write the agent a first message; a dashboard session only. */
+  message_space_ids?: string[];
   /** Readable placements, including those switched off. */
   read_space_ids: string[];
 }

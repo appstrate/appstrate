@@ -48,7 +48,7 @@ A conversation is not a run, though each of its messages is one. The two share t
 
 - **One read of one table**: the order, the cursor, the title search and the space filter are the same for both. An agent conversation touches one space, that of its runs, so it is listed there and under every space.
 - **One rule of access** (`sessionVisible`), and one more for an agent conversation: it shows its runs, so its person must also read runs in that space (`canReadRuns`). Without that right it is in no list, search or cursor, and its id is unknown (`visibleTo`, `packages/module-chat/src/routes.ts`).
-- **What an agent conversation shows is read from its last message**, for the rows of the page, in one query (`agentConversationStates` of `PlatformServices.chatMessages`, `services/state/run-conversations.ts`): its agent, and whether that run is going or unread.
+- **What an agent conversation shows is read from its last message**, for the rows of the page, in one query (`agentConversationStates` of `PlatformServices.chatMessages`, `services/agent-conversations.ts`): its agent, and whether that run is going or unread.
 - **Its unread mark is that run's own.** The Runs badge already counts it: a count of unread conversations is one of those with the assistant.
 - **What tells the list**: `chat_session_update`, for its person alone, when it is opened, moved, renamed or deleted, and when its last message ends or is read. Marking every run read sends one, naming any of the conversations read: the list is read again whole.
 
@@ -56,6 +56,9 @@ A conversation is not a run, though each of its messages is one. The two share t
 
 The chat page of the web app hosts the module's screen, and draws an agent conversation itself (`apps/web/src/modules/chat/agent-conversation.tsx`), with the thread, the box and the panel of a run's page ([RUN_TREES.md](RUN_TREES.md#a-conversation-in-the-journal)). The module holds the list and nothing of a thread of runs.
 
+- **Whom a new conversation is for is in its address**: `chat` alone is the assistant, `chat?agent=<id>` an agent, with `&space=<id>` under every space, and `chat?run=<id>` a run to start from. Nothing is stored until the first message is accepted, as a launch of the agent (`agent_conversation_id`, [RUN_TREES.md](RUN_TREES.md#agent-conversations)); the conversation's own address then takes its place. The page keeps one id for each recipient until then (`useNewConversation`), so the same message sent again launches one run.
+- **The server alone says whom one may write to**: `message_space_ids`, on the agents' index and an agent's detail, for the dashboard's session only (`services/agent-message-spaces.ts`). It leaves a space out when a launch there would be refused for a reason its reader cannot cure; a missing account, model or credit leaves it in. The line « À : », the space step and the « Actions » menu of an agent read it, and none works it out again. The launch judges once more.
+- **An answer that was lost is looked for in the list**: after any send that failed, the list is read again, and a new conversation is opened as soon as it holds its id.
 - **The kind is read before anything is drawn**: off the row the list holds, else off `GET …/chat/sessions/{id}`. Nothing of the assistant's is mounted or asked for until then, since every other route answers with a `404`.
 - **What the place changes**, its address and where it opens included, is in the table of [DESIGN_SYSTEM.md](../../apps/web/DESIGN_SYSTEM.md#the-journal-and-the-chat). Either place marks the last run it shows read, and a run's page that run too (`RunJournal`, `useReadShownRun`).
 

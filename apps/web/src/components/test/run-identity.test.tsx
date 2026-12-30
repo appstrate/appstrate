@@ -6,15 +6,17 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import type { ReactElement } from "react";
 import agentsFr from "../../locales/fr/agents.json";
 import { RunIdentity } from "../run-identity.tsx";
 import { RunRow } from "../run-row.tsx";
 import i18n, { i18nReady } from "../../i18n.ts";
-import { render } from "../../test/render.tsx";
 import { makeRun, STARTED_AT } from "../../test/run-fixture.ts";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import { formatDateField } from "../../lib/format-date.ts";
+
+installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -24,6 +26,8 @@ const AGENT = {
   identity: { icon: "lucide:chart-bar", color: "blue" },
 };
 const START = formatDateField(STARTED_AT);
+const render = (node: ReactElement) =>
+  renderInSpace(node, { spanning: false, queryClient: memberSpaceClient([]) });
 
 describe("RunIdentity with its agent", () => {
   const html = render(<RunIdentity run={makeRun()} agent={AGENT} />);
@@ -83,7 +87,6 @@ describe("RunIdentity, whatever the context", () => {
 });
 
 describe("RunRow", () => {
-  installFakeStorage({ __APP_CONFIG__: { features: {}, trustedOrigins: [] } });
   const rowIn = (grants: string[]) =>
     renderInSpace(
       <RunRow run={makeRun({ spaceId: "spc_a" })} agentName={AGENT.name} agent={AGENT.identity} />,

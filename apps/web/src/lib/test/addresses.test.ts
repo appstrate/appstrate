@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   accountPath,
+  chatAgentRest,
   chatConversationOf,
   chatRest,
   isChatAddress,
@@ -18,6 +19,7 @@ import {
   sheetRest,
   isSheetAddress,
   slugFormOf,
+  startAgentOf,
   studioPath,
   withSpaceSegment,
 } from "../addresses.ts";
@@ -74,6 +76,22 @@ describe("the chat's addresses", () => {
     expect(isChatAddress(readAddress("/o/acme/s/all/chats"))).toBe(false);
     expect(isChatAddress(readAddress("/o/acme/s/all/assistant"))).toBe(false);
     expect(chatConversationOf(readAddress("/o/acme/s/spc_1/runs"))).toBeNull();
+  });
+
+  it("names the agent a new conversation is with, and its space where the scope does not", () => {
+    const here = chatAgentRest("@acme/contrats", "spc_1", "spc_1");
+    const across = chatAgentRest("@acme/contrats", "spc_1", "all");
+    expect(here).toBe("chat?agent=%40acme%2Fcontrats");
+    expect(across).toBe("chat?agent=%40acme%2Fcontrats&space=spc_1");
+    const named = { packageId: "@acme/contrats", spaceId: "spc_1" };
+    expect(startAgentOf(here.slice("chat".length), "spc_1")).toEqual(named);
+    expect(startAgentOf(across.slice("chat".length), "all")).toEqual(named);
+    // The scope's own space is the one, whatever else is written.
+    expect(startAgentOf("?agent=%40acme%2Fcontrats&space=spc_2", "spc_1")).toEqual(named);
+    expect(startAgentOf("?agent=%40acme%2Fcontrats", "all")).toEqual({ ...named, spaceId: null });
+    for (const search of ["", "?agent=", "?run=run_1", "?space=spc_1"]) {
+      expect(startAgentOf(search, "all")).toBeNull();
+    }
   });
 
   it("keeps a conversation segment that does not decode as it is, never throwing", () => {

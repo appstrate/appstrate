@@ -185,9 +185,9 @@ An agent people talk to answers one message per run (Preview). Declare no `outpu
 - The agent wears a **Conversation** badge in the agent lists, its page gives **Conversation agent** as its type, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
 - **Run** asks for the message, on several lines when its field is a plain text, then opens the run.
 - In the **Journal** of its runs, [each message stands above its answer](/features/continuing-runs#read-a-conversation) and, when the message field takes a text, a box sends the next one.
-- **Discuss in the chat**, on the page of its runs, opens [a conversation with it](/using-appstrate/chat#conversations-with-agents) in your chat. So it does for any agent that names a message field.
+- When the message field takes a text, people write to it directly in [a conversation of their chat](/using-appstrate/chat#conversations-with-agents): they pick it on the **To:** line of a new conversation, or click **Discuss in the chat**, in the **Actions** menu of its page or on the page of one of its runs.
 
-The badge and the filter follow the saved agent, without publishing. An agent that names no message field can be talked to all the same: the assistant fills in its inputs, and an application follows [where the text goes](/api/responses-api#where-the-text-goes).
+The badge and the filter follow the saved agent, without publishing. The **To:** line follows the version **Run** launches: publish the agent for people who cannot edit it to find it there (Preview). An agent that names no message field can be talked to all the same: the assistant fills in its inputs, and an application follows [where the text goes](/api/responses-api#where-the-text-goes).
 
 One input field name has a meaning by convention (Preview): **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
 

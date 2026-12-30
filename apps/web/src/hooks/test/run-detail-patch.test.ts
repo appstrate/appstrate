@@ -32,7 +32,7 @@ const FRAME: RunUpdateEvent = {
   scheduleId: null,
   rootRunId: null,
   previousResponseId: null,
-  conversationId: null,
+  exchangeId: null,
   error: null,
   modelError: null,
   startedAt: "2026-09-07T10:00:00.000Z",
