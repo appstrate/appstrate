@@ -209,21 +209,21 @@ describe("message_space_ids", () => {
   describe("does not offer", () => {
     /** Each with what the launch answers to a first message there. */
     const refusals: [string, string, () => Promise<unknown>][] = [
-      ["one with no message field", "400 invalid_request", () => redraft({ _meta: {} })],
+      ["one with no message field", "400 agent_takes_no_message", () => redraft({ _meta: {} })],
       [
         "one whose message field is no text",
-        "400 invalid_request",
+        "400 agent_takes_no_message",
         () => redraft(takes("elsewhere")),
       ],
       [
         "one whose message field is locked",
-        "400 invalid_request",
+        "400 agent_takes_no_message",
         () => settings({ message: "Hi" }, ["message"]),
       ],
       ["one with no instructions", "400 empty_prompt", () => change({ draftContent: " \n\t" })],
       [
         "one whose required field is locked empty",
-        "400 invalid_request",
+        "400 agent_takes_no_message",
         async () => {
           const properties = { message: TEXT, topic: TEXT };
           await redraft({ input: { schema: { type: "object", properties, required: ["topic"] } } });

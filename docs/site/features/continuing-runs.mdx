@@ -228,7 +228,7 @@ A launch and the answer to a question take `agent_conversation_id`, which makes 
 | Any other conversation of yours with an agent, in this space                                      | `409 chat_head_moved`                                 |
 | Any other conversation                                                                            | `404`                                                 |
 
-A refusal launches nothing, so the same request sent twice launches one run. When the agent takes no message in the space, at the version launched, the answer is `400 invalid_request`.
+A refusal launches nothing, so the same request sent twice launches one run. When the agent takes no message in the space, at the version launched, the answer is `400 agent_takes_no_message`.
 
 A run read by its id says in `agent_conversation_id` which conversation of yours it is a message of.
 

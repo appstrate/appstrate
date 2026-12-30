@@ -203,6 +203,11 @@ describe("agent conversations", () => {
     };
     return `${res.status} ${param ?? errors?.[0]?.field}`;
   };
+  /** Its code, and the field it names. */
+  const refusalOn = async (res: Response) => {
+    const { code, param } = (await res.json()) as { code: string; param?: string };
+    return `${res.status} ${code} ${param}`;
+  };
   /** The conversation a run says it is a message of. */
   const messageOf = async (run: Run, headers: Headers = authHeaders(ctx)) => {
     const res = await call("GET", `/api/runs/${run.id}`, undefined, headers);
@@ -409,15 +414,17 @@ describe("agent conversations", () => {
       const colleagues = await ran("Hello", {
         userId: (await memberContext(ctx, "admin")).user.id,
       });
+      const malformed = saying(from, "Go on", "chs_short");
+      await refused(() => launch(malformed), "400 agent_conversation_id", refusedField);
       for (const body of [
-        saying(from, "Go on", "chs_short"),
         saying(colleagues, "Go on", chat),
         saying(await ran("Hello", { messageField: null }), "Go on", chat),
         saying(await ran("Hello", { clientTools: [] }), "Go on", chat),
         saying(await ran("Hello", { originChatSessionId: await seedConversation(ctx) }), "a", chat),
         saying(await ran("Hello", { originRunId: from.id, rootRunId: from.id }), "Go on", chat),
       ]) {
-        await refused(() => launch(body), "400 agent_conversation_id", refusedField);
+        const why = "400 invalid_request agent_conversation_id";
+        await refused(() => launch(body), why, refusalOn);
       }
       expect(await stored()).toEqual([]);
     });
@@ -560,8 +567,8 @@ describe("agent conversations", () => {
       const path = `/api/agents/${agent}/run?version=draft`;
       await refused(
         () => call("POST", path, opening(mintSessionId())),
-        "400 agent_conversation_id",
-        refusedField,
+        "400 agent_takes_no_message agent_conversation_id",
+        refusalOn,
       );
     });
 
@@ -582,8 +589,8 @@ describe("agent conversations", () => {
       const path = `/api/agents/${packageId}/run?version=draft`;
       await refused(
         () => call("POST", path, opening(mintSessionId()), headers),
-        "400 agent_conversation_id",
-        refusedField,
+        "400 agent_takes_no_message agent_conversation_id",
+        refusalOn,
       );
     });
 
@@ -632,8 +639,8 @@ describe("agent conversations", () => {
       for (const id of [chat, mintSessionId()]) {
         await refused(
           () => sendDraft({ ...next, agent_conversation_id: id }),
-          "400 agent_conversation_id",
-          refusedField,
+          "400 agent_takes_no_message agent_conversation_id",
+          refusalOn,
         );
       }
       await ended(sendDraft(next));
@@ -647,8 +654,8 @@ describe("agent conversations", () => {
       for (const id of [chat, mintSessionId()]) {
         await refused(
           () => answer(asking.id, { skipped: true, agent_conversation_id: id }),
-          "400 agent_conversation_id",
-          refusedField,
+          "400 agent_takes_no_message agent_conversation_id",
+          refusalOn,
         );
       }
       await ended(answer(asking.id, { skipped: true }));
@@ -733,8 +740,8 @@ describe("agent conversations", () => {
         await arrange();
         await refused(
           () => relaunchDraft(only, naming(chat)),
-          "400 agent_conversation_id",
-          refusedField,
+          "400 agent_takes_no_message agent_conversation_id",
+          refusalOn,
         );
         await ended(relaunchDraft(only));
         expect(await heads()).toEqual({ [chat]: only.id });
@@ -747,8 +754,8 @@ describe("agent conversations", () => {
       await redraft({ _meta: {} });
       await refused(
         () => relaunchDraft(next, naming(chat)),
-        "400 agent_conversation_id",
-        refusedField,
+        "400 agent_takes_no_message agent_conversation_id",
+        refusalOn,
       );
       await ended(relaunchDraft(next));
       expect(await heads()).toEqual({ [chat]: next.id });

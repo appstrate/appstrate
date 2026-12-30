@@ -370,11 +370,18 @@ describe("errorMessage", () => {
   it("says that a conversation's agent takes no message, not the server's English", async () => {
     await i18n.changeLanguage("fr");
     const err = await problem({
-      code: "invalid_request",
+      code: "agent_takes_no_message",
       detail: "Agent '@acme/x' takes no message in this space at the version launched",
       param: "agent_conversation_id",
     });
-    expect(errorMessage(err)).toBe(agentsFr["error.takesNoMessage"]);
+    expect(errorMessage(err)).toBe(fr["apiError.agent_takes_no_message"]);
+    // Another refusal of the same field is not said in its words.
+    const other = await problem({
+      code: "invalid_request",
+      detail: "Run 'run_1' takes no messages from you",
+      param: "agent_conversation_id",
+    });
+    expect(errorMessage(other)).not.toBe(errorMessage(err));
   });
 
   it("falls back to the generic sentence for a failure that says nothing", async () => {

@@ -26,8 +26,7 @@ import { updateSpacePackage } from "../services/space-packages.ts";
 import {
   readSettingLevels,
   scalarsInForce,
-  type OrgPackageSettings,
-  type SpacePackageSettings,
+  type SettingLevels,
 } from "../services/package-settings.ts";
 import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
 import {
@@ -325,8 +324,6 @@ export async function agentInputSchema(
   const { agent } = await resolveAgentRunVersion(loaded, selector);
   return asJSONSchemaObject(agent.manifest.input?.schema ?? { type: "object", properties: {} });
 }
-
-type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
 /** The model resource: the space's own choice (`null` inherits) beside its organization's, and the one in force. */
 function modelSetting({ space, organization }: SettingLevels) {

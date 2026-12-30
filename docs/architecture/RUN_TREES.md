@@ -179,8 +179,8 @@ the rest is read from the runs. An exchange holds as many as its people opened.
 - **It only goes to a run that takes a message** (`requestedConversation`,
   `services/request-run-launch.ts`; `agentTakesMessage`, `services/run-message.ts`): not to a personal
   assistant, nor to a version with no message field or one the space locks. A launch that names the
-  conversation is refused (`400`); one that does not, from the page of the run, launches its run and
-  leaves the conversation where it is.
+  conversation is refused (`400 agent_takes_no_message`); one that does not, from the page of the run,
+  launches its run and leaves the conversation where it is.
 - **Only its person moves it, and only from the dashboard's own session** (`fromDashboard`, decided at
   the door). Naming one asks for the chat's permissions and for reading one's runs, as going on with it
   does (`assertSendsInChat`). What an API key, MCP, the CLI, a schedule, a run or a colleague launches in the exchange

@@ -1224,7 +1224,6 @@
   "detail.activate": "Activate",
   "detail.deactivate": "Deactivate",
   "detail.draftReadOnly": "No published version: you are reading the author's work in progress. It cannot be run until a version is published.",
-  "error.takesNoMessage": "This agent no longer takes messages in this space: nothing was launched.",
   "error.draftNotWritable": "The draft is the author's working copy: only someone who can edit this package may run it. Run the latest published version instead.",
   "error.connectionLabelTaken": "Another connection of this integration already has this name: the agent addresses each connection by name, pick another one.",
   "error.connectionPinned": "A connection involved is named by an admin pin or a default, of the space or the organization: remove it from there first.",

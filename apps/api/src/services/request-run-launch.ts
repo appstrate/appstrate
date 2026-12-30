@@ -17,7 +17,7 @@ import { runs } from "@appstrate/db/schema";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
-import { internalError, invalidRequest } from "../lib/errors.ts";
+import { ApiError, internalError, invalidRequest } from "../lib/errors.ts";
 import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { presentOrUndefined } from "../lib/launch-schemas.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
@@ -169,10 +169,13 @@ async function requestedConversation(
   ]);
   if (owner !== null || !agentTakesMessage(agent.manifest, settings)) {
     if (id === undefined) return undefined;
-    throw invalidRequest(
-      `Agent '${agent.id}' takes no message in this space at the version launched`,
-      "agent_conversation_id",
-    );
+    throw new ApiError({
+      status: 400,
+      code: "agent_takes_no_message",
+      title: "Agent Takes No Message",
+      detail: `Agent '${agent.id}' takes no message in this space at the version launched`,
+      param: "agent_conversation_id",
+    });
   }
   if (id !== undefined) return { id, lastRunId, opens: rerun_from === undefined };
   return lastRunId === undefined ? undefined : { lastRunId };

@@ -1224,7 +1224,6 @@
   "detail.activate": "Activer",
   "detail.deactivate": "Désactiver",
   "detail.draftReadOnly": "Aucune version publiée : vous lisez le travail en cours de l'auteur. Il ne peut pas être lancé tant qu'une version n'est pas publiée.",
-  "error.takesNoMessage": "Cet agent ne prend plus de message dans cet espace : rien n'a été lancé.",
   "error.draftNotWritable": "Le brouillon est la copie de travail de l'auteur : seul quelqu'un qui peut modifier ce package peut le lancer. Lancez la dernière version publiée.",
   "error.connectionLabelTaken": "Une autre connexion de cette intégration porte déjà ce nom : l'agent désigne chaque connexion par son nom, choisissez-en un autre.",
   "error.connectionPinned": "Une connexion concernée est désignée par un épinglage admin ou un défaut, de l'espace ou de l'organisation : retirez-la de là d'abord.",
