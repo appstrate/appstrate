@@ -4050,8 +4050,8 @@ describe("the run tools of a turn", () => {
         [PDF_URI, "appfile://file_photo_png"],
       ],
       [
-        "a file its extension and its size suit",
-        takes({ doc: fileField("*/*") }, { accept: ".docx,.PDF", max_size: 1000 }),
+        "a file its extension and its size suit, whatever type the field declares",
+        takes({ doc: fileField("image/*") }, { accept: ".docx,.PDF", max_size: 1000 }),
         [pdf],
         PDF_URI,
       ],
@@ -4125,7 +4125,7 @@ describe("the run tools of a turn", () => {
         "a media type the field does not declare",
         takes({ doc: fileField("application/pdf") }),
         [photo],
-        { "photo.png": "`doc` takes `application/pdf` only" },
+        { "photo.png": "`doc` takes `application/pdf,.pdf` only" },
       ],
       [
         "a type the field does not accept",
@@ -4162,7 +4162,7 @@ describe("the run tools of a turn", () => {
         "one file of two that does not suit",
         takes({ doc: fileField("application/pdf") }),
         [photo, pdf],
-        { "photo.png": "`doc` takes `application/pdf` only" },
+        { "photo.png": "`doc` takes `application/pdf,.pdf` only" },
         PDF_URI,
       ],
     ];

@@ -2,7 +2,7 @@
 
 /** Which files of a message the assistant hands over to an agent with it. */
 
-import { fileFieldLimits, fileMatchesAccept, fileRefusal, isFileField } from "@appstrate/core/form";
+import { fileFieldLimits, fileRefusal, isFileField } from "@appstrate/core/form";
 import { formatBytes } from "@appstrate/core/format";
 import type { AgentLaunchInput } from "@appstrate/core/input-resolution";
 import { normalizeMime } from "@appstrate/core/mime";
@@ -45,7 +45,6 @@ export function placeFiles(
   }
 
   const { multiple, maxFiles, ...limits } = fileFieldLimits(prop, input.file_constraints?.[key]);
-  const mediaType = fileMediaType(multiple ? [prop.items].flat()[0] : prop);
   const taken = files.filter((part) => {
     const file = {
       name: part.name ?? "",
@@ -53,10 +52,9 @@ export function placeFiles(
       // Every file of a stored message has its size.
       size: part.size ?? 0,
     };
-    const refusal = fileMatchesAccept(file, mediaType) ? fileRefusal(file, limits) : "type";
+    const refusal = fileRefusal(file, limits);
     if (refusal === "type") {
-      const types = [mediaType, limits.accept].filter(Boolean).map((type) => `\`${type}\``);
-      leaveOut([part], `\`${key}\` takes ${types.join(" and ")} only`);
+      leaveOut([part], `\`${key}\` takes \`${limits.accept}\` only`);
     } else if (refusal === "size") {
       leaveOut([part], `it is over the ${formatBytes(limits.maxSize!)} \`${key}\` takes`);
     }
@@ -69,12 +67,4 @@ export function placeFiles(
   if (taken.length === 0) return { values: {}, notSent };
   const uris = taken.map(({ uri }) => uri);
   return { values: { [key]: multiple ? uris : uris[0]! }, notSent };
-}
-
-/** The media type a file node declares, as an `accept`: empty when it takes any file. */
-function fileMediaType(node: unknown): string {
-  const { contentMediaType } = node as { contentMediaType?: unknown };
-  const declared = typeof contentMediaType === "string" ? normalizeMime(contentMediaType) : "";
-  // AFPS §5.2: how a field that takes any file type is declared.
-  return declared === "application/octet-stream" ? "" : declared;
 }
