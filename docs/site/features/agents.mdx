@@ -154,7 +154,7 @@ Tools are not listed in the prompt. The model discovers them through MCP, each t
 
 ### Input
 
-`input.schema` describes what a run takes. A field can be a file (`format: "uri"` with a `contentMediaType`), in which case the caller passes an `upload://` or `appfile://` reference or an inline data URI (see [Files](/features/files)).
+`input.schema` describes what a run takes. A field can be a file (`format: "uri"` with a `contentMediaType`), in which case the caller passes an `upload://` or `appfile://` reference or an inline data URI (see [Files](/features/files)). The web app takes the files of that media type only, or those `input.file_constraints` accepts when the agent sets an `accept` there; `application/octet-stream` takes any file (Preview).
 
 Values resolve in this order, last one wins:
 
