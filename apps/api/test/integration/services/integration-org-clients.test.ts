@@ -16,6 +16,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, memberContext, type TestContext } from "../../helpers/auth.ts";
 import { heldTransactions, waitsOn } from "../../helpers/pg-locks.ts";
+import { statementsOf } from "../../helpers/query-plans.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 import {
   WHOLE_ORG_ACCESS,
@@ -196,34 +197,6 @@ describe("integration OAuth clients by reach", () => {
   });
 
   afterEach(() => __resetSystemIntegrationsForTest());
-
-  /**
-   * Runs `fn`, counting the SQL statements every database session prepares meanwhile and the bind
-   * parameters of the largest one, of those `unbounded` does not match.
-   */
-  async function countStatements<T>(
-    fn: () => Promise<T>,
-    unbounded?: RegExp,
-  ): Promise<{ count: number; maxParams: number; result: T }> {
-    const session = Object.getPrototypeOf((db as unknown as { session: object }).session) as {
-      prepareQuery: (...args: unknown[]) => unknown;
-    };
-    const prepare = session.prepareQuery;
-    let count = 0;
-    let maxParams = 0;
-    session.prepareQuery = function (this: unknown, ...args: unknown[]) {
-      count += 1;
-      const query = args[0] as { sql: string; params: unknown[] };
-      if (!unbounded?.test(query.sql)) maxParams = Math.max(maxParams, query.params.length);
-      return prepare.apply(this, args);
-    };
-    try {
-      const result = await fn();
-      return { count, maxParams, result };
-    } finally {
-      session.prepareQuery = prepare;
-    }
-  }
 
   /** The space of `scope` chooses `clientId` as its default for the auth. */
   async function chooseFor(scope: SpaceScope, clientId: string): Promise<void> {
@@ -2162,9 +2135,10 @@ describe("integration OAuth clients by reach", () => {
             named.push(schedule.id);
           }
         }
-        const { count, maxParams, result } = await countStatements(() =>
-          set(client, access(), FULL, new Set(left)),
-        );
+        let result!: Awaited<ReturnType<typeof set>>;
+        const statements = await statementsOf(async () => {
+          result = await set(client, access(), FULL, new Set(left));
+        });
         expect(result.disabledScheduleIds.toSorted()).toEqual(named.toSorted());
         const kept = await db
           .select({ spaceId: integrationConnectionShares.spaceId })
@@ -2175,7 +2149,10 @@ describe("integration OAuth clients by reach", () => {
           )
           .where(eq(integrationConnections.clientRef, client));
         expect(kept).toEqual([]);
-        return { count, maxParams };
+        return {
+          count: statements.length,
+          maxParams: Math.max(...statements.map(({ params }) => params.length)),
+        };
       };
       const small = await narrowWith(3, 3);
       const large = await narrowWith(8, 12);

@@ -2234,7 +2234,7 @@ export async function deletePackageRuns(
     // is what makes that independent of the lock rather than reliant on it.
     const deleted = await tx
       .delete(runs)
-      .where(inArray(runs.id, runIds))
+      .where(and(eq(runs.orgId, scope.orgId), inIds(runs.id, runIds)))
       .returning({ id: runs.id });
     return { deleted: deleted.length, messagesKept };
   });

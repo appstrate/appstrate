@@ -30,8 +30,9 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { statementsOf } from "../../helpers/query-plans.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
-import { runs, storageDeletionJobs } from "@appstrate/db/schema";
+import { fileLinks, files, runs, storageDeletionJobs } from "@appstrate/db/schema";
 import { deletePackageRuns } from "../../../src/services/state/runs.ts";
 import { seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import {
@@ -129,6 +130,42 @@ describe("deletePackageRuns", () => {
     expect(await deletePackageRuns(scope(), PACKAGE_ID)).toEqual({ deleted: 1, messagesKept: 1 });
     const surviving = await db.select({ id: runs.id }).from(runs).where(eq(runs.orgId, ctx.orgId));
     expect(surviving.map((r) => r.id)).toEqual([message.id]);
+  });
+
+  it("runs the same statements, however many runs and files there are", async () => {
+    const READER = "@delruns/reader";
+    await seedPackage({ id: READER, orgId: ctx.orgId });
+    const { orgId, defaultSpaceId: spaceId } = ctx;
+
+    /** What deleting `count` runs executes, one of the two files of each still read by another run. */
+    async function sqlFor(count: number): Promise<string[]> {
+      const reader = await seedRun({ packageId: READER, orgId, spaceId, status: "success" });
+      for (let n = 0; n < count; n++) {
+        const runId = await seed("success");
+        const file = (name: string) => ({
+          id: `${runId}_${name}`,
+          orgId,
+          spaceId,
+          runId,
+          purpose: "agent_output" as const,
+          storageKey: `files/${runId}/${name}`,
+          name,
+          mime: "text/plain",
+          size: 1,
+          sha256: name,
+        });
+        const kept = file("kept");
+        await db.insert(files).values([file("dropped"), kept]);
+        await db.insert(fileLinks).values({ orgId, fileId: kept.id, consumerRunId: reader.id });
+      }
+      const statements = await statementsOf(() => deletePackageRuns(scope(), PACKAGE_ID));
+      return statements
+        .map((statement) => statement.sql)
+        .filter((text) => !text.startsWith('insert into "storage_deletion_jobs"'));
+    }
+
+    expect(await sqlFor(3)).toEqual(await sqlFor(1));
+    expect(await db.$count(files)).toBe(4);
   });
 
   it("deletes runs of the requested package only", async () => {

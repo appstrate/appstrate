@@ -12,7 +12,10 @@ it("statementsOf records what `run` asks, never what the process asks meanwhile"
     await db.execute(sql`SELECT 'first'`);
     started.resolve();
     await elsewhere;
-    await db.execute(sql`SELECT 'last'`);
+    await db.transaction((tx) => tx.execute(sql`SELECT 'in a transaction'`));
   });
-  expect(statements.map((statement) => statement.sql)).toEqual(["SELECT 'first'", "SELECT 'last'"]);
+  expect(statements.map((statement) => statement.sql)).toEqual([
+    "SELECT 'first'",
+    "SELECT 'in a transaction'",
+  ]);
 });
