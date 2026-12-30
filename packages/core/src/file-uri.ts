@@ -66,9 +66,10 @@ export const AGENT_OUTPUT_FILE_PURPOSE = "agent_output";
  *
  * - `purpose` alone is wrong because `GET /api/files?runId=X` deliberately
  *   answers the run's whole CONTAINER: it ORs `files.run_id = X` with the ids
- *   extracted from `runs.input`, so a file chained in from an earlier run via
- *   `appfile://` is listed there while still carrying `purpose: "agent_output"`
- *   — it was produced by that earlier run, and is an INPUT to this one.
+ *   extracted from `runs.input` and the files of `runs.message`, so a file
+ *   chained in from an earlier run via `appfile://` is listed there while still
+ *   carrying `purpose: "agent_output"` — it was produced by that earlier run,
+ *   and is an INPUT to this one.
  * - `runId` alone is wrong because an upload made FOR this run is committed
  *   with `purpose: "user_upload"` AND that run's id
  *   (`apps/api/src/services/files.ts`), so matching the id alone would call the

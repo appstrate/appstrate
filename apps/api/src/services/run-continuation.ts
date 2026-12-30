@@ -42,7 +42,10 @@ export interface ConversationTurn {
   modelId: string | null;
   /** The connection that served it; `null` for a platform key or an alias. */
   modelCredentialId: string | null;
-  /** The values of its input that name a file: by its `appfile://` URI, or sent inline. */
+  /**
+   * What names a file it was given: the values of its input, by an `appfile://` URI or sent inline,
+   * then the addresses of its message's.
+   */
   fileValues: string[];
 }
 
@@ -168,7 +171,8 @@ async function launchesVersion(
 
 /** {@link ConversationTurn.fileValues}, and not the whole input, of up to 10 MiB, of every turn. */
 const FILE_VALUES = sql<string[]>`COALESCE(jsonb_path_query_array(${runs.input},
-  '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)`;
+  '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)
+  || COALESCE(jsonb_path_query_array(${runs.message}, '$.files[*].uri'), '[]'::jsonb)`;
 
 type Exchange = { id: string; exchangeId: string | null };
 

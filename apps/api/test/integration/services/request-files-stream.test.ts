@@ -31,6 +31,7 @@ import { createFileFromUpload, createFileFromStream } from "../../../src/service
 import { _resetCacheForTesting } from "@appstrate/env";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
 import { readRunFilesManifest } from "../../helpers/files.ts";
+import { requestedAgent } from "../../helpers/requested-agent.ts";
 import { processStorageDeletionJobs } from "../../../src/services/storage-deletion.ts";
 import { uploadFile as storagePut, fileExists as storageExists } from "@appstrate/db/storage";
 import { ApiError } from "../../../src/lib/errors.ts";
@@ -148,9 +149,12 @@ async function parseReplay(
   agentPackageId = AGENT,
 ) {
   const replayed = await resolveReplayedRun(c, rerunFrom, agentPackageId);
-  return resolveRequest(requestInputCaller(c), { input: undefined, replayed }, runId, {
-    inputSchema: schema,
-  });
+  return resolveRequest(
+    requestInputCaller(c),
+    { input: undefined, replayed },
+    runId,
+    requestedAgent(schema),
+  );
 }
 
 describe("resolveRequest — streamed file consume", () => {
@@ -170,14 +174,14 @@ describe("resolveRequest — streamed file consume", () => {
       requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
       { input: { doc: `upload://${id}` } },
       runId,
-      { inputSchema: fileSchema },
+      requestedAgent(fileSchema),
     );
 
     // Metadata surfaced, no buffer.
     expect(result.uploadedFiles).toHaveLength(1);
     const file = result.uploadedFiles![0]!;
     expect(file).toMatchObject({
-      fieldName: "doc",
+      origin: { kind: "field", name: "doc" },
       name: "file.pdf",
       type: "application/pdf",
       size: PDF_BYTES.length,
@@ -215,7 +219,7 @@ describe("resolveRequest — streamed file consume", () => {
         requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       ),
     ).rejects.toMatchObject({ status: 400 });
 
@@ -245,7 +249,7 @@ describe("resolveRequest — streamed file consume", () => {
         requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       ),
     ).rejects.toMatchObject({ status: 400 });
 
@@ -276,7 +280,7 @@ describe("resolveRequest — streamed file consume", () => {
         requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       );
     } catch (e) {
       thrown = e;
@@ -309,7 +313,14 @@ describe("resolveRequest — streamed file consume", () => {
           resolveFiles: () => Promise.reject(new Error("unreadable")),
         },
         runId,
-        [{ fieldName: "doc", uri: "upload://upl_stream_continued_1", kind: "upload" }],
+        [
+          {
+            origin: { kind: "field", name: "doc" },
+            member: "doc",
+            uri: "upload://upl_stream_continued_1",
+            kind: "upload",
+          },
+        ],
         {
           isReplay: false,
           continuation: {
@@ -356,7 +367,7 @@ describe("resolveRequest — streamed file consume", () => {
           requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
           { input: { doc: `upload://${id}`, pages: "many" } },
           runId,
-          { inputSchema },
+          requestedAgent(inputSchema),
         ),
       ).rejects.toMatchObject(PARAMETERS_REFUSED);
 
@@ -375,7 +386,7 @@ describe("resolveRequest — streamed file consume", () => {
             requestInputCaller(fakeCtx({ ...scope, user: ctx.user, permissions: READS_FILES })),
             { input: { doc, pages: "many" } },
             `run_${crypto.randomUUID()}`,
-            { inputSchema },
+            requestedAgent(inputSchema),
           ),
         ).rejects.toMatchObject(PARAMETERS_REFUSED);
       }
@@ -427,7 +438,7 @@ describe("resolveRequest — appfile:// cross-actor ACL (S2)", () => {
         ),
         { input: { doc: `appfile://${docA.id}` } },
         newRunId,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       ),
     ).rejects.toMatchObject({ status: 404 });
   });
@@ -454,7 +465,7 @@ describe("resolveRequest — appfile:// cross-actor ACL (S2)", () => {
         ),
         { input: { doc: `appfile://${docA.id}` } },
         `run_${crypto.randomUUID()}`,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       ),
     ).rejects.toMatchObject({ status: 404 });
   });
@@ -479,7 +490,7 @@ describe("resolveRequest — appfile:// cross-actor ACL (S2)", () => {
       ),
       { input: { doc: `appfile://${docA.id}` } },
       newRunId,
-      { inputSchema: fileSchema },
+      requestedAgent(fileSchema),
     );
     expect(result.uploadedFiles).toHaveLength(1);
   });
@@ -509,7 +520,7 @@ describe("resolveRequest — appfile:// cross-actor ACL (S2)", () => {
       ),
       { input: { doc: `appfile://${agentDoc.id}` } },
       newRunId,
-      { inputSchema: fileSchema },
+      requestedAgent(fileSchema),
     );
     expect(result.uploadedFiles).toHaveLength(1);
   });
@@ -544,7 +555,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
     // materialization the run pipeline commits once the run row exists).
     expect(result.uploadedFiles).toHaveLength(1);
     expect(result.uploadedFiles![0]).toMatchObject({
-      fieldName: "doc",
+      origin: { kind: "field", name: "doc" },
       name: "file.pdf",
       size: PDF_BYTES.length,
     });
@@ -584,7 +595,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
       ),
       { input: { doc: `appfile://${doc.id}` } },
       newRunId,
-      { inputSchema: fileSchema },
+      requestedAgent(fileSchema),
     );
     expect(result.uploadedFiles).toHaveLength(1);
     expect(result.pendingFiles).toBeUndefined(); // appfile:// is not re-materialized
@@ -608,7 +619,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
         ),
         { input: { doc: `appfile://${doc.id}` } },
         `run_${crypto.randomUUID()}`,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       ),
     ).rejects.toMatchObject({ status: 404 });
 
@@ -625,7 +636,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
         ),
         { input: { doc: `appfile://${doc.id}` } },
         `run_${crypto.randomUUID()}`,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       ),
     ).rejects.toMatchObject({ status: 404 });
   });
@@ -647,7 +658,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
           requestInputCaller(fakeCtx({ ...scope, user: { id: ctx.user.id } })),
           { input: { doc: `upload://${id}` } },
           `run_${crypto.randomUUID()}`,
-          { inputSchema: fileSchema },
+          requestedAgent(fileSchema),
         ),
       ).rejects.toMatchObject({ status: 403, code: "storage_limit_exceeded" });
       // The upload was never consumed (rejected pre-stream) and no file exists.
@@ -777,7 +788,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
         requestInputCaller(fakeCtx(scope)),
         { input: { doc: "data:application/pdf;name=report.pdf;base64," } },
         `run_${crypto.randomUUID()}`,
-        { inputSchema: fileSchema },
+        requestedAgent(fileSchema),
       ),
     ).rejects.toMatchObject({ status: 400 });
   });
@@ -906,7 +917,7 @@ describe("resolveRequest — colliding file names (workspace-name hardening)", (
       requestInputCaller(fakeCtx({ ...scope, user: { id: actor.id }, permissions: READS_FILES })),
       { input: { docs: [`upload://${uploadId}`, `appfile://${doc.id}`, inlineUri] } },
       runId,
-      { inputSchema: arrayFileSchema },
+      requestedAgent(arrayFileSchema),
     );
 
     // All three files surfaced, all keeping their human display name.

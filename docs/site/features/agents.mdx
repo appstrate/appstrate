@@ -201,6 +201,10 @@ A save that adds a member Appstrate does not know there is refused, with the for
 
 Another platform that runs AFPS agents may ignore this part of the manifest, and so run an agent whose message is required without one. The web app says so before you publish such an agent.
 
+A launch sends it in [`message`](/features/runs#from-the-api), beside `input`, and the run returns it under the same name, with the address, name, type and size of each file. It is recorded as it was sent: the input settings of the agent do not apply to it. An input field called `message` is another thing.
+
+Whoever can read the agent reads the message of its runs. Without `agents:read`, people read the message they wrote from the dashboard; for any other one the run says `message_withheld: true`, and `message` is `null`. Its files show their name and type only to the person who launched the run: for anyone else, each is called `file`.
+
 #### An agent people talk to
 
 An agent people talk to answers one message per run (Preview). Declare no `output.schema`: the last message of the run is its reply, as text. Launch each following message as a run that [continues the previous one](/features/continuing-runs): it already holds the whole conversation, so the agent needs no field for the earlier answers or for its progress.

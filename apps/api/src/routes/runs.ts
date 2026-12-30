@@ -48,6 +48,7 @@ import {
   connectionOverridesSchema,
   dependencyOverridesSchema,
   runInputSchema,
+  runMessageSchema,
 } from "../lib/launch-schemas.ts";
 import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
@@ -114,9 +115,10 @@ const agentConversationIdSchema = z
  */
 export const runAgentBodySchema = z
   .object({
+    message: runMessageSchema.optional(),
     input: runInputSchema.optional(),
     /**
-     * Replay a prior run, under its persisted input or the `input` beside it. Emptiness is
+     * Replay a prior run, under its recorded message and input or the ones sent beside. Emptiness is
      * checked in `resolveReplayedRun`, which owns the message naming the field.
      */
     rerun_from: z.string().optional(),
@@ -147,6 +149,7 @@ const inlineRunBodySchema = z
   .object({
     manifest: z.unknown().overwrite(toPgSafe).optional(),
     prompt: z.unknown().overwrite(toPgSafe).optional(),
+    message: runMessageSchema.optional(),
     input: runInputSchema.optional(),
     modelId: z.string().nullable().optional(),
     generation: modelGenerationSettingsSchema.optional(),

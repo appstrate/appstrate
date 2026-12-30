@@ -10,6 +10,7 @@
  * internals.
  */
 
+import type { LaunchMessage } from "./agent-message.ts";
 import type { SidecarLaunchSpec } from "./sidecar-types.ts";
 import type { ModelGenerationSettings } from "./model-generation.ts";
 
@@ -219,6 +220,8 @@ export interface SandboxBackendRegistration {
 export interface InlineRunBody {
   manifest?: unknown;
   prompt?: unknown;
+  /** What is said to the agent, when `manifest` declares that it takes a message. */
+  message?: LaunchMessage;
   input?: Record<string, unknown>;
   /** The finished inline run this one continues: `prompt` then says what is new. */
   previous_response_id?: string;

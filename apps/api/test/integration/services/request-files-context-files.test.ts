@@ -122,14 +122,17 @@ describe("resolveRequest — reserved context-files field", () => {
       requestInputCaller(fakeCtx(scope, ctx.user.id)),
       { input: undefined },
       runId,
-      { inputSchema: manifest.input!.schema, injected: inputPatch },
+      { agent: { id: manifest.name, manifest }, injected: inputPatch },
     );
 
     // Announced: the file metadata the prompt builder renders as
     // `./files/<workspaceName>` lines.
     expect(parsed.uploadedFiles).toHaveLength(2);
     expect(parsed.uploadedFiles!.map((f) => f.name).sort()).toEqual(["report.md", "research.json"]);
-    expect(parsed.uploadedFiles!.every((f) => f.fieldName === CONTEXT_FILES_FIELD)).toBe(true);
+    expect(parsed.uploadedFiles!.map((f) => f.origin)).toEqual([
+      { kind: "context" },
+      { kind: "context" },
+    ]);
 
     // Mounted: the bytes really landed in the run workspace.
     const stream = await downloadRunFileStream(runId, "research.json");
@@ -180,7 +183,7 @@ describe("resolveRequest — reserved context-files field", () => {
       requestInputCaller(fakeCtx(scope, ctx.user.id)),
       { input: undefined },
       runId,
-      { inputSchema: manifest.input!.schema, injected: inputPatch },
+      { agent: { id: manifest.name, manifest }, injected: inputPatch },
     );
 
     expect(parsed.uploadedFiles).toHaveLength(COUNT);
@@ -220,7 +223,7 @@ describe("resolveRequest — reserved context-files field", () => {
         ),
         { input: undefined },
         runId,
-        { inputSchema: manifest.input!.schema, injected: inputPatch },
+        { agent: { id: manifest.name, manifest }, injected: inputPatch },
       ),
     ).rejects.toMatchObject({ status: 404 });
 
@@ -238,7 +241,7 @@ describe("resolveRequest — reserved context-files field", () => {
         requestInputCaller(fakeCtx({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, ctx.user.id)),
         { input: undefined },
         `run_${crypto.randomUUID()}`,
-        { inputSchema: manifest.input!.schema, injected: inputPatch },
+        { agent: { id: manifest.name, manifest }, injected: inputPatch },
       ),
     ).rejects.toMatchObject({ status: 404 });
   });

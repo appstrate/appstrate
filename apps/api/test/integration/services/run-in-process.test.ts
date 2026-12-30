@@ -1379,14 +1379,14 @@ describe("the run's input files", () => {
       buildPlan({
         files: [
           {
-            fieldName: "doc",
+            origin: { kind: "field", name: "doc" },
             name: "notes.txt",
             workspaceName: "notes.txt",
             type: "text/plain",
             size: new TextEncoder().encode(text).length,
           },
           {
-            fieldName: "picture",
+            origin: { kind: "field", name: "picture" },
             name: "photo.png",
             workspaceName: "photo.png",
             type: "image/png",
@@ -3474,7 +3474,7 @@ describe.skipIf(process.env.TEST_DOCKER !== "1")("a run in a real sandbox (Docke
       integrations: specs,
       files: [
         {
-          fieldName: "dataset",
+          origin: { kind: "field", name: "dataset" },
           name: "dataset.bin",
           workspaceName: "dataset.bin",
           type: "application/octet-stream",

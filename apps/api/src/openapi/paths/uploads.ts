@@ -12,7 +12,7 @@ export const uploadsPaths = {
         "Reserves an upload and returns a signed URL that takes the file. To give a file to an agent:\n\n" +
         "1. Call this operation with the file's `name`, its exact `size` in bytes and its `mime`. The answer carries a `uri`, a signed `url` and the `headers` to send.\n" +
         "2. `PUT` the raw bytes to `url` (not multipart), with exactly those `headers`. The body must be `size` bytes long.\n" +
-        "3. Call `runAgent` with `uri` as the value of the file field.\n\n" +
+        "3. Call `runAgent` with `uri` as the value of the file field, or in `message.files` for an agent whose message takes attachments.\n\n" +
         "A small file (up to 4 MiB decoded) can skip this: put it in the `runAgent` input as `data:<mime>;name=<filename>;base64,<payload>`.\n\n" +
         "**Checks.** When the run starts, the number of bytes must equal `size`, and the content of a binary type must match `mime`.\n\n" +
         "**One `PUT`.** Once a file is stored, a second `PUT` cannot replace it, whichever storage mode the URL points at. If the first run to use the file refuses it, the file is discarded and the URL takes it again until it expires.\n\n" +
@@ -83,8 +83,8 @@ export const uploadsPaths = {
                   uri: {
                     type: "string",
                     description:
-                      "Reference to embed in the agent's file-typed input field on `runAgent` " +
-                      "(e.g. `upload://upl_xxx`).",
+                      "Reference to embed in the agent's file-typed input field on `runAgent`, or in its " +
+                      "`message.files` (e.g. `upload://upl_xxx`).",
                   },
                   url: {
                     type: "string",

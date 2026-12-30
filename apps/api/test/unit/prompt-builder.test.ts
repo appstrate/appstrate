@@ -390,14 +390,14 @@ const DOCUMENTS: Partial<PromptContext> = {
   spawnedIntegrations: ["@org/github"],
   files: [
     {
-      fieldName: "data",
+      origin: { kind: "field", name: "data" },
       name: "data.csv",
       workspaceName: "data.csv",
       type: "text/csv",
       size: 5120,
     },
     {
-      fieldName: "scan",
+      origin: { kind: "field", name: "scan" },
       name: "scan.pdf",
       workspaceName: "scan.pdf",
       type: "application/pdf",
@@ -852,7 +852,7 @@ describe("buildEnrichedPrompt — files", () => {
     const ctx = baseContext({
       files: [
         {
-          fieldName: "doc",
+          origin: { kind: "field", name: "doc" },
           name: "report.pdf",
           workspaceName: "report.pdf",
           type: "application/pdf",
@@ -861,7 +861,7 @@ describe("buildEnrichedPrompt — files", () => {
         // Display name collides with the first — its unique workspace name is
         // what appears in the on-disk path.
         {
-          fieldName: "doc2",
+          origin: { kind: "field", name: "doc2" },
           name: "report.pdf",
           workspaceName: "report-2.pdf",
           type: "text/csv",
@@ -889,7 +889,7 @@ describe("buildEnrichedPrompt — files", () => {
     const ctx = baseContext({
       files: [
         {
-          fieldName: "_context_files",
+          origin: { kind: "context" },
           name: "research.json",
           workspaceName: "research.json",
           type: "application/json",

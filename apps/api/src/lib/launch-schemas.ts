@@ -12,11 +12,13 @@
  *   - `dependency_overrides`: the agent run, the remote run and schedules take
  *     {@link dependencyOverridesSchema}; an inline run declares none, its
  *     manifest stating its own versions.
+ *   - `message`: the agent run and the inline run take {@link runMessageSchema}.
  *   - `input`: the agent run, the inline run and the remote run take
  *     {@link runInputSchema}; the Responses API reads its JSON text with it.
  */
 
 import { z } from "zod";
+import { launchMessageSchema } from "@appstrate/core/agent-message";
 import {
   collectOverridableDependencyIds,
   parseManifestIntegrations,
@@ -33,6 +35,11 @@ import { VERSION_SELECTOR_DRAFT } from "../services/agent-version-resolver.ts";
 export function presentOrUndefined<T extends object>(value: T | undefined): T | undefined {
   return value && Object.keys(value).length > 0 ? value : undefined;
 }
+
+/** What is said to the agent, its text made storable. */
+export const runMessageSchema = launchMessageSchema.extend({
+  text: z.string().overwrite(toPgSafe).optional(),
+});
 
 /** A run's input: an object made storable, less a `__proto__` key, which a record parse drops. */
 export const runInputSchema = z.record(z.string(), z.unknown()).overwrite(toPgSafe);

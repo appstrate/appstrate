@@ -98,16 +98,16 @@ continue a run of any tree, or of none.
   that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
   and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.
-  `rerun_from`, which gives the new run the input of the old one, or the `input` sent in its place,
-  asks the same of the run it names. It refuses a run launched with an application's tools, or with
-  its results of their calls (`409 run_has_client_tools`): an input is all it replays. One that
-  answered a question gives that answer again, and takes no `input` (`409 run_already_answered`): it
-  would be a second answer.
+  `rerun_from`, which gives the new run the message and the input of the old one, or those sent in
+  their place, asks the same of the run it names. It refuses a run launched with an application's
+  tools, or with its results of their calls (`409 run_has_client_tools`): a message and an input are
+  all it replays. One that answered a question gives that answer again, and takes neither a `message`
+  nor an `input` (`409 run_already_answered`): it would be a second answer.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
 - A remote run refuses it: its loop is not the platform's. A conversation of inline runs
-  can be continued until the first of them is purged of its manifest, prompt and transcript
+  can be continued until the first of them is purged of its manifest, prompt, message and transcript
   (`INLINE_RUN_LIMITS.retention_days`, `services/inline-compaction.ts`).
 - **The results of client tools open the new run.** When the run continued handed calls over to the
   application that launched it, that application's results are the opening entries of the new run: one
@@ -183,8 +183,9 @@ the rest is read from the runs. An exchange holds as many as its people opened.
 - **Its messages are the runs of its branch since it was opened**: the run it started from is none, the
   one of a first message that continues nothing is one. The read of one run names it to its person
   (`agent_conversation_id`, `conversationOfRun`).
-- **Its name is the person's own words**: the text of its first message, when `runs.authored_fields` says
-  they wrote it ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
+- **Its name is the person's own words**: the text of its first message, when the run records that they
+  wrote it (`runs.message_authored`, `runs.authored_fields` for a message field:
+  [RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
   With none, it has no name. No run carries the name, nor does the search of Runs match it.
 - **It goes with its runs**, its space or its person ([ASSISTANT.md](ASSISTANT.md#when-its-owner-leaves)),
   and stays when its agent is deleted, as the runs do. Taking it out of the chat deletes the row and no

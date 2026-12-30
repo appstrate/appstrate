@@ -21,6 +21,7 @@ import { resolveRequest } from "../../../src/services/request-resolution.ts";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
 import { withEnv } from "../../helpers/env.ts";
 import { readRunFilesManifest } from "../../helpers/files.ts";
+import { requestedAgent } from "../../helpers/requested-agent.ts";
 import { uploadFile as storagePut } from "@appstrate/db/storage";
 import { getEnv } from "@appstrate/env";
 import { ApiError } from "../../../src/lib/errors.ts";
@@ -100,13 +101,13 @@ describe("resolveRequest — inline data: URIs", () => {
       requestInputCaller(fakeCtx(scope)),
       { input: { doc: uri } },
       runId,
-      { inputSchema: singleTextSchema },
+      requestedAgent(singleTextSchema),
     );
 
     // Unnamed text/plain → named after the field with a .txt extension.
     expect(result.uploadedFiles).toEqual([
       {
-        fieldName: "doc",
+        origin: { kind: "field", name: "doc" },
         name: "doc.txt",
         workspaceName: "doc.txt",
         type: "text/plain",
@@ -135,12 +136,12 @@ describe("resolveRequest — inline data: URIs", () => {
       requestInputCaller(fakeCtx(scope)),
       { input: { doc: uri } },
       runId,
-      { inputSchema: singlePdfSchema },
+      requestedAgent(singlePdfSchema),
     );
 
     expect(result.uploadedFiles).toEqual([
       {
-        fieldName: "doc",
+        origin: { kind: "field", name: "doc" },
         name: "invoice.pdf",
         workspaceName: "invoice.pdf",
         type: "application/pdf",
@@ -161,9 +162,12 @@ describe("resolveRequest — inline data: URIs", () => {
     const uri = `data:application/pdf;base64,${TEXT_BYTES.toString("base64")}`;
     let thrown: unknown;
     try {
-      await resolveRequest(requestInputCaller(fakeCtx(scope)), { input: { doc: uri } }, runId, {
-        inputSchema: singlePdfSchema,
-      });
+      await resolveRequest(
+        requestInputCaller(fakeCtx(scope)),
+        { input: { doc: uri } },
+        runId,
+        requestedAgent(singlePdfSchema),
+      );
     } catch (e) {
       thrown = e;
     }
@@ -185,7 +189,7 @@ describe("resolveRequest — inline data: URIs", () => {
         requestInputCaller(fakeCtx(scope)),
         { input: { docs: Array(getEnv().RUN_MAX_FILES + 1).fill(uri) } },
         `run_${crypto.randomUUID()}`,
-        { inputSchema: arrayFileSchema },
+        requestedAgent(arrayFileSchema),
       ),
     ).rejects.toMatchObject({ code: "file_count_exceeded" });
   });
@@ -198,9 +202,12 @@ describe("resolveRequest — inline data: URIs", () => {
 
     await withEnv({ WORKSPACE_MAX_FILES_BYTES: String(2 * PDF_BYTES.length - 1) }, () =>
       expect(
-        resolveRequest(requestInputCaller(fakeCtx(scope)), { input: { docs: [uri, uri] } }, runId, {
-          inputSchema: arrayFileSchema,
-        }),
+        resolveRequest(
+          requestInputCaller(fakeCtx(scope)),
+          { input: { docs: [uri, uri] } },
+          runId,
+          requestedAgent(arrayFileSchema),
+        ),
       ).rejects.toMatchObject({ code: "payload_too_large" }),
     );
     expect(await readDoc(runId, "a.pdf")).toBeNull();
@@ -232,12 +239,12 @@ describe("resolveRequest — inline data: URIs", () => {
       requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
       { input: { docs: [`upload://${uploadId}`, inlineUri] } },
       runId,
-      { inputSchema: arrayFileSchema },
+      requestedAgent(arrayFileSchema),
     );
 
     expect(result.uploadedFiles).toEqual([
       {
-        fieldName: "docs",
+        origin: { kind: "field", name: "docs" },
         name: "file.pdf",
         workspaceName: "file.pdf",
         type: "application/pdf",
@@ -245,7 +252,7 @@ describe("resolveRequest — inline data: URIs", () => {
       },
       // Unnamed inline array entry → field name + index suffix + sniffed extension.
       {
-        fieldName: "docs",
+        origin: { kind: "field", name: "docs" },
         name: "docs-1.pdf",
         workspaceName: "docs-1.pdf",
         type: "application/pdf",

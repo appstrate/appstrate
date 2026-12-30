@@ -14,8 +14,12 @@ import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 
 export type { ToolMeta, TokenUsage };
 
+/** How a run is given a file: with its message, in a field of its input, or as an inline run's context. */
+export type FileOrigin =
+  { kind: "message" } | { kind: "field"; name: string } | { kind: "context" };
+
 /**
- * Reference to an input file surfaced to a run — field, filename, MIME, and
+ * Reference to an input file surfaced to a run — origin, filename, MIME, and
  * size. File bytes are streamed into the run workspace during upload-consume,
  * so this carries metadata only (no content).
  *
@@ -25,8 +29,8 @@ export type { ToolMeta, TokenUsage };
  * and the files manifest are both keyed on it (see run-file-naming.ts).
  */
 export interface FileReference {
-  /** The input field that names it; absent for a file given back. */
-  fieldName?: string;
+  /** Absent for a file given back. */
+  origin?: FileOrigin;
   name: string;
   workspaceName: string;
   type: string;

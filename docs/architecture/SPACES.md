@@ -513,7 +513,7 @@ value outside a closed set (`unread=1`, `kind=all`), is a 400.
 **One function per read.** The single-space route calls the same `respond*` function with its one
 grant. Lists and single reads are one query whatever the number of spaces, and every rule a
 single-space read takes from the caller's permissions is taken from the grant of the row's space:
-which runs (`runReadCondition`), a run's `input` (`readsAgentContent`), a schedule's counters, a
+which runs (`runReadCondition`), a run's `input` and `message` (`readsAgentContent`), a schedule's counters, a
 file's visibility and `keep` / `delete`, whose memory. A single read answers the same opaque 404 for
 a row outside the reach or not shown by its space's grant.
 

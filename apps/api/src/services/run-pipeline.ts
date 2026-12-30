@@ -16,6 +16,7 @@ import {
 } from "./run-tree.ts";
 import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
+import type { RecordedMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
 import type { QuestionOutcome } from "@appstrate/core/question";
@@ -106,6 +107,9 @@ export interface RunPipelineParams {
    * schedule, an API key, a delegate): the door's `requestPayerUserId(c)`.
    */
   payerUserId: string | null;
+  message?: RecordedMessage | null;
+  /** See `ResolvedRequest.messageAuthored`. */
+  messageAuthored?: boolean | null;
   input?: Record<string, unknown> | null;
   /** See `ResolvedRequest.authoredFields`. */
   authoredFields?: string[] | null;
@@ -617,6 +621,8 @@ export async function prepareAndExecuteRun(
         id: runId,
         packageId: agent.id,
         actor,
+        message: params.message,
+        messageAuthored: params.messageAuthored,
         input: input ?? null,
         authoredFields: params.authoredFields,
         scheduleId,

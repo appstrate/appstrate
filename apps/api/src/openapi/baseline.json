@@ -2583,7 +2583,7 @@
         "operationId": "runAgent",
         "tags": ["Runs"],
         "summary": "Execute an agent",
-        "description": "Start a run of an agent. The response does not wait for the run to end: it answers `201` with the created run, in the shape of `GET /api/runs/{id}`, plus the launch's `warnings`. At most 20 launches a minute per agent and caller, counted with `POST /api/responses`.\n\n**Body.** JSON, and closed: an unknown field, a wrong type or malformed JSON is a `400`. Send no body when the whole input comes from stored values.\n\n**Files.** A file field (`format: uri` + `contentMediaType` in the agent's input schema) takes:\n- an `upload://upl_xxx` reference from `createUpload` (PUT the bytes to its signed URL first);\n- an `appfile://file_xxx` reference to an existing file;\n- a data URI `data:<mime>;name=<filename>;base64,<payload>` of at most 4 MiB decoded (`name` is optional), the single-call way for JSON-only clients such as MCP.\n\nInline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.\n\n**Replay or continue.** `rerun_from` replays a previous run, under its stored input unless `input` is sent. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n**Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.\n\n**Bad artifacts refuse the launch.** The bundle is assembled from stored artifacts first, and no run is created on `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid`, `422 bundle_signature_invalid` or `500 bundle_integrity_mismatch`.",
+        "description": "Start a run of an agent. The response does not wait for the run to end: it answers `201` with the created run, in the shape of `GET /api/runs/{id}`, plus the launch's `warnings`. At most 20 launches a minute per agent and caller, counted with `POST /api/responses`.\n\n**Body.** JSON, and closed: an unknown field, a wrong type or malformed JSON is a `400`. `message` is what is said to the agent, `input` its parameters: the two are judged apart. Send no body when the agent needs no message and the whole input comes from stored values.\n\n**Files.** A file field (`format: uri` + `contentMediaType` in the agent's input schema) takes:\n- an `upload://upl_xxx` reference from `createUpload` (PUT the bytes to its signed URL first);\n- an `appfile://file_xxx` reference to an existing file;\n- a data URI `data:<mime>;name=<filename>;base64,<payload>` of at most 4 MiB decoded (`name` is optional), the single-call way for JSON-only clients such as MCP.\n\nInline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.\n\n**Replay or continue.** `rerun_from` replays a previous run, under its recorded message and input unless they are sent. `previous_response_id`, beside `message` and `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n**Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.\n\n**Bad artifacts refuse the launch.** The bundle is assembled from stored artifacts first, and no run is created on `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid`, `422 bundle_signature_invalid` or `500 bundle_integrity_mismatch`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -2625,13 +2625,31 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "message": {
+                    "type": "object",
+                    "description": "What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message.",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "At most 256 KiB in UTF-8."
+                      },
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "input": {
                     "type": "object",
                     "description": "Run input values, validated against the agent's input schema. A file field takes one of:\n\n- `upload://upl_xxx`: a file uploaded with `createUpload`.\n- `appfile://file_xxx`: a file the platform already holds and the caller may read.\n- `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.\n\n**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n- A session or an organization-wide token reaches every space where it holds a role.\n- An API key or a token bound to one space reaches that space.\n- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\nAny other file answers the same `404` as an unknown id.\n\nReading a file needs `files:read` in the file's space, and access to what holds it: its run (the launcher, or `runs:read-all`) or its chat (the owner). A file that nothing holds is its creator's; `runs:read-all` also opens the outputs of deleted runs."
                   },
                   "rerun_from": {
                     "type": "string",
-                    "description": "Id of a run to replay, under its stored `input`, or under the `input` sent beside it, used whole in its place. Cannot be sent with `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; `input` is then refused (`409 run_already_answered`), since it would be another answer."
+                    "description": "Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, an `input` that of the whole input alone. Cannot be sent with `previous_response_id` (`400`).\n\n`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\nStaged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\nInline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\nA run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.\n\nReplaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; a `message` or an `input` is then refused (`409 run_already_answered`), since it would be another answer."
                   },
                   "previous_response_id": {
                     "type": "string",
@@ -2677,8 +2695,11 @@
                 "additionalProperties": false
               },
               "example": {
+                "message": {
+                  "text": "Summarize my latest emails"
+                },
                 "input": {
-                  "message": "Summarize my latest emails"
+                  "folder": "inbox"
                 },
                 "dependency_overrides": {
                   "@test/test-skill": "draft"
@@ -2729,8 +2750,14 @@
                   "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                   "scheduleId": null,
                   "status": "pending",
+                  "message": {
+                    "text": "Summarize my latest emails",
+                    "files": []
+                  },
+                  "message_withheld": false,
+                  "reported_history": null,
                   "input": {
-                    "message": "Summarize my latest emails"
+                    "folder": "inbox"
                   },
                   "client_tools": null,
                   "result": null,
@@ -2803,7 +2830,7 @@
             }
           },
           "400": {
-            "description": "The launch is refused as written:\n- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;\n- `agent_takes_no_message`: see `agent_conversation_id`;\n- `locked_input_field`: the input sets a locked field;\n- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n- `model_not_configured`, `model_credential_missing`;\n- `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported`, `temperature_with_reasoning_unsupported`: the model refuses a `generation` setting;\n- `invalid_idempotency_key`.",
+            "description": "The launch is refused as written:\n- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;\n- `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;\n- `agent_takes_no_attachment`: it takes a text only, and `message.files` holds some;\n- `message_required`: it needs a message to start;\n- `message_too_large`: see `message.text`;\n- `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;\n- `locked_input_field`: the input sets a locked field;\n- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n- `model_not_configured`, `model_credential_missing`;\n- `temperature_unsupported`, `reasoning_unsupported`, `reasoning_level_unsupported`, `temperature_with_reasoning_unsupported`: the model refuses a `generation` setting;\n- `invalid_idempotency_key`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2884,7 +2911,7 @@
             }
           },
           "413": {
-            "description": "`payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` input files (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell \"one file too big\" from \"too many files\".",
+            "description": "`payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together, those of its message included, exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` of them (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell \"one file too big\" from \"too many files\".",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3193,6 +3220,24 @@
                     "type": "string",
                     "description": "Contents of prompt.md — the agent's system prompt."
                   },
+                  "message": {
+                    "type": "object",
+                    "description": "What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message.",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "At most 256 KiB in UTF-8."
+                      },
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "input": {
                     "type": "object",
                     "description": "Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`."
@@ -3295,6 +3340,9 @@
                   "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                   "scheduleId": null,
                   "status": "pending",
+                  "message": null,
+                  "message_withheld": false,
+                  "reported_history": null,
                   "input": {
                     "audience": "engineering"
                   },
@@ -3373,7 +3421,7 @@
             }
           },
           "400": {
-            "description": "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
+            "description": "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3434,7 +3482,7 @@
             }
           },
           "413": {
-            "description": "`payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` input files (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell \"one file too big\" from \"too many files\".",
+            "description": "`payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together, those of its message included, exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` of them (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell \"one file too big\" from \"too many files\".",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3493,7 +3541,7 @@
         },
         "tags": ["Runs"],
         "summary": "Validate an inline manifest without firing a run",
-        "description": "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`.\n\nCaller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.",
+        "description": "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, message, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`.\n\nCaller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -3526,6 +3574,24 @@
                   },
                   "prompt": {
                     "type": "string"
+                  },
+                  "message": {
+                    "type": "object",
+                    "description": "Same field as `POST /api/runs/inline`, judged against what the manifest declares, as a new request. Its files are not read.",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "At most 256 KiB in UTF-8."
+                      },
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run."
+                      }
+                    },
+                    "additionalProperties": false
                   },
                   "input": {
                     "type": "object"
@@ -4651,6 +4717,9 @@
                   "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                   "scheduleId": "sched_cm1abc456def789",
                   "status": "success",
+                  "message": null,
+                  "message_withheld": false,
+                  "reported_history": null,
                   "input": {
                     "folder": "inbox",
                     "maxEmails": 50
@@ -4833,6 +4902,9 @@
                   "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                   "scheduleId": "sched_cm1abc456def789",
                   "status": "success",
+                  "message": null,
+                  "message_withheld": false,
+                  "reported_history": null,
                   "input": {
                     "folder": "inbox",
                     "maxEmails": 50
@@ -5546,6 +5618,9 @@
                   "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                   "scheduleId": null,
                   "status": "cancelled",
+                  "message": null,
+                  "message_withheld": false,
+                  "reported_history": null,
                   "input": {
                     "folder": "inbox",
                     "maxEmails": 50
@@ -41415,7 +41490,7 @@
         "operationId": "createUpload",
         "tags": ["Uploads"],
         "summary": "Create a direct-upload descriptor",
-        "description": "Reserves an upload and returns a signed URL that takes the file. To give a file to an agent:\n\n1. Call this operation with the file's `name`, its exact `size` in bytes and its `mime`. The answer carries a `uri`, a signed `url` and the `headers` to send.\n2. `PUT` the raw bytes to `url` (not multipart), with exactly those `headers`. The body must be `size` bytes long.\n3. Call `runAgent` with `uri` as the value of the file field.\n\nA small file (up to 4 MiB decoded) can skip this: put it in the `runAgent` input as `data:<mime>;name=<filename>;base64,<payload>`.\n\n**Checks.** When the run starts, the number of bytes must equal `size`, and the content of a binary type must match `mime`.\n\n**One `PUT`.** Once a file is stored, a second `PUT` cannot replace it, whichever storage mode the URL points at. If the first run to use the file refuses it, the file is discarded and the URL takes it again until it expires.\n\n**How long it lasts.** An upload no run has used expires with its signed URL. Once used, its `uri` can serve again for `UPLOAD_RETENTION_HOURS` (24 hours by default) after the first use, to run the agent on the same file without sending it again.\n\nRate limit: 20 requests per minute. An API key or a token needs the `agents:run` scope.",
+        "description": "Reserves an upload and returns a signed URL that takes the file. To give a file to an agent:\n\n1. Call this operation with the file's `name`, its exact `size` in bytes and its `mime`. The answer carries a `uri`, a signed `url` and the `headers` to send.\n2. `PUT` the raw bytes to `url` (not multipart), with exactly those `headers`. The body must be `size` bytes long.\n3. Call `runAgent` with `uri` as the value of the file field, or in `message.files` for an agent whose message takes attachments.\n\nA small file (up to 4 MiB decoded) can skip this: put it in the `runAgent` input as `data:<mime>;name=<filename>;base64,<payload>`.\n\n**Checks.** When the run starts, the number of bytes must equal `size`, and the content of a binary type must match `mime`.\n\n**One `PUT`.** Once a file is stored, a second `PUT` cannot replace it, whichever storage mode the URL points at. If the first run to use the file refuses it, the file is discarded and the URL takes it again until it expires.\n\n**How long it lasts.** An upload no run has used expires with its signed URL. Once used, its `uri` can serve again for `UPLOAD_RETENTION_HOURS` (24 hours by default) after the first use, to run the agent on the same file without sending it again.\n\nRate limit: 20 requests per minute. An API key or a token needs the `agents:run` scope.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -41492,7 +41567,7 @@
                     },
                     "uri": {
                       "type": "string",
-                      "description": "Reference to embed in the agent's file-typed input field on `runAgent` (e.g. `upload://upl_xxx`)."
+                      "description": "Reference to embed in the agent's file-typed input field on `runAgent`, or in its `message.files` (e.g. `upload://upl_xxx`)."
                     },
                     "url": {
                       "type": "string",
@@ -41692,7 +41767,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it."
+            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when the run says `message_withheld`), each of these resolved as a file read by id. Anyone else is listed nothing of it."
           },
           {
             "name": "packageId",
@@ -41810,7 +41885,7 @@
                           },
                           "uri": {
                             "type": "string",
-                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field."
+                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
                           },
                           "purpose": {
                             "type": "string",
@@ -41955,7 +42030,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it."
+            "description": "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when the run says `message_withheld`), each of these resolved as a file read by id. Anyone else is listed nothing of it."
           },
           {
             "name": "packageId",
@@ -42073,7 +42148,7 @@
                           },
                           "uri": {
                             "type": "string",
-                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field."
+                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
                           },
                           "purpose": {
                             "type": "string",
@@ -42251,7 +42326,7 @@
                     },
                     "uri": {
                       "type": "string",
-                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field."
+                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
                     },
                     "purpose": {
                       "type": "string",
@@ -42427,7 +42502,7 @@
                     },
                     "uri": {
                       "type": "string",
-                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field."
+                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
                     },
                     "purpose": {
                       "type": "string",
@@ -42540,7 +42615,7 @@
         "operationId": "deleteFile",
         "tags": ["Files"],
         "summary": "Delete a file",
-        "description": "Deletes a file and gives its size back to the storage quota.\n\n**Who may do this.** A caller with `files:delete` in the file's space, or the person who created the file. An API key or a token whose scopes leave `files:delete` out may not, even for its creator's files.\n\nThe caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).\n\nA file used as the input of a run of its own space is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.\n\n**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n- A session or an organization-wide token reaches every space where it holds a role.\n- An API key or a token bound to one space reaches that space.\n- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\nAny other file answers the same `404` as an unknown id.",
+        "description": "Deletes a file and gives its size back to the storage quota.\n\n**Who may do this.** A caller with `files:delete` in the file's space, or the person who created the file. An API key or a token whose scopes leave `files:delete` out may not, even for its creator's files.\n\nThe caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).\n\nA file given to a run of its own space, in its input or with its message, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.\n\n**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n- A session or an organization-wide token reaches every space where it holds a role.\n- An API key or a token bound to one space reaches that space.\n- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\nAny other file answers the same `404` as an unknown id.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -42668,7 +42743,7 @@
                     },
                     "uri": {
                       "type": "string",
-                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field."
+                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
                     },
                     "purpose": {
                       "type": "string",
@@ -50338,7 +50413,7 @@
         "name": "fields",
         "in": "query",
         "required": false,
-        "description": "Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`.",
+        "description": "Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so the unbounded payloads (`result`, `input`, `message`, `reported_history`) are not read from the database unless listed (`input` and `message` are also read for `file_counts`). An unknown field is rejected with `400`.",
         "schema": {
           "type": "string",
           "example": "id,status,started_at,duration"
@@ -52786,6 +52861,9 @@
           "spaceId",
           "scheduleId",
           "status",
+          "message",
+          "message_withheld",
+          "reported_history",
           "input",
           "client_tools",
           "result",
@@ -52871,6 +52949,64 @@
               "cancelled"
             ],
             "description": "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
+          },
+          "message": {
+            "type": ["object", "null"],
+            "required": ["text", "files"],
+            "description": "What was said to the agent for this run, apart from its parameters (`input`). Null when nothing was, and when the caller may not read it (`message_withheld`). A message of a conversation with the assistant (`message_session_id`) is here too; its files are the conversation's, and `file_counts` leaves them out.",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "As it was sent. Empty when files came alone."
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["uri", "name", "mime_type", "size"],
+                  "properties": {
+                    "uri": {
+                      "type": "string",
+                      "description": "Its `appfile://` address."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "`file` on a run the caller did not launch: `GET /api/files/{id}` gives the name of those whose name they may know."
+                    },
+                    "mime_type": {
+                      "type": "string",
+                      "description": "`application/octet-stream` where the name is generic."
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Bytes."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message_withheld": {
+            "type": "boolean",
+            "description": "Whether this run was given a message that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run."
+          },
+          "reported_history": {
+            "type": ["array", "null"],
+            "description": "The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`.",
+            "items": {
+              "type": "object",
+              "required": ["role", "content"],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": ["user", "assistant"]
+                },
+                "content": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "input": {
             "type": ["object", "null"],
@@ -53138,13 +53274,13 @@
           },
           "file_counts": {
             "type": "object",
-            "description": "Files of the run: `input`, the distinct `appfile://` files its input names; `output`, the files it produced.",
+            "description": "Files of the run: `input`, the distinct stored files it was given, those its `input` names and those of its message unless it is withheld; `output`, the files it produced.",
             "required": ["input", "output"],
             "properties": {
               "input": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Distinct files referenced as input by the run."
+                "description": "Distinct stored files the run was given."
               },
               "output": {
                 "type": "integer",
@@ -61677,6 +61813,64 @@
             ],
             "description": "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended."
           },
+          "message": {
+            "type": ["object", "null"],
+            "required": ["text", "files"],
+            "description": "What was said to the agent for this run, apart from its parameters (`input`). Null when nothing was, and when the caller may not read it (`message_withheld`). A message of a conversation with the assistant (`message_session_id`) is here too; its files are the conversation's, and `file_counts` leaves them out.",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "As it was sent. Empty when files came alone."
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["uri", "name", "mime_type", "size"],
+                  "properties": {
+                    "uri": {
+                      "type": "string",
+                      "description": "Its `appfile://` address."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "`file` on a run the caller did not launch: `GET /api/files/{id}` gives the name of those whose name they may know."
+                    },
+                    "mime_type": {
+                      "type": "string",
+                      "description": "`application/octet-stream` where the name is generic."
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Bytes."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message_withheld": {
+            "type": "boolean",
+            "description": "Whether this run was given a message that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run."
+          },
+          "reported_history": {
+            "type": ["array", "null"],
+            "description": "The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`.",
+            "items": {
+              "type": "object",
+              "required": ["role", "content"],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": ["user", "assistant"]
+                },
+                "content": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "input": {
             "type": ["object", "null"],
             "additionalProperties": true,
@@ -61943,13 +62137,13 @@
           },
           "file_counts": {
             "type": "object",
-            "description": "Files of the run: `input`, the distinct `appfile://` files its input names; `output`, the files it produced.",
+            "description": "Files of the run: `input`, the distinct stored files it was given, those its `input` names and those of its message unless it is withheld; `output`, the files it produced.",
             "required": ["input", "output"],
             "properties": {
               "input": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Distinct files referenced as input by the run."
+                "description": "Distinct stored files the run was given."
               },
               "output": {
                 "type": "integer",

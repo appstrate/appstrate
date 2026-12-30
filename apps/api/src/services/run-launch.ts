@@ -36,7 +36,7 @@ import type { RunInputCaller } from "./request-files.ts";
 import {
   resolveRequest,
   type LaunchRequest,
-  type ParameterLayers,
+  type RequestedAgent,
   type ResolvedRequest,
 } from "./request-resolution.ts";
 import { filesConsumedEvents } from "./run-input-files.ts";
@@ -64,7 +64,7 @@ export interface RunDefinition extends Pick<
   /** Shared by the preflight and the pipeline: one read per integration, of one version. */
   manifestCache: IntegrationManifestCache;
   /** What its input resolves through, beside what the caller sends. */
-  inputLayers: Omit<ParameterLayers, "inputSchema">;
+  inputLayers: Omit<RequestedAgent, "agent">;
   warnings: ResolutionFieldError[];
 }
 
@@ -195,12 +195,16 @@ export async function launchRun(
   let resolved: ResolvedRequest;
   let runWarnings: ResolutionFieldError[];
   try {
-    resolved = await resolveRequest(caller, asked, runId, { ...inputLayers, inputSchema });
+    resolved = await resolveRequest(caller, asked, runId, { agent, ...inputLayers });
     signal?.throwIfAborted();
+    const consumedFileIds = resolved.consumedFiles?.map((file) => file.id);
     const givenBackFileIds = resolved.givenBackFiles?.map((file) => file.id);
     if (inline) {
       const schema = inputSchema && asJSONSchemaObject(inputSchema);
-      assertPromptFilesCoveredByInput(agent.prompt, resolved.input, schema, givenBackFileIds);
+      assertPromptFilesCoveredByInput(agent.prompt, resolved.input, schema, [
+        ...(consumedFileIds ?? []),
+        ...(givenBackFileIds ?? []),
+      ]);
       const createdBy = actor.type === "user" ? actor.id : null;
       await insertShadowPackage({ orgId, createdBy, agent });
     }
@@ -215,11 +219,13 @@ export async function launchRun(
       orgId,
       spaceId,
       actor,
+      message: resolved.message,
+      messageAuthored: resolved.messageAuthored,
       input: resolved.input ?? null,
       authoredFields: resolved.authoredFields,
       files: resolved.uploadedFiles,
       pendingFiles: resolved.pendingFiles,
-      consumedFileIds: resolved.consumedFiles?.map((file) => file.id),
+      consumedFileIds,
       givenBackFileIds,
       leftOutFiles: resolved.leftOutFiles,
       continuation: resolved.continuation,

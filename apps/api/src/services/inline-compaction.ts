@@ -4,9 +4,9 @@
  * Inline-run compaction.
  *
  * Daily job that NULLs the manifest+prompt of shadow packages older
- * than `INLINE_RUN_LIMITS.retention_days` and deletes their runs' transcript
- * entries.
- * Preserves `runs` metadata (id, status, cost, duration, tokens) for
+ * than `INLINE_RUN_LIMITS.retention_days`, deletes their runs' transcript
+ * entries and erases what was said to them: the message and the reported history.
+ * Preserves the rest of `runs` (id, input, status, cost, duration, tokens) for
  * accounting. Cascade delete is NEVER used — a hard DELETE on a shadow
  * package would cascade to `runs` via FK.
  *
@@ -15,7 +15,7 @@
  * in this repo.
  */
 
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs, transcriptEntries } from "@appstrate/db/schema";
 import { activeRunStatusValues } from "@appstrate/core/run-status";
@@ -73,9 +73,18 @@ export async function compactInlineRuns(retentionDays: number): Promise<Compacti
 
   const candidateIds = candidates.map((c) => c.id);
 
-  // 2. Delete the transcript entries of their runs. Keep the `runs` rows intact.
+  // 2. Delete the transcript entries of their runs, and erase what was said to them.
   //    Before the packages are emptied: an emptied one is no candidate any more,
   //    so a pass cut short between the two would leave its transcripts for ever.
+  await db
+    .update(runs)
+    .set({ message: null, messageAuthored: null, reportedHistory: null })
+    .where(
+      and(
+        inIds(runs.packageId, candidateIds),
+        or(isNotNull(runs.message), isNotNull(runs.reportedHistory)),
+      ),
+    );
   const deletedEntries = await db
     .delete(transcriptEntries)
     .where(

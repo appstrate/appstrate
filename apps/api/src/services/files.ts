@@ -48,6 +48,7 @@ import {
   fileLinks,
   organizations,
   chatSessions,
+  packages,
   runs,
   spaces,
   uploads,
@@ -72,7 +73,7 @@ import {
   type JudgedRun,
   type ResolveMessageReader,
 } from "../lib/run-visibility.ts";
-import { CHAT_READ_PERMISSION, type SpaceGrant } from "../lib/permissions.ts";
+import { CHAT_READ_PERMISSION, readsAgentContent, type SpaceGrant } from "../lib/permissions.ts";
 import { isUniqueViolation, olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { inIds } from "../lib/sql-lists.ts";
@@ -97,17 +98,13 @@ import {
   recordFileDeleted,
   recordFileStorageLimitRejection,
 } from "@appstrate/core/telemetry";
+import { GENERIC_FILE } from "../lib/generic-file.ts";
 import { toStorageName } from "../lib/storage-name.ts";
 import { recordAudit } from "./audit.ts";
 import { previewKind, type PreviewKind } from "@appstrate/core/mime";
 import { signPreviewToken, PREVIEW_TOKEN_TTL_SECONDS } from "./file-preview.ts";
-import {
-  FILE_ID_RE,
-  isFileUri,
-  parseFileUri,
-  fileUri,
-  extractFileIds,
-} from "@appstrate/core/file-uri";
+import { FILE_ID_RE, isFileUri, parseFileUri, fileUri } from "@appstrate/core/file-uri";
+import { givenFileIds, readsRunMessage, sentWithWithheldMessage } from "./state/run-messages.ts";
 
 /**
  * Durable files bucket (distinct from the ephemeral `uploads` bucket).
@@ -291,10 +288,6 @@ export interface ResolvedFile {
 // Pure helpers (unit-tested)
 // ---------------------------------------------------------------------------
 
-/** Generic name/mime a file degrades to when `metadata` is not granted. */
-const GENERIC_FILE_NAME = "file";
-const GENERIC_FILE_MIME = "application/octet-stream";
-
 /**
  * Did this actor produce the file? The in-memory twin of `actorFilter` on a
  * file row — the same predicate the run surfaces spell `actorOwns`, and the one
@@ -368,7 +361,7 @@ export function projectFileMetadata(
   capabilities: Pick<FileCapabilities, "metadata">,
 ): { name: string; mime: string; sha256?: string } {
   if (capabilities.metadata) return { name: row.name, mime: row.mime, sha256: row.sha256 };
-  return { name: GENERIC_FILE_NAME, mime: GENERIC_FILE_MIME };
+  return GENERIC_FILE;
 }
 
 /**
@@ -539,13 +532,13 @@ interface FileDto {
    */
   agent_name: string | null;
   /**
-   * Display name. Degrades to the generic {@link GENERIC_FILE_NAME} when the
+   * Display name. Degrades to the generic one ({@link GENERIC_FILE}) when the
    * caller lacks the `metadata` capability (a non-creator run reader of a
    * `user_upload`) — the real filename is never disclosed to them.
    */
   name: string;
   /**
-   * MIME type. Degrades to {@link GENERIC_FILE_MIME} when the caller lacks
+   * MIME type. Degrades to that of {@link GENERIC_FILE} when the caller lacks
    * the `metadata` capability.
    */
   mime: string;
@@ -1610,13 +1603,14 @@ export interface ListFilesFilters {
 /**
  * The rows of these runs in the file gallery. A run's files are not only the ones it PRODUCED
  * (`files.run_id = run`, under the gallery's `visible`) — it also CONSUMES files passed as input
- * (`appfile://file_xxx` references in `runs.input`), which may live in another space (a team
- * run reading its launcher's personal upload). The run is the container of its files, so the
- * rule is the run-container ACL of a read by id (`readsRun`: its launcher, or `runs:read-all`);
- * `runs:read` governs the run resources, not their files. A caller who does not read the run is
- * listed nothing of it, inputs, launch uploads and outputs alike; for a reader each input resolves in its own
- * space under the rule of every read by id (`resolveFilesAcrossSpaces`), so whoever may read it
- * there sees it and nobody else does.
+ * (`appfile://file_xxx` references in `runs.input`) or with its message (`runs.message`), which may
+ * live in another space (a team run reading its launcher's personal upload). The run is the
+ * container of its files, so the rule is the run-container ACL of a read by id (`readsRun`: its
+ * launcher, or `runs:read-all`); `runs:read` governs the run resources, not their files. A caller
+ * who does not read the run is listed nothing of it, inputs, launch uploads and outputs alike; for a
+ * reader each input resolves in its own space under the rule of every read by id
+ * (`resolveFilesAcrossSpaces`), so whoever may read it there sees it and nobody else does. A reader
+ * of the run from whom its message is withheld is not listed the files of that message.
  *
  * A run is looked up in the listed spaces only, so one of another org or of a space outside the
  * list resolves to nothing and its input refs never widen the result.
@@ -1634,12 +1628,16 @@ async function runFilesFilter(
     .select({
       id: runs.id,
       input: runs.input,
+      message: runs.message,
+      messageAuthored: runs.messageAuthored,
+      ephemeral: packages.ephemeral,
       spaceId: runs.spaceId,
       userId: runs.userId,
       endUserId: runs.endUserId,
       messageSessionId: runs.messageSessionId,
     })
     .from(runs)
+    .leftJoin(packages, eq(packages.id, runs.packageId))
     .where(
       and(
         inArray(runs.id, runIds),
@@ -1659,7 +1657,10 @@ async function runFilesFilter(
       read.map((run) => run.id),
     ),
   )!;
-  const inputIds = read.flatMap((run) => extractFileIds(run.input));
+  const inputIds = read.flatMap((run) => {
+    const readsAgent = run.ephemeral === true || readsAgentContent(permissions.get(run.spaceId)!);
+    return givenFileIds(run.input, readsRunMessage(run, actor, readsAgent) ? run.message : null);
+  });
   const inputs = await resolveFilesAcrossSpaces(orgId, actor, inputIds, access);
   if (inputs.length === 0) return produced;
   return or(
@@ -1755,6 +1756,7 @@ export async function listFilesForActor(
     eq(files.orgId, orgId),
     inArray(files.spaceId, spaceIds),
     not(ofHiddenMessage(orgId, files, await opts.fileAccess.messageReader?.())),
+    not(sentWithWithheldMessage(actor, grants)),
     actor.type === "end_user"
       ? actorScopeFilter(actor, { userId: files.userId, endUserId: files.endUserId })
       : // Members — the supervision arms, then ownership. Losing a container

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LaunchOrigin } from "../../lib/internal-dispatch.ts";
+import type { RecordedMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { RunLaunchedStepData, TranscriptEntryBody } from "@appstrate/core/transcript";
@@ -69,7 +70,6 @@ import {
 import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { notifyRunMetric } from "@appstrate/db/notify";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { extractFileIds } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
@@ -94,6 +94,12 @@ import {
   type MaybeMessage,
 } from "../chat-messages/is-chat-message.ts";
 import { readsAgentContent, type SpaceGrant } from "../../lib/permissions.ts";
+import {
+  givenFileIds,
+  readChatMessages,
+  readRunMessage,
+  type ReadMessage,
+} from "./run-messages.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
 import { appendTranscriptEntries, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
@@ -219,6 +225,9 @@ const enrichedRunColumns = {
   status: runs.status,
   input: runs.input,
   authoredFields: runs.authoredFields,
+  message: runs.message,
+  messageAuthored: runs.messageAuthored,
+  reportedHistory: runs.reportedHistory,
   clientTools: runs.clientTools,
   result: runs.result,
   artifacts: runs.artifacts,
@@ -271,18 +280,23 @@ const enrichedRunColumns = {
 type RunProjection = Pick<typeof runs.$inferSelect, keyof typeof enrichedRunColumns>;
 
 /**
- * `result`, `input` and `client_tools` are the unbounded jsonb columns of a row. A `?fields=`
- * list that does not select them reads `null` in their place, so Postgres never
- * ships them; `input` stays when `file_counts` is asked, which counts the
- * `appfile://` ids inside it.
+ * `result`, `input`, `message`, `reported_history` and `client_tools` are the unbounded jsonb columns
+ * of a row. A `?fields=` list that does not select them reads `null` in their place, so Postgres never
+ * ships them; `input` and `message` stay when `file_counts` is asked, which counts the files they name.
  */
 export function runColumnsFor(fields: ReadonlySet<string> | null): typeof enrichedRunColumns {
   if (!fields) return enrichedRunColumns;
-  const keepInput = fields.has("input") || fields.has("file_counts");
+  const counted = fields.has("file_counts");
+  const keepInput = counted || fields.has("input");
+  const keepMessage = counted || fields.has("message");
   return {
     ...enrichedRunColumns,
     ...(fields.has("result") ? {} : { result: sql<RunProjection["result"]>`null` }),
     ...(keepInput ? {} : { input: sql<RunProjection["input"]>`null` }),
+    ...(keepMessage ? {} : { message: sql<RunProjection["message"]>`null` }),
+    ...(fields.has("reported_history")
+      ? {}
+      : { reportedHistory: sql<RunProjection["reportedHistory"]>`null` }),
     ...(fields.has("client_tools") ? {} : { clientTools: sql<RunProjection["clientTools"]>`null` }),
   } as typeof enrichedRunColumns;
 }
@@ -355,7 +369,8 @@ type EnrichedRunRow = {
 // if the mapper produces a field not on the wire DTO (the original bug leaked
 // `sinkSecretEncrypted` via a spread) or the wrong type for one. A new runs
 // column is only exposed if it is added here AND to `RunWireDto` deliberately.
-function runRowToWireDto(row: RunProjection): RunWireDto {
+// What was said to the run depends on its reader: `readRunMessage` gives it.
+function runRowToWireDto(row: RunProjection): Omit<RunWireDto, keyof ReadMessage> {
   return {
     id: row.id,
     packageId: row.packageId,
@@ -497,11 +512,11 @@ function projectIntegrationsUnbound(
  * (`runs.authored_fields`). An inline run's is entirely its caller's.
  */
 function readableInput(
-  { run, packageEphemeral }: EnrichedRunRow,
+  run: RunProjection,
   actor: Actor | null,
-  canReadAgentInput: boolean,
+  readsAgent: boolean,
 ): RunProjection["input"] {
-  if (canReadAgentInput || packageEphemeral === true) return run.input;
+  if (readsAgent) return run.input;
   if (!actorOwns(actor, run)) return null;
   const own = Object.entries(asRecord(run.input)).filter(([field]) =>
     run.authoredFields?.includes(field),
@@ -513,12 +528,16 @@ function mapEnrichedRun(
   r: EnrichedRunRow,
   actor: Actor | null,
   canReadAgentInput: boolean,
+  chatMessages: ReadonlyMap<string, RecordedMessage>,
   relatives: RunRelatives,
 ): EnrichedRun {
   const snapshot = readResolvedConnections(r.run.resolvedConnections);
+  const readsAgent = canReadAgentInput || r.packageEphemeral === true;
+  const said = readRunMessage(r.run, actor, readsAgent, chatMessages);
   return {
     ...runRowToWireDto(r.run),
-    input: readableInput(r, actor, canReadAgentInput),
+    input: readableInput(r.run, actor, readsAgent),
+    ...said,
     user_name: r.userName ?? null,
     end_user_name: r.endUserName ?? null,
     api_key_name: r.apiKeyName ?? null,
@@ -530,11 +549,10 @@ function mapEnrichedRun(
     integrations_unbound: projectIntegrationsUnbound(r.run.integrationsUnbound, r.run.id),
     package_ephemeral: r.packageEphemeral ?? false,
     unread: r.unread,
-    // INPUT = distinct `appfile://` ids referenced in the run's persisted
-    // input JSON (extractFileIds dedupes + tolerates null); OUTPUT =
-    // files produced by the run (subquery column above).
+    // INPUT = distinct files the run was given, those of a withheld message
+    // left out; OUTPUT = files produced by the run (subquery column above).
     file_counts: {
-      input: extractFileIds(r.run.input).length,
+      input: givenFileIds(r.run.input, said.message_withheld ? null : r.run.message).length,
       output: Number(r.outputFileCount),
     },
     ...relatives,
@@ -761,6 +779,9 @@ export interface CreateRunParams {
   id: string;
   packageId: string;
   actor: Actor | null;
+  message?: RecordedMessage | null;
+  /** The person wrote `message` themselves (`runs.message_authored`); null without one. */
+  messageAuthored?: boolean | null;
   input: Record<string, unknown> | null;
   /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
   authoredFields?: string[] | null;
@@ -1165,6 +1186,8 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       orgId: scope.orgId,
       status: "pending",
       toolCallCount: 0,
+      message: params.message ?? null,
+      messageAuthored: params.messageAuthored ?? null,
       input,
       authoredFields: params.authoredFields ?? null,
       startedAt,
@@ -2114,6 +2137,8 @@ export async function getRun(scope: SpaceScope, id: string) {
       // by the `rerun_from` path to replay the same input on a new run.
       input: runs.input,
       authoredFields: runs.authoredFields,
+      message: runs.message,
+      messageAuthored: runs.messageAuthored,
       // Same path: a replayed turn continues the run it continued, and gives it the same answer.
       previousRunId: runs.previousRunId,
       exchangeId: runs.exchangeId,
@@ -2294,15 +2319,20 @@ async function listRunsWithFilter(
 
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const relativesOf = await readRunRelatives(
-    orgId,
-    readable,
-    pageRows.map((row) => row.run),
-    fields,
-  );
+  const projections = pageRows.map((row) => row.run);
+  const [relativesOf, chatMessages] = await Promise.all([
+    readRunRelatives(orgId, readable, projections, fields),
+    readChatMessages(orgId, !fields || fields.has("message") ? projections : []),
+  ]);
   const data = pageRows.map((row) =>
     projectFields(
-      mapEnrichedRun(row, actor, canReadAgentInput(row.run.spaceId), relativesOf(row.run)),
+      mapEnrichedRun(
+        row,
+        actor,
+        canReadAgentInput(row.run.spaceId),
+        chatMessages,
+        relativesOf(row.run),
+      ),
       fields,
       ["id"],
     ),
@@ -2572,12 +2602,16 @@ export async function getRunFull(
 
   // Not `visibility`: a launch or a cancellation answers its run without one.
   const readable = and(eq(runs.orgId, orgId), runReadCondition(grants, actor))!;
-  const relativesOf = await readRunRelatives(orgId, readable, [row.run], null);
+  const [relativesOf, chatMessages] = await Promise.all([
+    readRunRelatives(orgId, readable, [row.run], null),
+    readChatMessages(orgId, [row.run]),
+  ]);
   return {
     ...mapEnrichedRun(
       row,
       actor,
       grants.some((g) => g.spaceId === row.run.spaceId && readsAgentContent(g.permissions)),
+      chatMessages,
       relativesOf(row.run),
     ),
     inline_manifest: inlineManifest,

@@ -129,7 +129,7 @@ The same value is returned as `needs_reconnection_cause` on the connection or cr
 - `full` includes `result`. If the run object would exceed 256 KiB of serialized JSON, `result` is dropped and `resultTruncated: true` is added.
 - `summary` removes `result` from the run object. Read it from the API.
 
-Run events never carry the run's `input`.
+Run events never carry the run's `message` nor its `input`.
 
 ## Verifying signatures
 

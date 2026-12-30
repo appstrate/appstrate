@@ -54,6 +54,7 @@ import {
   seedSchedule,
   seedSpace,
   seedSpacePackage,
+  seedUpload,
 } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -938,6 +939,23 @@ describe("agent conversations", () => {
         const body = { ...saying(from, "", chat), input: { message: value } };
         await ended(call("POST", `/api/agents/${id}/run`, body));
         expect(await titleOf(chat)).toBeNull();
+      }
+    });
+
+    it("is the text of its first message, none when that is files alone", async () => {
+      const interaction = { message_field: "message", message: { attachments: true } };
+      const id = await seedServedAgent(ctx, "messaged", {
+        _meta: { "dev.appstrate/interaction": interaction },
+      });
+      const attached = await seedUpload(ctx, { name: "notes.txt", text: "My notes" });
+      for (const [message, title] of [
+        [{ text: "sum up the week\n", files: [attached] }, "Sum up the week"],
+        [{ files: [attached] }, null],
+      ] as const) {
+        const chat = mintSessionId();
+        const body = { message, agent_conversation_id: chat };
+        await ended(call("POST", `/api/agents/${id}/run`, body));
+        expect(await titleOf(chat)).toBe(title);
       }
     });
 

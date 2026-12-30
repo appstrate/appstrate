@@ -37,16 +37,19 @@ const arrayFileSchema: JSONSchemaObject = {
   },
 };
 
+const DOC = { origin: { kind: "field", name: "doc" }, member: "doc" } as const;
+const DOCS = { origin: { kind: "field", name: "docs" }, member: "docs" } as const;
+
 describe("collectFileRefs — single-file fields", () => {
   it("picks up a valid upload:// URI", () => {
     const refs = collectFileRefs(singleFileSchema, { doc: "upload://upl_abc", title: "t" });
-    expect(refs).toEqual([{ fieldName: "doc", uri: "upload://upl_abc", kind: "upload" }]);
+    expect(refs).toEqual([{ ...DOC, uri: "upload://upl_abc", kind: "upload" }]);
   });
 
   it("picks up an inline data: URI", () => {
     const uri = "data:application/pdf;base64,JVBERg==";
     const refs = collectFileRefs(singleFileSchema, { doc: uri });
-    expect(refs).toEqual([{ fieldName: "doc", uri, kind: "data" }]);
+    expect(refs).toEqual([{ ...DOC, uri, kind: "data" }]);
   });
 
   it("ignores the field when the value is null or missing", () => {
@@ -86,8 +89,8 @@ describe("collectFileRefs — array-of-files fields", () => {
       docs: ["upload://upl_1", "upload://upl_2"],
     });
     expect(refs).toEqual([
-      { fieldName: "docs", uri: "upload://upl_1", kind: "upload", index: 0 },
-      { fieldName: "docs", uri: "upload://upl_2", kind: "upload", index: 1 },
+      { ...DOCS, uri: "upload://upl_1", kind: "upload", index: 0 },
+      { ...DOCS, uri: "upload://upl_2", kind: "upload", index: 1 },
     ]);
   });
 
@@ -97,8 +100,8 @@ describe("collectFileRefs — array-of-files fields", () => {
       docs: ["upload://upl_1", dataUri],
     });
     expect(refs).toEqual([
-      { fieldName: "docs", uri: "upload://upl_1", kind: "upload", index: 0 },
-      { fieldName: "docs", uri: dataUri, kind: "data", index: 1 },
+      { ...DOCS, uri: "upload://upl_1", kind: "upload", index: 0 },
+      { ...DOCS, uri: dataUri, kind: "data", index: 1 },
     ]);
   });
 

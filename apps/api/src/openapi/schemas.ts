@@ -2045,6 +2045,9 @@ export const schemas = {
       "spaceId",
       "scheduleId",
       "status",
+      "message",
+      "message_withheld",
+      "reported_history",
       "input",
       "client_tools",
       "result",
@@ -2121,6 +2124,53 @@ export const schemas = {
         enum: [...runStatusValues],
         description:
           "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.",
+      },
+      message: {
+        type: ["object", "null"],
+        required: ["text", "files"],
+        description:
+          "What was said to the agent for this run, apart from its parameters (`input`). Null when nothing was, and when the caller may not read it (`message_withheld`). A message of a conversation with the assistant (`message_session_id`) is here too; its files are the conversation's, and `file_counts` leaves them out.",
+        properties: {
+          text: { type: "string", description: "As it was sent. Empty when files came alone." },
+          files: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["uri", "name", "mime_type", "size"],
+              properties: {
+                uri: { type: "string", description: "Its `appfile://` address." },
+                name: {
+                  type: "string",
+                  description:
+                    "`file` on a run the caller did not launch: `GET /api/files/{id}` gives the name of those whose name they may know.",
+                },
+                mime_type: {
+                  type: "string",
+                  description: "`application/octet-stream` where the name is generic.",
+                },
+                size: { type: "integer", minimum: 0, description: "Bytes." },
+              },
+            },
+          },
+        },
+      },
+      message_withheld: {
+        type: "boolean",
+        description:
+          "Whether this run was given a message that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run.",
+      },
+      reported_history: {
+        type: ["array", "null"],
+        description:
+          "The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`.",
+        items: {
+          type: "object",
+          required: ["role", "content"],
+          properties: {
+            role: { type: "string", enum: ["user", "assistant"] },
+            content: { type: "string" },
+          },
+        },
       },
       input: {
         type: ["object", "null"],
@@ -2329,13 +2379,13 @@ export const schemas = {
       file_counts: {
         type: "object",
         description:
-          "Files of the run: `input`, the distinct `appfile://` files its input names; `output`, the files it produced.",
+          "Files of the run: `input`, the distinct stored files it was given, those its `input` names and those of its message unless it is withheld; `output`, the files it produced.",
         required: ["input", "output"],
         properties: {
           input: {
             type: "integer",
             minimum: 0,
-            description: "Distinct files referenced as input by the run.",
+            description: "Distinct stored files the run was given.",
           },
           output: {
             type: "integer",

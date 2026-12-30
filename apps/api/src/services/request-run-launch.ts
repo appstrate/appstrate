@@ -5,6 +5,7 @@
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
+import type { LaunchMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -96,6 +97,7 @@ export function readRunInRequestSpace(
 
 /** What the launch routes' bodies share, each checked by its route's own `.strict()` schema. */
 interface RunRequestBody {
+  message?: LaunchMessage | undefined;
   input?: Record<string, unknown> | undefined;
   /** Nullable on the inline surface only (`null` == "no override"). */
   modelId?: string | null | undefined;
@@ -212,8 +214,12 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
   const continuation = await requestedContinuation(c, previousRunId, {
     saved: { agent, overrideVersionLabel },
-    // It answers a question again as that run did: under another input, it would be a second answer.
-    again: replayed && input === undefined ? eq(runs.id, replayed.runId) : undefined,
+    // It answers a question again as that run did: with another message or input, it would be a
+    // second answer.
+    again:
+      replayed && body.message === undefined && input === undefined
+        ? eq(runs.id, replayed.runId)
+        : undefined,
     resends: application !== undefined,
   });
   // After the run continued, so that one the caller may not continue stays a missing one.
@@ -257,6 +263,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
   const launchedFrom: LaunchedFrom =
     application && !from.byLoop ? { byLoop: false, ceiling: null } : from;
   return launchForRequest(c, launchedFrom, definition, {
+    message: body.message,
     input,
     replayed,
     continuation,
@@ -294,7 +301,13 @@ export async function launchInlineRun(
     c,
     requestLaunchedFrom(c),
     definition,
-    { input: body.input, continuation, answer },
+    {
+      message: body.message,
+      input: body.input,
+      continuation,
+      answer,
+      fromDashboard: isDashboardSession(c),
+    },
     parentScope,
   );
 }

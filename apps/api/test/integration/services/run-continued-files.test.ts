@@ -122,7 +122,9 @@ describe("the files of a continued run", () => {
           },
         },
         dependencies: { integrations },
-        _meta: { "dev.appstrate/interaction": { message_field: "message" } },
+        _meta: {
+          "dev.appstrate/interaction": { message_field: "message", message: { attachments: true } },
+        },
       },
     });
     await seedPublishedVersion(id, "1.0.0");
@@ -137,6 +139,8 @@ describe("the files of a continued run", () => {
     previous?: string;
     agent?: string;
     files?: string[];
+    /** Files sent with a message, beside those of the input. */
+    attached?: string[];
     headers?: Record<string, string>;
   }
 
@@ -146,6 +150,7 @@ describe("the files of a continued run", () => {
       headers: { ...(options.headers ?? authHeaders(ctx)), "Content-Type": "application/json" },
       body: JSON.stringify({
         input: { message, ...(options.files ? { attachments: options.files } : {}) },
+        ...(options.attached ? { message: { files: options.attached } } : {}),
         ...(options.previous ? { previous_response_id: options.previous } : {}),
       }),
     });
@@ -239,6 +244,26 @@ describe("the files of a continued run", () => {
       // Under `outputs/` they would be published again.
       expect(await publishedBy(second.id)).toEqual([]);
       expect((await publishedBy(first.id)).map(({ name }) => name)).toEqual(["June report.md"]);
+    });
+
+    it("gives back the files of a message where they were, beside those of the input", async () => {
+      replies = [publish("report.md", "v1"), "Published."];
+      const [report] = await publishedBy((await turn("Write it.")).id);
+      const first = await turn("Count June.", {
+        agent: worker,
+        files: [await upload("june.csv", "a,b")],
+        attached: [await upload("june.csv", "c,d"), fileUri(report!.id)],
+      });
+      const all = { "files/june.csv": "a,b", "files/june-2.csv": "c,d", "files/report.md": "v1" };
+      expect(placed()).toEqual(all);
+
+      const second = await turn("And July?", { agent: worker, previous: first.id });
+      expect(placed()).toEqual(all);
+      expect(await linksOf(second.id)).toContain(report!.id);
+      expect(await linksOf(second.id)).toHaveLength(3);
+
+      await turn("Thanks.", { agent: worker, previous: second.id });
+      expect(placed()).toEqual(all);
     });
 
     it("keeps the most recent file of a name, this turn's own first", async () => {

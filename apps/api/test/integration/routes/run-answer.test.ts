@@ -587,11 +587,13 @@ describe("a question a run asked", () => {
       ];
       await created(await rerun({ rerun_from: failed.id }, authHeaders(reader)));
       expect((await rerun({ rerun_from: failed.id }, authHeaders(stranger))).status).toBe(404);
-      // An input would be another answer, by either door.
+      // An input or a message would be another answer, by either door.
       for (const door of [{ previous_response_id: asked.id }, { rerun_from: failed.id }]) {
-        expect(await refusal(await rerun({ ...door, input: { subject: "x" } }))).toMatchObject({
-          code: "run_already_answered",
-        });
+        for (const said of [{ input: { subject: "x" } }, { message: { text: "x" } }]) {
+          expect(await refusal(await rerun({ ...door, ...said }))).toMatchObject({
+            code: "run_already_answered",
+          });
+        }
       }
     });
 

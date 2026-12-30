@@ -3,6 +3,7 @@
 /** The run a launch request replays (`rerun_from`). */
 
 import type { Context } from "hono";
+import type { RecordedMessage } from "@appstrate/core/agent-message";
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { AppEnv } from "../types/index.ts";
 import { actorOwns, getActor } from "../lib/actor.ts";
@@ -12,9 +13,12 @@ import { continuesRun } from "../lib/run-visibility.ts";
 import { openingAnswer } from "./run-opening.ts";
 import { getRun } from "./state/runs.ts";
 
-/** A run a launch replays: its input, and the run it was itself the continuation of, if any. */
+/** A run a launch replays: what it was given, and the run it was itself the continuation of, if any. */
 export interface ReplayedRun {
   runId: string;
+  message: RecordedMessage | null;
+  /** Whether its record says the caller wrote `message` themselves. */
+  messageAuthored: boolean;
   /** `undefined`: it recorded none. */
   input: Record<string, unknown> | undefined;
   /** The fields of `input` its record says the caller gave. */
@@ -68,10 +72,13 @@ export async function resolveReplayedRun(
     throw invalidRequest(`Run '${rerunFrom}' has no replayable input`, "rerun_from");
   }
   const answer = prior.previousRunId === null ? undefined : await openingAnswer(scope, rerunFrom);
+  const own = actorOwns(actor, prior);
   return {
     runId: rerunFrom,
+    message: prior.message,
+    messageAuthored: own && prior.messageAuthored === true,
     input: (input as Record<string, unknown> | null) ?? undefined,
-    authoredFields: (actorOwns(actor, prior) && prior.authoredFields) || [],
+    authoredFields: (own && prior.authoredFields) || [],
     answer,
     continued: prior.exchangeId === null ? null : { runId: prior.previousRunId },
   };

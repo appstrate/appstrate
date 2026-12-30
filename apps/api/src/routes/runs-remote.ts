@@ -227,11 +227,11 @@ function assertNoPlatformFileRefs(
       // never advertise a scheme the platform does not accept.
       const scheme = ref.kind === "upload" ? UPLOAD_URI_PREFIX : FILE_URI_PREFIX;
       throw invalidRequest(
-        `Field '${ref.fieldName}' references a platform-stored file (${scheme}) which is ` +
+        `Field '${ref.member}' references a platform-stored file (${scheme}) which is ` +
           "not supported on remote runs — the run executes on the caller's host, whose workspace " +
           "the platform does not provision. Inline the content as a " +
           "'data:<mime>;name=<file>;base64,<payload>' URI instead.",
-        ref.fieldName,
+        ref.member,
       );
     }
   }

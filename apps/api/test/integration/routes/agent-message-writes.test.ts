@@ -246,6 +246,7 @@ describe("the members of an agent's interaction extension", () => {
         send("POST", "/api/runs/inline/validate", {
           manifest: inline(interaction),
           prompt: "Write.",
+          message: { text: "Hello" },
         });
       const accepted = await validate({ message: { required: true, attachments: true } });
       expect(accepted.status, await accepted.text()).toBe(200);

@@ -11,12 +11,13 @@
  *    that sends JSON alone: recorded without its payload.
  *
  * Which places of a request hold a file is its reader's to say (`request-resolution.ts`): a
- * reference comes here with its origin, and gets back the address to record there.
+ * reference comes here with its origin, and gets back the file to record there.
  */
 
 import type { Context } from "hono";
 import { fileTypeFromBuffer, fileTypeStream } from "file-type";
 import type { LeftOutFile } from "@appstrate/afps-runtime/bundle";
+import type { RecordedMessageFile } from "@appstrate/core/agent-message";
 import {
   fileUri,
   parseFileUri,
@@ -47,7 +48,7 @@ import {
 import type { RunContinuation } from "./run-continuation.ts";
 import { assignWorkspaceNames } from "./run-file-naming.ts";
 import { copyFileToRun, RUN_FILE_STREAM_CONCURRENCY } from "./run-input-files.ts";
-import type { FileReference } from "./run-launcher/types.ts";
+import type { FileOrigin, FileReference } from "./run-launcher/types.ts";
 import { deleteRunFiles, streamRunFile, writeRunFilesManifest } from "./run-workspace-storage.ts";
 import {
   consumeUploadStream,
@@ -82,9 +83,11 @@ export function requestInputCaller(c: Context<AppEnv>): RunInputCaller {
   };
 }
 
-/** A file a request names, and its origin: a field of the parameters, at `index` when it is a list. */
+/** A file a request names. */
 export interface RequestFileRef {
-  fieldName: string;
+  origin: FileOrigin;
+  /** The part of the request that names it, as a refusal says it: a field, or `message.files`. */
+  member: string;
   index?: number;
   uri: string;
   /** The form of `uri`. */
@@ -203,15 +206,15 @@ export function assertDocsWithinCap(files: { size: number }[], maxBytes: number)
 
 /**
  * Check the files `refs` name and stream them, with those of the conversation `continuation` gives
- * back, into the storage of run `runId`. `addresses` holds what to record for each reference, in the
- * order of `refs`. A refusal leaves nothing behind.
+ * back, into the storage of run `runId`. `recorded` holds the file to record for each reference, in
+ * the order of `refs`. A refusal leaves nothing behind.
  */
 export async function resolveRequestFiles(
   caller: RunInputCaller,
   runId: string,
   refs: readonly RequestFileRef[],
   { isReplay, continuation }: { isReplay: boolean; continuation: RunContinuation | undefined },
-): Promise<RequestFiles & { addresses: string[] }> {
+): Promise<RequestFiles & { recorded: RecordedMessageFile[] }> {
   const named = await placeNamedFiles(caller, runId, refs, isReplay);
   let placed = named.files;
   let stored = placed.map(({ name, workspaceName, size }) => ({
@@ -234,7 +237,7 @@ export async function resolveRequestFiles(
     throw err;
   }
   return {
-    addresses: named.addresses,
+    recorded: named.recorded,
     uploadedFiles: unlessEmpty(placed),
     pendingFiles: unlessEmpty(named.pending),
     consumedFiles: unlessEmpty(named.consumed),
@@ -255,23 +258,23 @@ async function placeNamedFiles(
   files: FileReference[];
   pending: PendingUploadMaterialization[];
   consumed: { id: string; spaceId: string }[];
-  addresses: string[];
+  recorded: RecordedMessageFile[];
 }> {
-  if (refs.length === 0) return { files: [], pending: [], consumed: [], addresses: [] };
+  if (refs.length === 0) return { files: [], pending: [], consumed: [], recorded: [] };
 
   const { orgId, spaceId, actor } = caller;
   const uploads = refs
     .filter((ref) => ref.kind === "upload")
     .map((ref) => {
       const id = parseUploadUri(ref.uri);
-      if (!id) throw invalidRequest(`Invalid upload URI '${ref.uri}'`, ref.fieldName);
+      if (!id) throw invalidRequest(`Invalid upload URI '${ref.uri}'`, ref.member);
       return { ref, id };
     });
   const fileRefs = refs
     .filter((ref) => ref.kind === "file")
     .map((ref) => {
       const id = parseFileUri(ref.uri);
-      if (!id) throw invalidRequest(`Invalid file URI '${ref.uri}'`, ref.fieldName);
+      if (!id) throw invalidRequest(`Invalid file URI '${ref.uri}'`, ref.member);
       return { ref, id };
     });
   const inline = refs
@@ -281,13 +284,13 @@ async function placeNamedFiles(
       if (isReplay && strippedDataUriName(ref.uri) !== null) {
         throw conflict(
           "rerun_inline_input_unavailable",
-          `Field '${ref.fieldName}' was provided as an inline data: URI on the original run — ` +
+          `Field '${ref.member}' was provided as an inline data: URI on the original run — ` +
             "inline inputs are materialized into the run workspace and stripped from the stored " +
             "input, so they cannot be replayed via rerun_from. Re-send the file in `input` " +
             "(staged upload:// references are converted to durable appfile:// references).",
         );
       }
-      return { ref, file: parseDataUri(ref.uri, ref.fieldName) };
+      return { ref, file: parseDataUri(ref.uri, ref.member) };
     });
 
   // The byte caps below do not bound the COUNT (thousands of tiny files).
@@ -343,9 +346,9 @@ async function placeNamedFiles(
     if (sniffedMimeMatchesDeclared(file.mime, sniffed)) return;
     throw invalidRequest(
       sniffed
-        ? `Field '${ref.fieldName}' inline content type '${sniffed}' does not match declared '${file.mime}'`
-        : `Field '${ref.fieldName}' inline content does not match declared mime '${file.mime}'`,
-      ref.fieldName,
+        ? `Field '${ref.member}' inline content type '${sniffed}' does not match declared '${file.mime}'`
+        : `Field '${ref.member}' inline content does not match declared mime '${file.mime}'`,
+      ref.member,
     );
   });
 
@@ -356,7 +359,7 @@ async function placeNamedFiles(
     if (file.name) return file.name;
     const ext = inlineSniffed[i]?.ext ?? extFromMime(file.mime);
     const suffix = ref.index !== undefined ? `-${ref.index}` : "";
-    return `${ref.fieldName}${suffix}.${ext}`;
+    return `${ref.member}${suffix}.${ext}`;
   });
   const workspaceNames = assignWorkspaceNames([
     ...uploads.map(({ id }) => metas.get(id)!.name),
@@ -378,7 +381,7 @@ async function placeNamedFiles(
           { orgId, spaceId, actor },
           uploadSink(runId, workspaceName, { id, size: metas.get(id)!.size }),
         );
-        return { fieldName: ref.fieldName, name, workspaceName, type: mime, size };
+        return { origin: ref.origin, name, workspaceName, type: mime, size };
       },
     );
     // One at a time: they are small, and in memory already.
@@ -387,7 +390,7 @@ async function placeNamedFiles(
       const workspaceName = inlineWorkspaceNames[i]!;
       await streamRunFile(runId, workspaceName, new Blob([file.bytes]).stream());
       written.push({
-        fieldName: ref.fieldName,
+        origin: ref.origin,
         name: inlineDisplayNames[i]!,
         workspaceName,
         type: file.mime,
@@ -400,7 +403,7 @@ async function placeNamedFiles(
       async ({ ref, row }, i): Promise<FileReference> => {
         const copy = await copyFileToRun(runId, row, storedWorkspaceNames[i]!);
         if (!copy) throw notFound(`File '${row.id}' content is missing`);
-        return { fieldName: ref.fieldName, ...copy };
+        return { origin: ref.origin, ...copy };
       },
     );
     files = [...streamed, ...written, ...copied];
@@ -409,21 +412,27 @@ async function placeNamedFiles(
     throw err;
   }
 
-  const recorded = new Map<RequestFileRef, string>();
-  inline.forEach(({ ref, file }, i) =>
-    recorded.set(ref, strippedDataUri(file.mime, inlineWorkspaceNames[i]!)),
-  );
   // The id is minted now, for the record; the file's own row waits for the run's (`files.run_id`).
-  const pending = uploads.map(({ ref, id }) => {
-    const fileId = prefixedId("file");
-    recorded.set(ref, fileUri(fileId));
-    return { uploadId: id, fileId };
-  });
+  const pending = uploads.map(({ id }) => ({ uploadId: id, fileId: prefixedId("file") }));
+  // In the order of `files`.
+  const addresses = [
+    ...pending.map(({ fileId }) => fileUri(fileId)),
+    ...inline.map(({ file }, i) => strippedDataUri(file.mime, inlineWorkspaceNames[i]!)),
+    ...storedFiles.map(({ ref }) => ref.uri),
+  ];
+  const recorded = new Map(
+    [...uploads, ...inline, ...storedFiles].map(
+      ({ ref }, i): [RequestFileRef, RecordedMessageFile] => {
+        const { name, type, size } = files[i]!;
+        return [ref, { uri: addresses[i]!, name, mime_type: type, size }];
+      },
+    ),
+  );
   return {
     files,
     pending,
     consumed: [...readable.values()].map(({ row }) => ({ id: row.id, spaceId: row.spaceId })),
-    addresses: refs.map((ref) => recorded.get(ref) ?? ref.uri),
+    recorded: refs.map((ref) => recorded.get(ref)!),
   };
 }
 

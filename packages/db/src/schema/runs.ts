@@ -18,6 +18,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { TokenUsage } from "@appstrate/afps-shared/token-usage";
+import type { RecordedMessage, ReportedMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ResolvedConnectionMap, RunIntegrationUnbound } from "@appstrate/core/integration";
 import type { ModelCost } from "@appstrate/core/module";
@@ -296,9 +297,16 @@ export const runs = pgTable(
     // The top-level fields of `input` that the person gave from the dashboard, a value other than the
     // one each had without them: they read them back whatever their role. Never one that the author,
     // the space, a schedule or the run they replayed filled in.
-    // NULL = not recorded: any other caller, an inline run, whose input is all its caller's, or a run
-    // created before the column.
+    // NULL = not recorded: any other caller, or a run created before the column.
     authoredFields: text("authored_fields").array(),
+    // What was said to the agent at the launch, as sent, with the files that came with it. NULL: no
+    // message, or a message of the assistant's chat, whose words are its transcript entry.
+    message: jsonb("message").$type<RecordedMessage>(),
+    // The person the run acts for wrote `message` from the dashboard: they read it back whatever their
+    // role. False for the message of an application, a schedule or an agent. NULL without a message.
+    messageAuthored: boolean("message_authored"),
+    // The earlier exchange that the calling application keeps itself, as it reported it. NULL: none.
+    reportedHistory: jsonb("reported_history").$type<ReportedMessage[]>(),
     // The tools the calling application declared at launch and executes itself, as it sent them.
     // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.
     clientTools: jsonb("client_tools").$type<ClientTool[]>(),
@@ -547,6 +555,11 @@ export const runs = pgTable(
       "runs_choices_of_message",
       sql`message_choices IS NULL OR message_session_id IS NOT NULL`,
     ),
+    check(
+      "runs_chat_message_not_copied",
+      sql`message_session_id IS NULL OR (message IS NULL AND reported_history IS NULL)`,
+    ),
+    check("runs_message_authored_iff_message", sql`(message IS NULL) = (message_authored IS NULL)`),
     // Invariant: a sink that expires is one written over HTTP, so it has a secret to
     // verify signatures against. A platform run carries neither.
     check(
@@ -974,6 +987,8 @@ export const schedules = pgTable(
     // default, in one place.
     timezone: text("timezone").default("UTC").notNull(),
     input: jsonb("input").$type<Record<string, unknown>>(),
+    // What each run it fires says to the agent. NULL: nothing.
+    message: jsonb("message").$type<Pick<RecordedMessage, "text">>(),
     modelIdOverride: text("model_id_override"),
     generationConfigOverride: jsonb("generation_config_override").$type<ModelGenerationSettings>(),
     /**

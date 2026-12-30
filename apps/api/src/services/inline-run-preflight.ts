@@ -7,7 +7,8 @@
  *   1. Manifest shape (AFPS + inline caps)
  *   1b. Integration tool/scope selections against each integration's PINNED catalog
  *   1c. `connection_overrides` keys against the integrations the manifest declares
- *   2. input against the manifest's own AJV schema
+ *   2. input against the manifest's own AJV schema, and in a dry run the message against what the
+ *      manifest declares: a launch judges it once it knows whether the run needs one
  *   3. Agent readiness (prompt, skills, tools, integrations — a `[]` override on a `required`
  *      integration nothing imposes a set on is judged here, as `required_integration_unbound`)
  *
@@ -40,6 +41,7 @@ import {
 } from "../lib/errors.ts";
 import { parsePathMessage } from "../lib/field-errors.ts";
 import { logger } from "../lib/logger.ts";
+import { messageRefusal } from "./message-refusal.ts";
 import { inputFieldErrors, resolveParameters } from "./request-resolution.ts";
 import { validateInlineManifest } from "./inline-manifest-validation.ts";
 import { validateAgentIntegrationSelections } from "./integration-scope-validation.ts";
@@ -240,12 +242,20 @@ export async function runInlinePreflight(params: {
     }
   }
 
+  const agent = manifest && buildShadowLoadedPackage(manifest, prompt);
+  if (agent && mode === "accumulate") {
+    const refusal = messageRefusal({ agent }, { message: body.message, newRequest: true });
+    if (refusal) {
+      const { param = "message", code, title, message } = refusal;
+      push([{ field: param, code, title, message }]);
+    }
+  }
+
   // ----- 3. Agent readiness -----
   // This stage requires a parsed manifest. In accumulate mode, skip cleanly
   // when structural validation failed — the manifest-shape errors already
   // explain why. Fail-fast has thrown long before reaching here.
   let warnings: ResolutionFieldError[] = [];
-  const agent = manifest && buildShadowLoadedPackage(manifest, prompt);
   if (agent) {
     const readinessLaunch = toLaunchOverrides(readinessOverrides, "run_override");
 
