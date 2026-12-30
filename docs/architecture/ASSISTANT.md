@@ -246,7 +246,8 @@ reference. A writer skips the steps it does not need and takes none out of order
    organization, and with it a transaction that already holds a message.
 4. `runs` rows of the messages, in id order.
 5. `chat_sessions` rows, in id order; the agent conversations deleted together, in any order: whoever
-   else locks several holds 1.
+   else locks several holds 1. One that a launch opens is inserted after its run, with files already
+   held: no other writer can hold it yet.
 6. `runs` rows that are no message, in id order: those a conversation launched, or the one that asked
    and that a run answers.
 7. The rest: the transcript's advisory lock, files, proposals, the space's row, and the notice of the

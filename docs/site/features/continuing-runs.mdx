@@ -187,7 +187,7 @@ The Journal opens on the question when its run waits for an answer, on its run w
 
 The box takes what the agent's input declares besides the [message](/features/agents#an-agent-people-talk-to), with the values and the locks of the space (Preview):
 
-- **Files.** **+** lists the agent's file fields by name, and each keeps its own limits on type, size and number. A file you drop or paste goes to the only file field. With several, the box asks which one; with none, it is not accepted. A required file is not asked for: the agent still has the files of the earlier messages, and the run starts without a new one.
+- **Files.** **+** lists the agent's file fields by name, and each keeps its own limits on type, size and number. A file you drop or paste goes to the only file field. With several, the box asks which one; with none, it is not accepted. A required file is not asked for: the agent still has the files of the earlier messages, and the run starts without a new one. Only the first message of [a new conversation with an agent](/using-appstrate/chat#conversations-with-agents) asks for it.
 - **Settings.** **Settings** opens the other fields, with their default values. Only those you change are sent. A field the space locks is shown with its value.
 - **Any other required field with no value** stands in the box itself, empty at each message. You cannot send until it is filled, and the box names it.
 
@@ -213,9 +213,24 @@ A message of your chat opens the chat instead. A run your [personal assistant](/
 
 **Discuss in the chat**, on the page of a run you may go on with, opens a conversation that starts from what that run did (Preview). Your role must let you write in the chat, and a run whose question has its answer does not offer it. It is saved with your first message: leave before, and nothing is kept. One run, such as a scheduled report, can start several conversations, each with its own thread. See [Conversations with agents](/using-appstrate/chat#conversations-with-agents).
 
-On a run that is a message of one of these conversations, **Open in the chat** leads back to it instead. Launching an agent, or replying on the page of a run, never opens a conversation in the chat; but a reply to the last message of one, or its **Re-run**, moves that conversation to the new run.
+On a run that is a message of one of these conversations, **Open in the chat** leads back to it instead. Launching an agent, or replying on the page of a run, never opens a conversation in the chat; but a reply to the last message of one, or its **Re-run**, moves that conversation to the new run. When the version of the agent it starts takes no message any more, the run starts and the conversation stays where it was.
 
-Through the API, a launch and the answer to a question take `agent_conversation_id` for this, from your signed-in session alone: an API key, the CLI, an MCP client or a run gets `403 dashboard_session_required`. A run read by its id says in `agent_conversation_id` which conversation of yours it is a message of. When that conversation ends on another run than the one you continue, nothing is launched (`409 chat_head_moved`).
+A conversation can also start with no run before it: [write to the agent](/using-appstrate/chat#conversations-with-agents) from the chat.
+
+### From the API
+
+A launch and the answer to a question take `agent_conversation_id`, which makes the new run a message of a conversation with the agent (Preview). It works from your signed-in session alone: an API key, the CLI, an MCP client or a run gets `403 dashboard_session_required`. Your role must let you write in the chat and read your runs (`403` otherwise). You choose the id: `chs_` and 32 hexadecimal digits. Send it alone for a first message, beside `previous_response_id` to go on from a run, or beside `rerun_from` to replay one.
+
+| The id names                                                                                      | What happens                                          |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| No conversation yet                                                                               | It is opened on the new run. With `rerun_from`, `404` |
+| A conversation of yours with an agent, in this space, that ends on the run you continue or replay | It moves to the new run                               |
+| Any other conversation of yours with an agent, in this space                                      | `409 chat_head_moved`                                 |
+| Any other conversation                                                                            | `404`                                                 |
+
+A refusal launches nothing, so the same request sent twice launches one run. When the agent takes no message in the space, at the version launched, the answer is `400 invalid_request`.
+
+A run read by its id says in `agent_conversation_id` which conversation of yours it is a message of.
 
 ## Repeat a run with the same input
 

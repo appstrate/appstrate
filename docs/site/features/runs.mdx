@@ -48,7 +48,7 @@ The body is closed (an unknown field is a `400`) and every field is optional. Th
 | `input`                 | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                               |
 | `rerun_from`            | A previous run id to replay, under its stored input or under the `input` sent beside it (Preview). The run must belong to the same agent (`409 rerun_agent_mismatch`).            |
 | `previous_response_id`  | A finished run of the same agent to [continue](/features/continuing-runs) (Preview). `input` is then the new message. Mutually exclusive with `rerun_from`.                       |
-| `agent_conversation_id` | Beside `previous_response_id`, from your signed-in session: the run is a message of [a conversation of your chat](/features/continuing-runs#discuss-a-run-in-the-chat) (Preview). |
+| `agent_conversation_id` | Alone, or beside one of the two above, while signed in: the new run is a message of [a conversation of your chat](/features/continuing-runs#discuss-a-run-in-the-chat) (Preview). |
 | `modelId`               | Model for this run only (system model key or organization model id).                                                                                                              |
 | `generation`            | Per-run `temperature` and `reasoning_level`.                                                                                                                                      |
 | `connection_overrides`  | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it.              |

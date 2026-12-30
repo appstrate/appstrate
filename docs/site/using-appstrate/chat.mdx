@@ -39,7 +39,28 @@ Without an origin space, a new connection goes to your personal space. For other
 
 ### Conversations with agents
 
-A run can be the start of a conversation with the agent that made it (Preview). On the page of the run, a scheduled report for instance, click **Discuss in the chat**: you see the whole thread it ends, and a box to write. The conversation is saved with your first message, which names it. If you leave before, nothing is kept. Click **Discuss in the chat** again to open another one from the same run: each keeps its own thread.
+You can talk to one of your agents directly, without the assistant in between (Preview).
+
+**Write to an agent.** Click **New conversation**. The first line of the message box, **To: My assistant**, says who you write to. Click it, search for the agent by name and pick it. The page shows the agent's icon, name and description. Write your message and send it: the agent starts, and the conversation joins your list, named by that message. **Discuss in the chat**, in the **Actions** menu of an agent's page, opens a new conversation with the agent already picked.
+
+- Until you send, you can pick another agent, or your assistant again. Your text and your files stay in the box; what you filled in the agent's other fields does not. Once your message is accepted, the conversation keeps its agent: to talk to another one, start another conversation.
+- The box asks for the fields the agent requires, a file included. **Settings** holds its other fields. The `/` menu, the model and the tools are the assistant's: the box of an agent has none of them.
+- If the agent does not take a file you attached, or if you still have to choose its field, the box says that the file will not be sent.
+- Nothing is saved before your message is accepted. If it is refused, everything stays in the box. If an account is missing, a window lets you connect it: click **Re-run** there, and your message is sent as you wrote it.
+
+**Which agents are listed.** Those you can run and that take a text as their [message](/features/agents#an-agent-people-talk-to), in the version **Run** would launch: your draft if you can edit the agent, else its latest published version. When you can write to none, the **To:** line is not shown. The usual reasons why an agent is not in the list:
+
+- it names no message field, its message field is not a text, or the space locks that field;
+- it is switched off in the space, or you cannot edit it and it has no published version;
+- something it needs is not there: its instructions, one of its skills, or an integration it requires that is switched off in the space. Its author or an administrator can repair it.
+
+An agent whose account you have not connected yet is listed. So is one that has no model to run on: the box then says so, and sends nothing. An address that names an agent you cannot write to shows **This agent is not available**.
+
+**In which space.** Under a space, the list holds the agents active in that space, and the conversation belongs to it. Under **All spaces**, when you can write to the agent in several spaces, you choose one first. The **To:** line names the space beside the agent. The agent works with the accounts, the settings and the memory it has in that space. A conversation never changes space.
+
+**Start from a run** (Preview). On the page of a run, a scheduled report for instance, click **Discuss in the chat**: you see the whole thread it ends, and a box to write. The conversation is saved with your first message, which names it. If you leave before, nothing is kept. Click **Discuss in the chat** again to open another one from the same run: each keeps its own thread.
+
+However it started, a conversation with an agent works the same way. Each of your messages is a run, with its status and its cost in **Runs**.
 
 The list holds these conversations beside those with the assistant, by last activity, each with its agent's icon. A dot says that the last answer is unread. The search finds them by their name. Nothing else puts one there: a run you only launched, or replied to on its page, stays in **Runs**.
 
@@ -50,11 +71,12 @@ In the conversation, you have the same thread and the same [message box](/featur
 - It opens at its end, and its address stays the same when you send a message.
 - The row under a reply does not show the duration, the status and the number of its run. **Trace** opens that run in the panel on the side.
 - It shows the runs that lead to your last message, and no other version. If a colleague goes on from one of them, their runs are on the page in **Runs**, not here.
-- **Open in Runs** leads to the page of your last message. **Open in the chat**, on the page of a message, leads back. If you reply to the last message there, or re-run it, the conversation follows.
+- **Open in Runs** leads to the page of your last message. **Open in the chat**, on the page of a message, leads back. If you reply to the last message there, or re-run it, the conversation moves to the new run. It stays where it was only when the agent takes no message any more.
+- When the run of your last message ended before the agent started working, there is no box, since there is nothing to go on from. **Re-run**, under the message, sends it again as it was, and the conversation goes on with the new run. To correct it first, click **Open in Runs**, then **Re-run** there.
 
 If the conversation moved while you were writing, in another tab for instance, your message is not sent: it stays in the box, over the new messages, for you to send again.
 
-In a space you share, a line under the box, **Visible to authorized members of the space X**, reminds you that those whose role reads everyone's runs may read it: what you write and the answers, or the answers only for a role that does not read the agents. In your personal space, nobody else does. The list and the names of your conversations are yours alone.
+In a space you share, a line under the box, **Visible to authorized members of the space X**, tells you, from before your first message, that those whose role reads everyone's runs may read it: what you write and the answers, or the answers only for a role that does not read the agents. In your personal space, nobody else does. The list and the names of your conversations are yours alone.
 
 The **…** menu of a row opens the conversation in **Runs**, renames it, or takes it out of the chat with **Remove from the chat**, which asks first. Its runs stay in **Runs**, where you can start another conversation from them. If the agent was deleted, you can still read the conversation, without a box to go on.
 
@@ -195,7 +217,7 @@ When an answer links to a file, or writes its exact name as code (`report.md`), 
 
 Ask for an agent, then answer it as you would a person. You select no mode and no agent: the assistant decides who each message is for. The agent's answer appears as it wrote it, and the agent keeps the thread of what you told each other.
 
-To choose the agent yourself, type [`/`](#commands) and pick it.
+To choose the agent yourself, type [`/`](#commands) and pick it. To talk to it without the assistant, [write to the agent](#conversations-with-agents) in a conversation of its own (Preview).
 
 See [Agents in the chat](/using-appstrate/chat-agents) for when the assistant takes over, files, several agents, and work that goes on after the answer.
 
