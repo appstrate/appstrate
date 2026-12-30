@@ -4,6 +4,7 @@
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
+import { Link, Route, Routes } from "react-router";
 import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
 import {
   elementsOf,
@@ -17,18 +18,25 @@ import { continuing, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import { testSpace } from "../../test/space-context.ts";
 
 const container = installPlainDocument();
+/** From `lg`, where the panel of a run is docked. */
+let docked = false;
 installSpaStorage({
   __APP_CONFIG__: { features: { chat: true }, trustedOrigins: [] },
   location: { pathname: "/", origin: "http://localhost" },
-  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  matchMedia: () => ({ matches: docked, addEventListener() {}, removeEventListener() {} }),
 });
 
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { RunDetailSkeleton } = await import("../../components/loading-skeletons.tsx");
 const { ScopedRunList } = await import("../../components/scoped-run-list.tsx");
 const { useUnreadRunCount } = await import("../../hooks/use-run-reads.ts");
+const { TooltipProvider } = await import("@appstrate/ui/components/tooltip");
+const { HeaderSlotOutlet, ShellFrameProvider } =
+  await import("../../components/shell-header-slots.tsx");
 const { DashboardPage } = await import("../dashboard.tsx");
+const { RunDetailPage } = await import("../run-detail.tsx");
 const { RunsPage } = await import("../runs-page.tsx");
 
 await i18nReady;
@@ -93,6 +101,7 @@ function runsOf(query: Query, among: (run: EnrichedRun) => boolean = () => true)
 }
 
 beforeEach(() => {
+  docked = false;
   asked = [];
   agents = [];
   ordering = "answered";
@@ -109,6 +118,7 @@ beforeEach(() => {
     if (path === "/api/schedules/{id}/runs") {
       return runsOf(query, (run) => run.scheduleId === params.path!.id);
     }
+    if (path === "/api/runs/{id}") return new Promise(() => {});
     if (path === "/api/agents") return listed(agents);
     if (path === "/api/library") return { packages: {} };
     return listed([]);
@@ -322,6 +332,41 @@ describe("the dashboard", () => {
     const page = await mount(<DashboardPage />, SPACES, at("dashboard"));
     expect([...new Set(agentCards(page))]).toEqual(["earlier", "idle", "later", "talker"]);
     expect(runRows(page)).toHaveLength(7);
+  });
+
+  it("leaves the run it only ordered them by to its own read, else to a list that has it whole", async () => {
+    busy();
+    docked = true;
+    const path = "agents/@acme/earlier/runs/earlier";
+    const page = await mount(
+      <TooltipProvider>
+        <ShellFrameProvider>
+          <Link to={at(path)}>Hors de la liste</Link>
+          <Link to={at("runs")}>Tous</Link>
+          <Routes>
+            <Route path="/o/:org/s/:space/dashboard" element={<DashboardPage />} />
+            <Route path="/o/:org/s/:space/runs" element={<RunsPage />} />
+            <Route
+              path="/o/:org/s/:space/agents/:scope/:name/runs/:runId"
+              element={<RunDetailPage />}
+            />
+          </Routes>
+          <HeaderSlotOutlet slot="panel" />
+        </ShellFrameProvider>
+      </TooltipProvider>,
+      SPACES,
+      at("dashboard"),
+    );
+    await page.follow("Hors de la liste");
+    await page.settle();
+    expect(page.address()).toBe(at(path));
+    expect(page.propsOf(RunDetailSkeleton)).toHaveLength(1);
+    await page.follow("Tous");
+    await page.settle();
+    await page.follow("Hors de la liste");
+    await page.settle();
+    expect(page.propsOf(RunDetailSkeleton)).toEqual([]);
+    expect(page.text()).toContain("Fichiers produits1");
   });
 
   it("waits for that order as for its other reads", async () => {

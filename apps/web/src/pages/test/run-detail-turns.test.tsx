@@ -22,7 +22,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { nameOf } = await import("../../test/mount-node.tsx");
 const { continuing, makeSubRuns } = await import("../../test/run-fixture.ts");
-const { runKeys } = await import("../../lib/query-keys.ts");
+const { runExchangeKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { libraryItem } = await import("../../test/library-item.ts");
 const { message, runPage } = await import("../../test/run-page.tsx");
 
@@ -335,6 +335,18 @@ describe("what a conversation cost, in the panel of a run", () => {
     await page.settle();
     expect(page.text()).toMatch(/Coût de la conversation0,4700/);
     expect(page.reads).toEqual([]);
+  });
+
+  it("counts the run on screen, just launched, before its exchange lists it", async () => {
+    const page = await view(runs(), { tree });
+    await act(async () =>
+      page.queryClient.setQueryData<EnrichedRun[]>(runExchangeKeys.of("org_1", "run_1"), (listed) =>
+        listed?.filter(({ id }) => id !== "run_4"),
+      ),
+    );
+    await page.settle();
+    expect(page.parts()).toHaveLength(3);
+    expect(page.text()).toMatch(/Coût de la conversation0,3700/);
   });
 });
 

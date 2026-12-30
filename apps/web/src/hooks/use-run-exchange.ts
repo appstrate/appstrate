@@ -53,9 +53,14 @@ export function runExchangeQuery(orgId: string | null, exchangeId: string) {
   });
 }
 
-/** `runs`, the one that is read by itself as that read holds it, which follows it live. */
+/**
+ * `runs`, newest first, with the one read by itself as that read holds it, which follows it live. Just
+ * launched, it may not be among them yet.
+ */
 const withRead = (runs: readonly MessageRun[], run: EnrichedRun) =>
-  runs.map((row) => (row.id === run.id ? run : row));
+  runs.some(({ id }) => id === run.id)
+    ? runs.map((row) => (row.id === run.id ? run : row))
+    : [run, ...runs];
 
 /** The runs of the exchange a run is in, as its Journal draws them. */
 export interface Exchange {
@@ -71,12 +76,13 @@ export interface Exchange {
 
 /**
  * The exchange of `run`, read when it continues a run or another may continue it. A chat message's is
- * read in the chat: it stands alone here.
+ * read in the chat: it stands alone here. `standIn`: `run` is the row of a list, which may still say
+ * that it goes when others follow it already: its own read alone says that nothing does.
  */
-export function useExchange(run: EnrichedRun): Exchange {
+export function useExchange(run: EnrichedRun, { standIn = false } = {}): Exchange {
   const orgId = useCurrentOrgId();
   const alone = run.message_session_id !== null;
-  const mayGoOn = isTerminalRunStatus(run.status) && run.runOrigin !== "remote";
+  const mayGoOn = (standIn || isTerminalRunStatus(run.status)) && run.runOrigin !== "remote";
   const hasOthers = !alone && (run.exchange_id !== null || mayGoOn);
   const read = useQuery({
     ...runExchangeQuery(orgId, exchangeKey(run)),
@@ -87,11 +93,8 @@ export function useExchange(run: EnrichedRun): Exchange {
   const waits = hasOthers && !data && !error;
   const [opened, setOpened] = useState(!waits);
   if (!waits && !opened) setOpened(true);
-  // Just launched, it may not be among them yet.
-  const listed = !!data?.some(({ id }) => id === run.id);
-  const runs = listed ? withRead(data!, run) : [run, ...(data ?? [])];
   return {
-    runs,
+    runs: withRead(data ?? [], run),
     loading: waits && !opened,
     failure: !data && error ? { error, retry: () => void refetch() } : null,
     known: !!data,

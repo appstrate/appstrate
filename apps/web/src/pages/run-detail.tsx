@@ -81,13 +81,22 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
   if (!run || isUnreadable(error)) return <UnreadableDetail kind="run" id={runId} error={error} />;
   return (
     <ExchangeScope key={exchangeKey(run)}>
-      <RunDetailBody run={run} panel={panel} />
+      <RunDetailBody run={run} standIn={!held && isPlaceholderData} panel={panel} />
     </ExchangeScope>
   );
 }
 
 /** The Journal of the run's exchange, and beside it what `panel` shows of the run. */
-function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
+function RunDetailBody({
+  run,
+  standIn,
+  panel,
+}: {
+  run: EnrichedRun;
+  /** The row of a list, until the run is read. */
+  standIn: boolean;
+  panel: RunPanel;
+}) {
   const { t } = useTranslation(["agents", "common"]);
   const studio = useStudioPath();
   const {
@@ -116,7 +125,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   const shown = state.pagesOf === runId ? shownPage(state.pages) : null;
   const view = useRunView(run, { memories: state.open });
   const { run: enrichedRun, ancestors } = view;
-  const thread = useThread(useExchange(enrichedRun), runId);
+  const thread = useThread(useExchange(enrichedRun, { standIn }), runId);
   const threadSpend = useThreadSpend(enrichedRun, thread.last.id);
   const runHref = useRunPageLink();
   const agentName = useRunAgentName({ enabled: run.root_run_id != null });

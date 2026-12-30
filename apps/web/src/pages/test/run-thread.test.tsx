@@ -1531,6 +1531,44 @@ describe("a run on screen", () => {
     expect(page.said()).toMatch(/Réponse 1.*Run #1.*Réponse 2.*Run #2/);
   });
 
+  it.each([
+    ["ended", "its exchange", { start: "run", at: "exchange" }],
+    ["ended", "itself", { start: "run", at: "exchange" }],
+    ["goes", "itself", { start: "end", at: "run" }],
+  ] as const)(
+    "opens where it stays, from a list's row that says it goes: it %s, first read %s",
+    async (state, first, { start, at }) => {
+      const reads = {
+        run: Promise.withResolvers<void>(),
+        exchange: Promise.withResolvers<void>(),
+      };
+      const goes = message(1, null, { status: "running" });
+      const elsewhere = message(9, null, { runOrigin: "remote" });
+      const page = await view(
+        state === "goes" ? [goes, elsewhere] : [message(1, null), message(2, 1), elsewhere],
+        { held: { run_1: reads.run.promise }, exchange: reads.exchange.promise },
+      );
+      listed(page, goes);
+      await page.go(agentPage("run_1"));
+      for (const read of first === "itself"
+        ? (["run", "exchange"] as const)
+        : (["exchange", "run"] as const)) {
+        expect(page.propsOf(ThreadSkeleton)).toHaveLength(1);
+        reads[read].resolve();
+        await act(() => Bun.sleep(20));
+        if (read === at) break;
+      }
+      const scroller = { runId: "run_1", start };
+      expect(page.propsOf(ThreadSkeleton)).toEqual([]);
+      expect(page.propsOf(ThreadScroller)[0]).toMatchObject(scroller);
+      reads.run.resolve();
+      reads.exchange.resolve();
+      await page.settle();
+      expect(page.propsOf(ThreadScroller)[0]).toMatchObject(scroller);
+      expect(page.parts()).toHaveLength(state === "goes" ? 1 : 2);
+    },
+  );
+
   it.each(["spc_a", "all"] as const)(
     "outlives a read that fails (%s), with what is being written, never one that is refused",
     async (space) => {

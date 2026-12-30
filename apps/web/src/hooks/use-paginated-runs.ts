@@ -52,7 +52,7 @@ const RUNS_PAGE_SIZE = 25;
 /** One page of runs, newest first. */
 export type RunsPage<Row = EnrichedRun> = ListEnvelope<Row> & { total: number };
 
-type RunListKey = ReturnType<typeof paginatedRunsKeys.list>;
+export type RunListKey = ReturnType<typeof paginatedRunsKeys.list>;
 
 /** Keep previous rows only when every criterion except the search is unchanged. */
 export function keepsRunRows(previous: RunListKey, current: RunListKey) {
