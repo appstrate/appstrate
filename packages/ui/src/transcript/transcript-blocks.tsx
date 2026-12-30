@@ -34,10 +34,7 @@ import {
 
 /** What a host draws in place of, or around, the shared lines. Each is optional. */
 export interface TranscriptSlots {
-  /**
-   * A text the model wrote (the chat's own answer: assistant-ui's streamed part). Default:
-   * {@link MessageBlock}, markdown through the app's renderer.
-   */
+  /** A text the model wrote. Default: {@link MessageBlock}, after the icon of who wrote it. */
   text?: (item: MessageItem) => React.ReactNode;
   /** A call's line, given the props of the default one to pass on, extend or wrap. */
   toolLine?: (props: ToolCallLineProps) => React.ReactNode;

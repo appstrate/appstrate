@@ -1662,9 +1662,12 @@ The thread goes to its end for what its reader sends; a run that comes from else
 
 A reply is drawn by the run Journal's own renderer (`ChatReply`, `chat-reply.tsx`, over
 `transcriptBlocks` and `blockRenderer` of `@appstrate/ui/transcript`): one rule for activities,
-steps and runs in the chat and the Journal, the chat filling only its slots (its texts through
-assistant-ui's markdown, its call lines opening the context panel, its breakouts, its runs). What
-the assistant does between two texts is ONE line (`ActivityGroup`,
+steps and runs in the chat and the Journal, the chat filling only its slots (its call lines opening
+the context panel, its breakouts, its runs). What the model writes is drawn by one component,
+`ModelText` (`@appstrate/ui/transcript/model-text`), in the app's `Markdown`: what is there at first
+at once, what comes after typed a few characters a frame, whole under reduced motion. It opens the
+files its host lists (`TranscriptFilesContext`): the conversation's in the chat, the run's own in the
+Journal. What the assistant does between two texts is ONE line (`ActivityGroup`,
 `@appstrate/ui/transcript/activity-group`, drawn with the primitives of `activity-line.tsx`): its
 reasoning and its tool calls are a group from the first step on, folded from one call on, so a
 second call changes nothing but the label.
