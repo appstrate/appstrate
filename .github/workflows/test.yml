@@ -142,7 +142,7 @@ jobs:
       # the other suites' reports under this flag.
       - name: Upload unit coverage to Codecov
         if: always()
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           directory: coverage
           flags: unit
@@ -151,7 +151,7 @@ jobs:
 
       - name: Upload public-origin coverage to Codecov
         if: always() && matrix.partition == 1
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           directory: coverage-public-origin
           flags: public-origin
@@ -176,7 +176,7 @@ jobs:
 
       - name: Upload CLI coverage to Codecov
         if: always() && matrix.partition == 1
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           directory: apps/cli/coverage
           flags: cli
@@ -280,7 +280,7 @@ jobs:
 
       - name: Upload integration coverage to Codecov
         if: always()
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           # One report per process: `coverage/shard-<n>/lcov.info`.
           directory: coverage
