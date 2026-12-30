@@ -76,14 +76,15 @@ export function useMarkRunRead() {
 }
 
 /**
- * Showing a run that is over reads it and the messages it follows, once it ends when it is shown
- * going. This write alone reads a failure's notice: a later message leaves it.
+ * Showing a run that is over reads it and those above it (`unreadAbove`: one of them is unread), once
+ * it ends when it is shown going. This write alone reads a failure's notice, which a later message
+ * leaves and the run does not tell of: a failed run is written each time it is shown.
  */
-export function useReadShownRun(run: EnrichedRun | undefined) {
+export function useReadShownRun(run: EnrichedRun | undefined, unreadAbove: boolean) {
   const markRead = useMarkRunRead();
-  const failedMessage = !!run?.conversation && isFailedRunStatus(run.status);
   const readOwed =
-    isTerminalRunStatus(run?.status) && (run?.unread || run?.conversation?.unread || failedMessage);
+    isTerminalRunStatus(run?.status) &&
+    (run?.unread || unreadAbove || isFailedRunStatus(run?.status));
   useEffect(() => {
     if (run && readOwed) {
       markRead.mutate({

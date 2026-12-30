@@ -73,6 +73,25 @@ export function branchTo<T extends MessageRow>(
   return thread;
 }
 
+/**
+ * Whether a message of `thread` above `id` is unread, those above another of `shown` left to that one.
+ * Reading `id` reads none past a deleted one, which nothing leads through any more.
+ */
+export function unreadAbove(
+  thread: readonly ConversationTurn<Pick<EnrichedRun, "id" | "unread">>[],
+  id: string,
+  shown: ReadonlySet<string>,
+): boolean {
+  let at = thread.findIndex(({ message }) => message.id === id);
+  while (at > 0 && thread[at]!.gap !== "deleted") {
+    at -= 1;
+    const { message } = thread[at]!;
+    if (shown.has(message.id)) return false;
+    if (message.unread) return true;
+  }
+  return false;
+}
+
 /** The branch the message `target` is on, down to the last message under it ({@link branchEnd}). */
 export function conversationThread<T extends MessageRow>(
   messages: readonly T[],

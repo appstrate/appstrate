@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { unreadAbove } from "../../lib/conversation-thread";
 import { isInFlight } from "../../lib/run-timeline";
 import { ShownRun } from "./exchange-scope";
 import { MessageBox } from "./message-box";
@@ -17,14 +18,20 @@ export function RunJournal({
   ...journal
 }: Parameters<typeof RunThread>[0] & { agentName: string }) {
   const { thread, panel, selected } = journal;
-  const { last, loading } = thread;
-  // Which one is last is known with the exchange.
-  const shown = new Set([selected, loading ? selected : last.id]);
+  const { last, loading, turns } = thread;
+  // In the chat, the last one. Elsewhere, which one is last is known with the exchange.
+  const own = selected ?? last.id;
+  const shown = new Set([own, loading ? own : last.id]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {[...shown].map(
-        (id) => id && <ShownRun key={id} runId={id} live={id === (selected ?? last.id)} />,
-      )}
+      {[...shown].map((id) => (
+        <ShownRun
+          key={id}
+          runId={id}
+          live={id === own}
+          unreadAbove={unreadAbove(turns, id, shown)}
+        />
+      ))}
       <RunThread {...journal} />
       <div className="relative shrink-0">
         {isInFlight(last) && (

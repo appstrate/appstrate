@@ -92,8 +92,8 @@ interface Shown {
   limitedTo?: string;
   /** What the reader may do in the other space, when it is not `permissions`. */
   elsewhere?: string[];
-  /** The runs of the exchange cannot be read, or are never answered. */
-  exchange?: "failed" | "held";
+  /** The runs of the exchange cannot be read, are never answered, or are once this settles. */
+  exchange?: "failed" | "held" | Promise<unknown>;
   /** The runs that cannot be read by themselves, and why; read at each read. */
   unread?: Record<string, Error>;
   /** The runs whose own read is answered once this settles. */
@@ -258,7 +258,8 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
           reads.push("exchange");
           if (shown.exchange === "held") return new Promise(() => {});
-          if (shown.exchange) throw new ApiError("forbidden", "no", 403);
+          if (shown.exchange === "failed") throw new ApiError("forbidden", "no", 403);
+          await shown.exchange;
           const fields = String(params.query.fields).split(",");
           const row = (run: EnrichedRun) =>
             Object.fromEntries(Object.entries(run).filter(([name]) => fields.includes(name)));

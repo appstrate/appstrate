@@ -31,7 +31,8 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { Modal } = await import("../../components/modal.tsx");
 const { RenameModal, RenameBody } = await import("../../components/rename-modal.tsx");
 const { DocumentListPanel } = await import("../../components/document-list-panel.tsx");
-const { AgentConversationSkeleton } = await import("../../components/loading-skeletons.tsx");
+const { AgentConversationSkeleton, ThreadSkeleton } =
+  await import("../../components/loading-skeletons.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
@@ -209,6 +210,32 @@ describe("a conversation with an agent, in the chat", () => {
     ];
     await chat(runs);
     expect(markedRead()).toEqual(["run_3"]);
+  });
+
+  it("reads the runs above it, and its failure's notice though the others cannot be read", async () => {
+    const theirs = message(2, 1, { userId: "usr_colleague" });
+    await chat([message(1, null, { unread: true }), theirs, message(3, 2)], { permissions: ALL });
+    expect(markedRead()).toEqual(["run_3"]);
+    const failed = [message(1, null, { unread: true }), message(2, 1, { status: "failed" })];
+    await chat(failed, { exchange: "failed" });
+    expect(markedRead()).toEqual(["run_2"]);
+    await chat([message(1, null, { unread: true }), message(2, 1)], { exchange: "failed" });
+    expect(markedRead()).toEqual([]);
+  });
+
+  it("opens at its end once its runs are read, from a finished run nobody continued too", async () => {
+    for (const runs of [EXCHANGE, [message(1, null)]]) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const page = await chat(runs, { exchange: promise });
+      expect(page.propsOf(ThreadSkeleton)).toMatchObject([{ numbered: false }]);
+      await act(async () => resolve());
+      await page.settle();
+      expect(page.propsOf(ThreadSkeleton)).toEqual([]);
+      expect(page.propsOf(ThreadScroller)[0]).toMatchObject({
+        runId: `run_${runs.length}`,
+        start: "end",
+      });
+    }
   });
 });
 
@@ -705,6 +732,28 @@ describe("a run of the conversation", () => {
       expect(at.panel.text()).toContain("Je réfléchis");
       expect(marked(at.panel)).toEqual([]);
     });
+  });
+
+  it("says what the conversation cost, whichever of its runs the panel shows, asking for nothing", async () => {
+    docks = true;
+    // A colleague's branch is none of it.
+    const runs = [message(1, null, { cost: 0.01 }), message(2, 1, { cost: 0.02 })];
+    runs.push(message(3, 2, { cost: 0.04 }), message(4, 1, { cost: 5 }));
+    const page = await chat(runs, { chat: [chatOn(3)] });
+    page.reads.length = 0;
+    for (const n of [3, 1]) {
+      await within(() => page.parts()[n - 1]!).press("Trace");
+      await page.press("Vue d’ensemble");
+      await page.settle();
+      expect(page.text()).toMatch(/Coût de la conversation0,0700/);
+    }
+    expect(page.reads).not.toContain("exchange");
+    const alone = await chat([message(1, null)]);
+    await within(() => alone.parts()[0]!).press("Trace");
+    await alone.press("Vue d’ensemble");
+    await alone.settle();
+    expect(alone.text()).toContain("Coût estimé de ce run");
+    expect(alone.text()).not.toContain("Coût de la conversation");
   });
 
   it("opens one of the files it published, from its results", async () => {

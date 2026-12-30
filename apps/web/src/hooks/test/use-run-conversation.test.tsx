@@ -37,11 +37,11 @@ describe("a conversation's read", () => {
     for (const [, init] of asked) {
       expect(init.params.query).toMatchObject({ conversation_id: "a", limit: 100 });
       const fields = String(init.params.query.fields).split(",");
-      for (const field of ["status", "previous_response_id", "sub_runs"]) {
+      for (const field of ["status", "previous_response_id", "sub_runs", "unread", "cost"]) {
         expect(fields).toContain(field);
       }
-      // Read again whenever a run moves: neither what was asked, what came of it, nor the sum.
-      for (const field of ["conversation", "file_counts", "input", "result"]) {
+      // Read again whenever a run moves: neither what was asked nor what came of it.
+      for (const field of ["file_counts", "input", "result"]) {
         expect(fields).not.toContain(field);
       }
     }

@@ -4,6 +4,7 @@ import type { RelatedRun } from "@appstrate/shared-types";
 import type { TranscriptFilter } from "@appstrate/ui/transcript/rows";
 import type { RunPanelTab } from "../../lib/run-panel";
 import type { TraceOpening } from "../../lib/run-trace";
+import type { Spend } from "../run-cost";
 import type { OpenFile } from "../side-panel/file-page";
 import { RunResultsView } from "./run-results-view";
 import { RunSnapshotInspector, type TurnsDetail } from "./run-snapshot-inspector";
@@ -14,6 +15,7 @@ import type { RunView } from "./use-run-view";
 export function RunTab({
   tab,
   view,
+  threadSpend,
   title,
   turnsDetail,
   trace,
@@ -25,6 +27,8 @@ export function RunTab({
 }: {
   tab: RunPanelTab;
   view: RunView;
+  /** What the thread shown beside it cost (`useThreadSpend`). */
+  threadSpend?: Spend | null;
   /** The run's own. */
   title: string;
   turnsDetail: TurnsDetail;
@@ -44,6 +48,7 @@ export function RunTab({
       return (
         <RunSnapshotInspector
           view={view}
+          threadSpend={threadSpend}
           turnsDetail={turnsDetail}
           onSelectTab={onSelectTab}
           onOpenRun={onOpenRun}
