@@ -297,6 +297,7 @@ test("a message refused for want of a chosen connection leaves again at its read
     });
     await page.goto(addressesOf(org).studio(runRest(agent, run)));
     await page.getByRole("textbox", { name: "Message à Rangement" }).fill("Et maintenant ?");
+    await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toBeEnabled();
     await page.keyboard.press("Enter");
     await page.getByTestId(`member-pick-edit-${integration}`).click();
     await page.getByTestId(`member-pick-option-${first}`).click();
