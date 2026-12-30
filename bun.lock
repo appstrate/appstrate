@@ -72,7 +72,7 @@
         "hono": "^5.0.5",
         "ioredis": "^6.2.0",
         "jose": "^6.3.1",
-        "nodemailer": "^10.6.8",
+        "nodemailer": "^11.4.1",
         "rate-limiter-flexible": "^11.8.0",
         "tldts": "^7.6.10",
         "zod": "^4.6.7",
@@ -276,7 +276,7 @@
         "@electric-sql/pglite": "^0.6.3",
         "better-auth": "1.7.31",
         "drizzle-orm": "^0.45.4",
-        "nodemailer": "^10.6.8",
+        "nodemailer": "^11.4.1",
         "postgres": "^4.3.0",
         "zod": "^4.6.7",
       },
@@ -2204,7 +2204,7 @@
 
     "node-releases": ["node-releases@2.0.59", "", {}, "sha512-5qr2okC4ItAI0hG5SaV0HoYMpnM/Y6+Oqr7AmPYy/2uEoGvS+GbSKLeRxSS1uAdu59yz0ouzcuXievSgg///WA=="],
 
-    "nodemailer": ["nodemailer@10.6.8", "", {}, "sha512-Z4WeCSM29G73P3h4ootS2M78AmFIqj5Th4mPT4oiJCZQr+UARQjS41qrqVGvdnt6roD341TXliqT0tuqD1Gg1A=="],
+    "nodemailer": ["nodemailer@11.4.1", "", {}, "sha512-Vfj6SpGMgdMBoWm9YD3Z90aNNc8Aln5fUYFeaBebKzcAsgTJ1oBqqW/QqtQOHVbBlyMkl+6W/1ms2B7tz7K+zg=="],
 
     "normalize-path": ["normalize-path@3.0.0", "", {}, "sha512-6eZs5Ls3WtCisHWp9S2GUy8dqkpGi4BVSz3GaqiE6ezub0512ESztXUwUB6C6IKbQkY2Pnb/mD4WYojCRwcwLA=="],
 
