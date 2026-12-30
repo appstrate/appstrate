@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarPlus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { useNavigate } from "react-router";
+import { CalendarPlus, MessageSquare, SlidersHorizontal, Trash2 } from "lucide-react";
 import { usePackageDetail } from "../../hooks/use-packages";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useAgentMemories, useDeleteAgentMemories } from "../../hooks/use-persistence";
@@ -13,11 +14,13 @@ import {
 } from "../../hooks/use-paginated-runs";
 import { usePermissions, useRowSpaceGrants } from "../../hooks/use-permissions";
 import { useAgentSpaceAction } from "../../hooks/use-agent-run-space";
+import { useMessageSpace } from "../../hooks/use-message-space";
 import { useSpansSpaces } from "../../hooks/use-spans-spaces";
 import { useSpacesFor } from "../../hooks/use-space-action";
 import { ReadSpaceProvider } from "../../hooks/read-space";
-import { useCurrentSpaceId } from "../../hooks/use-scope";
+import { useCurrentSpaceId, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
+import { chatAgentRest } from "../../lib/addresses";
 import { launchFromOptions } from "../../lib/run-launch";
 import { ConfirmModal } from "../confirm-modal";
 import { RunWithOptionsModal } from "../run-with-options-modal";
@@ -53,11 +56,12 @@ const NO_SPACES: readonly string[] = [];
 
 /**
  * The agent Studio page's Actions menu and the dialogs its deeds open: « Voir le package », then
- * what the agent does in a space (run with options, schedule, activate or deactivate, clear its
- * runs or memory; spec §6.2). What it IS — its versions, export, fork, deletion — is acted on from
- * its sheet. With a space selected every deed acts there. In « Tous les espaces » the space is
- * asked at click: a step before the run-options and schedule dialogs, a field in the confirmation
- * of a deletion; « Activer » / « Désactiver » give way to « Gérer l'accès » (the sheet's « Accès »).
+ * what the agent does in a space (run with options, discuss in the chat, schedule, activate or
+ * deactivate, clear its runs or memory; spec §6.2). What it IS — its versions, export, fork,
+ * deletion — is acted on from its sheet. With a space selected every deed acts there. In « Tous les
+ * espaces » the space is asked at click: a step before the chat, the run-options and schedule
+ * dialogs, a field in the confirmation of a deletion; « Activer » / « Désactiver » give way to
+ * « Gérer l'accès » (the sheet's « Accès »).
  * Off here, « Activer » is the page's band's (`PackageOffHereAlert`), not the menu's.
  * The menu is available once the agent detail has loaded.
  */
@@ -93,6 +97,10 @@ export function useAgentActions(packageId: string) {
     excludedReason: t("optionsStep.excluded"),
   });
   const schedule = useScheduleCreation(packageId, detail);
+  const messageSpace = useMessageSpace();
+  const navigate = useNavigate();
+  const studio = useStudioPath();
+  const space = useStudioSpace();
 
   // « Supprimer les runs » deletes every run of the agent in one space, which the route asks of
   // `runs:delete` and `runs:read-all` there. Across spaces: among its readable placements, once
@@ -138,6 +146,20 @@ export function useAgentActions(packageId: string) {
   const runBlockedReason = refusal ? t(refusal) : undefined;
   const canRunWithOptions = can("agents:run") && !runBlockedReason;
 
+  // The server names no space to who does not write in the chat.
+  const messageSpaceIds = (detail.message_space_ids ?? NO_SPACES).filter(
+    (spaceId) => spanning || spaceId === workingSpaceId,
+  );
+  const discuss = () =>
+    messageSpace.choose({
+      agentName: detail.display_name ?? packageId,
+      spaceIds: messageSpaceIds,
+      opensOn: detail.home_space_id,
+      onPick: (spaceId) => {
+        if (space) void navigate(studio(chatAgentRest(packageId, spaceId, space)));
+      },
+    });
+
   const confirm = () => {
     if (!confirming?.spaceId) return;
     const mutation = confirming.kind === "clearRuns" ? deleteRuns : deleteAllMemories;
@@ -155,6 +177,7 @@ export function useAgentActions(packageId: string) {
       setRunOptionsSpace(spaceId);
       setRunOptionsOpen(true);
     }),
+    discuss: { offered: messageSpaceIds.length > 0, onSelect: discuss },
     addSchedule: schedule.deed,
     activate: placement.activate,
     deactivate: placement.deactivate,
@@ -170,6 +193,13 @@ export function useAgentActions(packageId: string) {
       label: t("run.options.menuItem"),
       reason: runBlockedReason,
       ...deedEntry(deeds.runWithOptions),
+    },
+    {
+      id: "discuss",
+      group: "execution",
+      icon: MessageSquare,
+      label: t("run.discussInChat"),
+      ...deedEntry(deeds.discuss),
     },
     {
       id: "schedule",
@@ -210,6 +240,7 @@ export function useAgentActions(packageId: string) {
         />
       </ReadSpaceProvider>
       {runSpace.step}
+      {messageSpace.node}
       {schedule.dialog}
       <RunLaunchRecovery
         launcher={launcher}

@@ -487,6 +487,14 @@ const INDEX_SPACE_IDS = {
     "The spaces of the index where the package is ACTIVE (spc_ prefix): the request's space on a single-space index; on a list spanning spaces, those among the spaces it reads, the package's home first when it is one of them, then in the order of `GET /api/spaces`.",
 };
 
+/** `message_space_ids` of an agent (`AgentListItem`, `AgentDetail`). */
+const MESSAGE_SPACE_IDS = {
+  type: "array",
+  items: { type: "string", pattern: SPACE_ID_RE.source },
+  description:
+    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
+};
+
 /** An agent's required integrations not active in the space (`AgentListItem`, `GET /api/me/context`). */
 export const INACTIVE_REQUIRED_INTEGRATIONS = {
   type: "array",
@@ -1485,6 +1493,7 @@ export const schemas = {
       id: { type: "string" },
       home_space_id: PACKAGE_HOME_PROPERTIES.home_space_id,
       space_ids: INDEX_SPACE_IDS,
+      message_space_ids: MESSAGE_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
       message_field: AGENT_MESSAGE_FIELD,
       display_name: { type: "string" },
@@ -1833,6 +1842,7 @@ export const schemas = {
         description:
           "The spaces the caller reaches where the agent is ACTIVE (spc_ prefix), as the agent's row of `GET /api/orgs/{orgId}/agents` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted.",
       },
+      message_space_ids: MESSAGE_SPACE_IDS,
     },
   },
   AgentVersion: {
@@ -2341,7 +2351,7 @@ export const schemas = {
       agent_conversation_id: {
         type: ["string", "null"],
         description:
-          "Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A run a conversation started from is not one of its messages. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space.",
+          "Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A first message that continues no run is one of them; a run a conversation started from is not. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space.",
       },
       question: {
         type: ["object", "null"],

@@ -2,20 +2,17 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useStore } from "zustand";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
-import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
 import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
+import { useRerun } from "../../hooks/use-rerun";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { useChatPath, useCurrentSpaceId, useStudioPath } from "../../hooks/use-scope";
+import { useChatPath, useStudioPath } from "../../hooks/use-scope";
 import { chatStartRest, type SpaceId } from "../../lib/addresses";
 import { mayDiscuss } from "../../lib/run-exchange";
-import { gaveAnswer, replayLaunch } from "../../lib/run-launch";
-import { turnReplayRefusal } from "../../lib/run-turns";
-import { authStore } from "../../stores/auth-store";
+import { gaveAnswer } from "../../lib/run-launch";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { RunModal } from "../run-modal";
 import { DeedSkeleton } from "../skeleton-line";
@@ -39,13 +36,10 @@ export function RunActions({
   agentLoading: boolean;
 }) {
   const { t } = useTranslation("agents");
-  const spaceId = useCurrentSpaceId();
-  const { can, ready: permissionsReady } = usePermissions();
-  const canReadAgent = can("agents:read");
-  const viewerId = useStore(authStore, (s) => s.user?.id);
+  const { can } = usePermissions();
   const [rerunRequested, setRerunRequested] = useState(false);
-  // A re-run runs where the run ran: its own space (the page's read space under all).
   const launcher = useRunLauncher(packageId);
+  const { mayRerun, refusal: rerunRefusal, rerun } = useRerun(run, agent, launcher);
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
   const chat = useChatPath();
@@ -67,25 +61,7 @@ export function RunActions({
       ? withAgent
       : undefined;
   const isRunning = !isTerminalRunStatus(run.status);
-  const reviewsInput = canReadAgent && !gaveAnswer(run);
-
-  // Only the caller that executes the run's external tools can send them, or their results, again.
-  const clientToolsRefusal = run.client_tools === null ? null : "run.rerunClientTools";
-  // The server replays an input for who may read it, or launched the run.
-  const inputUnreadable = !canReadAgent && run.userId !== viewerId;
-  // An agent that ran here may take no launch any more: said before the click.
-  const rerunRefusal = agent
-    ? (agentLaunchRefusal(agent) ??
-      clientToolsRefusal ??
-      (inputUnreadable ? "run.rerunInputUnreadable" : turnReplayRefusal(run, agent)))
-    : null;
-  const mayRerun =
-    !isRunning &&
-    !run.package_ephemeral &&
-    // A message is sent again from its conversation.
-    !run.message_session_id &&
-    permissionsReady &&
-    can("agents:run");
+  const reviewsInput = can("agents:read") && !gaveAnswer(run);
   const canRerun = mayRerun && !!agent;
 
   return (
@@ -95,7 +71,7 @@ export function RunActions({
         onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}
         canRerun={canRerun}
-        rerunRefusal={rerunRefusal ? t(rerunRefusal) : null}
+        rerunRefusal={rerunRefusal}
         // Hidden for remote-origin runs: the process runs on the caller's
         // host and the platform cannot signal it.
         canCancel={isRunning && run.runOrigin !== "remote" && can("runs:cancel")}
@@ -105,7 +81,7 @@ export function RunActions({
           if (reviewsInput) setRerunRequested(true);
           // A runner is served only part of the input, which a form would send as the whole, and an
           // answer is given again as it was: the server replays the run's own.
-          else launcher.launch(replayLaunch(run, agent?.home_writable), spaceId);
+          else rerun();
         }}
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}
       />
@@ -115,9 +91,7 @@ export function RunActions({
           open={rerunRequested && canRerun && !rerunRefusal}
           onClose={() => setRerunRequested(false)}
           agent={agent}
-          onSubmit={(input) =>
-            launcher.launch(replayLaunch(run, agent.home_writable, input), spaceId)
-          }
+          onSubmit={rerun}
           isPending={launcher.isPending}
           initialInput={(run.input as Record<string, unknown>) ?? undefined}
         />

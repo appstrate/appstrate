@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A conversation with an agent, opened from a run and gone on with in the chat, for real: saved
- * agents, a local model and the platform between them.
+ * A conversation with an agent, opened from a run or by writing to the agent, and gone on with in the
+ * chat, for real: saved agents, a local model and the platform between them.
  */
 
 import { randomUUID } from "node:crypto";
@@ -276,6 +276,46 @@ test("a scheduled report opens two conversations, each with its own thread", asy
     await expect(threadOf(page)).not.toContainText("Demande tresorerie");
     await expect(page).toHaveURL(late);
     await expect(rows).toHaveCount(2);
+  });
+});
+
+test("an agent chosen in the chat is written to, and the conversation goes on after a reload", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const rows = page.locator('[data-sidebar="menu-item"]', { hasText: "Demande" });
+    await page.goto(addressesOf(org).chat(org.defaultSpaceId));
+
+    await page.getByRole("button", { name: "À : Mon assistant", exact: true }).click();
+    await page.getByPlaceholder("Rechercher un agent…", { exact: true }).fill("contr");
+    await page.getByRole("option", { name: "Contrats" }).click();
+    const recipient = page.getByRole("button", { name: "À : Contrats", exact: true });
+    await expect(recipient).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/chat\\?agent=${encodeURIComponent(agent)}$`));
+    await expect(box(page)).toBeFocused();
+    await expect(rows).toHaveCount(0);
+
+    await say(page, "Demande un");
+    await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
+    const conversation = page.url();
+    await expect(parts(page)).toHaveCount(1);
+    await expect(parts(page).last()).toContainText("Réponse un");
+    await expect(recipient).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    await expect(rowOf(page, "Demande un")).toBeVisible();
+
+    await page.reload();
+    await expect(parts(page)).toHaveCount(1);
+    await expect(parts(page).last()).toContainText("Réponse un");
+    await say(page, "Demande deux");
+    await expect(parts(page)).toHaveCount(2);
+    await expect(parts(page).last()).toContainText("Réponse deux");
+    await expect(page).toHaveURL(conversation);
+    await expect(rows).toHaveCount(1);
   });
 });
 

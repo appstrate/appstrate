@@ -147,28 +147,42 @@ always names it. This is about runs, never about a chat session (`chat_session_i
 
 ### Agent conversations
 
-A person takes a run to their chat to go on with it there: an agent conversation, a row of
-`chat_sessions` whose `exchange_id` is the id above. It follows one branch, by its last message
-(`head_run_id`), as a conversation with the assistant follows its own. It holds a name, a space (that of
-its runs) and nothing else (the CHECK `chat_sessions_agent_holds_nothing`): the rest is read from the
-runs. An exchange holds as many as its people opened. `apps/api/src/services/agent-conversations.ts`
-writes them.
+A person takes a run to their chat to go on with it there, or writes to an agent from the chat with no run
+before: an agent conversation, a row of `chat_sessions` whose `exchange_id` is the id above. It follows
+one branch, by its last message (`head_run_id`), as a conversation with the assistant follows its own. It
+holds a name, a space (that of its runs) and nothing else (the CHECK `chat_sessions_agent_holds_nothing`):
+the rest is read from the runs. An exchange holds as many as its people opened.
+`apps/api/src/services/agent-conversations.ts` writes them.
 
 - **It is opened by its first message alone**: a launch or an answer that carries `agent_conversation_id`,
-  an id the page mints. An id that names one of the caller's moves it, when it ends on the run
-  continued (else `409 chat_head_moved`); any other answers as an unknown one.
+  an id the page mints. That message continues a run, or none: its run then opens the exchange, whose id
+  is its own.
+- **A launch that names one is judged by the run it goes after** (`holdConversation`): the one it
+  continues, the one it relaunches, or none. An id nobody has is opened, but for a relaunch (`404`). An
+  agent conversation of the caller in the space moves when it ends on that run, else the launch is
+  `409 chat_head_moved`, whatever its exchange. Any other id answers as an unknown one.
 - **It moves to each run its person launches after its last message**, from the page of that run too:
   a reply, an answer, or a relaunch, which takes its place. What goes on from an earlier run is another
   branch, which no conversation follows.
+- **Its exchange can change, by a relaunch**: a message that continued no run is relaunched as one that
+  continues none, which opens another exchange, and the conversation takes that one (`moveConversation`).
+  Its name stays, and the run relaunched stays in Runs.
+- **It only goes to a run that takes a message** (`requestedConversation`,
+  `services/request-run-launch.ts`; `agentTakesMessage`, `services/run-message.ts`): not to a personal
+  assistant, nor to a version with no message field or one the space locks. A launch that names the
+  conversation is refused (`400 agent_takes_no_message`); one that does not, from the page of the run,
+  launches its run and leaves the conversation where it is.
 - **Only its person moves it, and only from the dashboard's own session** (`fromDashboard`, decided at
-  the door). What an API key, MCP, the CLI, a schedule, a run or a colleague launches in the exchange
-  opens none and moves none.
+  the door). Naming one asks for the chat's permissions and for reading one's runs, as going on with it
+  does (`assertSendsInChat`). What an API key, MCP, the CLI, a schedule, a run or a colleague launches in
+  the exchange opens none and moves none.
 - **It is written with the run**, in its transaction (`holdConversation`, `moveConversation`), so a
   refused launch leaves it as it was, and the same message sent twice launches one run. The end of its
   last message moves its last activity once committed (`recordLastMessageEnd`); reading and renaming never
   do.
-- **Its messages are the runs of its branch since it was opened**: the run it started from is none. The
-  read of one run names it to its person (`agent_conversation_id`, `conversationOfRun`).
+- **Its messages are the runs of its branch since it was opened**: the run it started from is none, the
+  one of a first message that continues nothing is one. The read of one run names it to its person
+  (`agent_conversation_id`, `conversationOfRun`).
 - **Its name is the person's own words**: the text of its first message, when `runs.authored_fields` says
   they wrote it ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
   With none, it has no name. No run carries the name, nor does the search of Runs match it.
@@ -224,7 +238,8 @@ of each run, never here.
   judges by the state of the run, nor what else the agent requires, which its input says
   (`missingRequiredFields`, `@appstrate/core/input-resolution`). Neither what a launch answers nor a row of
   a list carries it. The run just launched is given the answer of the one it continues, until it is read
-  (`useOpenNextRun`). Under a row, the box holds its place, out of use, when the row makes it likely.
+  (`useOpenNextRun`); one that continues none was let through as a message, so it takes the next.
+  Under a row, the box holds its place, out of use, when the row makes it likely.
 - **The opener is never looked up**: it may be deleted, or not the reader's. Its id is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.

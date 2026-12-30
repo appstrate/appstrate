@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState, type ReactNode } from "react";
+import type { NewMessage } from "@appstrate/module-chat/ui";
 import {
   createTranscriptHolder,
   TranscriptHolderContext,
@@ -14,9 +15,16 @@ import { abandonUploads, createThreadDrafts, ThreadDraftsContext } from "./threa
  * One exchange: moving along it changes the run shown, and keeps the page, the transcripts it read
  * and what is being written in it.
  */
-export function ExchangeScope({ children }: { children: ReactNode }) {
+export function ExchangeScope({
+  draft,
+  children,
+}: {
+  /** What its first message begins with. */
+  draft?: NewMessage | null;
+  children: ReactNode;
+}) {
   const [transcripts] = useState(createTranscriptHolder);
-  const [drafts] = useState(createThreadDrafts);
+  const [drafts] = useState(() => createThreadDrafts(draft));
   useEffect(() => () => abandonUploads(drafts), [drafts]);
   return (
     <TranscriptHolderContext value={transcripts}>

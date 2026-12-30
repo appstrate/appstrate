@@ -126,6 +126,7 @@ const menuOf = (page: Page) => {
     open: menu.open,
     asks: content.title,
     names: content.children.map(({ props }) => props.children),
+    close: () => act(async () => menu.onOpenChange!(false)),
     choose: (title: string) =>
       act(async () => {
         content.children.find(({ props }) => props.children === title)!.props.onClick();
@@ -439,13 +440,41 @@ describe("the files of a message", () => {
   it("dropped where several fields take one, wait for the reader to say which", async () => {
     const page = await opened(input({ factures: INVOICES, releve: STATEMENT }));
     await drop(page, file("mars.csv"));
-    expect(files(page)).toEqual([]);
     expect(menuOf(page)).toMatchObject({ open: true, asks: "Où mettre ce fichier ?" });
+    expect(page.staged).toEqual([]);
     await menuOf(page)!.choose("Relevé CSV");
     await page.settle();
     expect(menuOf(page)).toMatchObject({ open: false, asks: undefined });
     expect(boxOf(page).textContent).toMatch(/Relevé CSV.*mars\.csv/);
     expect(page.staged).toEqual(["mars.csv"]);
+  });
+
+  it("stay when no field is chosen for them, the rest leaving without them", async () => {
+    const page = await opened(input({ factures: INVOICES, releve: STATEMENT }));
+    await drop(page, file("mars.csv"));
+    await menuOf(page)!.close();
+    expect(menuOf(page)).toMatchObject({ open: false, asks: undefined });
+    expect(boxOf(page).textContent).toContain("Choisissez un champ pour ce fichier");
+    expect(sending(page)).toBe(false);
+    await page.press("Choisir un champ");
+    expect(menuOf(page)).toMatchObject({ open: true, asks: "Où mettre ce fichier ?" });
+    await menuOf(page)!.close();
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.staged).toEqual([]);
+  });
+
+  it("say once that they wait for a field, under them all", async () => {
+    const page = await opened(input({ factures: INVOICES, releve: STATEMENT }));
+    await drop(page, file("mars.csv"));
+    await drop(page, file("avril.csv"));
+    await menuOf(page)!.close();
+    expect(files(page)).toEqual(["mars.csv", "avril.csv"]);
+    expect(boxOf(page).textContent).toMatch(
+      /avril\.csv.*Choisissez un champ pour ces fichiers : sans cela, ils ne seront pas envoyés\.Choisir un champ/,
+    );
+    expect(boxOf(page).textContent).not.toContain("ce fichier");
   });
 
   it("are not accepted where no field takes one", async () => {
@@ -696,8 +725,12 @@ describe("what the box holds", () => {
 describe("what was prepared for a field the agent no longer takes", () => {
   const BEFORE = input({ periode: { ...PERIOD, default: "T1" }, releve: STATEMENT });
   /** The page, whose agent becomes `after` once `prepare` is done. */
-  const edited = async (after: object, prepare: (page: Page) => Promise<unknown>) => {
-    let agent: object = BEFORE;
+  const edited = async (
+    after: object,
+    prepare: (page: Page) => Promise<unknown>,
+    before: object = BEFORE,
+  ) => {
+    let agent = before;
     const page = await opened(() => agent);
     await prepare(page);
     await page.settle();
@@ -716,10 +749,29 @@ describe("what was prepared for a field the agent no longer takes", () => {
     expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
   });
 
+  it("several files: say once that they do not go, a refused one why it was", async () => {
+    const before = input(
+      { factures: INVOICES, releve: STATEMENT },
+      { file_constraints: { factures: { accept: ".pdf" } } },
+    );
+    const attached = async (at: Page) => {
+      await pick(at, "Relevé CSV", file("mars.csv"));
+      await pick(at, "Factures PDF", file("1.pdf"), file("photo.png", "image/png"));
+    };
+    const page = await edited(input({}), attached, before);
+    expect(boxOf(page).textContent?.split("L’agent ne prend plus")).toHaveLength(2);
+    expect(boxOf(page).textContent).toContain("ces fichiers : ils ne seront pas envoyés.");
+    const refused = page.byTestId("message-file").map((chip) => chip.textContent);
+    expect(refused.filter((said) => said?.includes("Extension non autorisée"))).toHaveLength(1);
+    // The refused one is not counted.
+    await page.press("Retirer 1.pdf");
+    expect(boxOf(page).textContent).toContain("ce fichier : il ne sera pas envoyé.");
+  });
+
   it("a file: stays in sight, says it does not go, and may be removed", async () => {
     const attached = (at: Page) => pick(at, "Relevé CSV", file("mars.csv"));
     const page = await edited(input({}), attached);
-    expect(page.byTestId("message-file")[0]!.textContent).toContain(
+    expect(boxOf(page).textContent).toContain(
       "L’agent ne prend plus ce fichier : il ne sera pas envoyé.",
     );
     expect(sending(page)).toBe(false);

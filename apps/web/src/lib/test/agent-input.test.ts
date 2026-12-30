@@ -24,6 +24,8 @@ import {
   initialInputValues,
   inputValuesPatch,
   launchInput,
+  firstMessageFields,
+  messageFields,
   messageValues,
   toggleInputLock,
   changedInputValues,
@@ -333,6 +335,49 @@ describe("messageValues", () => {
         { ...content, settings: { query: "c" } },
       ),
     ).toEqual({ query: "c" });
+  });
+});
+
+describe("firstMessageFields", () => {
+  const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
+  const fieldsOf = (
+    piece: object,
+    { required = ["piece"], locked = [], values = {}, sources = {} }: Record<string, unknown> = {},
+  ) => {
+    const input = {
+      schema: {
+        type: "object",
+        properties: { message: { type: "string" }, piece: { ...PDF, ...piece } },
+        required,
+      },
+      locked_fields: locked,
+      values,
+      in_force: { values, sources },
+    } as unknown as Parameters<typeof firstMessageFields>[0];
+    return { first: firstMessageFields(input, "message"), next: messageFields(input, "message") };
+  };
+
+  it("requires the file no message gave yet, which the next ones do not", () => {
+    const { first, next } = fieldsOf({});
+    expect(first.requiredFiles).toEqual(["piece"]);
+    expect(next.requiredFiles).toEqual([]);
+    expect(next).toEqual({ ...first, requiredFiles: [] });
+  });
+
+  it.each<[string, object, Record<string, unknown>]>([
+    ["is optional", {}, { required: [] }],
+    ["is locked", {}, { locked: ["piece"] }],
+    ["has a default", { default: "file://a" }, {}],
+    ["is given by a level", {}, { values: { piece: "file://a" }, sources: { piece: "space" } }],
+    ["is given a value the reader is not shown", {}, { sources: { piece: "organization" } }],
+  ])("requires no file that %s", (_why, piece, over) => {
+    expect(fieldsOf(piece, over).first.requiredFiles).toEqual([]);
+  });
+
+  it("requires the one whose default is empty, a list included", () => {
+    expect(fieldsOf({ default: "" }).first.requiredFiles).toEqual(["piece"]);
+    const several = { type: "array", items: PDF, format: undefined, default: [] };
+    expect(fieldsOf(several).first.requiredFiles).toEqual(["piece"]);
   });
 });
 

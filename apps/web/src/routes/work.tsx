@@ -18,11 +18,11 @@ import { PackageReadSpace } from "../components/package-read-space";
 import {
   AssistantSkeleton,
   ChatConversationSkeleton,
-  ChatPanelSkeleton,
   DashboardSkeleton,
   FileReaderSkeleton,
   FormPageSkeleton,
   ListPageSkeleton,
+  NewConversationSkeleton,
   NotificationDetailSkeleton,
   PackageDetailSkeleton,
   RunRouteSkeleton,
@@ -204,7 +204,7 @@ const SPACE_SETTINGS: Record<SpaceSettingsPath, PageEntry> = {
 };
 
 const CHAT: Record<keyof typeof CHAT_ROUTES, PageEntry> = {
-  "/o/:org/s/:space/chat": { page: <ChatModulePage />, skeleton: <ChatPanelSkeleton /> },
+  "/o/:org/s/:space/chat": { page: <ChatModulePage />, skeleton: <NewConversationSkeleton /> },
   "/o/:org/s/:space/chat/:conversationId": {
     page: <ChatModulePage />,
     skeleton: <ChatConversationSkeleton />,

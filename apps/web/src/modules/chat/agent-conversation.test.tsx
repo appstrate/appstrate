@@ -7,7 +7,8 @@
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import type { EnrichedRun } from "@appstrate/shared-types";
+import { toast } from "sonner";
+import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { mountNode, nameOf } from "../../test/mount-node.tsx";
@@ -28,15 +29,19 @@ afterEach(() => {
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { queryClient: appClient } = await import("../../lib/query-client.ts");
 const { Modal } = await import("../../components/modal.tsx");
 const { RenameModal, RenameBody } = await import("../../components/rename-modal.tsx");
 const { DocumentListPanel } = await import("../../components/document-list-panel.tsx");
-const { AgentConversationSkeleton, ThreadSkeleton } =
+const { AgentConversationSkeleton, AgentWelcomeSkeleton, ThreadSkeleton } =
   await import("../../components/loading-skeletons.tsx");
+const { RunLaunchRecovery } = await import("../../components/run-launch-recovery.tsx");
+const { orgModelFixture } = await import("../../test/org-model-fixture.ts");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
-const { refreshChatSession } = await import("../../hooks/use-global-run-sync.ts");
+const { handleSSEMessage, refreshChatSession } = await import("../../hooks/use-global-run-sync.ts");
+const { publishRunStreamOpen } = await import("../../lib/run-updates.ts");
 const { AlertDialogContent } = await import("@appstrate/ui/components/alert-dialog");
 const { DropdownMenuContent, DropdownMenuItem } =
   await import("@appstrate/ui/components/dropdown-menu");
@@ -127,6 +132,32 @@ const enter = (page: Page) =>
       nativeEvent: {},
       preventDefault() {},
     }),
+  );
+/** The organization's stream says that `run` ended. */
+const ends = (page: Page, run: EnrichedRun) =>
+  handleSSEMessage(
+    page.queryClient,
+    { schedule() {}, dispose() {} },
+    "org_1",
+    JSON.stringify({
+      operation: "UPDATE",
+      id: run.id,
+      packageId: run.packageId,
+      status: "success",
+      userId: run.userId,
+      endUserId: null,
+      orgId: "org_1",
+      spaceId: run.spaceId,
+      scheduleId: null,
+      rootRunId: null,
+      previousResponseId: run.previous_response_id,
+      exchangeId: run.exchange_id,
+      error: null,
+      modelError: null,
+      startedAt: null,
+      completedAt: null,
+      duration: null,
+    } satisfies RunUpdateEvent),
   );
 const trail = () => breadcrumbStore.getState().entries.map(({ label }) => label);
 
@@ -260,6 +291,23 @@ describe("a message sent from the chat", () => {
     expect(page.address()).toBe("POP chs_1");
     expect(page.written()).toEqual([""]);
     expect(page.reads).not.toContain("run run_4");
+  });
+
+  it("may be followed at once when its run ended before its launch was answered", async () => {
+    const runs = [...EXCHANGE];
+    const page = await chat(runs, {
+      chat: [chatOn(3)],
+      post: () => {
+        runs.push(message(4, 3));
+        ends(page, runs[3]!);
+        return { ...message(4, 3, { status: "pending" }), warnings: [] };
+      },
+    });
+    await page.type("Question 4", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.questions()).toHaveLength(4);
+    expect(page.text()).not.toContain("L’agent travaille");
   });
 
   it("names no conversation from a run's page", async () => {
@@ -399,6 +447,213 @@ describe("a message sent from the chat", () => {
   });
 });
 
+describe("« Relancer » under the last message of a conversation", () => {
+  const failed = { status: "failed", can_message: false } as const;
+  const ready = { id: "0", turn_id: "t", kind: "step", type: "runtime_ready" };
+  const given = { ...said("Question"), id: "0", role: "user" };
+  const rerun = (page: Page) => page.buttons().filter((button) => nameOf(button) === "Relancer");
+  const shown = (page: Page) => page.questions().join(" ");
+
+  /**
+   * A conversation of `count` messages, whose last run never started; `launch` answers a relaunch,
+   * else the next run takes its place, as a page that is told of it later reads it.
+   */
+  const stopped = async ({
+    count = 3,
+    launch,
+    ...over
+  }: NonNullable<Parameters<typeof view>[1]> & {
+    count?: number;
+    launch?: (accept: () => unknown, nth: number) => unknown;
+  } = {}) => {
+    const last = `run_${count}`;
+    const runs = EXCHANGE.slice(0, count - 1);
+    runs.push(message(count, count - 1 || null, failed));
+    const list = [chatOn(count)];
+    const sent: object[] = [];
+    const accept = () => {
+      const next = message(count + 1, count - 1 || null, { status: "running" });
+      // Alone in an exchange of its own: the fake API holds one.
+      if (count === 1) runs.length = 0;
+      runs.push(next);
+      list[0] = chatOn(count + 1);
+      return { ...structuredClone(next), warnings: [] };
+    };
+    const page = await chat(runs, {
+      chat: list,
+      transcripts: { [last]: [ready], [`run_${count + 1}`]: [] },
+      post: (path, { params, body }) => {
+        sent.push(JSON.parse(JSON.stringify([path, params.query, body])));
+        return launch ? launch(accept, sent.length) : accept();
+      },
+      ...over,
+    });
+    const press = async () => {
+      await page.press("Relancer");
+      await page.settle();
+    };
+    return { ...page, runs, list, sent, accept, press };
+  };
+  const launchOf = (n: number, over: object = {}) => [
+    "/api/agents/{scope}/{name}/run",
+    { version: "1.0.0" },
+    { rerun_from: `run_${n}`, agent_conversation_id: "chs_1", ...over },
+  ];
+
+  it.each([
+    ["a later one", 3, "Question 1 Question 2 Question 4"],
+    ["the first one", 1, "Question 2"],
+  ])("sends it again as it was, in place: %s", async (_which, count, after) => {
+    const page = await stopped({ count });
+    expect(rerun(page).length).toBe(1);
+    expect(!!page.area()).toBe(false);
+    await page.press();
+    expect(page.sent).toEqual([launchOf(count)]);
+    expect(shown(page)).toBe(after);
+    expect(page.address()).toBe("POP chs_1");
+    expect(rerun(page).length).toBe(0);
+    expect(!!page.area()).toBe(true);
+  });
+
+  it.each<[string, EnrichedRun[], unknown[]]>([
+    [
+      "a run that worked, its agent switched off since",
+      [message(1, null, { can_message: false })],
+      [given, said("Réponse 1")],
+    ],
+    ["a run that failed at work", [message(1, null, failed)], [ready, given]],
+    ["a run its box goes on from", [message(1, null)], []],
+    ["a run on its way", [message(1, null, { status: "running", can_message: false })], []],
+  ])("is not under %s", async (_which, runs, entries) => {
+    const page = await chat(runs, { transcripts: { run_1: entries } });
+    expect(page.questions()).toHaveLength(1);
+    expect(rerun(page).length).toBe(0);
+  });
+
+  it("is not there while what its run did is not all read", async () => {
+    const page = await stopped({
+      transcripts: {
+        run_3: () => {
+          throw new ApiError("forbidden", "no", 403);
+        },
+      },
+    });
+    expect(page.questions()).toHaveLength(3);
+    expect(rerun(page).length).toBe(0);
+  });
+
+  it("is under the last message alone", async () => {
+    const runs = [message(1, null, failed), message(2, 1, failed)];
+    const page = await chat(runs, { transcripts: { run_1: [], run_2: [] } });
+    expect(rerun(page).length).toBe(1);
+    expect(page.parts()[1]!.contains(rerun(page)[0]!)).toBe(true);
+  });
+
+  it.each(["agents:run", "chat:write", "mcp:read"])("is not offered without %s", async (denied) => {
+    const page = await stopped({
+      permissions: WRITER.filter((permission) => permission !== denied),
+    });
+    expect(page.questions()).toHaveLength(3);
+    expect(rerun(page).length).toBe(0);
+  });
+
+  it.each<[string, object]>([
+    ["switched off there", { active: false }],
+    ["never published", { definition: "draft", home_writable: false }],
+  ])("is refused in the words of the run's page: an agent %s", async (_why, agent) => {
+    const last = message(3, 2, failed);
+    const runs = [...EXCHANGE.slice(0, 2), last];
+    const transcripts = { run_3: [] };
+    const reason = (page: Page) => {
+      expect(rerun(page).length).toBe(1);
+      const [button] = rerun(page);
+      expect(button!.hasAttribute("disabled")).toBe(true);
+      return page
+        .elements()
+        .find((at) => at !== button && at.contains(button!) && at.tagName === "SPAN")!.textContent;
+    };
+    const there = reason(await view(runs, { permissions: WRITER, agent, transcripts }));
+    expect(there.length).toBeGreaterThan("Relancer".length);
+    expect(reason(await chat(runs, { agent, transcripts }))).toBe(there);
+  });
+
+  it("launches once, however fast it is pressed", async () => {
+    const page = await stopped({ launch: () => new Promise(() => {}) });
+    await page.pressAtOnce("Relancer", "Relancer");
+    expect(page.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["another tab launched it first", new ApiError("chat_head_moved", "moved", 409)],
+    ["its answer was lost", new TypeError("Failed to fetch")],
+  ])("shows the run already launched when %s", async (_how, failure) => {
+    const page = await stopped({
+      launch: (accept) => {
+        accept();
+        throw failure;
+      },
+    });
+    await page.press();
+    expect(page.sent).toHaveLength(1);
+    expect(shown(page)).toBe("Question 1 Question 2 Question 4");
+    expect(rerun(page).length).toBe(0);
+  });
+
+  it("says that its agent takes no message any more, and launches nothing", async () => {
+    const toasted = spyOn(toast, "error").mockReturnValue("");
+    const page = await stopped({
+      launch: () => {
+        const of = [undefined, undefined, undefined, "agent_conversation_id"] as const;
+        throw new ApiError("agent_takes_no_message", "takes no message", 400, ...of);
+      },
+    });
+    page.queryClient.getMutationCache().config = appClient.getMutationCache().config;
+    await page.press();
+    expect(toasted.mock.calls.map(([words]) => words)).toEqual([
+      "Cet agent ne prend plus de message dans cet espace : rien n’a été lancé.",
+    ]);
+    toasted.mockRestore();
+    expect(shown(page)).toBe("Question 1 Question 2 Question 3");
+    expect(rerun(page).length).toBe(1);
+  });
+
+  it("is the same launch once the account it lacked is connected", async () => {
+    const page = await stopped({
+      launch: (accept, nth) => {
+        if (nth > 1) return accept();
+        const errors = [{ field: "integrations.@acme/crm", code: "not_connected", message: "no" }];
+        throw new ApiError("missing_integration_connection", "no", 409, errors, {
+          version_ref: "1.0.0",
+        });
+      },
+    });
+    await page.press();
+    const { launcher } = page.propsOf(RunLaunchRecovery).find((one) => one.launcher.refusal)!;
+    expect(launcher.refusal).toMatchObject({ spaceId: "spc_a", version: "1.0.0" });
+    await act(async () => launcher.retry({ "@acme/crm": ["con_1"] }));
+    await page.settle();
+    expect(page.sent).toEqual([
+      launchOf(3),
+      launchOf(3, { connection_overrides: { "@acme/crm": ["con_1"] } }),
+    ]);
+    expect(shown(page)).toBe("Question 1 Question 2 Question 4");
+  });
+
+  it.each([
+    ["a later message", 3, "Question 1 Question 2 Question 4"],
+    ["the first message", 1, "Question 2"],
+  ])(
+    "made from the run's page moves the conversation left open: %s",
+    async (_which, count, after) => {
+      const page = await stopped({ count });
+      page.accept();
+      await signalled(page);
+      expect(shown(page)).toBe(after);
+      expect(page.address()).toBe("POP chs_1");
+    },
+  );
+});
+
 describe("the focus", () => {
   /** How many times the box took it since the call. */
   const taken = () => {
@@ -465,7 +720,7 @@ describe("a conversation about to start from a run", () => {
       permissions: WRITER,
       chat: [],
       startsFrom: "run_2",
-      agents: [{ id: "@acme/reporter", display_name: "Rapport trimestriel" } as { id: string }],
+      agents: [{ id: "@acme/reporter", display_name: "Rapport trimestriel" }],
       ...over,
     });
   const MINTED = /^chs_[0-9a-f]{32}$/;
@@ -549,7 +804,10 @@ describe("a conversation about to start from a run", () => {
     expect(page.questions()).toHaveLength(2);
   });
 
-  it("opens the conversation its first message made, when its answer was lost", async () => {
+  it.each([
+    ["was lost", new TypeError("Failed to fetch")],
+    ["came too late", new ApiError("chat_head_moved", "moved", 409)],
+  ])("opens the conversation its first message made, when its answer %s", async (_how, failure) => {
     const runs = [...EXCHANGE];
     const list: ReturnType<typeof chatOn>[] = [];
     const page = await start(runs, {
@@ -557,7 +815,7 @@ describe("a conversation about to start from a run", () => {
       post: (_path, { body }) => {
         runs.push(message(4, 2));
         list[0] = chatOn(4, { id: String(body.agent_conversation_id) });
-        throw new ApiError("chat_head_moved", "moved", 409);
+        throw failure;
       },
     });
     await page.type("Question 4", page.area());
@@ -592,6 +850,23 @@ describe("a conversation about to start from a run", () => {
     expect(page.address()).toBe(`REPLACE ${id}`);
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
     expect(menuOf(page)).toEqual(["Renommer", "Retirer du chat"]);
+  });
+
+  it("offers no relaunch of a run that ended before it started: nothing is stored to move", async () => {
+    const run = message(1, null, { status: "running" });
+    const page = await start([run], {
+      startsFrom: "run_1",
+      transcripts: { run_1: [] },
+      stream: () =>
+        new Response("event: end\ndata: {}\n\n", {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    });
+    expect(page.area()).toBeDefined();
+    await page.moves(() => void Object.assign(run, { status: "failed", can_message: false }));
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.area()).toBeUndefined();
+    expect(page.names()).not.toContain("Relancer");
   });
 
   it("leaves its reader where they went while its first message was on its way", async () => {
@@ -646,6 +921,588 @@ describe("a conversation about to start from a run", () => {
     const page = await start(EXCHANGE, { unread: { run_2: new ApiError("internal", "no", 500) } });
     expect(page.text()).not.toContain("Conversation introuvable");
     expect(page.byTestId("exchange-message")).toEqual([]);
+  });
+});
+
+describe("a new conversation with an agent, at its address", () => {
+  type Start = NonNullable<Parameters<typeof view>[1]>;
+  const AGENT = "@acme/reporter";
+  const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" };
+  /** The agent as its author reads it, asked for what `input` says besides a message. */
+  const agentWith = (
+    { properties = {}, required = [] }: { properties?: object; required?: string[] } = {},
+    over: object = {},
+  ) => ({
+    description: "Prépare le rapport du trimestre.",
+    definition: "draft",
+    has_unarchived_changes: true,
+    version: "1.2.0",
+    message_space_ids: ["spc_a"],
+    input: {
+      schema: {
+        type: "object",
+        properties: { message: { type: "string" }, ...properties },
+        required,
+      },
+      message_field: "message",
+      locked_fields: [],
+      in_force: { values: {}, sources: {} },
+    },
+    ...over,
+  });
+  interface Sent {
+    path: unknown;
+    version: unknown;
+    after: unknown;
+    id: string;
+    input: Record<string, unknown>;
+  }
+
+  /** The page at the agent's address; `launch` answers a message, the first run by default. */
+  const open = async ({
+    launch,
+    ...over
+  }: Start & { launch?: (sent: Sent, nth: number) => unknown } = {}) => {
+    const runs: EnrichedRun[] = [];
+    const list: ReturnType<typeof chatOn>[] = [];
+    const sent: Sent[] = [];
+    const accept = ({ id, version }: Sent) => {
+      const run = message(runs.length + 1, runs.length || null, { version_ref: String(version) });
+      runs.push(run);
+      list[0] = chatOn(runs.length, { id, title: "Question 1" });
+      return { ...structuredClone(run), warnings: [] };
+    };
+    const page = await view(runs, {
+      permissions: WRITER,
+      chat: list,
+      agent: agentWith(),
+      models: [orgModelFixture({ is_default: true })],
+      startsWith: { agent: AGENT },
+      post: async (path, { params, body }) => {
+        if (path === "/api/uploads") {
+          return { uri: `upload://${body.name}`, url: STORAGE, method: "PUT", headers: {} };
+        }
+        const one = {
+          path: params.path,
+          version: (params.query as { version?: string }).version,
+          after: body.previous_response_id,
+          id: String(body.agent_conversation_id),
+          input: JSON.parse(JSON.stringify(body.input)),
+        };
+        sent.push(one);
+        return launch ? launch(one, sent.length) : accept(one);
+      },
+      ...over,
+    });
+    const { fetch } = globalThis;
+    globalThis.fetch = ((url: string, init?: RequestInit) =>
+      url === STORAGE ? Promise.resolve(new Response()) : fetch(url, init)) as typeof fetch;
+    const send = async (words?: string) => {
+      if (words !== undefined) await page.type(words, page.area());
+      await page.submit();
+      await page.settle();
+    };
+    return { ...page, runs, list, sent, accept, send };
+  };
+  const STORAGE = "https://storage.test/put";
+  const says = (page: Page) => page.byTestId("exchange-message")[0]?.textContent ?? "";
+  const pick = async (page: Page, field: string, name: string) => {
+    const picker = page.elements().find((at) => at.tagName === "INPUT" && nameOf(at) === field)!;
+    const files = [new File(["x"], name, { type: "application/pdf" })];
+    await act(async () => propsOf(picker).onChange({ target: { files, value: "" } }));
+    await page.settle();
+  };
+  const isUnavailable = (page: Page) => {
+    expect(page.propsOf(ChatPage).length).toBe(0);
+    expect(page.byTestId("exchange-message").length).toBe(0);
+    expect(page.text()).toContain("Cet agent n’est pas disponible");
+    expect(page.text()).not.toContain("Conversation introuvable");
+  };
+
+  it("is the agent and its box: no thread, and nothing of a stored conversation", async () => {
+    const page = await open();
+    expect(page.text()).toContain("Rapport trimestriel");
+    expect(page.text()).toContain("Prépare le rapport du trimestre.");
+    expect(page.area()?.attributes.get("aria-label")).toBe("Message à Rapport trimestriel");
+    expect(says(page)).toContain("L’agent travaille sur son brouillon actuel.");
+    expect(page.text()).toContain("Visible par les membres autorisés de l’espace Atelier");
+    expect(mentions(page)).toHaveLength(1);
+    expect(trail()).toEqual(["Rapport trimestriel"]);
+    expect(page.parts()).toEqual([]);
+    expect(menuOf(page)).toEqual([]);
+    expect(linkOf(page, "Ouvrir dans Runs")).toBeUndefined();
+    expect(page.propsOf(SidePanel)).toEqual([]);
+    expect(page.propsOf(ChatPage).length).toBe(0);
+    expect(page.sent).toEqual([]);
+  });
+
+  it.each([
+    ["its draft, for its author", agentWith(), "draft"],
+    [
+      "its published version, for a reader",
+      agentWith({}, { definition: "published", home_writable: false }),
+      "1.2.0",
+    ],
+  ])("sends its first message to %s, after no run", async (_who, agent, version) => {
+    const page = await open({ agent });
+    await page.send("Question 1");
+    expect(page.sent).toEqual([
+      {
+        path: { scope: "@acme", name: "reporter" },
+        version,
+        after: undefined,
+        id: expect.stringMatching(/^chs_[0-9a-f]{32}$/),
+        input: { message: "Question 1" },
+      },
+    ]);
+    expect(says(page)).not.toContain(version === "draft" ? "1.2.0" : "brouillon");
+  });
+
+  it("says it works on its draft only where the run is recorded as such", async () => {
+    // Published as it is, the draft is the version: the run is recorded at it.
+    const page = await open({ agent: agentWith({}, { has_unarchived_changes: false }) });
+    expect(page.area()).toBeDefined();
+    expect(says(page)).not.toContain("brouillon");
+  });
+
+  it("becomes the conversation its first message opens, in place", async () => {
+    docks = true;
+    const page = await open();
+    const [shell] = page.elements().filter(({ attributes }) => attributes.has("data-trail"));
+    await page.type("Question 1", page.area());
+    await page.submit();
+    const flashed = await page.settle();
+    const { id } = page.sent[0]!;
+    expect(page.address()).toBe(`REPLACE ${id}`);
+    expect(window.location.search).toBe("");
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.written()).toEqual([""]);
+    expect(menuOf(page)).toEqual(["Renommer", "Retirer du chat"]);
+    expect(linkOf(page, "Ouvrir dans Runs")).toBe(
+      "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1",
+    );
+    expect(page.waits()).toBe(0);
+    // The transcript of the run alone is waited for.
+    expect(flashed).toBeLessThanOrEqual(4);
+    expect(page.elements()).toContain(shell!);
+    // It goes on as any other, after its first run.
+    await page.send("Question 2");
+    expect(page.sent.map(({ after, id }) => [after, id])).toEqual([
+      [undefined, id],
+      ["run_1", id],
+    ]);
+  });
+
+  it.each([
+    ["its first run ended", (page: Page, run: EnrichedRun) => ends(page, run)],
+    ["the stream, back, may have missed that it ended", () => publishRunStreamOpen()],
+  ])("goes on at once when %s before its launch was answered", async (_when, meanwhile) => {
+    const page = await open({
+      launch: (one) => {
+        const answer = page.accept(one);
+        meanwhile(page, page.runs[0]!);
+        return { ...answer, status: "pending" };
+      },
+    });
+    await page.send("Question 1");
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.text()).not.toContain("L’agent travaille");
+  });
+
+  it("goes on under its first run without reading again what the agent asks for", async () => {
+    const note = { properties: { note: { ...PDF, title: "Note" } } };
+    const page = await open({
+      agent: (version) => (version ? new Promise(() => {}) : agentWith(note)),
+    });
+    await page.send("Question 1");
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.names()).toContain("Joindre des fichiers");
+    await page.send("Question 2");
+    expect(page.sent).toHaveLength(2);
+  });
+
+  it("holds the focus from the box that sent to the one under the run", async () => {
+    docks = true;
+    const create = document.createElement;
+    const focused: unknown[] = [];
+    using _spy = Object.assign(
+      spyOn(document, "createElement").mockImplementation((name: string) => {
+        const element = create(name);
+        if (name === "textarea") element.focus = () => void focused.push(element);
+        return element;
+      }),
+      {
+        [Symbol.dispose]() {
+          document.createElement = create;
+        },
+      },
+    );
+    const page = await open();
+    expect(focused).toEqual([page.area()]);
+    await page.send("Question 1");
+    expect(focused).toHaveLength(2);
+    expect(focused[1]).toBe(page.area());
+  });
+
+  it("asks for the file it must have, once, and not after a run", async () => {
+    const agent = agentWith({
+      properties: { facture: { ...PDF, title: "Facture" }, note: { ...PDF, title: "Note" } },
+      required: ["facture"],
+    });
+    const page = await open({ agent });
+    await page.send("Question 1");
+    expect(says(page)).toContain("À remplir : Facture.");
+    expect(page.sent).toEqual([]);
+    await pick(page, "Facture", "mars.pdf");
+    expect(says(page)).not.toContain("À remplir");
+    await page.send();
+    expect(page.sent.map(({ input }) => input)).toEqual([
+      { message: "Question 1", facture: "upload://mars.pdf" },
+    ]);
+    await page.type("Question 2", page.area());
+    expect(says(page)).not.toContain("À remplir");
+    await page.send();
+    expect(page.sent[1]!.input).toEqual({ message: "Question 2" });
+  });
+
+  it("keeps all that is written when it is refused, and its conversation at the next try", async () => {
+    const page = await open({
+      agent: agentWith({
+        properties: { facture: { ...PDF, title: "Facture" }, ton: { type: "string" } },
+        required: ["ton"],
+      }),
+      launch: (sent, nth) => {
+        if (nth === 1) throw new ApiError("invalid_request", "Agent désactivé", 400);
+        return page.accept(sent);
+      },
+    });
+    await pick(page, "Facture", "mars.pdf");
+    const ton = page.elements().find((at) => at.tagName === "INPUT" && nameOf(at) !== "Facture")!;
+    await page.type("formel", ton);
+    await page.send("Question 1");
+    expect(page.address()).toBe("POP chat");
+    expect(page.written()).toEqual(["Question 1"]);
+    expect(says(page)).toContain("mars.pdf");
+    expect(says(page)).toContain("Agent désactivé");
+    await page.send();
+    const [one, two] = page.sent;
+    expect(two).toEqual(one);
+    expect(two!.input).toEqual({
+      message: "Question 1",
+      facture: "upload://mars.pdf",
+      ton: "formel",
+    });
+    expect(page.address()).toBe(`REPLACE ${one!.id}`);
+  });
+
+  it("sends the same message once the account it lacked is connected", async () => {
+    const page = await open({
+      launch: (sent, nth) => {
+        if (nth > 1) return page.accept(sent);
+        const errors = [{ field: "integrations.@acme/crm", code: "not_connected", message: "no" }];
+        throw new ApiError("missing_integration_connection", "no", 409, errors, {
+          version_ref: "draft",
+        });
+      },
+    });
+    await page.send("Question 1");
+    const { launcher } = page.propsOf(RunLaunchRecovery)[0]!;
+    expect(launcher.refusal).toMatchObject({ spaceId: "spc_a", version: "draft" });
+    await act(async () => launcher.retry({}));
+    await page.settle();
+    expect(page.sent).toHaveLength(2);
+    expect(page.sent[1]).toEqual(page.sent[0]);
+    expect(page.questions()).toEqual(["Question 1"]);
+  });
+
+  it("sends once, however fast it is sent again", async () => {
+    const page = await open({ launch: () => new Promise(() => {}) });
+    await page.type("Question 1", page.area());
+    await page.submit(3);
+    expect(page.sent).toHaveLength(1);
+  });
+
+  it("opens the conversation its first message made when its answer was lost, the box as it was", async () => {
+    docks = true;
+    const page = await open({
+      launch: (sent) => {
+        page.accept(sent);
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await page.send("Question 1");
+    expect(page.address()).toBe(`REPLACE ${page.sent[0]!.id}`);
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.written()).toEqual(["Question 1"]);
+    expect(page.area()!.selectionStart).toBe("Question 1".length);
+    expect(page.text()).toContain("Envoyer après le run #1");
+    expect(page.sent).toHaveLength(1);
+  });
+
+  it("keeps what is written after its answer was lost, in the conversation then opened", async () => {
+    const page = await open({
+      launch: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await page.send("Question 1");
+    expect(page.address()).toBe("POP chat");
+    await page.type("Question 1, en détail", page.area());
+    page.accept(page.sent[0]!);
+    await signalled(page, page.sent[0]!.id);
+    expect(page.address()).toBe(`REPLACE ${page.sent[0]!.id}`);
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.written()).toEqual(["Question 1, en détail"]);
+    expect(page.sent).toHaveLength(1);
+  });
+
+  describe("while its first message is on its way", () => {
+    const AT = "?agent=%40acme%2Freporter";
+    /** Opened with a message sent, which `answer` settles as the server took it, `lose` as it did not say. */
+    const sending = async (over: Start = {}) => {
+      const launches: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+      const page = await open({
+        launch: () => {
+          launches.push(Promise.withResolvers());
+          return launches[launches.length - 1]!.promise;
+        },
+        ...over,
+      });
+      await page.send("Question 1");
+      const settled = async (settle: () => void) => {
+        await act(async () => settle());
+        await page.settle();
+      };
+      return {
+        ...page,
+        answer: (nth = 0) => settled(() => launches[nth]!.resolve(page.accept(page.sent[nth]!))),
+        lose: (nth = 0) => settled(() => launches[nth]!.reject(new TypeError("Failed to fetch"))),
+      };
+    };
+    const waits = (page: Page) =>
+      (propsOf(page.area()!) as unknown as { readOnly: boolean }).readOnly;
+
+    it("is not opened by the list, which may hold it before the answer", async () => {
+      const page = await sending();
+      const { id } = page.sent[0]!;
+      const run = page.accept(page.sent[0]!);
+      await signalled(page, id);
+      expect(page.address()).toBe("POP chat");
+      expect(waits(page)).toBe(true);
+      page.runs.length = 0;
+      await page.answer();
+      expect(run.id).toBe("run_1");
+      expect(page.address()).toBe(`REPLACE ${id}`);
+      expect(page.questions()).toEqual(["Question 1"]);
+      expect(page.written()).toEqual([""]);
+    });
+
+    it("is opened by the list once that answer is lost, then once a next try's is", async () => {
+      const page = await sending();
+      const { id } = page.sent[0]!;
+      await page.lose();
+      expect(page.address()).toBe("POP chat");
+      expect(waits(page)).toBe(false);
+      await page.send();
+      page.accept(page.sent[0]!);
+      await signalled(page, id);
+      expect(page.address()).toBe("POP chat");
+      expect(waits(page)).toBe(true);
+      await page.lose(1);
+      expect(page.address()).toBe(`REPLACE ${id}`);
+      expect(page.written()).toEqual(["Question 1"]);
+    });
+
+    it("leaves another one with the same agent in place, with its text and its own id", async () => {
+      const page = await sending();
+      await page.go("/o/acme/s/spc_a/chat");
+      await page.settle();
+      await page.go(`/o/acme/s/spc_a/chat${AT}`);
+      await page.settle();
+      await page.type("Autre chose", page.area());
+      await page.answer();
+      expect(page.address()).toBe("PUSH chat");
+      expect(page.questions()).toEqual([]);
+      expect(page.written()).toEqual(["Autre chose"]);
+      await page.send();
+      expect(page.sent[1]!.after).toBeUndefined();
+      expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
+    });
+
+    it("is opened in the scope its reader narrowed to meanwhile", async () => {
+      const page = await sending({ space: "all", startsWith: { agent: AGENT, space: "spc_a" } });
+      await page.go(`/o/acme/s/spc_a/chat${AT}`);
+      await page.settle();
+      expect(waits(page)).toBe(true);
+      await page.answer();
+      expect(window.location.pathname).toBe(`/o/acme/s/spc_a/chat/${page.sent[0]!.id}`);
+      expect(page.questions()).toEqual(["Question 1"]);
+      expect(page.written()).toEqual([""]);
+    });
+
+    const elsewhere = (space: string) => `/o/acme/s/all/chat${AT}&space=${space}`;
+    const inBoth = {
+      space: "all",
+      startsWith: { agent: AGENT, space: "spc_a" },
+      agent: agentWith({}, { message_space_ids: ["spc_a", "spc_b"] }),
+    } as const;
+
+    it("brings back no reader gone to another recipient, whose way back starts another", async () => {
+      const page = await sending(inBoth);
+      await page.go(elsewhere("spc_b"));
+      await page.settle();
+      await page.answer();
+      expect(window.location.search).toContain("space=spc_b");
+      expect(page.address()).toBe("PUSH chat");
+      await page.go(elsewhere("spc_a"));
+      await page.settle();
+      expect(page.address()).toBe("PUSH chat");
+      expect(page.questions()).toEqual([]);
+      await page.send("Question 2");
+      expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
+    });
+
+    it("is found by its reader come back, when its answer was lost while they were away", async () => {
+      const page = await sending(inBoth);
+      await page.go(elsewhere("spc_b"));
+      await page.settle();
+      page.accept(page.sent[0]!);
+      await page.lose();
+      expect(page.address()).toBe("PUSH chat");
+      await page.go(elsewhere("spc_a"));
+      await page.settle();
+      expect(page.address()).toBe(`REPLACE ${page.sent[0]!.id}`);
+      expect(page.questions()).toEqual(["Question 1"]);
+    });
+  });
+
+  const gone = (code: string, status: number) => () => {
+    throw new ApiError(code, "no", status);
+  };
+  it.each<[string, Parameters<typeof open>[0]]>([
+    ["takes no message there", { agent: agentWith({}, { message_space_ids: ["spc_b"] }) }],
+    ["is not said to take any", { agent: agentWith({}, { message_space_ids: undefined }) }],
+    ["is deleted", { agent: gone("not_found", 404) }],
+    ["may not be read", { agent: gone("forbidden", 403) }],
+    ["has no name", { startsWith: { agent: "n’importe quoi" } }],
+    [
+      "is of a space its reader is not in",
+      {
+        space: "all",
+        startsWith: { agent: AGENT, space: "spc_x" },
+        agent: gone("invalid_request", 400),
+      },
+    ],
+    [
+      "would answer in a chat its reader may not write in",
+      { permissions: WRITER.filter((permission) => permission !== "chat:write") },
+    ],
+  ])("is not available for an agent that %s", async (_why, over) => {
+    const page = await open(over);
+    expect(page.sent).toEqual([]);
+    isUnavailable(page);
+    expect(page.names().includes("Nouvelle conversation")).toBe(!over?.permissions);
+  });
+
+  it("is not available in « Tous les espaces » when its address names no space", async () => {
+    const page = await open();
+    await page.go("/o/acme/s/all/chat?agent=%40acme%2Freporter");
+    await page.settle();
+    isUnavailable(page);
+  });
+
+  it("offers to read the agent again when that is all that failed", async () => {
+    let fails = true;
+    const page = await open({
+      agent: () => {
+        if (fails) throw new ApiError("invalid_request", "Lecture impossible", 400);
+        return agentWith();
+      },
+    });
+    expect(page.text()).toContain("Lecture impossible");
+    expect(page.text()).not.toContain("Cet agent n’est pas disponible");
+    expect(page.area()).toBeUndefined();
+    fails = false;
+    await page.press("Réessayer");
+    await page.settle();
+    expect(page.area()).toBeDefined();
+  });
+
+  it("keeps the box, and what it holds, when the agent stops being offered meanwhile", async () => {
+    let offered = true;
+    const page = await open({
+      agent: () => {
+        const agent = agentWith();
+        if (offered) return agent;
+        return { ...agent, message_space_ids: [], input: { ...agent.input, message_field: null } };
+      },
+      launch: () => {
+        throw new ApiError("agent_not_active", "no", 409);
+      },
+    });
+    await page.type("Question 1", page.area());
+    offered = false;
+    await act(async () => page.queryClient.invalidateQueries());
+    await page.settle();
+    expect(page.written()).toEqual(["Question 1"]);
+    await page.send();
+    expect(page.sent.map(({ input }) => input)).toEqual([{ message: "Question 1" }]);
+    expect(says(page)).toContain("Cet agent n'est pas activé dans cet espace.");
+    expect(page.written()).toEqual(["Question 1"]);
+  });
+
+  it("says that no model can answer before anything is written, and sends nothing", async () => {
+    const page = await open({ models: [] });
+    expect(says(page)).toContain("Configurez un modèle pour exécuter");
+    await page.send("Question 1");
+    expect(page.sent).toEqual([]);
+  });
+
+  it("names its space in the box under « Tous les espaces », and there alone", async () => {
+    const page = await open();
+    expect(says(page)).not.toContain("Atelier");
+    await page.go("/o/acme/s/all/chat?agent=%40acme%2Freporter&space=spc_a");
+    await page.settle();
+    expect(says(page)).toContain("Atelier");
+  });
+
+  it("is the same conversation when its reader comes back to the agent", async () => {
+    const page = await open({
+      launch: () => {
+        throw new ApiError("invalid_request", "non", 400);
+      },
+      agent: agentWith({}, { message_space_ids: ["spc_a", "spc_b"] }),
+    });
+    await page.send("Question 1");
+    const at = (space: string) => `/o/acme/s/all/chat?agent=%40acme%2Freporter&space=${space}`;
+    await page.go(at("spc_b"));
+    await page.settle();
+    await page.send("Question 1");
+    await page.go(at("spc_a"));
+    await page.settle();
+    await page.send("Question 1");
+    const [here, there, again] = page.sent.map(({ id }) => id);
+    expect(there).not.toBe(here!);
+    expect(again).toBe(here);
+  });
+
+  it("is another conversation once the one before it is stored", async () => {
+    const page = await open();
+    await page.send("Question 1");
+    await page.go("/o/acme/s/spc_a/chat?agent=%40acme%2Freporter");
+    await page.settle();
+    expect(page.questions()).toEqual([]);
+    page.runs.length = 0;
+    await page.send("Question 1");
+    expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
+    expect(page.sent[1]!.after).toBeUndefined();
+  });
+
+  it("waits in the shape of the page to come, where nothing can be sent", async () => {
+    const page = await open({ agent: () => new Promise(() => {}) });
+    expect(page.propsOf(AgentWelcomeSkeleton)).toEqual([{ spaceId: "spc_a" }]);
+    expect(page.area()).toBeUndefined();
+    expect(page.waits()).toBe(0);
   });
 });
 

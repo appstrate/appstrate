@@ -57,9 +57,11 @@ import { TranscriptReadError } from "../transcript-read-error";
 import { CallCard } from "./call-cards";
 import { KnownAgentIcon } from "./known-agent-icon";
 import { MessageFiles } from "./message-files";
+import { MessageRerun } from "./message-rerun";
 import { PersonSide } from "./person-side";
 import { RunQuestion } from "./run-question";
 import { SubRunBlock, SubRunFilesRefusal } from "./sub-run";
+import { ThreadConversationContext } from "./thread-drafts";
 import { ThreadRule } from "./thread-rule";
 
 /** Goes from the version run `from` opens to the one run `to` opens. */
@@ -168,9 +170,8 @@ export function ThreadPart({
   // once it is known which.
   const opens = answers || ofChat;
   const given = opens && reading === "loading" && entries.length === 0 ? undefined : read;
-  const sent = ofChat
-    ? entries.find((entry) => entry.kind === "message" && entry.role === "user")?.parts
-    : undefined;
+  const opening = entries.find((entry) => entry.kind === "message" && entry.role === "user");
+  const sent = ofChat ? opening?.parts : undefined;
   const answer = openingAnswer(work.items);
   const words = given && runOpeningText(given, sent, answer);
   const resumed = !!sent?.some(({ type }) => type === "integration_resumed");
@@ -190,6 +191,10 @@ export function ThreadPart({
     limit: 100,
     enabled: !!counts && counts.input + counts.output > 0,
   });
+
+  // The server goes on from no such run, whatever its agent: its transcript opens on nothing given.
+  const neverStarted = work.reading.complete && !opening;
+  const inStoredChat = useContext(ThreadConversationContext)?.stored;
 
   const question = (call?: ToolCallItem) => (
     <RunQuestion
@@ -315,6 +320,9 @@ export function ThreadPart({
               </div>
             )}
             {failure !== null && <PartFailure status={outcome.status} text={failure} />}
+            {inStoredChat && last && neverStarted && !outcome.can_message && outcome.packageId && (
+              <MessageRerun run={outcome} packageId={outcome.packageId} />
+            )}
           </div>
         )}
         <TurnFooter>

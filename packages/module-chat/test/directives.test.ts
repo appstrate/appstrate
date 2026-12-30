@@ -6,6 +6,7 @@ import { describe, expect, it } from "bun:test";
 import {
   directiveSegments,
   directivesOf,
+  plainDirectives,
   readableDirectives,
   serializeDirective,
 } from "@appstrate/shared-types/chat/directives";
@@ -72,6 +73,13 @@ describe("readableDirectives", () => {
   it("is the text itself when it names nothing", () => {
     expect(readableDirectives("plain /path text")).toBe("plain /path text");
   });
+});
+
+it("gives the plain names of what a text names, its literal examples as they are", () => {
+  const chip = serializeDirective(skill);
+  expect(plainDirectives(`${serializeDirective(agent)} for ${chip}, not \`${chip}\``)).toBe(
+    `Weekly report for tone, not \`${chip}\``,
+  );
 });
 
 it("preserves fenced, inline and escaped directives while recognizing the selected prose chip", () => {

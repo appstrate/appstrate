@@ -767,6 +767,8 @@ export interface AgentListIntegration {
 export interface AgentListItem extends BasePackageListItem {
   /** The spaces of the index where the agent is active, its home first when it is one of them, then in the order of the space listing. */
   space_ids: string[];
+  /** The spaces of `space_ids` where the caller may write the agent a first message; a dashboard session only. */
+  message_space_ids?: string[];
   /** The home space when the caller reaches it, `null` otherwise (system package, withheld home). */
   home_space_id: string | null;
   /** AFPS manifest `icon`, read as written (the client parses it); `null` when absent. */
@@ -980,6 +982,8 @@ export interface AgentDetail {
    * the order of the space listing. Empty when it is active in none.
    */
   space_ids: string[];
+  /** The spaces of `space_ids` where the caller may write the agent a first message; a dashboard session only. */
+  message_space_ids?: string[];
   /** Readable placements, including those switched off. */
   read_space_ids: string[];
 }

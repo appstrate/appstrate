@@ -11,7 +11,11 @@ import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { Link } from "react-router";
-import { ChatConversationMenu } from "@appstrate/module-chat/ui";
+import {
+  ChatConversationMenu,
+  type NewMessage,
+  type RecipientSlot,
+} from "@appstrate/module-chat/ui";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { HeaderActionButton } from "../../components/header-action-button";
@@ -45,37 +49,56 @@ import { isQueryInFlight } from "../../lib/query-state";
 import { lineRead, NO_PAGES, type RunPanelPage } from "../../lib/run-panel";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
 import { renderSpaces } from "./render-spaces";
-import { useAgentConversations, useConversationAgentName } from "./use-agent-conversations";
+import { AgentWelcome } from "./agent-welcome";
+import {
+  useAgentConversations,
+  useConversationAgentName,
+  type OpenAgentConversation,
+} from "./use-agent-conversations";
 import {
   useAgentConversationPanel,
   type AgentConversationPanel,
 } from "./use-agent-conversation-panel";
 import { useChatCan, useChatTranslate } from "./use-chat-runtime";
 
+/** What becomes of the first message of a conversation the chat does not hold yet. */
+export interface FirstMessage {
+  onSending: () => void;
+  /** Accepted as `run`: the chat holds the conversation. */
+  onStored: (run: EnrichedRun) => void;
+  /** Refused, or its answer lost. */
+  onFailed: () => void;
+}
+
 interface Opened {
-  conversation: AgentConversationRow;
-  /** Set until its first message is accepted, which stores it: what to do then. */
-  onStored?: () => void;
+  conversation: OpenAgentConversation;
+  /** What its first message begins with. */
+  draft?: NewMessage | null;
+  /** Whom it is for, while it is new. */
+  recipient?: RecipientSlot;
+  /** Set until the chat stores it: whom to tell of the message that does. */
+  first?: FirstMessage;
 }
 
 /** Keyed by its conversation. Read in the space of its runs, whatever the address's scope. */
 export function AgentConversation(opened: Opened) {
   return (
     <ReadSpaceProvider spaceId={opened.conversation.spaceId}>
-      <ExchangeScope>
+      <ExchangeScope draft={opened.draft}>
         <OpenedConversation {...opened} />
       </ExchangeScope>
     </ReadSpaceProvider>
   );
 }
 
-function OpenedConversation({ conversation, onStored }: Opened) {
-  const { id, runId } = conversation;
+function OpenedConversation({ conversation, recipient, first }: Opened) {
+  const { id, runId, agent, spaceId } = conversation;
+  const agentName = useConversationAgentName();
   const panel = useAgentConversationPanel();
   // What is sent here is its last message before the chat says so.
-  const [sent, setSent] = useState<{ after: string; runId: string } | null>(null);
+  const [sent, setSent] = useState<{ after: string | null; runId: string } | null>(null);
   const lastId = sent?.after === runId ? sent.runId : runId;
-  const query = useRun(lastId);
+  const query = useRun(lastId ?? undefined);
   const read = query.isPlaceholderData ? undefined : query.data;
   const inFlight = isQueryInFlight(query) || query.isPlaceholderData;
   // The last message moved elsewhere: the thread stays until the new one is read.
@@ -91,49 +114,57 @@ function OpenedConversation({ conversation, onStored }: Opened) {
   }, [lost, qc, id]);
   // One frame, whatever is read: a dialog its header opened stays.
   return (
-    <ConversationFrame conversation={conversation} stored={!onStored} lastId={lastId} panel={panel}>
-      {last ? (
-        <ThreadConversationContext
-          value={{
-            id,
-            onSent: (run) => {
-              setSent({ after: runId, runId: run.id });
-              onStored?.();
-            },
-            onMoved: () => refreshChatSession(qc, id),
-          }}
-        >
-          <ConversationThread conversation={conversation} last={last} panel={panel} />
-        </ThreadConversationContext>
-      ) : inFlight ? (
-        <AgentConversationSkeleton
-          spaceId={conversation.spaceId}
-          deleted={conversation.agent.packageId === null}
-        />
-      ) : (
-        <ResourceErrorState error={query.error} />
-      )}
+    <ConversationFrame conversation={conversation} stored={!first} lastId={lastId} panel={panel}>
+      <ThreadConversationContext
+        value={{
+          id,
+          stored: !first,
+          onSending: () => first?.onSending(),
+          onSent: (run) => {
+            setSent({ after: runId, runId: run.id });
+            first?.onStored(run);
+          },
+          onFailed: () => {
+            first?.onFailed();
+            refreshChatSession(qc, id);
+          },
+        }}
+      >
+        {lastId === null ? (
+          <AgentWelcome
+            packageId={agent.packageId!}
+            agentName={agentName(agent)}
+            spaceId={spaceId}
+            recipient={recipient}
+          />
+        ) : last ? (
+          <ConversationThread agentName={agentName(agent)} last={last} panel={panel} />
+        ) : inFlight ? (
+          <AgentConversationSkeleton spaceId={spaceId} deleted={agent.packageId === null} />
+        ) : (
+          <ResourceErrorState error={query.error} />
+        )}
+      </ThreadConversationContext>
     </ConversationFrame>
   );
 }
 
 function ConversationThread({
-  conversation,
+  agentName,
   last,
   panel,
 }: {
-  conversation: AgentConversationRow;
+  agentName: string;
   last: EnrichedRun;
   panel: AgentConversationPanel;
 }) {
-  const agentName = useConversationAgentName();
   const thread = useBranch(useExchange(last), last);
   const { state, tab, openPage, openTab } = panel;
   const shownRunId = panel.pickedRunId ?? last.id;
   return (
     <RunJournal
       thread={thread}
-      agentName={agentName(conversation.agent)}
+      agentName={agentName}
       panel={{
         runId: shownRunId,
         tab: state.open ? tab : null,
@@ -153,18 +184,21 @@ function ConversationFrame({
   panel,
   children,
 }: {
-  conversation: AgentConversationRow;
+  conversation: OpenAgentConversation;
   /** Else there is nothing to rename nor to take out of the chat. */
   stored: boolean;
-  /** The run its thread ends on. */
-  lastId: string;
+  /** The run its thread ends on: without one, there is nothing to open nor to list. */
+  lastId: string | null;
   panel: AgentConversationPanel;
   children: ReactNode;
 }) {
   const { t } = useTranslation("chat");
   const { spaceId, agent } = conversation;
-  const runHref = useRunPageLink()({ id: lastId, spaceId, packageId: agent.packageId });
+  const runPage = useRunPageLink();
+  const runHref = lastId && runPage({ id: lastId, spaceId, packageId: agent.packageId });
   const mayWrite = useChatCan();
+  const translate = useChatTranslate();
+  const agentConversations = useAgentConversations();
   return (
     <>
       <ShellHeaderActions>
@@ -179,37 +213,41 @@ function ConversationFrame({
             <span className={TOOLBAR_PHONE_LABEL}>{t("agentConversation.openInRuns")}</span>
           </HeaderActionButton>
         )}
-        <ChatConversationMenu
-          session={conversation}
-          t={useChatTranslate()}
-          can={(permission) => stored && mayWrite(permission)}
-          renderSpaces={renderSpaces}
-          agentConversations={useAgentConversations()}
-          RenameModal={RenameModal}
-        />
-        <RunPanelToggle panel={panel} />
+        {conversation.runId !== null && (
+          <ChatConversationMenu
+            session={conversation}
+            t={translate}
+            can={(permission) => stored && mayWrite(permission)}
+            renderSpaces={renderSpaces}
+            agentConversations={agentConversations}
+            RenameModal={RenameModal}
+          />
+        )}
+        {lastId && <RunPanelToggle panel={panel} />}
       </ShellHeaderActions>
       <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">
         {children}
       </div>
-      <ConversationPanel
-        conversation={conversation}
-        panel={panel}
-        runId={panel.pickedRunId ?? lastId}
-        lastId={lastId}
-      />
+      {lastId && (
+        <ConversationPanel
+          agent={agent}
+          panel={panel}
+          runId={panel.pickedRunId ?? lastId}
+          lastId={lastId}
+        />
+      )}
     </>
   );
 }
 
 /** The side panel of a run's page, for the run `runId` of the conversation. */
 function ConversationPanel({
-  conversation: { agent },
+  agent,
   panel,
   runId,
   lastId,
 }: {
-  conversation: AgentConversationRow;
+  agent: AgentConversationRow["agent"];
   panel: AgentConversationPanel;
   runId: string;
   /** The run its thread ends on. */

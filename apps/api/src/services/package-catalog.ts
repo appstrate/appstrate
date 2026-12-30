@@ -2,8 +2,9 @@
 
 import { eq, and, count, inArray } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { packages } from "@appstrate/db/schema";
+import { packages, spaces } from "@appstrate/db/schema";
 import type { PackageType } from "@appstrate/core/validation";
+import { parseManifestSkills } from "@appstrate/core/dependencies";
 import { caretRange } from "@appstrate/core/semver";
 import type { AgentManifest, LoadedPackage } from "../types/index.ts";
 import { asRecord } from "@appstrate/core/safe-json";
@@ -11,6 +12,8 @@ import { orgOrSystemFilter, notEphemeralFilter } from "../lib/package-helpers.ts
 import { extractSkillIdsFromManifest, parseDraftManifest } from "../lib/manifest-utils.ts";
 import { placedSql } from "./package-activation.ts";
 import { isPackageReadableInSpace } from "./package-placement.ts";
+import { publishedVersionSelector } from "./package-versions.ts";
+import type { SpaceRef } from "./space-reach.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 
 interface DbPackageRow {
@@ -72,6 +75,15 @@ async function placementAnchor(
   return row?.homeSpaceId ?? spaceId;
 }
 
+/** The skills of `skillIds` a declaring package may reach, placement judged from `anchor`. */
+const reachedSkills = (skillIds: readonly string[], orgId: string, anchor: SpaceRef) =>
+  and(
+    inArray(packages.id, [...skillIds]),
+    eq(packages.type, "skill"),
+    orgOrSystemFilter(orgId),
+    placedSql(anchor),
+  );
+
 function dbRowToLoadedPackage(row: DbPackageRow): LoadedPackage {
   return {
     id: row.id,
@@ -117,16 +129,10 @@ export async function resolveDeclaredSkills(
 
   const anchor = await placementAnchor(declaredBy.packageId, orgId, declaredBy.spaceId);
   const rows = await db
-    .select({
-      id: packages.id,
-      type: packages.type,
-      draftManifest: packages.draftManifest,
-    })
+    .select({ id: packages.id, draftManifest: packages.draftManifest })
     .from(packages)
-    .where(and(inArray(packages.id, skillIds), orgOrSystemFilter(orgId), placedSql(anchor)));
-
-  // A row of the wrong type is not a skill dependency, resolved or otherwise.
-  const bySkillId = new Map(rows.filter((r) => r.type === "skill").map((r) => [r.id, r]));
+    .where(reachedSkills(skillIds, orgId, anchor));
+  const bySkillId = new Map(rows.map((r) => [r.id, r]));
 
   return skillIds.map((id) => {
     const row = bySkillId.get(id);
@@ -146,6 +152,38 @@ export async function resolveDeclaredSkills(
       description: depManifest.description ?? undefined,
     };
   });
+}
+
+/**
+ * Whether every skill an agent declares can be given to its run, for several agents: each resolves
+ * ({@link resolveDeclaredSkills}) and is published at the version it pins. `spaceId`: the space of
+ * the launch.
+ */
+export async function skillsAvailable<
+  Agent extends { homeSpaceId: string | null; manifest: Record<string, unknown> },
+>(
+  agents: readonly Agent[],
+  orgId: string,
+  spaceIds: readonly string[],
+): Promise<(agent: Agent, spaceId: string) => boolean> {
+  const declared = agents.flatMap(({ manifest }) => parseManifestSkills(manifest));
+  if (declared.length === 0) return () => true;
+  const skillIds = declared.map((skill) => skill.id);
+  const anchors = new Set([...spaceIds, ...agents.flatMap((agent) => agent.homeSpaceId ?? [])]);
+  const [placements, selectVersion] = await Promise.all([
+    db
+      .select({ skillId: packages.id, spaceId: spaces.id })
+      .from(packages)
+      .innerJoin(spaces, and(eq(spaces.orgId, orgId), inArray(spaces.id, [...anchors])))
+      .where(reachedSkills(skillIds, orgId, spaces.id)),
+    publishedVersionSelector("skill", skillIds, orgId),
+  ]);
+  const placed = new Set(placements.map((row) => `${row.skillId} ${row.spaceId}`));
+  return (agent, spaceId) =>
+    parseManifestSkills(agent.manifest).every(
+      ({ id, version }) =>
+        placed.has(`${id} ${agent.homeSpaceId ?? spaceId}`) && selectVersion(id, version).ok,
+    );
 }
 
 /** The saved package `id`, the organization's or the system's; an inline run's shadow only on request. */

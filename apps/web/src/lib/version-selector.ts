@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AgentDetail } from "@appstrate/shared-types";
+
 /** The editor working copy; the server answers `403 draft_not_writable` unless the caller can WRITE the package in its home space. */
 export const VERSION_DRAFT = "draft";
 
@@ -26,3 +28,10 @@ export function replayVersion(
 ): string | undefined {
   return versionRef === VERSION_DRAFT ? defaultRunVersion(homeWritable) : versionRef;
 }
+
+/** The selector of the definition an agent's detail read without one serves: what « Lancer » runs. */
+export const servedVersion = ({
+  definition,
+  version,
+}: Pick<AgentDetail, "definition" | "version">): string | undefined =>
+  definition === VERSION_DRAFT ? VERSION_DRAFT : (version ?? undefined);

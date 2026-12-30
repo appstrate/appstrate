@@ -22,6 +22,7 @@ import { useTranscript } from "@appstrate/ui/transcript/use-transcript";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
+import type { NewMessage } from "./composer-draft.ts";
 import { ConversationSkeleton } from "./conversation-skeleton.tsx";
 import { THREAD_SIDE_PADDING_CLASS } from "./phone-text.ts";
 import { Thread } from "./thread.tsx";
@@ -39,6 +40,7 @@ import type {
   ChatTransport,
   OpenFile,
   OpenThreadItem,
+  RecipientSlot,
   ReplyTrace,
   SelectConversation,
   UploadFile,
@@ -59,6 +61,7 @@ export type {
   OpenFile,
   OpenFileTarget,
   OpenThreadItem,
+  RecipientSlot,
   RenderSpaces,
   ReplyTrace,
   RunFollower,
@@ -66,12 +69,12 @@ export type {
   ThreadItem,
   UseConversationFiles,
 } from "./runtime-context.ts";
+export type { NewMessage } from "./composer-draft.ts";
 export { ChatConversationList, ChatConversationMenu } from "./thread-list.tsx";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
 import { fetchModelsEnvelope, selectChatModels, type OrgModelOption } from "./models-data.ts";
-import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import { assistantOnly, markSessionRead, patchSession, sessionQuery } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
 import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
@@ -125,22 +128,21 @@ export interface ChatPageProps {
    */
   transport?: ChatTransport;
   /**
-   * Active conversation id (`chs_…`) from the host URL, or `null`/`undefined`
+   * Active conversation id (`chs_…`) from the host URL, or `null`
    * for the "new conversation" state. The host wires this to a route param so a
    * refresh restores the same conversation.
    */
-  conversationId?: string | null;
+  conversationId: string | null;
   /**
-   * Opaque token that changes on every host "new-chat" navigation (e.g. the
-   * router's `location.key`). While `conversationId` is null, a fresh
-   * conversation id is minted and held stable until this token changes — so the
-   * first message won't flip the runtime key (the URL then adopts that id), yet
-   * "+"/nav/delete each start a fresh conversation. Router-agnostic: the module
-   * never imports a router; the host supplies the signal.
+   * The id the conversation takes while `conversationId` is null (`mintSessionId`): created lazily,
+   * server-side, on its first message, whose URL then adopts it, so the runtime key never flips
+   * under the send. Another id is another new conversation.
    */
-  newChatKey?: string;
-  /** Text a brand-new conversation's composer starts with; the reader edits or discards it, nothing is sent. */
-  initialDraft?: string;
+  newConversationId: string;
+  /** What a brand-new conversation's composer starts with; the reader edits or discards it, nothing is sent. */
+  initialDraft?: NewMessage;
+  /** Whom a brand-new conversation is for (see `RecipientSlot`). */
+  recipient?: RecipientSlot;
   /**
    * Called when the active conversation changes (selection, new thread, or when
    * a brand-new conversation is created lazily on its first message). The host
@@ -215,8 +217,9 @@ export interface ChatPageProps {
 export function ChatPage({
   transport,
   conversationId,
-  newChatKey,
+  newConversationId,
   initialDraft,
+  recipient,
   onConversationChange,
   composerBand,
   onOpenFile,
@@ -247,20 +250,11 @@ export function ChatPage({
   assistantSettings,
   useSpaceLabelOf,
 }: ChatPageProps) {
-  // The conversation the runtime is bound to. A persisted conversation's id
-  // comes from the URL and wins; for a brand-new one we mint an
-  // id and keep it stable until the host signals a new-chat navigation
-  // (`newChatKey` changes). The conversation is created lazily, server-side, on
-  // its first message (ChatGPT-style) — at which point the URL adopts THIS id,
-  // so the `??` short-circuits and the runtime key never flips under the send.
-  // `newChatKey` is intentionally a dependency though the body never reads it:
-  // its change is the signal to re-mint a fresh conversation id on a new-chat
-  // navigation. (Statically "unnecessary", semantically required.)
-  // oxlint-disable-next-line react/exhaustive-deps
-  const activeId = useMemo(() => conversationId ?? mintSessionId(), [conversationId, newChatKey]);
+  // The conversation the runtime is bound to.
+  const activeId = conversationId ?? newConversationId;
   // Whether the active conversation already exists server-side (its id is in the
   // URL). A not-yet-persisted conversation is known-empty → skip its history GET.
-  const isPersisted = conversationId != null;
+  const isPersisted = conversationId !== null;
 
   // The model catalog is a React Query, not a per-mount fetch: re-entering the chat page within
   // `staleTime` reuses the cached list instead of re-hitting `/api/models` just as the composer
@@ -430,6 +424,7 @@ export function ChatPage({
                   transport={transport}
                   isPersisted={isPersisted}
                   initialDraft={isPersisted ? undefined : initialDraft}
+                  recipient={isPersisted ? undefined : recipient}
                   onConversationChange={onConversationChange}
                   uploadFile={uploadFile}
                   canWrite={canWrite}
@@ -459,7 +454,8 @@ interface ConversationProps extends Pick<
   | "serverGenerating"
   | "choiceForTurn"
 > {
-  initialDraft?: string;
+  initialDraft?: NewMessage;
+  recipient?: RecipientSlot;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */
   canWrite: boolean;
   /** Server session row origin space; `undefined` = no row. */
@@ -481,7 +477,8 @@ interface ConversationProps extends Pick<
  * thread. Every prop is either a primitive (`id`, `isPersisted`, the `server*` / `stored*`
  * fields of the active row, `activeRuns`) or a host value the host memoises (`onConversationChange`,
  * `uploadFile`, `composerBand`, and `transport`, rebuilt when the list filter changes), so a list refetch that
- * leaves the active row untouched is a no-op here.
+ * leaves the active row untouched is a no-op here. `recipient` alone moves with the host's render,
+ * and a conversation that holds messages has none.
  */
 const Conversation = memo(function Conversation({
   id,
@@ -610,10 +607,16 @@ function ConversationLoadFailed({ onRetry, retrying }: { onRetry: () => void; re
 
 export function ConversationNotFound({
   t,
+  title = t("conversation.notFound.title"),
+  hint = t("conversation.notFound.hint"),
   canWrite,
   onNew,
 }: {
   t: ChatTranslate;
+  /** What is not there: a conversation, by default. */
+  title?: string;
+  /** Why it may not be. */
+  hint?: string;
   canWrite: boolean;
   onNew: SelectConversation | undefined;
 }) {
@@ -626,8 +629,8 @@ export function ConversationNotFound({
         THREAD_SIDE_PADDING_CLASS,
       )}
     >
-      <p className="text-sm font-medium">{t("conversation.notFound.title")}</p>
-      <p className="text-muted-foreground max-w-sm text-sm">{t("conversation.notFound.hint")}</p>
+      <p className="text-sm font-medium">{title}</p>
+      <p className="text-muted-foreground max-w-sm text-sm">{hint}</p>
       {canWrite && onNew ? (
         <Button type="button" variant="outline" size="sm" onClick={() => onNew(null)}>
           {t("threads.new")}
@@ -642,9 +645,10 @@ function ConversationInner({
   composerBand,
   activeRuns,
   initialDraft,
+  recipient,
   ...props
 }: ConversationRuntimeProps &
-  Pick<ConversationProps, "initialDraft" | "composerBand" | "activeRuns"> & {
+  Pick<ConversationProps, "initialDraft" | "recipient" | "composerBand" | "activeRuns"> & {
     composerTools: React.ReactNode;
   }) {
   const { transcript } = props;
@@ -664,6 +668,7 @@ function ConversationInner({
                 composerBand={composerBand}
                 activeRuns={activeRuns}
                 initialDraft={initialDraft}
+                recipient={recipient}
                 messageQueue={messageQueue}
               />
             </ReplyFilesProvider>

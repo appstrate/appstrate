@@ -1648,12 +1648,39 @@ A conversation with an agent is one thread in two places: the chat page draws it
 | Versions                      | None: it is one branch                                   | « 1 / 2 »                                                                  |
 | Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                               |
 | « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                                 |
+| « Relancer »                  | Under the last message, if its run never started: no box | In the header, once the run ended                                          |
 | The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le Chat » on a message of it, else « Discuter dans le Chat » |
 
-« Discuter dans le Chat » leads to `chat?run=<id>` (`agent-conversation-start.tsx`): the same page, on the
-branch that ends on that run, titled by the agent's name, with nothing in its « … » but its space. Nothing
-is stored before its first message is accepted; the conversation's own address then takes the place of
-that one, and nothing on screen is drawn again.
+« Discuter dans le Chat », on a run's page, leads to `chat?run=<id>` (`agent-conversation-start.tsx`): the
+same page, on the branch that ends on that run, titled by the agent's name, with nothing in its « … » but
+its space. Nothing is stored before its first message is accepted; the conversation's own address then
+takes the place of that one, and nothing on screen is drawn again.
+
+« Relancer » in the chat (`message-rerun.tsx`) sends the same message again at one click, with no form: to
+reword it, the reader goes through « Ouvrir dans Runs ». Refused, it is disabled with the reason, in the
+words of the run's page (`useRerun`).
+
+**A new conversation has a recipient**, on the line « À : » at the head of its box (`recipient-line.tsx`):
+« Mon assistant », or an agent with its icon. It opens a searched list, the assistant first, then the
+agents by name; in « Tous les espaces » each has the tiles of its spaces, and the line names the space of
+the agent chosen. With no agent to offer, there is no line; when the agents could not be read, it stays, and
+the list says so with « Réessayer » (`RetryAlert`).
+
+- Choosing one changes the address (`chat?agent=<id>`, with `&space=<id>` in « Tous les espaces »), which a
+  reload keeps. An agent offered in several spaces asks for one first (`useMessageSpace`, §9), in the words
+  « Discuter avec “…” dans quel espace ? »; the step closed without an answer changes nothing.
+- The text and the files go along, the fields of the agent left do not. What was named with `/` becomes its
+  plain name. A file stays in the box, said not to be sent, until it has a field that takes it.
+- Before the first message, the agent's icon, name and description stand over the box, laid out as the
+  assistant's greeting (`AgentWelcomeFrame`), and the readers' line under it. The box asks for the
+  required files too, since no message gave them before. It has no `/`, tools nor model.
+- An agent its reader cannot write to there is said not to be available, with « Nouvelle conversation » in
+  place of the box: the page never falls back on the assistant.
+- The line goes once the first message is accepted: a conversation keeps its agent.
+
+The « Actions » menu of an agent's page has « Discuter dans le Chat » too (`use-agent-actions.tsx`), after
+« Lancer avec options… »: the address a choice in the line gives, the space asked in the same step.
+It is absent where the agent cannot be written to. « Lancer » stays the page's one button.
 
 In the chat, the box takes the focus as the assistant's does, once, when a conversation opens or starts.
 The thread goes to its end for what its reader sends; a run that comes from elsewhere moves nothing.
