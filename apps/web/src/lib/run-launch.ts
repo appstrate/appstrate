@@ -22,6 +22,8 @@ export interface RunLaunch {
   rerun_from?: string;
   /** The finished run this one continues. Never beside `rerun_from`, which continues the same run by itself. */
   previous_response_id?: string;
+  /** The conversation of the chat this run is a message of. */
+  agent_conversation_id?: string;
   /** Forwarded as `?version=`; omitted = the API's published-when-exists default. `"draft"` needs `home_writable` (`defaultRunVersion`). */
   version?: string;
   /** Per-integration connection sets chosen for THIS run only (the launch override). */
@@ -38,6 +40,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
     input,
     rerun_from,
     previous_response_id,
+    agent_conversation_id,
     version,
     connectionOverrides,
     modelId,
@@ -57,6 +60,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       ...(input !== undefined ? { input: input as Record<string, never> } : {}),
       ...(rerun_from !== undefined ? { rerun_from } : {}),
       ...(previous_response_id !== undefined ? { previous_response_id } : {}),
+      ...(agent_conversation_id !== undefined ? { agent_conversation_id } : {}),
       ...(connectionOverrides !== undefined ? { connection_overrides: connectionOverrides } : {}),
       ...(modelId !== undefined ? { modelId } : {}),
       ...(generation !== undefined ? { generation } : {}),

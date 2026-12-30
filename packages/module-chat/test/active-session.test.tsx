@@ -19,7 +19,7 @@ import {
   type SessionSummary,
 } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
-import { namedRow, sessionRow } from "./test-host.ts";
+import { agentConversationRow, sessionRow } from "./test-host.ts";
 
 const row = sessionRow({
   generating: false,
@@ -126,7 +126,7 @@ describe("the open conversation's read outcome", () => {
   });
 
   it("is of either kind: one with an agent is no conversation of the assistant's", () => {
-    const named = namedRow({ id: "chs_1" });
+    const named = agentConversationRow({ id: "chs_1" });
     for (const listed of [true, false]) {
       const qc = new QueryClient();
       qc.setQueryData(sessionsQueryKey("org_1", "spc_a"), list(listed ? [named] : []));

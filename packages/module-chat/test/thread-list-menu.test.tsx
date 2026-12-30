@@ -4,8 +4,7 @@
  * The open conversation's « … » trigger in the host's header: its name, its size (32 px under a
  * mouse, 44 px on touch), and which popup it opens (a menu when it holds actions — a writer's, or
  * the host's context views —, else a popover naming the spaces).
- * The popup's items are portalled and not rendered here. A conversation not in the cache gets no
- * trigger.
+ * The popup's items are portalled and not rendered here.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -20,18 +19,13 @@ import {
   type ConversationContextViews,
   type RenameModal,
 } from "../src/ui/runtime-context.ts";
-import { sessionsQueryKey, type SessionsCache } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
-import { sessionRow } from "./test-host.ts";
+import { agentConversationRow, agentConversations, sessionRow } from "./test-host.ts";
 
 const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a" }));
 const budget = sessionRow({ title: "Budget", space_ids: ["spc_a", "spc_b"] });
 
 function render(node: React.ReactElement, qc = new QueryClient()): string {
-  qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", "spc_a"), {
-    pages: [{ data: [budget], hasMore: false }],
-    pageParams: [undefined],
-  });
   return renderToString(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
@@ -52,10 +46,11 @@ const contextViews: ConversationContextViews = {
   open: () => {},
 };
 
-const header = (activeId: string | null, can = writer, views?: ConversationContextViews) =>
+const header = (can = writer, views?: ConversationContextViews) =>
   render(
     <ChatConversationMenu
-      activeId={activeId}
+      session={budget}
+      agentConversations={agentConversations}
       t={(key) => key}
       can={can}
       renderSpaces={renderSpaces}
@@ -70,20 +65,20 @@ const trigger = (html: string, label: string) =>
 
 describe("the open conversation's « … » in the header", () => {
   it("is one menu trigger, named for the conversation's actions", () => {
-    const button = trigger(header("chs_1"), "threads\\.actions\\.conversation");
+    const button = trigger(header(), "threads\\.actions\\.conversation");
     expect(button).toBeDefined();
     expect(button).toContain('aria-haspopup="menu"');
     expect(button).toContain('data-testid="chat-conversation-menu"');
   });
 
   it("is a header icon button: 44 px on touch, 32 px under a mouse", () => {
-    const button = trigger(header("chs_1"), "threads\\.actions\\.conversation");
+    const button = trigger(header(), "threads\\.actions\\.conversation");
     expect(button).toContain("size-11");
     expect(button).toContain("desktop-pointer:size-8");
   });
 
   it("is there for a reader too, named for the spaces it opens in a popover, not an (empty) menu", () => {
-    const html = header("chs_1", reader);
+    const html = header(reader);
     expect(trigger(html, "threads\\.actions\\.conversation")).toBeUndefined();
     const button = trigger(html, "threads\\.actions\\.spaces");
     expect(button).toContain('aria-haspopup="dialog"');
@@ -91,47 +86,60 @@ describe("the open conversation's « … » in the header", () => {
   });
 
   it("is a menu for a reader too once the host lists context views: they are actions", () => {
-    const button = trigger(
-      header("chs_1", reader, contextViews),
-      "threads\\.actions\\.conversation",
-    );
+    const button = trigger(header(reader, contextViews), "threads\\.actions\\.conversation");
     expect(button).toContain('aria-haspopup="menu"');
   });
 
   it("stays a popover when the host lists no context view", () => {
     const button = trigger(
-      header("chs_1", reader, { views: [], open: () => {} }),
+      header(reader, { views: [], open: () => {} }),
       "threads\\.actions\\.spaces",
     );
     expect(button).toContain('aria-haspopup="dialog"');
   });
 
-  it("renders no trigger on a new conversation, nor for an id absent from the cache", () => {
-    expect(header(null)).not.toContain("<button");
-    expect(header("chs_unknown")).not.toContain("<button");
-  });
-
-  it("renames in the host's dialog, and leaves a failure to the host's mutations, once", async () => {
-    const failed: Error[] = [];
-    const mutationCache = new MutationCache({ onError: (error) => void failed.push(error) });
-    let dialog: ComponentProps<RenameModal> | undefined;
-    const refusal = new Error("refused");
-    const refusing = { ...transport, request: () => Promise.reject(refusal) };
-    render(
-      <ChatTransportProvider value={refusing}>
-        <ChatConversationMenu
-          activeId="chs_1"
-          t={(key) => key}
-          can={writer}
-          renderSpaces={renderSpaces}
-          RenameModal={(props) => ((dialog = props), null)}
-        />
-      </ChatTransportProvider>,
-      new QueryClient({ mutationCache }),
-    );
-    expect(dialog).toMatchObject({ open: false, value: "Budget", maxLength: 200 });
-    // Rejected: the dialog stays open on it.
-    await expect(dialog!.onSave("Budget 2027")).rejects.toBe(refusal);
-    expect(failed).toEqual([refusal]);
-  });
+  it.each([
+    ["the assistant", budget, { value: "Budget", placeholder: "threads.new" }],
+    [
+      "an agent",
+      agentConversationRow({ title: null, runNumber: 12 }),
+      { value: "", placeholder: "run 12" },
+    ],
+  ])(
+    "renames one with %s in the host's dialog, and leaves a failure to the host's mutations, once",
+    async (_with, session, shown) => {
+      const failed: Error[] = [];
+      const sent: string[] = [];
+      const mutationCache = new MutationCache({ onError: (error) => void failed.push(error) });
+      let dialog: ComponentProps<RenameModal> | undefined;
+      const refusal = new Error("refused");
+      const refusing = {
+        ...transport,
+        request: (path: string, init?: RequestInit) => {
+          sent.push(`${init?.method} ${path} ${init?.body}`);
+          return Promise.reject(refusal);
+        },
+      };
+      render(
+        <ChatTransportProvider value={refusing}>
+          <ChatConversationMenu
+            session={session}
+            agentConversations={agentConversations}
+            t={(key) => key}
+            can={writer}
+            renderSpaces={renderSpaces}
+            RenameModal={(props) => ((dialog = props), null)}
+          />
+        </ChatTransportProvider>,
+        new QueryClient({ mutationCache }),
+      );
+      expect(dialog).toMatchObject({ open: false, maxLength: 200, ...shown });
+      // Rejected: the dialog stays open on it.
+      await expect(dialog!.onSave("Budget 2027")).rejects.toBe(refusal);
+      expect(failed).toEqual([refusal]);
+      expect(sent).toEqual([
+        `PATCH /api/orgs/org_1/chat/sessions/${session.id} {"title":"Budget 2027"}`,
+      ]);
+    },
+  );
 });

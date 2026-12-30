@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import {
   useMutation,
   useQueryClient,
@@ -11,18 +11,13 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { $api, client, type components, type paths } from "../api/client";
+import { client, type components, type paths } from "../api/client";
+import { ApiError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
 import { splitPackageRef } from "../lib/package-paths";
-import {
-  chatConversationOf,
-  isSpaceId,
-  readAddress,
-  runRest,
-  type SpaceId,
-} from "../lib/addresses";
+import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
 import { conversationKey } from "../lib/run-conversation";
 import { namedTab } from "../lib/run-panel";
 import { scopeHeader } from "../lib/scoping-headers";
@@ -51,7 +46,7 @@ import {
   type LaunchRefusal,
   type RunLaunch,
 } from "../lib/run-launch";
-import { useThreadDrafts } from "../components/run-thread/thread-drafts";
+import { ThreadConversationContext, useThreadDrafts } from "../components/run-thread/thread-drafts";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";
 import type { MessageRun } from "./use-run-conversation";
@@ -332,7 +327,7 @@ export function useCancelRun() {
   });
 }
 
-/** What settling a run or renaming a conversation moves; settled once what is on screen has read it. */
+/** What a run a member settles moves; settled once what is on screen has read it. */
 function refreshRuns(qc: QueryClient): Promise<unknown> {
   return Promise.all([
     ...[runKeys.all, paginatedRunsKeys.all, runTreeKeys.all, runConversationKeys.all].map(
@@ -342,19 +337,13 @@ function refreshRuns(qc: QueryClient): Promise<unknown> {
   ]);
 }
 
-/** Refreshes the runs itself: the event of a rename reaches only who has the chat. */
-export function useRenameConversation() {
-  const qc = useQueryClient();
-  return $api.useMutation("patch", "/api/conversations/{id}", { onSuccess: () => refreshRuns(qc) });
-}
-
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
  * Shows the run just launched under the one it continues, from what the launch answered, nothing on
  * screen waiting for it: whether a message may follow is said as of the run it continues. From a
  * run's page (`sentFrom`, its path) its own opens in place of that one, on the tab its panel shows,
- * unless the reader left it; a conversation of the chat keeps its address.
+ * unless the reader left it; a conversation of the chat is told.
  */
 function useOpenNextRun() {
   const qc = useQueryClient();
@@ -362,6 +351,7 @@ function useOpenNextRun() {
   const navigate = useNavigate();
   const pageHref = useRunPageLink();
   const drafts = useThreadDrafts();
+  const conversation = useContext(ThreadConversationContext);
   return (launched: EnrichedRun, sentFrom: string) => {
     drafts.setState({ launched: launched.id });
     const exchange = conversationKey(launched);
@@ -370,15 +360,20 @@ function useOpenNextRun() {
     qc.setQueryData<EnrichedRun>(detail(launched.id), {
       ...launched,
       can_message: continued?.can_message,
+      agent_conversation_id: conversation?.id ?? continued?.agent_conversation_id,
     });
+    // Only a reply to the last message of a conversation is one of it: its page reads which it is.
+    if (!conversation && continued?.agent_conversation_id) {
+      void qc.invalidateQueries({ queryKey: detail(launched.id) });
+    }
     qc.setQueryData<MessageRun[]>(
       runConversationKeys.of(orgId, exchange),
       (runs) => runs && [launched, ...runs.filter(({ id }) => id !== launched.id)],
     );
     // Read live: the reader may have changed tab, or page, while the launch was on its way.
     const href = pageHref(launched, namedTab(window.location) ?? "overview");
-    const inChat = chatConversationOf(readAddress(sentFrom)) !== null;
-    if (href && !inChat && window.location.pathname === sentFrom) {
+    if (conversation) conversation.onSent(launched);
+    else if (href && window.location.pathname === sentFrom) {
       // The frame of its end may come before its page and forget that detail: the page on screen
       // waits for it, told that it is of its exchange.
       navigate(href, {
@@ -395,6 +390,9 @@ function useOpenNextRun() {
   };
 }
 
+/** The conversation of the chat ends on another run than the one the message was to follow. */
+const isHeadMoved = (error: Error) => error instanceof ApiError && error.code === "chat_head_moved";
+
 interface RunAnswer {
   reply: QuestionReply;
   connectionOverrides?: ConnectionPicks;
@@ -403,13 +401,18 @@ interface RunAnswer {
 /** Answers the question `run` asks, then opens the run the answer launched. */
 export function useAnswerRun(run: ExchangeRun) {
   const qc = useQueryClient();
+  const conversation = useContext(ThreadConversationContext);
   const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
   const { mutateAsync, error } = useMutation({
     mutationFn: async ({ reply, connectionOverrides }: RunAnswer) => {
       const { data } = await client.POST("/api/runs/{id}/answer", {
         params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
-        body: { ...reply, connection_overrides: connectionOverrides },
+        body: {
+          ...reply,
+          connection_overrides: connectionOverrides,
+          agent_conversation_id: conversation?.id,
+        },
       });
       return data!;
     },
@@ -423,7 +426,10 @@ export function useAnswerRun(run: ExchangeRun) {
       return open(launched, sentFrom);
     },
     // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
-    onError: () => void refreshRuns(qc),
+    onError: (refusal) => {
+      if (isHeadMoved(refusal)) conversation?.onMoved();
+      void refreshRuns(qc);
+    },
   });
   const launcher = useLauncher<RunAnswer>((answer) => mutateAsync(answer));
   return {
@@ -438,11 +444,22 @@ export function useSendMessage(
   run: Pick<EnrichedRun, "id" | "packageId" | "spaceId" | "version_ref">,
   { onSent }: { onSent: () => void },
 ) {
+  const qc = useQueryClient();
+  const conversation = useContext(ThreadConversationContext);
   const open = useOpenNextRun();
   const runAgent = useRunAgent(run.packageId ?? "", { errorHandledByCaller: true });
   const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
     const sentFrom = window.location.pathname;
-    const launched = await runAgent.mutateAsync({ launch, spaceId });
+    const launched = await runAgent.mutateAsync(
+      { launch, spaceId },
+      {
+        onError: (refusal) => {
+          if (!isHeadMoved(refusal)) return;
+          conversation?.onMoved();
+          void refreshRuns(qc);
+        },
+      },
+    );
     onSent();
     await open(launched, sentFrom);
   });
@@ -454,7 +471,12 @@ export function useSendMessage(
     error: here ? runAgent.error : null,
     send: (input: Record<string, unknown>) =>
       launcher.launch(
-        { input, previous_response_id: run.id, version: run.version_ref },
+        {
+          input,
+          previous_response_id: run.id,
+          agent_conversation_id: conversation?.id,
+          version: run.version_ref,
+        },
         run.spaceId,
       ),
   };

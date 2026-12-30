@@ -55,25 +55,14 @@ function place<T extends MessageRow>(messages: readonly T[]) {
 }
 
 /**
- * The branch the message `target` is on, oldest first: what led to it, it, and what follows it, down
- * to the last message under it ({@link branchEnd}). `messages`: all those of its conversation the
- * reader may read, newest first, as the run lists order them. `ends`: whether it may end on
- * `message`, under `target`.
+ * The branch that ends on the message `end`, oldest first. `messages`: all those of its conversation
+ * the reader may read, newest first, as the run lists order them.
  */
-export function conversationThread<T extends MessageRow>(
+export function branchTo<T extends MessageRow>(
   messages: readonly T[],
-  target: string,
-  ends: (message: T, target: T) => boolean = () => true,
+  end: string,
 ): ConversationTurn<T>[] {
   const { placed, roots } = place(messages);
-  const from = placed.get(target);
-  if (!from) return [];
-  const listed = [...placed.values()].map(({ message, parent }) => ({
-    id: message.id,
-    parentId: parent?.message.id ?? null,
-    message,
-  }));
-  const end = branchEnd(listed, target, ({ message }) => ends(message, from.message));
   let at = placed.get(end) ?? null;
   const thread: ConversationTurn<T>[] = [];
   for (; at; at = at.parent) {
@@ -82,4 +71,16 @@ export function conversationThread<T extends MessageRow>(
     thread.unshift({ message, gap, choices });
   }
   return thread;
+}
+
+/** The branch the message `target` is on, down to the last message under it ({@link branchEnd}). */
+export function conversationThread<T extends MessageRow>(
+  messages: readonly T[],
+  target: string,
+): ConversationTurn<T>[] {
+  const listed = [...place(messages).placed.values()].map(({ message, parent }) => ({
+    id: message.id,
+    parentId: parent?.message.id ?? null,
+  }));
+  return branchTo(messages, branchEnd(listed, target));
 }

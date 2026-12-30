@@ -15,8 +15,7 @@ import {
 import { chatConversationOf } from "../../lib/addresses";
 import { RenameModal } from "../../components/rename-modal";
 import { useAddress, useChatPath } from "../../hooks/use-scope";
-import { AgentConversationMenu } from "./agent-conversation-menu";
-import { useAgentConversationName } from "./use-agent-conversation-name";
+import { useAgentConversations } from "./use-agent-conversations";
 import { renderSpaces } from "./render-spaces";
 import { contextTabState, type ConversationSidebarTab } from "./conversation-sidebar-state";
 import { useConversationContextViews } from "./use-conversation-tabs";
@@ -44,7 +43,7 @@ export function ChatSidebar() {
     [navigate, chatPath],
   );
   const contextViews = useConversationContextViews(openContext);
-  const nameOf = useAgentConversationName();
+  const agentConversations = useAgentConversations();
 
   return (
     <ChatTransportProvider value={transport ?? null}>
@@ -55,7 +54,7 @@ export function ChatSidebar() {
           can={can}
           renderSpaces={renderSpaces}
           contextViews={contextViews}
-          agentConversations={{ nameOf, Menu: AgentConversationMenu }}
+          agentConversations={agentConversations}
           RenameModal={RenameModal}
         />
       </SelectConversationProvider>

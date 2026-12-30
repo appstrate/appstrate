@@ -136,7 +136,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
   // the runs list for an inline run, which has no agent page. A sub-run sits
   // under the runs that led to it instead.
   const isSubRun = run.root_run_id != null;
-  const conversationTitle = run.conversation?.title;
   const firstCrumb = isInline ? { label: t("runs.title"), href: studio("runs") } : listCrumb;
   const trail = isSubRun
     ? [
@@ -148,7 +147,7 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
       ]
     : isInline
       ? [firstCrumb]
-      : [firstCrumb, { ...agentCrumb, leavesNarrow: !!conversationTitle }];
+      : [firstCrumb, agentCrumb];
 
   const runCrumbLabel = runNumber
     ? t("run.breadcrumb", { number: runNumber })
@@ -158,7 +157,6 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
     inlineName,
     numberedTitle: runCrumbLabel,
   });
-  const reference = isSubRun ? runReference(agentName(run), run) : title;
   return (
     // The Work shell gives such a page its whole height, and none of its column.
     <div data-page-fill className="flex min-h-80 flex-1 flex-col" onClick={followLink}>
@@ -177,22 +175,16 @@ function RunDetailBody({ run, panel }: { run: EnrichedRun; panel: RunPanel }) {
             />
           )
         }
-        title={conversationTitle ?? reference}
+        title={isSubRun ? runReference(agentName(run), run) : title}
         trail={trail}
         // No unread dot here: this page is the reading. Where the run comes from, what launched it
         // and what it launched are its panel's.
         badge={
-          // In a narrow header the conversation's name stands alone: the thread says the rest.
-          <div className={cn("contents", conversationTitle && "@max-3xl/bar:hidden")}>
-            {conversationTitle && (
-              <span className="shrink-0 text-[15px] leading-6 font-semibold">{`· ${reference}`}</span>
-            )}
+          <>
             <RunStatusBadge status={shownRunStatus(enrichedRun)} compact />
             {/* For who writes in it. */}
-            {(run.can_message || run.conversation?.id) && (
-              <SpaceReadersIcon spaceId={run.spaceId} />
-            )}
-          </div>
+            {run.can_message && <SpaceReadersIcon spaceId={run.spaceId} />}
+          </>
         }
         actions={
           <RunActions

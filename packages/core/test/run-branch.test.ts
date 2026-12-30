@@ -26,11 +26,4 @@ describe("branchEnd", () => {
       expect(branchEnd(runs(listed), id)).toBe(end);
     });
   }
-
-  it("goes on through the runs it may not end on", () => {
-    const end = (text: string) => branchEnd(runs(text), "a", ({ id }) => !id.startsWith("x"));
-    expect(end("a b<a x<b c<x")).toBe("c");
-    expect(end("a b<a x<b x2<x")).toBe("b");
-    expect(end("a x<a")).toBe("a");
-  });
 });

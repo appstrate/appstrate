@@ -64,7 +64,7 @@ describe("detail page header controls", () => {
     );
     expect(html).toContain('href="/o/acme/chat/cs_1"');
     expect(html.match(/<svg/g)).toHaveLength(4);
-    expect(html.match(/class="max-sm:sr-only @max-xl\/bar:sr-only[" ]/g)).toHaveLength(4);
+    expect(html.match(/class="max-sm:sr-only @max-xl\/bar:sr-only"/g)).toHaveLength(4);
   });
 
   it("keeps the filled button at the same height, with the variant's own fill", () => {

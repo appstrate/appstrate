@@ -66,10 +66,6 @@ function CrumbLink({ href, crumb }: { href: string; crumb: BreadcrumbEntry }) {
 const crumbClass = (crumb: BreadcrumbEntry) =>
   crumb.agent === undefined ? "truncate" : "flex min-w-0 items-center gap-2";
 
-/** What an ancestor and the separator after it take to leave a narrow header; an agent's tile stays. */
-const narrowClass = ({ agent, leavesNarrow }: BreadcrumbEntry) =>
-  (agent === undefined || leavesNarrow) && "max-md:hidden @max-xl/bar:hidden";
-
 /** An ancestor's name, after its tile when it is an agent; the tile alone in a narrow header. */
 export function CrumbName({ crumb: { agent, label } }: { crumb: BreadcrumbEntry }) {
   if (agent === undefined) return label;
@@ -103,11 +99,14 @@ export function ShellBreadcrumb() {
       <BreadcrumbList className="min-w-0 flex-nowrap gap-1.5 sm:gap-1.5">
         {entries.map((crumb, i) => (
           // A phone's header, or one a docked panel narrows, has room for where you are: the last
-          // segment, after the tile of the agent it belongs to unless its title takes that room.
+          // segment, after the tile of the agent it belongs to.
           <Fragment key={i}>
             {i > 0 && (
               <BreadcrumbSeparator
-                className={cn("text-border shrink-0 select-none", narrowClass(entries[i - 1]!))}
+                className={cn(
+                  "text-border shrink-0 select-none",
+                  entries[i - 1]!.agent === undefined && "max-md:hidden @max-xl/bar:hidden",
+                )}
               >
                 /
               </BreadcrumbSeparator>
@@ -117,13 +116,9 @@ export function ShellBreadcrumb() {
                 // The parents give way first, down to a first letter or two: never a bare separator.
                 i === entries.length - 1
                   ? "min-w-0"
-                  : [
-                      "shrink-[999999]",
-                      crumb.agent === undefined
-                        ? "min-w-8"
-                        : "min-w-14 max-md:min-w-7 @max-xl/bar:min-w-7",
-                      narrowClass(crumb),
-                    ],
+                  : crumb.agent === undefined
+                    ? "min-w-8 shrink-[999999] max-md:hidden @max-xl/bar:hidden"
+                    : "min-w-14 shrink-[999999] max-md:min-w-7 @max-xl/bar:min-w-7",
               )}
             >
               {crumb.slot ? (

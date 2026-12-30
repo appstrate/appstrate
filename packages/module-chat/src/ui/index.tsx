@@ -46,6 +46,7 @@ import type {
   UseFileImageSrc,
 } from "./runtime-context.ts";
 export type {
+  AgentConversations,
   AttachTarget,
   ChatCan,
   ChatRequest,
@@ -544,7 +545,7 @@ const Conversation = memo(function Conversation({
   });
   // No composer on a 404: the server would create a session under that id.
   if (gate === "missing") {
-    return <ConversationNotFound canWrite={canWrite} onNew={rest.onConversationChange} />;
+    return <ConversationNotFound t={t} canWrite={canWrite} onNew={rest.onConversationChange} />;
   }
   if (gate === "error") {
     return <ConversationLoadFailed onRetry={transcript.retry} retrying={transcript.retrying} />;
@@ -607,14 +608,15 @@ function ConversationLoadFailed({ onRetry, retrying }: { onRetry: () => void; re
   );
 }
 
-function ConversationNotFound({
+export function ConversationNotFound({
+  t,
   canWrite,
   onNew,
 }: {
+  t: ChatTranslate;
   canWrite: boolean;
   onNew: SelectConversation | undefined;
 }) {
-  const { t } = useChatHost();
   return (
     <div
       role="status"

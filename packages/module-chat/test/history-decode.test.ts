@@ -3,7 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import { loadHistory, stopSession } from "../src/ui/sessions.ts";
 import { requestAnswering, transportOver } from "./fake-request.ts";
-import { namedRow } from "./test-host.ts";
+import { agentConversationRow } from "./test-host.ts";
 
 const json = (body: unknown) => () => Response.json(body);
 
@@ -74,8 +74,8 @@ describe("loadHistory", () => {
   });
 
   it("hands over a conversation with an agent as served, and reads nothing else of it", async () => {
-    const request = requestAnswering(json(namedRow()));
-    expect(await loadHistory(transportOver(request), "chs_9")).toEqual(namedRow());
+    const request = requestAnswering(json(agentConversationRow()));
+    expect(await loadHistory(transportOver(request), "chs_9")).toEqual(agentConversationRow());
     expect(request.calls).toHaveLength(1);
   });
 

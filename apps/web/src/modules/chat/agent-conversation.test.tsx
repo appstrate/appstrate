@@ -5,8 +5,8 @@
  * from a run's page, and what leads from one to the other. Mounted for real over a fake API.
  */
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { act, Children, isValidElement, type ReactElement } from "react";
+import { afterEach, describe, expect, it } from "bun:test";
+import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
@@ -25,26 +25,23 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { MenuActionItem } = await import("../../components/menu-action.tsx");
 const { Modal } = await import("../../components/modal.tsx");
 const { RenameModal, RenameBody } = await import("../../components/rename-modal.tsx");
 const { DocumentListPanel } = await import("../../components/document-list-panel.tsx");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
-const { DropdownMenuContent } = await import("@appstrate/ui/components/dropdown-menu");
+const { refreshChatSession } = await import("../../hooks/use-global-run-sync.ts");
+const { AlertDialogContent } = await import("@appstrate/ui/components/alert-dialog");
+const { DropdownMenuContent, DropdownMenuItem } =
+  await import("@appstrate/ui/components/dropdown-menu");
 const { ChatPage } = await import("@appstrate/module-chat/ui");
-const { makeConversation } = await import("../../test/run-fixture.ts");
-const { message, named, runPage, said } = await import("../../test/run-page.tsx");
+const { chatOn, message, runPage, said } = await import("../../test/run-page.tsx");
 const { ChatModulePage } = await import("./chat-page.tsx");
-const { AgentConversationMenu } = await import("./agent-conversation-menu.tsx");
-const { SelectConversationProvider } = await import("@appstrate/module-chat/ui");
 const { fileFixture } = await import("../../test/render.tsx");
-const { mountNode, within } = await import("../../test/mount-node.tsx");
-const { testSpace } = await import("../../test/space-context.ts");
+const { within } = await import("../../test/mount-node.tsx");
 
 await i18nReady;
 await i18n.changeLanguage("fr");
@@ -56,12 +53,11 @@ type Page = Awaited<ReturnType<typeof view>>;
 const WRITER = ["runs:read", "agents:read", "agents:run", "chat:read", "chat:write", "mcp:read"];
 /** Of who reads the runs of their colleagues too. */
 const ALL = [...WRITER, "runs:read-all"];
-const MINE = makeConversation({ id: "chs_1", title: "Contrat Dupont" });
 const EXCHANGE = [message(1, null), message(2, 1), message(3, 2)];
 
 /** The chat on `runs`, whose last one its reader sent. */
 const chat = (runs: EnrichedRun[] = EXCHANGE, over: Parameters<typeof view>[1] = {}) =>
-  view(runs, { permissions: WRITER, chat: [named(runs.length)], ...over });
+  view(runs, { permissions: WRITER, chat: [chatOn(runs.length)], ...over });
 
 const linkOf = (page: Page, words: string) =>
   page
@@ -74,16 +70,50 @@ const mentions = (page: Page) =>
     .filter((at) =>
       at.attributes.get("aria-label")?.startsWith("Visible par les membres autorisés"),
     );
-/** What the « … » of the header offers. */
-const menuOf = (page: Page) =>
+type Element = ReactElement<{ children?: ReactNode; onClick?: () => unknown }>;
+/** What `node` holds, a closed menu's or dialog's items included. */
+const heldBy = (node: ReactNode): Element[] =>
+  Children.toArray(node).flatMap((each) =>
+    isValidElement<{ children?: ReactNode }>(each)
+      ? [each as Element, ...heldBy(each.props.children)]
+      : [],
+  );
+const wordsOf = ({ props }: Element) =>
+  Children.toArray(props.children)
+    .filter((each) => typeof each === "string")
+    .join("");
+const itemsOf = (page: Page) =>
   page
     .propsOf(DropdownMenuContent)
-    .flatMap(({ children }) => Children.toArray(children))
-    .filter(
-      (each): each is ReactElement<Parameters<typeof MenuActionItem>[0]> =>
-        isValidElement(each) && each.type === MenuActionItem,
-    )
-    .map(({ props }) => props.action);
+    .flatMap(({ children }) => heldBy(children))
+    .filter(({ type }) => type === DropdownMenuItem);
+/** What the « … » of the header offers. */
+const menuOf = (page: Page) => itemsOf(page).map(wordsOf);
+const choose = (page: Page, words: string) =>
+  act(async () => void itemsOf(page).find((item) => wordsOf(item) === words)!.props.onClick!());
+/** What its confirmation says, and its button. */
+const confirmation = (page: Page) => {
+  const held = page.propsOf(AlertDialogContent).flatMap(({ children }) => heldBy(children));
+  return {
+    says: held.map(wordsOf).filter(Boolean),
+    confirm: () =>
+      act(async () => void held.filter(({ props }) => props.onClick).pop()!.props.onClick!()),
+  };
+};
+/** The chat says that conversation `chs_1` moved. */
+const signalled = async (page: Page, id = "chs_1") => {
+  await act(async () => refreshChatSession(page.queryClient, id));
+  await page.settle();
+};
+const enter = (page: Page) =>
+  act(async () =>
+    (propsOf(page.area()!) as unknown as { onKeyDown: (event: object) => void }).onKeyDown({
+      key: "Enter",
+      nativeEvent: {},
+      preventDefault() {},
+    }),
+  );
+const trail = () => breadcrumbStore.getState().entries.map(({ label }) => label);
 
 describe("a conversation with an agent, in the chat", () => {
   it("is the thread of its runs, without what tells them apart, and the box that goes on", async () => {
@@ -94,107 +124,67 @@ describe("a conversation with an agent, in the chat", () => {
     expect(page.said()).not.toContain("Run #");
     expect(page.area()).toBeDefined();
     expect(page.propsOf(ChatPage)).toEqual([]);
-    expect(breadcrumbStore.getState().entries.map(({ label }) => label)).toEqual([
-      "Contrat Dupont",
+    expect(trail()).toEqual(["Contrat Dupont"]);
+  });
+
+  it("asks the chat what it is once, and nothing else of it", async () => {
+    const page = await chat();
+    expect(page.reads.filter((read) => read.startsWith("conversation"))).toEqual([
+      "conversation chs_1",
     ]);
+    expect(page.questions()).toHaveLength(3);
   });
 
-  it("asks the chat what it is once, and nothing else of it, on its list or off it", async () => {
-    for (const unlisted of [[], ["chs_1"]]) {
-      const page = await chat(EXCHANGE, { unlisted });
-      expect(page.reads.filter((read) => read.startsWith("conversation"))).toEqual([
-        "conversation chs_1",
-      ]);
-      expect(page.questions()).toHaveLength(3);
-    }
-  });
-
-  it("opens at its end, on the branch of the last run its person sent", async () => {
-    // Runs 3 and 4 both continue run 2: the person went back and sent run 3 last.
-    const runs = [message(1, null), message(2, 1), message(4, 2), message(3, 2)];
-    const page = await chat(runs, { chat: [named(3)] });
+  it("is the branch that ends on its last message, and it alone", async () => {
+    const theirs = { userId: "usr_colleague", can_message: false };
+    // Run 2 was gone on from twice, and a colleague goes on from run 3.
+    const runs = [message(1, null), message(2, 1), message(3, 2), message(4, 2)];
+    runs.push(message(5, 3, theirs));
+    const page = await chat(runs, { permissions: ALL, chat: [chatOn(3)] });
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
-    expect(page.propsOf(ThreadScroller)[0]).toMatchObject({ runId: "run_3", start: "end" });
-  });
-
-  it("keeps its end, and its box, when a colleague goes on from it", async () => {
-    const theirs = { userId: "usr_colleague", can_message: false };
-    const runs = [message(1, null), message(2, 1), message(3, 2, theirs)];
-    const page = await chat(runs, { permissions: ALL, chat: [named(2)] });
-    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+    expect(page.names().filter((name) => name.startsWith("Version"))).toEqual([]);
     expect(page.area()).toBeDefined();
+    expect(page.propsOf(ThreadScroller)[0]).toMatchObject({ runId: "run_3", start: "end" });
     await page.type("Et là ?", page.area());
-    await page.moves(() => void runs.push(message(4, 2, theirs)));
-    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
-    expect(page.text()).toContain("Envoyer");
+    await page.moves(() => void runs.push(message(6, 3, theirs)));
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
     expect(page.text()).not.toContain("Envoyer après");
-    // The colleague's run its person went on from is above theirs.
-    await page.moves(() => void runs.push(message(5, 3)));
+  });
+
+  it("follows its last message, sent elsewhere or launched again", async () => {
+    const runs = [...EXCHANGE];
+    const list = [chatOn(3)];
+    const page = await chat(runs, { chat: list });
+    runs.push(message(4, 3));
+    list[0] = chatOn(4);
+    await signalled(page);
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3", "Question 4"]);
+    // It takes the place of run 4.
+    runs.push(message(5, 3));
+    list[0] = chatOn(5);
+    await signalled(page);
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3", "Question 5"]);
+    expect(page.address()).toBe("POP chs_1");
   });
 
-  it("shows a colleague's version down to their last run, and its own once that one is gone", async () => {
-    const theirs = { userId: "usr_colleague", can_message: false };
-    const runs = [
-      message(1, null),
-      message(2, 1),
-      message(3, 1, theirs),
-      message(4, 3, theirs),
-      message(5, 4),
-    ];
-    const page = await chat(runs, { permissions: ALL, chat: [named(2)] });
-    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
-    await page.press("Version suivante");
+  it("keeps the thread on screen until its new last message is read", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const runs = [...EXCHANGE];
+    const list = [chatOn(3)];
+    const page = await chat(runs, { chat: list, held: { run_4: promise } });
+    runs.push(message(4, 3));
+    list[0] = chatOn(4);
+    await act(async () => refreshChatSession(page.queryClient, "chs_1"));
+    for (let turn = 0; turn < 20; turn += 1) await act(() => Bun.sleep(1));
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
+    await act(async () => resolve());
     await page.settle();
-    expect(page.questions()).toEqual(["Question 1", "Question 3", "Question 4"]);
-    await page.moves(() => void runs.splice(2));
-    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
-  });
-
-  it("keeps what was written for a version that is gone, and says that it moved", async () => {
-    const runs = [message(1, null), message(2, 1), message(3, 1)];
-    const page = await chat(runs, { chat: [named(2)] });
-    await page.press("Version suivante");
-    await page.settle();
-    await page.type("Et là ?", page.area());
-    await page.moves(() => void runs.pop());
-    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
-    expect(page.written()).toEqual(["Et là ?"]);
-    expect(page.text()).toContain("Envoyer après le run #2");
-  });
-
-  it("stays where it ended when the version chosen is gone and what followed it is not", async () => {
-    const after = message(4, 3);
-    const runs = [message(1, null), message(3, 1), after, message(2, 1)];
-    const sent: unknown[] = [];
-    const page = await chat(runs, {
-      chat: [named(2)],
-      post: (_path, { body }) => {
-        sent.push(body.previous_response_id);
-        return new Promise(() => {});
-      },
-    });
-    await page.press("Version précédente");
-    await page.settle();
-    expect(page.questions()).toEqual(["Question 1", "Question 3", "Question 4"]);
-    await page.type("Et là ?", page.area());
-    // A deletion takes the edge with it.
-    await page.moves(() => {
-      runs.splice(1, 1);
-      Object.assign(after, { previous_response_id: null, previous_run: null });
-    });
-    expect(page.questions()).toEqual(["Question 1", "Question 4"]);
-    expect(page.text()).not.toContain("La conversation a changé");
-    const { onKeyDown } = propsOf(page.area()!) as unknown as {
-      onKeyDown: (event: object) => void;
-    };
-    await act(async () => onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} }));
-    expect(sent).toEqual(["run_4"]);
+    expect(page.questions()).toHaveLength(4);
   });
 
   it("goes by its agent and its run's number while it has no name", async () => {
-    await chat(EXCHANGE, { chat: [named(3, { title: null })] });
-    expect(breadcrumbStore.getState().entries[0]?.label).toBe("Reporter #3");
+    await chat(EXCHANGE, { chat: [chatOn(3, { title: null })] });
+    expect(trail()).toEqual(["Reporter #3"]);
   });
 
   it("reads the run it ends on, as that run's page does, not one of another branch", async () => {
@@ -209,12 +199,14 @@ describe("a conversation with an agent, in the chat", () => {
 });
 
 describe("a message sent from the chat", () => {
-  it("adds its run at the end, at the same address", async () => {
+  it("adds its run at the end, at the same address, before the chat says that it moved", async () => {
     const next = message(4, 3, { status: "running" });
     const runs = [...EXCHANGE];
+    const sent: unknown[] = [];
     const page = await chat(runs, {
-      chat: [named(3)],
-      post: () => {
+      chat: [chatOn(3)],
+      post: (path, { body }) => {
+        sent.push([path, body.previous_response_id, body.agent_conversation_id]);
         runs.push(next);
         return { ...structuredClone(next), warnings: [] };
       },
@@ -222,9 +214,246 @@ describe("a message sent from the chat", () => {
     await page.type("Question 4", page.area());
     await page.submit();
     await page.settle();
+    expect(sent).toEqual([["/api/agents/{scope}/{name}/run", "run_3", "chs_1"]]);
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3", "Question 4"]);
     expect(page.address()).toBe("POP chs_1");
     expect(page.written()).toEqual([""]);
+    expect(page.reads).not.toContain("run run_4");
+  });
+
+  it("names no conversation from a run's page", async () => {
+    const sent: object[] = [];
+    const page = await view(EXCHANGE, {
+      permissions: WRITER,
+      post: (_path, { body }) => {
+        sent.push(JSON.parse(JSON.stringify(body)));
+        return new Promise(() => {});
+      },
+    });
+    await page.type("Question 4", page.area());
+    await page.submit();
+    expect(sent).toEqual([
+      {
+        input: { message: "Question 4" },
+        previous_response_id: "run_3",
+      },
+    ]);
+  });
+
+  it("is not sent by who may not write in the chat: there is no box", async () => {
+    const readsChat = WRITER.filter((permission) => permission !== "chat:write");
+    const page = await chat(EXCHANGE, { permissions: readsChat });
+    expect(page.questions()).toHaveLength(3);
+    expect(page.area()).toBeUndefined();
+  });
+
+  it("stays written when the conversation moved elsewhere, and leaves by a click alone", async () => {
+    const runs = [...EXCHANGE];
+    const list = [chatOn(3)];
+    const sent: unknown[] = [];
+    const page = await chat(runs, {
+      chat: list,
+      post: (_path, { body }) => {
+        sent.push(body.previous_response_id);
+        if (sent.length > 1) return new Promise(() => {});
+        runs.push(message(4, 3));
+        list[0] = chatOn(4);
+        throw new ApiError("chat_head_moved", "moved", 409);
+      },
+    });
+    await page.type("Et là ?", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.questions()).toHaveLength(4);
+    expect(page.written()).toEqual(["Et là ?"]);
+    expect(page.text()).toContain("La conversation a changé pendant que vous écriviez.");
+    expect(page.text()).toContain("Envoyer après le run #4");
+    await enter(page);
+    expect(sent).toEqual(["run_3"]);
+    await page.submit();
+    expect(sent).toEqual(["run_3", "run_4"]);
+  });
+
+  it("answers the question it ends on, as a message of the same conversation", async () => {
+    const question = {
+      asked: { call_id: "c1", questions: [{ question: "Quel format ?", choices: [] }] },
+      answer: null,
+      awaiting: "user",
+      can_answer: true,
+      can_abandon: false,
+    };
+    const asks = message(3, 2, { status: "input_required", question } as Partial<EnrichedRun>);
+    const sent: unknown[] = [];
+    const page = await chat([message(1, null), message(2, 1), asks], {
+      post: (path, { body }) => {
+        sent.push([path, body.agent_conversation_id]);
+        return new Promise(() => {});
+      },
+    });
+    await page.type("PDF", page.area());
+    await page.submit();
+    expect(sent).toEqual([["/api/runs/{id}/answer", "chs_1"]]);
+  });
+});
+
+describe("a conversation about to start from a run", () => {
+  type Start = NonNullable<Parameters<typeof view>[1]>;
+  const start = (runs: EnrichedRun[] = EXCHANGE, over: Start = {}) =>
+    view(runs, {
+      permissions: WRITER,
+      chat: [],
+      startsFrom: "run_2",
+      agents: [{ id: "@acme/reporter", display_name: "Rapport trimestriel" } as { id: string }],
+      ...over,
+    });
+  const MINTED = /^chs_[0-9a-f]{32}$/;
+
+  it("is the thread that leads to that run, its box, and nothing stored", async () => {
+    const page = await start();
+    expect(page.questions()).toEqual(["Question 1", "Question 2"]);
+    expect(trail()).toEqual(["Rapport trimestriel"]);
+    expect(page.text()).toContain("Visible par les membres autorisés de l’espace Atelier");
+    expect(linkOf(page, "Ouvrir dans Runs")).toBe(
+      "/o/acme/s/spc_a/agents/@acme/reporter/runs/run_2",
+    );
+    expect(menuOf(page)).toEqual([]);
+    await page.type("Et les retards ?", page.area());
+    expect(page.writes).toEqual([]);
+    expect(page.reads.filter((read) => read.startsWith("conversation"))).toEqual([]);
+    expect(page.address()).toBe("POP chat");
+    expect(window.location.search).toBe("?run=run_2");
+  });
+
+  it("is stored by its first message, whose conversation takes its address, the thread in place", async () => {
+    const runs = [...EXCHANGE];
+    const list: ReturnType<typeof chatOn>[] = [];
+    const sent: string[] = [];
+    const page = await start(runs, {
+      chat: list,
+      post: (_path, { body }) => {
+        const id = String(body.agent_conversation_id);
+        sent.push(`${body.previous_response_id} ${id}`);
+        const next = message(3 + sent.length, sent.length === 1 ? 2 : 4);
+        runs.push(next);
+        list[0] = chatOn(3 + sent.length, { id, title: "Question 4" });
+        return { ...structuredClone(next), warnings: [] };
+      },
+    });
+    const [thread] = page.byTestId("exchange-message");
+    await page.type("Question 4", page.area());
+    await page.submit();
+    await page.settle();
+    const id = page.address().replace("REPLACE ", "");
+    expect(id).toMatch(MINTED);
+    expect(page.byTestId("exchange-message")[0]).toBe(thread);
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 4"]);
+    expect(page.written()).toEqual([""]);
+    expect(trail()).toEqual(["Question 4"]);
+    expect(menuOf(page)).toEqual(["Renommer", "Retirer du chat"]);
+    // It goes on as any other.
+    await page.type("Question 5", page.area());
+    await page.submit();
+    await page.settle();
+    expect(sent).toEqual([`run_2 ${id}`, `run_4 ${id}`]);
+    expect(page.questions()).toHaveLength(4);
+    expect(page.address()).toBe(`REPLACE ${id}`);
+  });
+
+  it("opens again at its address, as another conversation", async () => {
+    const minted = new Set<unknown>();
+    const post: Start["post"] = (_path, { body }) => {
+      minted.add(body.agent_conversation_id);
+      return new Promise(() => {});
+    };
+    for (let opened = 0; opened < 2; opened += 1) {
+      const page = await start(EXCHANGE, { post });
+      await page.type("Et les retards ?", page.area());
+      await page.submit();
+    }
+    expect(minted.size).toBe(2);
+  });
+
+  it("keeps what is written when its first message is refused, still not stored", async () => {
+    const page = await start(EXCHANGE, {
+      post: () => {
+        throw new ApiError("invalid_request", "non", 400);
+      },
+    });
+    await page.type("Et les retards ?", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.written()).toEqual(["Et les retards ?"]);
+    expect(page.address()).toBe("POP chat");
+    expect(page.questions()).toHaveLength(2);
+  });
+
+  it("opens the conversation its first message made, when its answer was lost", async () => {
+    const runs = [...EXCHANGE];
+    const list: ReturnType<typeof chatOn>[] = [];
+    const page = await start(runs, {
+      chat: list,
+      post: (_path, { body }) => {
+        runs.push(message(4, 2));
+        list[0] = chatOn(4, { id: String(body.agent_conversation_id) });
+        throw new ApiError("chat_head_moved", "moved", 409);
+      },
+    });
+    await page.type("Question 4", page.area());
+    await page.submit();
+    await page.settle();
+    expect(page.address()).toMatch(/^REPLACE chs_/);
+    expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 4"]);
+    expect(page.written()).toEqual(["Question 4"]);
+    expect(page.text()).toContain("Envoyer après le run #4");
+  });
+
+  it("leaves its reader where they went while its first message was on its way", async () => {
+    const launch = Promise.withResolvers<unknown>();
+    const page = await start(EXCHANGE, { post: () => launch.promise });
+    await page.type("Question 4", page.area());
+    await page.submit();
+    await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1");
+    await act(async () => launch.resolve({ ...message(4, 2), warnings: [] }));
+    await page.settle();
+    expect(page.address()).toBe("PUSH run_1");
+  });
+
+  it("leads to the conversation the run is a message of already", async () => {
+    const runs = [message(1, null), message(2, 1, { agent_conversation_id: "chs_1" })];
+    const page = await start(runs, { chat: [chatOn(2)] });
+    expect(page.address()).toBe("REPLACE chs_1");
+    expect(trail()).toEqual(["Contrat Dupont"]);
+  });
+
+  it.each<[string, EnrichedRun[], Start]>([
+    ["cannot go on with", [message(1, null), message(2, 1, { can_message: false })], {}],
+    ["may not read", [message(1, null)], {}],
+    [
+      "has no right to read",
+      EXCHANGE,
+      { permissions: WRITER.filter((permission) => permission !== "runs:read") },
+    ],
+    [
+      "asked what was answered since",
+      [message(1, null), message(2, 1, { status: "input_required", answered: true })],
+      {},
+    ],
+    [
+      "may discuss nowhere, for want of writing in the chat",
+      EXCHANGE,
+      { permissions: WRITER.filter((permission) => permission !== "chat:write") },
+    ],
+  ])("is unknown for a run its reader %s", async (_why, runs, over) => {
+    const page = await start(runs, over);
+    expect(page.text()).toContain("Conversation introuvable");
+    expect(page.questions()).toEqual([]);
+    expect(page.area()).toBeUndefined();
+  });
+
+  it("says that the run could not be read, when that is all", async () => {
+    const page = await start(EXCHANGE, { unread: { run_2: new ApiError("internal", "no", 500) } });
+    expect(page.text()).not.toContain("Conversation introuvable");
+    expect(page.byTestId("exchange-message")).toEqual([]);
   });
 });
 
@@ -332,22 +561,73 @@ describe("the way between the chat and the runs", () => {
     expect(linkOf(page, "Ouvrir dans Runs")).toBe("/o/acme/s/all/agents/@acme/reporter/runs/run_3");
   });
 
-  it("leads from a run's page to the conversation, for its person who may open the chat", async () => {
-    const mine = EXCHANGE.map((run) => ({ ...run, conversation: MINE }));
-    expect(linkOf(await view(mine, { permissions: WRITER }), "Ouvrir dans le chat")).toBe(
-      "/o/acme/s/spc_a/chat/chs_1",
+  const DISCUSS = "Discuter dans le Chat";
+  const OPEN = "Ouvrir dans le chat";
+  const without = (denied: string) => WRITER.filter((permission) => permission !== denied);
+  const inConversation = { agent_conversation_id: "chs_1" };
+  it.each<[string, Partial<EnrichedRun>, string[], string | undefined, string | undefined]>([
+    ["one to go on with", {}, WRITER, "/o/acme/s/spc_a/chat?run=run_3", undefined],
+    ["one still going", { status: "running" }, WRITER, "/o/acme/s/spc_a/chat?run=run_3", undefined],
+    ["a message of theirs", inConversation, WRITER, undefined, "/o/acme/s/spc_a/chat/chs_1"],
+    ["one they cannot go on with", { can_message: false }, WRITER, undefined, undefined],
+    [
+      "one whose question has its answer",
+      { status: "input_required", answered: true },
+      WRITER,
+      undefined,
+      undefined,
+    ],
+    ["one, without the chat", {}, without("chat:read"), undefined, undefined],
+    ["one, without writing in the chat", {}, without("chat:write"), undefined, undefined],
+    [
+      "a message of theirs, without the chat",
+      inConversation,
+      without("chat:read"),
+      undefined,
+      undefined,
+    ],
+  ])("offers one action on the page of %s", async (_run, over, permissions, discuss, open) => {
+    const page = await view([message(1, null), message(2, 1), message(3, 2, over)], {
+      permissions,
+    });
+    expect(linkOf(page, DISCUSS)).toBe(discuss);
+    expect(linkOf(page, OPEN)).toBe(open);
+  });
+
+  it.each<[string, string | null, number]>([
+    ["reads the run again after a reply to a message that is not the last", "chs_1", 1],
+    ["reads nothing more after a reply to a run of no conversation", null, 0],
+  ])("%s", async (_reply, agent_conversation_id, again) => {
+    const runs = [message(1, null), message(2, 1), message(3, 2, { agent_conversation_id })];
+    const next = message(4, 3, { agent_conversation_id: null });
+    const read = Promise.withResolvers<void>();
+    const page = await view(runs, {
+      permissions: WRITER,
+      held: { run_4: read.promise },
+      post: () => {
+        runs.push(next);
+        return { ...next, can_message: undefined, agent_conversation_id: undefined, warnings: [] };
+      },
+    });
+    await page.type("Question 4", page.area());
+    await page.submit();
+    await act(() => Bun.sleep(20));
+    // The page is there, the box free again, while the run is read.
+    expect(page.address()).toBe("REPLACE run_4");
+    expect(page.written()).toEqual([""]);
+    expect(linkOf(page, OPEN)).toBe(
+      agent_conversation_id ? "/o/acme/s/spc_a/chat/chs_1" : undefined,
     );
-    const without = WRITER.filter((permission) => permission !== "chat:read");
-    expect(
-      linkOf(await view(mine, { permissions: without }), "Ouvrir dans le chat"),
-    ).toBeUndefined();
-    const theirs = EXCHANGE.map((run) => ({
-      ...run,
-      conversation: makeConversation({ title: "Contrat Dupont" }),
-    }));
-    expect(
-      linkOf(await view(theirs, { permissions: WRITER }), "Ouvrir dans le chat"),
-    ).toBeUndefined();
+    read.resolve();
+    await page.settle();
+    expect(page.reads.filter((one) => one === "run run_4")).toHaveLength(again);
+    expect(linkOf(page, OPEN)).toBeUndefined();
+    expect(linkOf(page, DISCUSS)).toBe("/o/acme/s/spc_a/chat?run=run_4");
+  });
+
+  it("starts a conversation in the space of the run, from any scope", async () => {
+    const page = await view(EXCHANGE, { permissions: WRITER, space: "all" });
+    expect(linkOf(page, DISCUSS)).toBe("/o/acme/s/spc_a/chat?run=run_3");
   });
 });
 
@@ -379,88 +659,33 @@ describe("who else reads it", () => {
 });
 
 describe("the « … » of a conversation with an agent", () => {
-  const patches = () => {
-    const sent: unknown[] = [];
-    const spy = spyOn(client, "PATCH").mockImplementation((async (path: string, init: object) => {
-      sent.push([path, init]);
-      return { data: undefined, response: new Response(null, { status: 204 }) };
-    }) as never);
-    return { sent, spy };
-  };
-  const TARGET = { params: { path: { id: "chs_1" }, header: { "X-Space-Id": "spc_a" } } };
+  it("renames it and takes it out of the chat, and offers nothing of the assistant's", async () => {
+    expect(menuOf(await chat())).toEqual(["Renommer", "Retirer du chat"]);
+  });
 
-  it("renames it and takes it off the list, and offers nothing of the assistant's", async () => {
+  it("renames it as any conversation of the chat", async () => {
+    const page = await chat(EXCHANGE, { space: "all" });
+    const [modal] = page.propsOf(RenameModal);
+    expect(modal).toMatchObject({ value: "Contrat Dupont" });
+    await act(async () => modal!.onSave("Contrat signé"));
+    await page.settle();
+    expect(page.writes).toEqual(['PATCH chs_1 {"title":"Contrat signé"}']);
+    expect(trail()).toEqual(["Contrat signé"]);
+  });
+
+  it("asks before it takes it out, says that its runs stay, then leaves for a new one", async () => {
     const page = await chat();
-    expect(menuOf(page).map(({ label }) => label)).toEqual(["Renommer", "Retirer de la liste"]);
-  });
-
-  it("writes its name in the space of its runs", async () => {
-    const { sent, spy } = patches();
-    try {
-      const page = await chat(EXCHANGE, { space: "all" });
-      const [modal] = page.propsOf(RenameModal);
-      expect(modal).toMatchObject({ value: "Contrat Dupont" });
-      await act(async () => modal!.onSave("Contrat signé"));
-      expect(sent).toMatchObject([
-        ["/api/conversations/{id}", { ...TARGET, body: { title: "Contrat signé" } }],
-      ]);
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it("leaves for a new conversation once the open one is off the list, at once", async () => {
-    const { sent, spy } = patches();
-    try {
-      const page = await chat();
-      await act(async () => {
-        menuOf(page).find(({ id }) => id === "unlist")!.onSelect!();
-      });
-      await page.settle();
-      expect(sent).toMatchObject([
-        ["/api/conversations/{id}", { ...TARGET, body: { listed: false } }],
-      ]);
-      expect(page.address()).toBe("REPLACE chat");
-    } finally {
-      spy.mockRestore();
-    }
-  });
-});
-
-describe("the « … » of the open conversation, on its row", () => {
-  it("leaves for a new conversation although the list lost the row meanwhile", async () => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const spy = spyOn(client, "PATCH").mockImplementation((async () => {
-      await promise;
-      return { data: undefined, response: new Response(null, { status: 204 }) };
-    }) as never);
-    try {
-      const picked: (string | null)[] = [];
-      const row = await mountNode(
-        container(),
-        <SelectConversationProvider value={(id) => void picked.push(id)}>
-          <AgentConversationMenu conversation={named(3)} active>
-            <button type="button" />
-          </AgentConversationMenu>
-        </SelectConversationProvider>,
-        [testSpace("spc_a", WRITER)],
-      );
-      const items = row
-        .propsOf(DropdownMenuContent)
-        .flatMap(({ children }) => Children.toArray(children)) as ReactElement<
-        Parameters<typeof MenuActionItem>[0]
-      >[];
-      await act(async () => {
-        items.find(({ props }) => props.action?.id === "unlist")!.props.action.onSelect!();
-      });
-      row.unmount();
-      expect(picked).toEqual([]);
-      resolve();
-      await Bun.sleep(5);
-      expect(picked).toEqual([null]);
-    } finally {
-      spy.mockRestore();
-    }
+    await choose(page, "Retirer du chat");
+    expect(page.writes).toEqual([]);
+    const { says, confirm } = confirmation(page);
+    expect(says).toContain("Retirer cette conversation du chat ?");
+    expect(says).toContain("« Contrat Dupont » quittera votre chat. Ses runs restent dans Runs.");
+    await confirm();
+    await page.settle();
+    expect(page.writes).toEqual(["DELETE chs_1"]);
+    expect(page.address()).toBe("REPLACE chat");
+    expect(page.questions()).toEqual([]);
+    expect(page.links().map(({ textContent }) => textContent)).not.toContain("Ouvrir dans Runs");
   });
 });
 
@@ -485,7 +710,7 @@ describe("a conversation its reader may no longer read", () => {
         }),
     ],
   ])("says so in its place, once %s", async (_when, lose) => {
-    const shown: Shown = { space: "all", chat: [named(3)], unread: {}, unlisted: ["chs_1"] };
+    const shown: Shown = { space: "all", chat: [chatOn(3)], unread: {} };
     const page = await chat(EXCHANGE, shown);
     await page.type("Question 4", page.area());
     shown.chat!.length = 0;
@@ -500,7 +725,9 @@ describe("a conversation whose agent is deleted", () => {
   it("opens, without a box nor a way to a page it no longer has", async () => {
     const runs = EXCHANGE.map((run) => ({ ...run, packageId: null, can_message: false }));
     const page = await chat(runs, {
-      chat: [named(3, { agent: { packageId: null, display_name: null, icon: null, color: null } })],
+      chat: [
+        chatOn(3, { agent: { packageId: null, display_name: null, icon: null, color: null } }),
+      ],
     });
     expect(page.questions()).toHaveLength(3);
     expect(page.area()).toBeUndefined();
@@ -512,7 +739,6 @@ describe("while it is read", () => {
   it("draws no page of the assistant's before it is known to be one", async () => {
     const { promise, resolve } = Promise.withResolvers<void>();
     const reading = chat(EXCHANGE, {
-      unlisted: ["chs_1"],
       chatHeld: promise,
       held: { run_3: promise },
     });
@@ -540,9 +766,7 @@ describe("while it is read", () => {
   it("keeps the dialog of its new name, and what is typed there, when its thread comes", async () => {
     const { promise, resolve } = Promise.withResolvers<void>();
     const page = await chat(EXCHANGE, { held: { run_3: promise } });
-    await act(async () => {
-      menuOf(page).find(({ id }) => id === "rename")!.onSelect!();
-    });
+    await choose(page, "Renommer");
     const dialog = () => page.propsOf(Modal).find(({ open }) => open)!;
     // Its field is in a portal, which draws nothing here: what is typed stays as the dialog's own state does.
     const { props } = dialog().children as ReactElement<Parameters<typeof RenameBody>[0]>;
@@ -558,6 +782,6 @@ describe("while it is read", () => {
       unread: { run_3: new ApiError("forbidden", "no", 403) },
     });
     expect(page.text()).toContain("Élément introuvable ou inaccessible.");
-    expect(menuOf(page).map(({ id }) => id)).toContain("unlist");
+    expect(menuOf(page)).toContain("Retirer du chat");
   });
 });

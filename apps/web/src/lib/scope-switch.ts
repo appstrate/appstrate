@@ -9,7 +9,9 @@ import {
   ALL_SPACES,
   chatConversationOf,
   chatRest,
+  isChatAddress,
   readAddress,
+  START_RUN_PARAM,
   studioPath,
   withSpaceSegment,
   type StudioSpace,
@@ -70,6 +72,8 @@ export function spaceSwitchTarget(
   if (fallback && next !== ALL_SPACES && next !== address.space) return studioPath(scope, fallback);
   const query = new URLSearchParams(from.search);
   if (next !== ALL_SPACES) query.delete(SPACE_PARAM);
+  // A conversation about to start from a run is of that run's space.
+  if (isChatAddress(address) && next !== ALL_SPACES) query.delete(START_RUN_PARAM);
   const search = query.toString();
   return withSpaceSegment(address, next, `${search ? `?${search}` : ""}${from.hash}`);
 }

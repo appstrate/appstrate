@@ -62,7 +62,7 @@ const unreadList = (unread: number, { named = 0 } = {}) => ({
     {
       data: [
         ...Array.from({ length: named }, (_, i) => ({
-          object: "named_conversation",
+          object: "agent_conversation",
           id: `run_${i}`,
           unread: true,
         })),

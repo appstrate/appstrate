@@ -8,18 +8,18 @@ import { Route, Routes, useLocation, useNavigate, useNavigationType } from "reac
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ChatAgentCommand } from "@appstrate/shared-types/chat/commands";
-import type { NamedConversation } from "@appstrate/module-chat/unread";
+import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import { client } from "../api/client.ts";
 import { ApiError } from "../api/errors.ts";
 import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
 import type { RunPageState } from "../hooks/use-run-page-href.ts";
-import { chatRest, runRest, studioPath } from "../lib/addresses.ts";
+import { chatRest, chatStartRest, runRest, studioPath } from "../lib/addresses.ts";
 import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
-import { namedRow } from "../../../../packages/module-chat/test/test-host.ts";
+import { agentConversationRow } from "../../../../packages/module-chat/test/test-host.ts";
 import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { mountNode, nameOf } from "./mount-node.tsx";
 import { PageRequest } from "./page-request.ts";
@@ -111,18 +111,18 @@ interface Shown {
   /** What marking a run read changes on the server. */
   onRead?: () => void;
   /** Opened in the chat instead: the conversations its reader has, the first one on screen. */
-  chat?: NamedConversation[];
-  /** Those that left the chat's list, which their own address still opens. */
-  unlisted?: string[];
-  /** The conversation's own read is answered once this settles. */
+  chat?: AgentConversationRow[];
+  /** Opened in the chat on a new conversation that starts from this run. */
+  startsFrom?: string;
+  /** The chat's list, and the conversation's own read, are answered once this settles. */
   chatHeld?: Promise<unknown>;
   /** What else is said of the space `spc_a`. */
   spaces?: Parameters<typeof testSpace>[3];
 }
 
-/** The exchange `run_1` opened as a conversation of its reader's, its run `n` the last they sent. */
-export const named = (n: number, over: Partial<NamedConversation> = {}) =>
-  namedRow({ id: "chs_1", runId: `run_${n}`, runNumber: n, ...over });
+/** A conversation of its reader's in the exchange `run_1` opened, whose last message is its run `n`. */
+export const chatOn = (n: number, over: Partial<AgentConversationRow> = {}) =>
+  agentConversationRow({ id: "chs_1", runId: `run_${n}`, runNumber: n, ...over });
 
 const list = (data: unknown[]) => ({ object: "list", data, total: data.length, hasMore: false });
 
@@ -150,7 +150,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
   let stream: Shown["stream"];
   let onRead: Shown["onRead"];
   /** What the chat's own routes answer. */
-  let ofChat: (url: URL) => unknown = () => undefined;
+  let ofChat: (url: URL, method: string, body: string) => unknown = () => undefined;
   let leave = () => {};
   const streams: string[] = [];
   const slugs = orgSlugStore.getState();
@@ -182,7 +182,9 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         streams.push(searchParams.get("runId")!);
         if (stream) return stream();
       }
-      const answer = await ofChat(url);
+      const [method, body] =
+        typeof input === "string" ? ["GET", ""] : [input.method, await input.text()];
+      const answer = await ofChat(url, method, body);
       if (answer instanceof ApiError) {
         return Response.json({ code: answer.code, detail: answer.message }, { status: 404 });
       }
@@ -210,19 +212,27 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
     const { permissions = MEMBER, space = "spc_a", rest = "", files = [] } = shown;
     const at = shown.at ?? messages[messages.length - 1]?.id ?? "run_1";
     const reads: string[] = [];
-    ofChat = async ({ pathname, searchParams }) => {
+    const writes: string[] = [];
+    ofChat = async ({ pathname, searchParams }, method, body) => {
       if (pathname === "/api/orgs/org_1/chat/commands") {
         const spaceId = searchParams.get("spaceId");
         reads.push(`commands ${spaceId}`);
         return { skills: [], agents: shown.commands?.(spaceId) ?? [] };
       }
       if (shown.chat && pathname === "/api/orgs/org_1/chat/sessions") {
-        const listed = shown.chat.filter(({ id }) => !shown.unlisted?.includes(id));
-        return { object: "list", data: listed, hasMore: false };
+        await shown.chatHeld;
+        return { object: "list", data: shown.chat, hasMore: false };
       }
       const [, id, rest] =
         /^\/api\/orgs\/org_1\/chat\/sessions\/(\w+)(\/.*)?$/.exec(pathname) ?? [];
       if (!id) return undefined;
+      if (method === "DELETE" || method === "PATCH") {
+        writes.push([method, id, body].filter(Boolean).join(" "));
+        const at = shown.chat!.findIndex((one) => one.id === id);
+        if (method === "DELETE") shown.chat!.splice(at, 1);
+        else shown.chat![at] = { ...shown.chat![at]!, ...JSON.parse(body) };
+        return {};
+      }
       reads.push(`conversation ${id}${rest ?? ""}`);
       if (shown.chat) {
         await shown.chatHeld;
@@ -258,7 +268,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
           reads.push(`tree ${params.query.root_run_id}`);
           return list(shown.tree ?? []);
         }
-        if (path === "/api/orgs/{orgId}/agents") {
+        if (path === "/api/agents" || path === "/api/orgs/{orgId}/agents") {
           reads.push("agents");
           return list(shown.agents ?? []);
         }
@@ -366,7 +376,11 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       ],
       studioPath(
         { org: "acme", space },
-        shown.chat ? chatRest(shown.chat[0]?.id ?? "chs_1") : runRest("@acme/reporter", at),
+        shown.startsFrom
+          ? chatStartRest(shown.startsFrom)
+          : shown.chat
+            ? chatRest(shown.chat[0]?.id ?? "chs_1")
+            : runRest("@acme/reporter", at),
       ) + rest,
     );
     leave = () => {
@@ -407,6 +421,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
     return {
       ...mounted,
       reads,
+      writes,
       streams,
       settle,
       comeNear,

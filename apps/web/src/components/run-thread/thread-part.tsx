@@ -109,7 +109,8 @@ export function ThreadPart({
   last: boolean;
   /** The runs that continue it, on every branch; `undefined` until they are known. */
   following: readonly MessageRun[] | undefined;
-  onChoose: ChooseVersion;
+  /** Absent where a message has no version. */
+  onChoose: ChooseVersion | undefined;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
   const { message: row, gap } = turn;
@@ -217,7 +218,7 @@ export function ThreadPart({
 
   const number = numbered ? shownRunNumber(row) : null;
   const name = number === null ? undefined : t("run.breadcrumb", { number });
-  const versions = turn.choices.length > 1 && (
+  const versions = onChoose && turn.choices.length > 1 && (
     <div id={threadVersionsId(row.id)}>
       <VersionSwitch
         ids={turn.choices.map(({ id }) => id)}

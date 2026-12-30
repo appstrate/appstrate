@@ -7,7 +7,6 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import type { ComponentProps } from "react";
 import { renderToString } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SidebarProvider } from "@appstrate/ui/components/sidebar";
@@ -21,7 +20,7 @@ import {
   type SessionSummary,
 } from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
-import { agentConversations, namedRow, sessionRow } from "./test-host.ts";
+import { agentConversations, agentConversationRow, sessionRow } from "./test-host.ts";
 
 const sessions: ListedConversation[] = [
   sessionRow({ id: "chs_1", spaceId: null, space_ids: ["spc_a"] }),
@@ -116,9 +115,9 @@ describe("the row of a conversation with an agent", () => {
   const html = render(null, {
     rows: [
       sessionRow({ title: "Budget" }),
-      namedRow({ spaceId: "spc_b", unread: true }),
-      namedRow({ id: "chs_10", title: null, runNumber: 12, generating: true }),
-      namedRow({
+      agentConversationRow({ spaceId: "spc_b", unread: true }),
+      agentConversationRow({ id: "chs_10", title: null, runNumber: 12, generating: true }),
+      agentConversationRow({
         id: "chs_11",
         title: "Orpheline",
         agent: { packageId: null, display_name: null, icon: null, color: null },
@@ -152,19 +151,15 @@ describe("the row of a conversation with an agent", () => {
     expect(orphan).not.toMatch(/threads\.(unread|generating)/);
   });
 
-  it("has its host's « … », for a reader of the chat too", () => {
-    const Menu = ({ conversation, active }: ComponentProps<typeof agentConversations.Menu>) => (
-      <b data-menu-of={conversation.id} data-active={active} />
-    );
-    for (const write of [true, false]) {
-      const list = render(null, {
+  it("has a « … » of actions for who writes, and for a reader when its runs open", () => {
+    const actions = (write: boolean, runLink = agentConversations.runLink) =>
+      render(null, {
         write,
-        rows: [sessionRow(), namedRow()],
-        conversations: { ...agentConversations, Menu },
-      });
-      expect(list.match(/data-menu-of="[^"]*" data-active="false"/g)).toEqual([
-        'data-menu-of="chs_9" data-active="false"',
-      ]);
-    }
+        rows: [agentConversationRow()],
+        conversations: { ...agentConversations, runLink },
+      }).includes('aria-label="threads.actions.openFor"');
+    expect(actions(true)).toBe(true);
+    expect(actions(false)).toBe(false);
+    expect(actions(false, () => <a href="/runs" />)).toBe(true);
   });
 });

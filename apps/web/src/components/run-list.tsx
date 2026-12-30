@@ -23,7 +23,6 @@ import { EmptyState, ErrorState } from "./page-states";
 import { useColumnVisibility } from "../stores/column-visibility-store";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { RunStatus } from "@appstrate/core/run-status";
-import { conversationName } from "../lib/run-conversation";
 import type { RunSpaceScope } from "../lib/space-filter";
 import type { RunPeriod } from "../lib/run-period";
 import type { useRunLevelFilter } from "../hooks/use-run-level-filter";
@@ -53,10 +52,8 @@ interface RunListProps {
   awaitingAnswer?: boolean;
   /** Also the messages of the reader's own conversations. */
   messages?: boolean;
-  /** Only the runs of conversations, or only the other runs. */
+  /** Only the messages of conversations, or only the other runs. */
   inConversation?: boolean;
-  /** Each line goes by the name of its conversation, which its person can change from its menu. */
-  conversations?: boolean;
   /** Every space the reader reaches instead of the current one; each row then names its space. */
   spanning?: boolean;
   /** With `spanning`: only the runs of these spaces (the runs page's space filter). */
@@ -88,7 +85,6 @@ export function RunList({
   awaitingAnswer,
   messages,
   inConversation,
-  conversations = false,
   spanning = false,
   spaces,
   levels,
@@ -142,9 +138,6 @@ export function RunList({
   // An unfolded sub-run is another agent's, whatever the list is of.
   const agentName = useRunAgentName({ spanning });
   const agentIdentity = useRunAgentIdentity(spanning);
-  const lineName = conversations
-    ? (run: EnrichedRun) => conversationName(run, agentName(run))
-    : undefined;
   const unfolding = useUnfoldedRuns(runs, { roots: rootsOnly || scheduleId != null });
   const allColumns = useRunColumns({
     agentName,
@@ -152,7 +145,6 @@ export function RunList({
     oneAgent,
     spanning: spanning && scheduleId == null,
     unfolding,
-    lineName,
   });
   // Per TABLE, not per screen: the run list keeps its columns wherever it is
   // shown — the runs page, an agent's tab, a schedule's history.
@@ -176,7 +168,6 @@ export function RunList({
         runs={runs}
         columns={columns}
         agentName={agentName}
-        lineName={lineName}
         unfolding={unfolding}
         isLoading={isLoading}
         isError={failed}

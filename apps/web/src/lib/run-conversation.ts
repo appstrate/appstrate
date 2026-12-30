@@ -2,7 +2,6 @@
 
 import type { TFunction } from "i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { runReference } from "./run-title";
 import { describeRunCounts } from "./sub-runs";
 
 /** What a listed line says of the conversation it stands for; a run read without it has none. */
@@ -12,7 +11,14 @@ export type ConversationLine = Partial<Pick<EnrichedRun, "conversation">>;
 export const conversationKey = (run: Pick<EnrichedRun, "id" | "conversation_id">): string =>
   run.conversation_id ?? run.id;
 
-/** A listed run in a conversation: its line stands for the conversation and unfolds nothing. */
+/** Whether a conversation of the chat may start from `run`: not once its question has its answer. */
+export const mayDiscuss = (run: Pick<EnrichedRun, "can_message" | "answered">): boolean =>
+  !!run.can_message && !run.answered;
+
+/**
+ * A listed run in a conversation: its line stands for the conversation and unfolds nothing, from the
+ * first message on.
+ */
 export const isConversationLine = (run: ConversationLine & Pick<EnrichedRun, "id">): boolean =>
   run.conversation != null;
 
@@ -29,13 +35,7 @@ export const runRowKey = (
 export const isLineUnread = (run: ConversationLine & Pick<EnrichedRun, "unread">): boolean =>
   run.conversation?.unread ?? run.unread;
 
-/** What a conversation is called: its name, else its agent and the run listed for it. */
-export const conversationName = (
-  run: ConversationLine & Parameters<typeof runReference>[1],
-  agentName: string,
-): string => run.conversation?.title ?? runReference(agentName, run);
-
-/** What a line says of the exchange it stands for; nothing when the reader reads one run of it. */
+/** What a line says of the exchange it stands for; nothing while its run is the only one. */
 export const describeExchange = (
   { conversation }: ConversationLine & Pick<EnrichedRun, "id">,
   t: TFunction,

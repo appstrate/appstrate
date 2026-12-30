@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Exchange, MessageRun } from "../../hooks/use-run-conversation";
-import { conversationThread, type ConversationTurn } from "../../lib/conversation-thread";
+import { branchTo, conversationThread, type ConversationTurn } from "../../lib/conversation-thread";
 import { useDrawnEnd, useHeldEnd } from "./thread-drafts";
 
+/** What is drawn of an exchange until it is known: its run alone. What it continues may be missing. */
+const alone = ({ runs: [run] }: Exchange): ConversationTurn<MessageRun>[] => [
+  { message: run!, gap: null, choices: [run!] },
+];
+
 /**
- * The branch of `exchange` its run `on` is on, from the first run to the `last`: that run alone until
- * the others are known. `ends`: which runs it may end on (`conversationThread`). `moved`: what is
+ * The branch of `exchange` its run `on` is on, from the first run to the `last`. `moved`: what is
  * written would go after another run than the one it was written for.
  */
-export function useThread(
-  exchange: Exchange,
-  on: string,
-  ends?: (run: MessageRun, from: MessageRun) => boolean,
-) {
+export function useThread(exchange: Exchange, on: string) {
   const { runs, known } = exchange;
-  const branchOf = (id: string) => conversationThread(runs, id, ends);
+  const branchOf = (id: string) => conversationThread(runs, id);
   const held = useHeldEnd(runs);
   const has = (branch: ConversationTurn<MessageRun>[], id: string) =>
     branch.some(({ message }) => message.id === id);
-  // What it continues is missing from a list that was read, never for want of one.
-  const alone = runs[0]!;
-  let turns: ConversationTurn<MessageRun>[] = [{ message: alone, gap: null, choices: [alone] }];
+  let turns = alone(exchange);
   if (known) {
     turns = branchOf(held ?? on);
     // The reader went to another branch.
@@ -36,3 +34,10 @@ export function useThread(
 }
 
 export type Thread = ReturnType<typeof useThread>;
+
+/** The branch of `exchange` that ends on its run `last`, and it alone: what a conversation of the chat is. */
+export function useBranch(exchange: Exchange, last: MessageRun): Thread {
+  const { runs, known } = exchange;
+  const turns = known ? branchTo(runs, last.id) : alone(exchange);
+  return { ...exchange, turns, last, moved: useDrawnEnd(known ? last.id : null, () => false) };
+}

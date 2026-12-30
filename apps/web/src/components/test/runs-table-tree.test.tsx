@@ -246,7 +246,7 @@ describe("a line that stands for a conversation", () => {
     expect(buttons).toEqual([]);
   });
 
-  it("does so uncounted when its reader reads one run of it", () => {
+  it("does so from the first message, uncounted", () => {
     const first = { ...TALK, id: "m1", conversation_id: null };
     const { labels, buttons, hrefs, html } = table({
       runs: [{ ...first, conversation: makeConversation({ total: 1 }) }],

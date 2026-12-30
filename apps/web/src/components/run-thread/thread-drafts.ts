@@ -5,6 +5,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { QuestionAnswer } from "@appstrate/core/question";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
+import type { EnrichedRun } from "@appstrate/shared-types";
 import { usePermissions } from "../../hooks/use-permissions";
 import type { MessageRun } from "../../hooks/use-run-conversation";
 import { useRun } from "../../hooks/use-runs";
@@ -66,8 +67,17 @@ export const ThreadDraftsContext = createContext<ReturnType<typeof createThreadD
 
 export const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
 
-/** The run the thread was last drawn to end on; `null` until its exchange is known. */
-export const useThreadEnd = () => useStore(useThreadDrafts(), (held) => held.end);
+/** What the thread tells the chat about the conversation it is. */
+interface ThreadConversation {
+  id: string;
+  /** `run` was just launched as its next message. */
+  onSent: (run: EnrichedRun) => void;
+  /** A message was refused: the conversation ends on another run than the one it was to follow. */
+  onMoved: () => void;
+}
+
+/** The conversation of the chat the thread is; `null` on a run's page. */
+export const ThreadConversationContext = createContext<ThreadConversation | null>(null);
 
 export function useMessageDraft() {
   const drafts = useThreadDrafts();

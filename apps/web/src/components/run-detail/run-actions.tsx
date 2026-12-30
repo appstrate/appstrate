@@ -10,7 +10,9 @@ import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
 import { usePermissions } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { useChatPath, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useChatPath, useCurrentSpaceId, useStudioPath } from "../../hooks/use-scope";
+import { chatStartRest, type SpaceId } from "../../lib/addresses";
+import { mayDiscuss } from "../../lib/run-conversation";
 import { gaveAnswer, replayLaunch } from "../../lib/run-launch";
 import { turnReplayRefusal } from "../../lib/run-turns";
 import { authStore } from "../../stores/auth-store";
@@ -20,9 +22,8 @@ import { DeedSkeleton } from "../skeleton-line";
 import { RunHeaderActions } from "./run-header-actions";
 
 /**
- * What the reader does to a run from the head of its page: open its conversation, reply, re-run,
- * cancel. Keyed by the run:
- * what one was asked for, or refused, is not the next one's.
+ * What the reader does to a run from the head of its page: go to the chat with it, reply, re-run,
+ * cancel. Keyed by the run: what one was asked for, or refused, is not the next one's.
  */
 export function RunActions({
   run,
@@ -48,9 +49,14 @@ export function RunActions({
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
   const chat = useChatPath();
+  const studio = useStudioPath();
   const canReach = useCanReach();
-  // The API gives the id to its person alone.
-  const inChat = run.conversation?.id && chat(run.conversation.id);
+  // The conversation of the reader's it is a message of, else the one it may start.
+  const inChat = run.agent_conversation_id
+    ? { href: chat(run.agent_conversation_id), starts: false }
+    : can("chat:write") && mayDiscuss(run)
+      ? { href: studio(chatStartRest(run.id), run.spaceId as SpaceId), starts: true }
+      : undefined;
   const isRunning = !isTerminalRunStatus(run.status);
   const reviewsInput = canReadAgent && !gaveAnswer(run);
 
@@ -76,7 +82,7 @@ export function RunActions({
   return (
     <>
       <RunHeaderActions
-        chatHref={inChat && canReach(inChat) ? inChat : undefined}
+        inChat={inChat && canReach(inChat.href) ? inChat : undefined}
         conversationHref={run.message_session_id ? chat(run.message_session_id, "all") : undefined}
         onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}

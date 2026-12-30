@@ -39,15 +39,13 @@ export const RUN_ROW_MEDIA = "size-8 rounded-lg @max-lg/table:hidden";
  *
  * With its `agent`: the agent's tile and name, then `#42 · <start> · <duration>` under them.
  * Without (inside one agent, whose name is already the page's): `#42`, then
- * `<start> · <duration>`. With `conversation`, what it is called leads, and the number
- * is under it unless it says it. Whichever leads, the badges explaining an action the run lacks follow the name,
+ * `<start> · <duration>`. Either way the badges explaining an action the run lacks follow the name,
  * then the runs below it (`SubRunsPill`) or, on the line of an exchange, those it holds
  * (`ExchangePill`), all shorter on a line with little room.
  */
 export function RunIdentity({
   run,
   agent,
-  conversation,
 }: {
   run: IdentifiedRun;
   agent?: {
@@ -56,8 +54,6 @@ export function RunIdentity({
     /** Its tile — see `use-run-agent-identity.ts`. Absent draws the default tile. */
     identity?: RunAgentIdentity;
   };
-  /** What the conversation the line stands for is called (`conversationName`). */
-  conversation?: string;
 }) {
   const { t } = useTranslation("agents");
   // A run the platform has not numbered (yet) shows no number, never `#?`.
@@ -80,7 +76,7 @@ export function RunIdentity({
             />
           )
         }
-        name={conversation ?? agent?.name ?? number ?? start}
+        name={agent ? agent.name : (number ?? start)}
         marks={
           <>
             <RunProvenanceBadges run={run} compact />
@@ -92,13 +88,7 @@ export function RunIdentity({
             )}
           </>
         }
-        detail={
-          conversation !== undefined
-            ? [run.conversation?.title ? number : null, start]
-            : agent
-              ? [number, start]
-              : [number && start]
-        }
+        detail={agent ? [number, start] : [number && start]}
         detailNodes={[
           // Live while the run goes, absent until it has a figure.
           <RunDuration

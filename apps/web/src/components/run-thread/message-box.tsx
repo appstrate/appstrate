@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -37,7 +37,7 @@ import { RunLaunchRecovery } from "../run-launch-recovery";
 import { SpaceReadersNote } from "../space-readers";
 import { AttachButton, MessageAttachments } from "./message-attachments";
 import { useAttach, useSettings } from "./message-fields";
-import { useMessageDraft, writesMessage } from "./thread-drafts";
+import { ThreadConversationContext, useMessageDraft, writesMessage } from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 const NONE: string[] = [];
@@ -51,7 +51,9 @@ const NONE: string[] = [];
  */
 export function MessageBox({ thread, agentName }: { thread: Thread; agentName: string }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const mayLaunch = usePermissions().can("agents:run");
+  const { can } = usePermissions();
+  const inChat = useContext(ThreadConversationContext) !== null;
+  const mayLaunch = can("agents:run") && (!inChat || can("chat:write"));
   const viewerId = useStore(authStore, (s) => s.user?.id);
   const { last: row, known } = thread;
   const query = useRun(mayLaunch ? row.id : undefined);

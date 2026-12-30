@@ -129,7 +129,7 @@ describe("SidebarTips", () => {
       );
     try {
       expect(cards()).toContain("chat:0");
-      expect(cards("named_conversation")).not.toContain("chat:0");
+      expect(cards("agent_conversation")).not.toContain("chat:0");
     } finally {
       window.__APP_CONFIG__ = config;
     }

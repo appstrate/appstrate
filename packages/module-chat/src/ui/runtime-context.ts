@@ -45,7 +45,7 @@ import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { RunUpdate } from "./run-events.ts";
 import type { ModelSizing } from "./model-fit.ts";
 import type { FileDelivery } from "@appstrate/runner-pi/file-input";
-import type { NamedConversation } from "./sessions.ts";
+import type { AgentConversationRow } from "./sessions.ts";
 
 /**
  * The organization pages the chat points a reader to: a settings page, or their own models.
@@ -118,16 +118,12 @@ export interface ConversationContextViews {
   open: (sessionId: string, viewId: string) => void;
 }
 
-/** What the host says and offers of a conversation with an agent, whose runs it alone reads. */
+/** What the host says of a conversation with an agent, whose runs it alone reads. */
 export interface AgentConversations {
   /** Its name, else what tells it from the others. */
-  nameOf: (conversation: NamedConversation) => string;
-  /** Its « … »; `children` is the trigger, `active` when it is the one open. */
-  Menu: ComponentType<{
-    conversation: NamedConversation;
-    active: boolean;
-    children: ReactElement;
-  }>;
+  nameOf: (conversation: AgentConversationRow) => string;
+  /** The host's own link to its last run; `null` when that page does not open. */
+  runLink: (conversation: AgentConversationRow) => ReactElement | null;
 }
 
 /** The host's rename dialog. A rejected `onSave` leaves it open. */

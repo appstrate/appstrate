@@ -55,13 +55,6 @@ describe("breadcrumb layer", () => {
     expect(breadcrumbStore.getState()).toBe(before);
   });
 
-  it("republishes an ancestor that leaves a narrow header once the title is known", () => {
-    publish("run", [{ label: "Veille" }]);
-    publish("run", [{ label: "Veille", leavesNarrow: true }]);
-
-    expect(breadcrumbStore.getState().entries[0]!.leavesNarrow).toBe(true);
-  });
-
   it("leaves the store untouched when nothing changed", () => {
     publish("runs", [{ label: "Runs", href: "/o/acme/s/all/runs" }]);
     const before = breadcrumbStore.getState();

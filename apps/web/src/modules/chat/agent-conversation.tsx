@@ -7,16 +7,17 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, Play } from "lucide-react";
+import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { Link } from "react-router";
-import type { NamedConversation } from "@appstrate/module-chat/unread";
+import { ChatConversationMenu } from "@appstrate/module-chat/ui";
+import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { Button } from "@appstrate/ui/components/button";
 import { HeaderActionButton } from "../../components/header-action-button";
 import { AgentConversationSkeleton, RunTabSkeleton } from "../../components/loading-skeletons";
 import { ErrorState, ResourceErrorState } from "../../components/page-states";
+import { RenameModal } from "../../components/rename-modal";
 import { RunSidePanel } from "../../components/run-detail/run-panel";
 import {
   RunPanelFrame,
@@ -27,8 +28,8 @@ import { RunTab } from "../../components/run-detail/run-tab";
 import { useRunView } from "../../components/run-detail/use-run-view";
 import { ExchangeScope } from "../../components/run-thread/exchange-scope";
 import { RunJournal } from "../../components/run-thread/run-journal";
-import { useThreadEnd } from "../../components/run-thread/thread-drafts";
-import { useThread } from "../../components/run-thread/use-thread";
+import { ThreadConversationContext } from "../../components/run-thread/thread-drafts";
+import { useBranch } from "../../components/run-thread/use-thread";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { shownPage } from "../../components/side-panel/stacked-page";
 import { SkeletonLine } from "../../components/skeleton-line";
@@ -37,50 +38,75 @@ import { isUnreadable } from "../../api/errors";
 import { ReadSpaceProvider } from "../../hooks/read-space";
 import { refreshChatSession } from "../../hooks/use-global-run-sync";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useExchange, type MessageRun } from "../../hooks/use-run-conversation";
+import { useExchange } from "../../hooks/use-run-conversation";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";
 import { lineRead, NO_PAGES, type RunPanelPage } from "../../lib/run-panel";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
-import { AgentConversationMenu } from "./agent-conversation-menu";
-import { useConversationAgentName } from "./use-agent-conversation-name";
+import { renderSpaces } from "./render-spaces";
+import { useAgentConversations, useConversationAgentName } from "./use-agent-conversations";
 import {
   useAgentConversationPanel,
   type AgentConversationPanel,
 } from "./use-agent-conversation-panel";
+import { useChatCan, useChatTranslate } from "./use-chat-runtime";
+
+interface Opened {
+  conversation: AgentConversationRow;
+  /** Set until its first message is accepted, which stores it: what to do then. */
+  onStored?: () => void;
+}
 
 /** Keyed by its conversation. Read in the space of its runs, whatever the address's scope. */
-export function AgentConversation({ conversation }: { conversation: NamedConversation }) {
+export function AgentConversation(opened: Opened) {
   return (
-    <ReadSpaceProvider spaceId={conversation.spaceId}>
+    <ReadSpaceProvider spaceId={opened.conversation.spaceId}>
       <ExchangeScope>
-        <OpenedConversation conversation={conversation} />
+        <OpenedConversation {...opened} />
       </ExchangeScope>
     </ReadSpaceProvider>
   );
 }
 
-function OpenedConversation({ conversation }: { conversation: NamedConversation }) {
-  // The branch it opens on: a run its person sends from elsewhere moves nothing on screen.
-  const [openedOn] = useState(conversation.runId);
+function OpenedConversation({ conversation, onStored }: Opened) {
+  const { id, runId } = conversation;
   const panel = useAgentConversationPanel();
-  const query = useRun(openedOn);
-  const run = query.isPlaceholderData ? undefined : query.data;
-  const lastId = useThreadEnd() ?? openedOn;
+  // What is sent here is its last message before the chat says so.
+  const [sent, setSent] = useState<{ after: string; runId: string } | null>(null);
+  const lastId = sent?.after === runId ? sent.runId : runId;
+  const query = useRun(lastId);
+  const read = query.isPlaceholderData ? undefined : query.data;
+  const inFlight = isQueryInFlight(query) || query.isPlaceholderData;
+  // The last message moved elsewhere: the thread stays until the new one is read.
+  const [shown, setShown] = useState(read);
+  if (read && read !== shown) setShown(read);
+  const last = read ?? (inFlight ? shown : undefined);
   // Its runs are out of reach, the space lost maybe: only a read of the conversation says it is too.
   const { can, ready } = usePermissions();
   const lost = isUnreadable(query.error) || (ready && !canReadRuns(can));
   const qc = useQueryClient();
   useEffect(() => {
-    if (lost) refreshChatSession(qc, conversation.id);
-  }, [lost, qc, conversation.id]);
+    if (lost) refreshChatSession(qc, id);
+  }, [lost, qc, id]);
   // One frame, whatever is read: a dialog its header opened stays.
   return (
-    <ConversationFrame conversation={conversation} lastId={lastId} panel={panel}>
-      {run ? (
-        <ConversationThread conversation={conversation} run={run} panel={panel} />
-      ) : isQueryInFlight(query) || query.isPlaceholderData ? (
+    <ConversationFrame conversation={conversation} stored={!onStored} lastId={lastId} panel={panel}>
+      {last ? (
+        <ThreadConversationContext
+          value={{
+            id,
+            onSent: (run) => {
+              setSent({ after: runId, runId: run.id });
+              onStored?.();
+            },
+            // One not known as stored is: a first message was accepted whose answer never came.
+            onMoved: () => (onStored ? onStored() : refreshChatSession(qc, id)),
+          }}
+        >
+          <ConversationThread conversation={conversation} last={last} panel={panel} />
+        </ThreadConversationContext>
+      ) : inFlight ? (
         <AgentConversationSkeleton
           spaceId={conversation.spaceId}
           deleted={conversation.agent.packageId === null}
@@ -92,40 +118,23 @@ function OpenedConversation({ conversation }: { conversation: NamedConversation 
   );
 }
 
-/** The person's branch keeps its end, and its box, when a colleague goes on from it. */
-const ofSameSender = (run: MessageRun, from: MessageRun) => run.userId === from.userId;
-
-/**
- * Opened on `run`, on its branch until another one is chosen. Once that one is gone the thread stays
- * where it ended, or goes back to `run` when that is gone too.
- */
 function ConversationThread({
   conversation,
-  run,
+  last,
   panel,
 }: {
-  conversation: NamedConversation;
-  run: EnrichedRun;
+  conversation: AgentConversationRow;
+  last: EnrichedRun;
   panel: AgentConversationPanel;
 }) {
   const agentName = useConversationAgentName();
-  const [chosen, setChosen] = useState(run.id);
-  const exchange = useExchange(run);
-  const on = [chosen, useThreadEnd(), run.id].find((id) =>
-    exchange.runs.some((each) => each.id === id),
-  )!;
-  const thread = useThread(exchange, on, ofSameSender);
-  const { last } = thread;
+  const thread = useBranch(useExchange(last), last);
   const { state, tab, openPage, openTab } = panel;
   const shownRunId = panel.pickedRunId ?? last.id;
   return (
     <RunJournal
       thread={thread}
       agentName={agentName(conversation.agent)}
-      onVersion={({ id }) =>
-        () =>
-          setChosen(id)
-        }
       panel={{
         runId: shownRunId,
         tab: state.open ? tab : null,
@@ -140,11 +149,14 @@ function ConversationThread({
 /** The conversation's place in the shell: its header, and its side panel beside `children`. */
 function ConversationFrame({
   conversation,
+  stored,
   lastId,
   panel,
   children,
 }: {
-  conversation: NamedConversation;
+  conversation: AgentConversationRow;
+  /** Else there is nothing to rename nor to take out of the chat. */
+  stored: boolean;
   /** The run its thread ends on. */
   lastId: string;
   panel: AgentConversationPanel;
@@ -153,7 +165,7 @@ function ConversationFrame({
   const { t } = useTranslation("chat");
   const { spaceId, agent } = conversation;
   const runHref = useRunPageLink()({ id: lastId, spaceId, packageId: agent.packageId });
-  const label = t("threads.actions.conversation");
+  const mayWrite = useChatCan();
   return (
     <>
       <ShellHeaderActions>
@@ -171,18 +183,14 @@ function ConversationFrame({
             <span className={TOOLBAR_PHONE_LABEL}>{t("agentConversation.openInRuns")}</span>
           </HeaderActionButton>
         )}
-        <AgentConversationMenu conversation={conversation} active inHeader>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={label}
-            title={label}
-            data-testid="chat-conversation-menu"
-          >
-            <Ellipsis className="size-4" />
-          </Button>
-        </AgentConversationMenu>
+        <ChatConversationMenu
+          session={conversation}
+          t={useChatTranslate()}
+          can={(permission) => stored && mayWrite(permission)}
+          renderSpaces={renderSpaces}
+          agentConversations={useAgentConversations()}
+          RenameModal={RenameModal}
+        />
         <RunPanelToggle panel={panel} />
       </ShellHeaderActions>
       <div className="bg-canvas flex size-full min-h-0 min-w-0 flex-col overflow-hidden">
@@ -203,7 +211,7 @@ function ConversationPanel({
   panel,
   runId,
 }: {
-  conversation: NamedConversation;
+  conversation: AgentConversationRow;
   panel: AgentConversationPanel;
   runId: string;
 }) {

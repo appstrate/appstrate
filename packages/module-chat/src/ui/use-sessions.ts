@@ -35,9 +35,8 @@ export {
   SESSIONS_QUERY_KEY,
   spacesOfConversation,
   type ListedConversation,
-  type NamedConversation,
+  type AgentConversationRow,
 } from "./sessions.ts";
-export { useSelectConversation } from "./runtime-context.ts";
 
 /** Reconciliation-only refetch — SSE is the primary freshness signal. */
 export const SAFETY_NET_REFETCH_MS = 60_000;

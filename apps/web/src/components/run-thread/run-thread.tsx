@@ -44,8 +44,11 @@ export function RunThread({
   /** By its id: the run whose page this is. None in the chat, which has no run of its own. */
   selected?: string;
   panel: JournalPanel;
-  /** Shows the branch of `run`, another version of a message; `undefined` when it cannot. */
-  onVersion: (run: MessageRun) => (() => void) | undefined;
+  /**
+   * Shows the branch of `run`, another version of a message; `undefined` when it cannot. Absent where
+   * a thread is one branch: a message then has no version.
+   */
+  onVersion?: (run: MessageRun) => (() => void) | undefined;
 }) {
   const { t } = useTranslation("agents");
   const runPage = useRunPageLink();
@@ -59,7 +62,7 @@ export function RunThread({
 
   const choose: ChooseVersion = (from, to, step) => {
     const version = runs.find(({ id }) => id === to);
-    const show = version && onVersion(version);
+    const show = version && onVersion?.(version);
     if (!show) return;
     scroll.hold(from, to, step);
     show();
@@ -127,7 +130,7 @@ export function RunThread({
                 following={
                   known ? runs.filter((each) => each.previous_response_id === id) : undefined
                 }
-                onChoose={choose}
+                onChoose={onVersion && choose}
               />
             );
           })}

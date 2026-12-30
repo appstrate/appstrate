@@ -19,6 +19,7 @@ import {
   ChatConversationMenu,
   ChatPage,
   ChatTransportProvider,
+  ConversationNotFound,
   SelectConversationProvider,
   type AttachTarget,
   type OpenFile,
@@ -29,7 +30,7 @@ import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
 import {
   spacesOfConversation,
   useActiveSessionRead,
-  type NamedConversation,
+  type AgentConversationRow,
 } from "@appstrate/module-chat/unread";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useAuth } from "../../hooks/use-auth";
@@ -39,7 +40,7 @@ import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useChatPath, useOrgPath, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
 import { useReachablePackageLink } from "../../hooks/use-sheet-opens";
-import { ALL_SPACES, runRest } from "../../lib/addresses";
+import { ALL_SPACES, runRest, startRunOf } from "../../lib/addresses";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
 import { RenameModal } from "../../components/rename-modal";
@@ -61,10 +62,12 @@ import { useConversationContextViews } from "./use-conversation-tabs";
 import { ConversationContextToggle, ConversationSidebar } from "./conversation-sidebar";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { AgentConversation } from "./agent-conversation";
+import { AgentConversationStart } from "./agent-conversation-start";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { RunningAgentsBand } from "./running-agents-band";
 import { ProposalCard } from "./proposal-card";
 import { renderSpaces } from "./render-spaces";
+import { useAgentConversations, useConversationAgentName } from "./use-agent-conversations";
 import { useConversationScope } from "./use-conversation-scope";
 import { useReplyFiles } from "./use-conversation-lists";
 import {
@@ -152,11 +155,30 @@ export function ChatModulePage() {
     conversationId ?? "",
     !!conversationId,
   );
-  // One taken off the list while it is open is read by itself: until it is, it is what it was.
-  const [heldNamed, setHeldNamed] = useState<NamedConversation | null>(null);
-  if (session?.object === "named_conversation" && session !== heldNamed) setHeldNamed(session);
-  const conversation =
-    session === undefined && heldNamed && heldNamed.id === conversationId ? heldNamed : session;
+  // The run a conversation with an agent is about to start from: nothing is stored of it yet.
+  const startsFrom = conversationId ? null : startRunOf(location.search);
+  // What the one with an agent on screen is until it is read: about to start, just stored, or out of
+  // the loaded list and to be read by itself.
+  const [held, setHeld] = useState<{
+    conversation: AgentConversationRow;
+    startsFrom: string | null;
+  } | null>(null);
+  if (session?.object === "agent_conversation" && session !== held?.conversation) {
+    setHeld({ conversation: session, startsFrom: null });
+  }
+  const unread =
+    held &&
+    (conversationId
+      ? held.conversation.id === conversationId
+      : startsFrom !== null && held.startsFrom === startsFrom)
+      ? held
+      : null;
+  const conversation = session === undefined ? unread?.conversation : session;
+  const unstored = conversation === unread?.conversation && !!unread?.startsFrom;
+  const onStart = useCallback(
+    (started: AgentConversationRow) => setHeld({ conversation: started, startsFrom }),
+    [startsFrom],
+  );
   const withAssistant = conversation?.object === "chat_session" ? conversation : null;
   // The agents it launched outlive its turns: what says they go stands on the composer. Memoised,
   // as the thread is (`ChatPageProps.composerBand`).
@@ -194,6 +216,15 @@ export function ChatModulePage() {
     },
     [navigate, chat, markStarted],
   );
+  // Its first message was accepted: its own address takes the place of the one it started at, unless
+  // its reader left.
+  const onStored = (id: string) => {
+    const at = window.location;
+    if (at.pathname + at.search !== location.pathname + location.search) return;
+    navigate(chat(id), { replace: true });
+  };
+  const agentConversations = useAgentConversations();
+  const agentName = useConversationAgentName();
   // What the chat may do is judged over the spaces it acts in, not the working one.
   const can = useChatCan();
   // A call's grant is judged in the space the call acted in.
@@ -300,14 +331,45 @@ export function ChatModulePage() {
   // the thread scrolls internally and the composer stays pinned at the bottom.
   // The open conversation's « … » and the context panel's button sit in the shell's header, and the
   // panel beside the page, portaled there for the page's lifetime.
-  if (conversation?.object === "named_conversation") {
+  if (conversation?.object === "agent_conversation") {
     return (
-      <SelectConversationProvider value={onConversationChange}>
-        <div className="contents" onClick={followLink}>
-          <ChatTitleCrumb conversationId={conversation.id} transport={transport} />
-          <AgentConversation key={conversation.id} conversation={conversation} />
-        </div>
-      </SelectConversationProvider>
+      <ChatTransportProvider value={transport ?? null}>
+        <SelectConversationProvider value={onConversationChange}>
+          <div className="contents" onClick={followLink}>
+            <ChatTitleCrumb
+              conversationId={null}
+              transport={transport}
+              name={
+                unstored ? agentName(conversation.agent) : agentConversations.nameOf(conversation)
+              }
+            />
+            <AgentConversation
+              key={conversation.id}
+              conversation={conversation}
+              onStored={unstored ? () => onStored(conversation.id) : undefined}
+            />
+          </div>
+        </SelectConversationProvider>
+      </ChatTransportProvider>
+    );
+  }
+  if (startsFrom) {
+    return (
+      <AgentConversationStart
+        key={startsFrom}
+        runId={startsFrom}
+        onStart={onStart}
+        unknown={
+          <>
+            <ChatTitleCrumb conversationId={null} transport={transport} />
+            <ConversationNotFound
+              t={translate}
+              canWrite={can("chat:write")}
+              onNew={onConversationChange}
+            />
+          </>
+        }
+      />
     );
   }
   return (
@@ -317,14 +379,17 @@ export function ChatModulePage() {
           <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
           {!pending && (
             <ShellHeaderActions>
-              <ChatConversationMenu
-                activeId={conversationId ?? null}
-                t={translate}
-                can={can}
-                renderSpaces={renderSpaces}
-                contextViews={contextViews}
-                RenameModal={RenameModal}
-              />
+              {withAssistant && (
+                <ChatConversationMenu
+                  session={withAssistant}
+                  t={translate}
+                  can={can}
+                  renderSpaces={renderSpaces}
+                  contextViews={contextViews}
+                  agentConversations={agentConversations}
+                  RenameModal={RenameModal}
+                />
+              )}
               <ConversationContextToggle
                 open={sidebarState.open}
                 activeRuns={activeRuns}

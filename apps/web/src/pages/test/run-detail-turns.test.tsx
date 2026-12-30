@@ -56,31 +56,6 @@ describe("the head of a run's page", () => {
   });
 });
 
-describe("the title of a run's page", () => {
-  const titleOf = async (over: Partial<EnrichedRun>) => {
-    const elements = (await page(run({ ...TURN, ...over }))).elements();
-    const at = elements.findIndex(({ tagName }) => tagName === "H1");
-    return { title: elements[at]!, after: elements[at + 1]! };
-  };
-
-  it("is the name of its conversation, in the browser's tab too, then the run's number", async () => {
-    const conversation = makeConversation({ title: "Contrat Dupont" });
-    const { title, after } = await titleOf({ conversation });
-    expect(title.textContent).toBe("Contrat Dupont");
-    expect(breadcrumbStore.getState().entries.slice(-1)[0]!.label).toBe("Contrat Dupont");
-    expect(after.textContent).toStartWith("· Run #2");
-    // The name stands alone in a narrow header.
-    expect(after.attributes.get("class")).toContain("@max-3xl/bar:hidden");
-  });
-
-  it("is the run's number while the conversation has no name, its status always beside it", async () => {
-    const { title, after } = await titleOf({ conversation: makeConversation() });
-    expect(title.textContent).toBe("Run #2");
-    expect(after.textContent).not.toContain("Run #2");
-    expect(after.attributes.get("class")).not.toContain("hidden");
-  });
-});
-
 describe("the crumb of a run's agent", () => {
   const agent = { icon: "lucide:telescope", color: "blue" };
   const trail = () => breadcrumbStore.getState().entries;
@@ -93,19 +68,6 @@ describe("the crumb of a run's agent", () => {
       { id: "@acme/reporter", name: "Rapport trimestriel", ...agent },
       undefined,
     ]);
-  });
-
-  it("leaves a narrow header with its separator when the title is a conversation's name", async () => {
-    const narrow = async (title: string | null) => {
-      const mounted = await page(run({ ...TURN, conversation: makeConversation({ title }) }));
-      return mounted
-        .elements()
-        .filter(({ tagName }) => tagName === "LI")
-        .map(({ attributes }) => attributes.get("class")!.includes("@max-xl/bar:hidden"));
-    };
-    // Agents / the agent / the title.
-    expect(await narrow(null)).toEqual([true, true, false, false, false]);
-    expect(await narrow("Contrat Dupont")).toEqual([true, true, true, true, false]);
   });
 
   it("is no part of a sub-run's trail, whose title names the agent", async () => {

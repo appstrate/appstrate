@@ -13,7 +13,7 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import type { ChatPath, NamedConversationState } from "@appstrate/core/chat-contract";
+import type { ChatPath, AgentConversationState } from "@appstrate/core/chat-contract";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
 import type { SkillSettingsPatch, PinnedSkill } from "@appstrate/shared-types/chat/skills";
@@ -44,25 +44,27 @@ export interface SessionSummary extends ModelChoice {
 }
 
 /** A conversation with an agent. It is made of runs, which the host reads and draws. */
-export interface NamedConversation extends NamedConversationState {
-  object: "named_conversation";
+export interface AgentConversationRow extends AgentConversationState {
+  object: "agent_conversation";
   id: string;
-  /** Null when its person wrote no text in it and gave it no name. */
+  /** Null when its first message had no text and its person gave it no name. */
   title: string | null;
   /** The space of its runs. */
   spaceId: string;
+  /** Its last message: the run the next one continues. */
+  runId: string;
   updatedAt: string;
 }
 
-export type ListedConversation = SessionSummary | NamedConversation;
+export type ListedConversation = SessionSummary | AgentConversationRow;
 
 /** The spaces a conversation touched, its own first. */
 export const spacesOfConversation = (row: ListedConversation): readonly string[] =>
-  row.object === "named_conversation" ? [row.spaceId] : row.space_ids;
+  row.object === "agent_conversation" ? [row.spaceId] : row.space_ids;
 
 /** `row` when it is one with the assistant. */
 export const assistantOnly = <T extends SessionSummary>(
-  row: T | NamedConversation | null | undefined,
+  row: T | AgentConversationRow | null | undefined,
 ): T | null => (row?.object === "chat_session" ? row : null);
 
 /**
@@ -314,7 +316,7 @@ export interface SessionHistory extends SessionDetail {
   skills: StoredSkills;
 }
 
-export type ReadConversation = SessionHistory | NamedConversation;
+export type ReadConversation = SessionHistory | AgentConversationRow;
 
 /** `null` when the caller has no such conversation (the route's 404). */
 export async function loadHistory(
@@ -329,8 +331,8 @@ export async function loadHistory(
     throw error;
   }
   const read = (await res.json()) as
-    NamedConversation | (SessionDetail & { skill_discovery: boolean; pins: PinnedSkill[] });
-  if (read.object === "named_conversation") return read;
+    AgentConversationRow | (SessionDetail & { skill_discovery: boolean; pins: PinnedSkill[] });
+  if (read.object === "agent_conversation") return read;
   const { skill_discovery, pins, ...row } = read;
   return { ...row, skills: storedSkillsOf({ skill_discovery, pins }) };
 }

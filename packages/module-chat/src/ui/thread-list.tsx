@@ -28,8 +28,10 @@ import {
   ChevronDownIcon,
   EllipsisIcon,
   LayersIcon,
+  ListXIcon,
   MessagesSquareIcon,
   PencilIcon,
+  PlayIcon,
   PlusIcon,
   SearchIcon,
   Trash2Icon,
@@ -45,6 +47,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuLinkItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@appstrate/ui/components/dropdown-menu";
@@ -84,7 +87,6 @@ import {
   sessionQueryKey,
   spacesOfConversation,
   type ListedConversation,
-  type SessionSummary,
 } from "./sessions.ts";
 import {
   Collapsible,
@@ -102,7 +104,7 @@ import {
   READING_TEXT_DENSE_CLASS,
   SEARCH_INPUT_CLASS,
 } from "./phone-text.ts";
-import { useActiveSession, useSessions } from "./use-sessions.ts";
+import { useSessions } from "./use-sessions.ts";
 
 const SEARCH_DEBOUNCE_MS = 250;
 const SEARCH_MAX_LENGTH = 200;
@@ -418,29 +420,16 @@ function ConversationRow({
   RenameModal: RenameModal;
 }) {
   const select = useSelectConversation();
-  const agent = session.object === "named_conversation" ? session.agent : null;
-  const title =
-    session.object === "named_conversation"
-      ? agentConversations.nameOf(session)
-      : (session.title ?? t("threads.new"));
+  const agentRow = session.object === "agent_conversation" ? session : null;
+  const agent = agentRow?.agent;
+  const title = nameOfConversation(session, agentConversations, t);
+  const actions = {
+    canWrite,
+    contextViews: agentRow ? undefined : contextViews,
+    runLink: agentRow && agentConversations.runLink(agentRow),
+  };
   const spaceIds = spacesOfConversation(session);
   const activeRuns = session.object === "chat_session" ? session.active_runs : 0;
-  // One « … », the same items on every format: always there and a thumb's size on touch, revealed by
-  // hover or focus under a mouse.
-  const trigger = (
-    <button
-      type="button"
-      aria-label={t(
-        agent || hasConversationActions(canWrite, contextViews)
-          ? "threads.actions.openFor"
-          : "threads.actions.spacesFor",
-        { title },
-      )}
-      className="text-sidebar-foreground/70 active:bg-sidebar-accent desktop-pointer:top-1 desktop-pointer:right-2 desktop-pointer:size-6 desktop-pointer:opacity-0 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:data-popup-open:opacity-100 desktop-pointer:hover:bg-sidebar-border desktop-pointer:hover:text-sidebar-foreground absolute top-0 right-0 flex h-12 w-11 items-center justify-center rounded-md transition-opacity"
-    >
-      <EllipsisIcon className="desktop-pointer:size-3.5 size-5" />
-    </button>
-  );
 
   return (
     <SidebarMenuItem>
@@ -522,26 +511,41 @@ function ConversationRow({
           </span>
         </span>
       </SidebarMenuButton>
-      {session.object === "named_conversation" ? (
-        <agentConversations.Menu conversation={session} active={active}>
-          {trigger}
-        </agentConversations.Menu>
-      ) : (
-        <ConversationActionsMenu
-          session={session}
-          active={active}
-          t={t}
-          canWrite={canWrite}
-          renderSpaces={renderSpaces}
-          contextViews={contextViews}
-          RenameModal={RenameModal}
+      {/* One « … », the same items on every format: always there and a thumb's size on touch,
+          revealed by hover or focus under a mouse. */}
+      <ConversationActionsMenu
+        session={session}
+        title={title}
+        active={active}
+        t={t}
+        renderSpaces={renderSpaces}
+        RenameModal={RenameModal}
+        {...actions}
+      >
+        <button
+          type="button"
+          aria-label={t(
+            hasConversationActions(actions)
+              ? "threads.actions.openFor"
+              : "threads.actions.spacesFor",
+            { title },
+          )}
+          className="text-sidebar-foreground/70 active:bg-sidebar-accent desktop-pointer:top-1 desktop-pointer:right-2 desktop-pointer:size-6 desktop-pointer:opacity-0 desktop-pointer:group-hover/menu-item:opacity-100 desktop-pointer:group-focus-within/menu-item:opacity-100 desktop-pointer:data-popup-open:opacity-100 desktop-pointer:hover:bg-sidebar-border desktop-pointer:hover:text-sidebar-foreground absolute top-0 right-0 flex h-12 w-11 items-center justify-center rounded-md transition-opacity"
         >
-          {trigger}
-        </ConversationActionsMenu>
-      )}
+          <EllipsisIcon className="desktop-pointer:size-3.5 size-5" />
+        </button>
+      </ConversationActionsMenu>
     </SidebarMenuItem>
   );
 }
+
+/** What a conversation goes by, in its row, its menu and its dialogs. */
+const nameOfConversation = (
+  session: ListedConversation,
+  { nameOf }: AgentConversations,
+  t: ChatTranslate,
+) =>
+  session.object === "agent_conversation" ? nameOf(session) : (session.title ?? t("threads.new"));
 
 /**
  * The width of a conversation's « … » from `md` up: wide enough for its items, bounded so that
@@ -561,31 +565,57 @@ function ConversationSpaces({
   t,
   renderSpaces,
 }: {
-  session: SessionSummary;
+  session: ListedConversation;
   t: ChatTranslate;
   renderSpaces: RenderSpaces;
 }) {
   // A row shows their tiles alone, and a touch has no hover to read their `title`: here every one
   // is named, none counted away.
-  if (session.space_ids.length === 0) return t("common:overview.title");
-  return session.space_ids.map((id) => (
+  const spaceIds = spacesOfConversation(session);
+  if (spaceIds.length === 0) return t("common:overview.title");
+  return spaceIds.map((id) => (
     <span key={id} className="flex min-w-0">
       {renderSpaces([id])}
     </span>
   ));
 }
 
-/**
- * Whether a conversation's « … » holds actions (the host's context views, renaming, deleting), or
- * names its spaces alone.
- */
-function hasConversationActions(canWrite: boolean, contextViews?: ConversationContextViews) {
-  return canWrite || (contextViews?.views.length ?? 0) > 0;
+/** What a conversation's « … » offers. */
+interface ConversationActions {
+  /** Renaming and deleting are writes: a reader's menu holds the rest alone. */
+  canWrite: boolean;
+  /** The host's context panel, which the menu opens on one of its views. */
+  contextViews?: ConversationContextViews;
+  /** The host's link to the runs of a conversation with an agent. */
+  runLink?: ReactElement | null;
 }
+
+/** Whether a conversation's « … » holds actions, or names its spaces alone. */
+const hasConversationActions = ({ canWrite, contextViews, runLink }: ConversationActions) =>
+  canWrite || !!runLink || (contextViews?.views.length ?? 0) > 0;
+
+/** What deleting says: a conversation with an agent leaves the chat, its runs do not. */
+const DELETE_WORDS = {
+  chat_session: {
+    action: "common:btn.delete",
+    title: "threads.delete.title",
+    description: "threads.delete.description",
+    error: "threads.delete.error",
+    Icon: Trash2Icon,
+  },
+  agent_conversation: {
+    action: "agentConversation.remove.action",
+    title: "agentConversation.remove.title",
+    description: "agentConversation.remove.description",
+    error: "agentConversation.remove.error",
+    Icon: ListXIcon,
+  },
+} as const;
 
 /**
  * A conversation's « … »: the spaces it reaches, then the host's context views (each opens the
- * conversation with the panel on it), then for a writer « Renommer » and « Supprimer », for a row
+ * conversation with the panel on it) or its link to the runs, then for a writer « Renommer » and
+ * « Supprimer » (« Retirer du chat » for one with an agent), for a row
  * and for the open conversation in the host's header alike. With no action, it opens a popover
  * with the spaces alone. `children` is the trigger. Below `md` the menu is a panel from the bottom,
  * titled by the conversation. Deleting the `active` conversation leaves it for a new one. Its width
@@ -593,24 +623,24 @@ function hasConversationActions(canWrite: boolean, contextViews?: ConversationCo
  */
 function ConversationActionsMenu({
   session,
+  title,
   active,
   t,
-  canWrite,
   renderSpaces,
-  contextViews,
   RenameModal,
   children,
-}: {
-  session: SessionSummary;
+  ...actions
+}: ConversationActions & {
+  session: ListedConversation;
+  title: string;
   active: boolean;
   t: ChatTranslate;
-  /** Renaming and deleting are writes: a reader's menu holds the context views alone. */
-  canWrite: boolean;
   renderSpaces: RenderSpaces;
-  contextViews?: ConversationContextViews;
   RenameModal: RenameModal;
   children: ReactElement;
 }) {
+  const { canWrite, contextViews, runLink } = actions;
+  const words = DELETE_WORDS[session.object];
   const transport = useChatTransport();
   const select = useSelectConversation();
   const queryClient = useQueryClient();
@@ -630,7 +660,6 @@ function ConversationActionsMenu({
   // its deleted conversation takes nothing: the next conversation's composer keeps its autofocus.
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const restoreDialogFocus = () => (menuTrigger.current?.isConnected ? menuTrigger.current : false);
-  const title = session.title ?? t("threads.new");
 
   // The dialog stays open while the delete is in flight and on failure (it says
   // so); it closes only once the conversation is gone.
@@ -654,7 +683,7 @@ function ConversationActionsMenu({
 
   return (
     <>
-      {hasConversationActions(canWrite, contextViews) ? (
+      {hasConversationActions(actions) ? (
         <DropdownMenu>
           <DropdownMenuTrigger ref={menuTrigger} render={children} />
           <DropdownMenuContent align="end" className={MENU_WIDTH_CLASS} sheetTitle={title}>
@@ -671,9 +700,17 @@ function ConversationActionsMenu({
                 {label}
               </DropdownMenuItem>
             ))}
+            {runLink && (
+              <DropdownMenuLinkItem data-testid="chat-menu-runs" render={runLink}>
+                <PlayIcon />
+                {t("agentConversation.openInRuns")}
+              </DropdownMenuLinkItem>
+            )}
             {canWrite && (
               <>
-                {(contextViews?.views.length ?? 0) > 0 && <DropdownMenuSeparator />}
+                {hasConversationActions({ ...actions, canWrite: false }) && (
+                  <DropdownMenuSeparator />
+                )}
                 <DropdownMenuItem onClick={() => setRenaming(true)}>
                   <PencilIcon />
                   {t("common:btn.rename")}
@@ -685,8 +722,8 @@ function ConversationActionsMenu({
                     setConfirmingDelete(true);
                   }}
                 >
-                  <Trash2Icon />
-                  {t("common:btn.delete")}
+                  <words.Icon />
+                  {t(words.action)}
                 </DropdownMenuItem>
               </>
             )}
@@ -714,14 +751,12 @@ function ConversationActionsMenu({
         >
           <AlertDialogContent data-testid="chat-delete-confirm" finalFocus={restoreDialogFocus}>
             <AlertDialogHeader>
-              <AlertDialogTitle>{t("threads.delete.title")}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {t("threads.delete.description", { title })}
-              </AlertDialogDescription>
+              <AlertDialogTitle>{t(words.title)}</AlertDialogTitle>
+              <AlertDialogDescription>{t(words.description, { title })}</AlertDialogDescription>
             </AlertDialogHeader>
             {deleteFailed && (
               <p role="alert" className="text-destructive text-sm">
-                {t("threads.delete.error")}
+                {t(words.error)}
               </p>
             )}
             <AlertDialogFooter>
@@ -733,7 +768,7 @@ function ConversationActionsMenu({
                 onClick={() => void onDelete()}
               >
                 {deleting && <Spinner className="mr-1.5 size-3.5" />}
-                {t("common:btn.delete")}
+                {t(words.action)}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -745,7 +780,7 @@ function ConversationActionsMenu({
           onClose={() => setRenaming(false)}
           title={t("threads.renameDialog.title")}
           value={session.title ?? ""}
-          placeholder={t("threads.new")}
+          placeholder={session.object === "agent_conversation" ? title : t("threads.new")}
           maxLength={200}
           onSave={rename.mutateAsync}
         />
@@ -755,47 +790,43 @@ function ConversationActionsMenu({
 }
 
 /**
- * The open conversation's « … » in the host's header, on every format: the same menu as its row.
- * Renders nothing until the conversation is stored. A reader gets it too, without renaming and
- * deleting (writes). The conversation is read like the trail reads it, so one opened outside the
- * list's filter has it too.
+ * The open conversation's « … » in the host's header, on every format: the same menu as its row, but
+ * for the link to its runs, which the header has beside it. A reader gets it too, without renaming
+ * and deleting (writes).
  */
 export function ChatConversationMenu({
-  activeId,
+  session,
   t,
   can,
   renderSpaces,
   contextViews,
+  agentConversations,
   RenameModal,
 }: {
-  activeId: string | null;
+  session: ListedConversation;
   t: ChatTranslate;
   can: ChatCan;
   renderSpaces: RenderSpaces;
   /** The host's context panel, which the menu opens on one of its views. */
   contextViews?: ConversationContextViews;
+  agentConversations: AgentConversations;
   RenameModal: RenameModal;
 }) {
-  const transport = useChatTransport() ?? undefined;
-  const session = useActiveSession(transport, activeId ?? "", activeId !== null);
-  if (!session) return null;
-  const canWrite = can("chat:write");
+  const actions = { canWrite: can("chat:write"), contextViews };
   // Named after what it opens: with no action, it lists the spaces alone.
   const label = t(
-    hasConversationActions(canWrite, contextViews)
-      ? "threads.actions.conversation"
-      : "threads.actions.spaces",
+    hasConversationActions(actions) ? "threads.actions.conversation" : "threads.actions.spaces",
   );
   return (
     <ConversationActionsMenu
       key={session.id}
       session={session}
+      title={nameOfConversation(session, agentConversations, t)}
       active
       t={t}
-      canWrite={canWrite}
       renderSpaces={renderSpaces}
-      contextViews={contextViews}
       RenameModal={RenameModal}
+      {...actions}
     >
       <Button
         type="button"

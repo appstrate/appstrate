@@ -26,8 +26,6 @@ export interface BreadcrumbEntry {
    * room for the ancestors. `null` while it loads.
    */
   agent?: CrumbAgent | null;
-  /** An agent whose tile leaves a narrow header too: the title needs its room. */
-  leavesNarrow?: boolean;
 }
 
 interface BreadcrumbState {
@@ -47,7 +45,6 @@ function sameEntries(a: BreadcrumbEntry[], b: BreadcrumbEntry[]): boolean {
         entry.label === other.label &&
         entry.href === other.href &&
         entry.slot === other.slot &&
-        entry.leavesNarrow === other.leavesNarrow &&
         JSON.stringify(entry.agent) === JSON.stringify(other.agent)
       );
     })
