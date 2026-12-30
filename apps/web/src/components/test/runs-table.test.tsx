@@ -190,7 +190,7 @@ describe("the row's link", () => {
   it("sits on « Run », though the status comes first", () => {
     const html = table();
     expect(html).toMatch(
-      /<a aria-label="Run #42 \(Rapport trimestriel\)"[^>]*>\s*<div[^>]*>[\s\S]*?Rapport trimestriel/,
+      /<a aria-label="Run #42 \(Rapport trimestriel\)"[^>]*>\s*<span[^>]*>[\s\S]*?Rapport trimestriel/,
     );
     const status = html.match(/<td[^>]*data-column="status"[^>]*>[\s\S]*?<\/td>/)?.[0] ?? "";
     expect(status).not.toContain('aria-label="Run #42');

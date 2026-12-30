@@ -9,7 +9,8 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { RunTurnsDetail } from "./run-turns-detail";
 import type { RunPanelTab } from "../../lib/run-panel";
 import { RunCostReadout } from "../run-cost-readout";
-import { RunTotalCost } from "../run-total-cost";
+import type { Spend } from "../run-cost";
+import { RunTotalCost, SpendReadout } from "../run-total-cost";
 import { Modal } from "../modal";
 import type { TreeRun } from "../../hooks/use-run-tree";
 import { useFiles } from "../../hooks/use-files";
@@ -66,12 +67,15 @@ export interface TurnsDetail {
 
 export function RunSnapshotInspector({
   view,
+  threadSpend,
   turnsDetail,
   onSelectTab,
   onOpenRun,
   onOpenFile,
 }: {
   view: RunView;
+  /** What the runs of its thread cost together; none where it is the only one, or no thread is shown. */
+  threadSpend?: Spend | null;
   /** The dialog of its turns one by one. */
   turnsDetail: TurnsDetail;
   /** Goes to another tab, the Trace on `filter`. */
@@ -290,6 +294,11 @@ export function RunSnapshotInspector({
                 {run.sub_runs && (
                   <Fact label={t("run.usageTotalCost")}>
                     <RunTotalCost run={run} />
+                  </Fact>
+                )}
+                {threadSpend && (
+                  <Fact label={t("run.usageConversationCost")}>
+                    <SpendReadout spend={threadSpend} />
                   </Fact>
                 )}
                 {run.model_label && <Fact label={t("run.usageModel")}>{run.model_label}</Fact>}

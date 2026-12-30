@@ -246,7 +246,7 @@ function claimUnlessMoved(claim: MessageClaim): Promise<ClaimOutcome | "again"> 
           messageChoices: claim.choices,
           platformCeiling: claim.ceiling,
           previousRunId,
-          conversationId: sql`(SELECT coalesce(continued.conversation_id, continued.id)
+          exchangeId: sql`(SELECT coalesce(continued.exchange_id, continued.id)
             FROM ${runs} continued WHERE continued.id = ${previousRunId})`,
           ...claim.connections,
           ...claim.model,

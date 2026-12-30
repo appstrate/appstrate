@@ -36,13 +36,13 @@ import { useFiles } from "../../hooks/use-files";
 import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
 import { isModifiedPress } from "@appstrate/ui/row-click";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
-import { runOpeningText } from "../../lib/run-said";
+import { runOpeningText, takesWords } from "../../lib/run-said";
 import { shownRunNumber } from "../../lib/run-title";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { threadPartId, threadVersionsId } from "../../lib/thread-scroll";
@@ -177,7 +177,7 @@ export function ThreadPart({
   // Just launched under the one it continues, it has nothing to hold a place for.
   const holdsPlace = first || work.ended;
   // Its agent names no field for words: nothing is to come on the person's side.
-  const wordless = row.message_field === null && !row.package_ephemeral && !opens;
+  const wordless = !takesWords(row) && !opens;
 
   const externalTool = useExternalToolFacts(run, {
     turns: following ?? [],

@@ -15,7 +15,7 @@ import type { AppEnv } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { ApiError } from "../lib/errors.ts";
 import { agentExecutionBlock, assertDraftSelectorAllowed } from "../lib/package-access.ts";
-import { takesMessages } from "../lib/run-conversation.ts";
+import { takesMessages } from "../lib/run-exchange.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import { recordedAgentManifest } from "./agent-version-resolver.ts";
 import { inputInForce, readSettingLevels } from "./package-settings.ts";
@@ -40,7 +40,7 @@ export async function canMessage(
   if (run.status === "input_required" && !run.answered && !question?.can_answer) return false;
 
   const scope = { orgId: run.orgId, spaceId: run.spaceId };
-  const exchange = { id: run.id, conversationId: run.conversation_id };
+  const exchange = { id: run.id, exchangeId: run.exchange_id };
   try {
     const [block, manifest, settings, whole] = await Promise.all([
       agentExecutionBlock(scope, agentId),

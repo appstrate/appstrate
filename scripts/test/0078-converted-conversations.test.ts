@@ -303,7 +303,7 @@ describe("a message sent in a converted conversation starts from what it held", 
     const { run } = await nextMessage(id, "Deux");
     expect(run).toMatchObject({
       previousRunId: converted!.id,
-      conversationId: converted!.id,
+      exchangeId: converted!.id,
       packageId: converted!.packageId,
       spaceId: converted!.spaceId,
       modelLabel: "other",

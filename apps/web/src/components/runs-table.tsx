@@ -13,7 +13,6 @@ import type { NamedRun } from "../hooks/use-run-agent-name";
 import { useRunLineLink } from "../hooks/use-run-page-href";
 import type { RunsBelow } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
-import { describeExchange, isConversationLine, runRowKey } from "../lib/run-conversation";
 import { shownRunNumber } from "../lib/run-title";
 import { describeSubRuns } from "../lib/sub-runs";
 
@@ -80,10 +79,7 @@ export function RunsTable({
     return [
       number === null ? agent : t("runs.rowLabel", { number, agent }),
       row.kind === "sub" && t("runs.rowLevel", { level: row.level }),
-      !isConversationLine(row.run) &&
-        row.run.sub_runs &&
-        describeSubRuns(row.run.sub_runs, t).sentence,
-      describeExchange(row.run, t)?.words.sentence,
+      row.run.sub_runs && describeSubRuns(row.run.sub_runs, t).sentence,
     ]
       .filter(Boolean)
       .join(", ");
@@ -103,7 +99,7 @@ export function RunsTable({
       error={error}
       empty={empty}
       banner={banner}
-      rowKey={runRowKey}
+      rowKey={({ run }) => run.id}
       // A run whose page would 404 (a deleted agent's) stays static rather than leading nowhere.
       rowHref={({ run }) => lineHref(run)}
       rowLabel={rowLabel}

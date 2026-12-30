@@ -47,8 +47,9 @@ export interface ConversationTurn {
 }
 
 export interface RunContinuation extends Pick<AnswerDoor, "again" | "resends"> {
-  conversationId: string;
-  /** From the run that opened the conversation to the one continued, never empty. */
+  /** The run that opened the exchange. */
+  exchangeId: string;
+  /** From that run to the one continued, never empty. */
   turns: readonly [ConversationTurn, ...ConversationTurn[]];
 }
 
@@ -111,7 +112,7 @@ export async function resolveRunContinuation(
       ...askingColumns,
       packageId: runs.packageId,
       versionRef: runs.versionRef,
-      conversationId: runs.conversationId,
+      exchangeId: runs.exchangeId,
     })
     .from(runs)
     .where(runNamed(scope, previousRunId))
@@ -144,11 +145,11 @@ export async function resolveRunContinuation(
     );
   }
 
-  const conversationId = previous.conversationId ?? previousRunId;
-  const exchange = { id: previousRunId, conversationId };
+  const exchangeId = previous.exchangeId ?? previousRunId;
+  const exchange = { id: previousRunId, exchangeId };
   const turns = await readTurns(scope, exchange, mayContinue, FILE_VALUES);
   if (!turns) throw previousContextUnavailable(previousRunId);
-  return { conversationId, turns, again, resends };
+  return { exchangeId, turns, again, resends };
 }
 
 /**
@@ -169,7 +170,7 @@ async function launchesVersion(
 const FILE_VALUES = sql<string[]>`COALESCE(jsonb_path_query_array(${runs.input},
   '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)`;
 
-type Exchange = { id: string; conversationId: string | null };
+type Exchange = { id: string; exchangeId: string | null };
 
 /**
  * Whether the run and those it continues can all give their context back. Reads none of what they
@@ -191,7 +192,7 @@ export async function isContextWhole(
  */
 async function readTurns<Values>(
   { orgId, spaceId }: SpaceScope,
-  { id: runId, conversationId }: Exchange,
+  { id: runId, exchangeId }: Exchange,
   mayContinue: MayContinue,
   fileValues: SQL<Values>,
 ) {
@@ -240,5 +241,5 @@ async function readTurns<Values>(
     next = row.previousRunId;
   }
   const [opening, ...rest] = turns.reverse();
-  return opening?.runId === (conversationId ?? runId) ? ([opening, ...rest] as const) : null;
+  return opening?.runId === (exchangeId ?? runId) ? ([opening, ...rest] as const) : null;
 }

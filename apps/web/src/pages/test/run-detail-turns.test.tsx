@@ -21,7 +21,8 @@ installSpaStorage({
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
 const { nameOf } = await import("../../test/mount-node.tsx");
-const { continuing, makeConversation } = await import("../../test/run-fixture.ts");
+const { continuing, makeSubRuns } = await import("../../test/run-fixture.ts");
+const { runExchangeKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { libraryItem } = await import("../../test/library-item.ts");
 const { message, runPage } = await import("../../test/run-page.tsx");
 
@@ -126,7 +127,7 @@ describe("the page of a message still running", () => {
       scheduleId: null,
       rootRunId: null,
       previousResponseId: null,
-      conversationId: null,
+      exchangeId: null,
       error: null,
       modelError: null,
       startedAt: null,
@@ -234,32 +235,118 @@ describe("the results of a run that called an external tool", () => {
 });
 
 describe("opening a run", () => {
-  /** The runs opening it marks read; each write leaves `after` of the run. */
-  const reads = async (over: Partial<EnrichedRun>, after: Partial<EnrichedRun> = {}) => {
-    const shown = run({ ...TURN, ...over });
-    await page(shown, { onRead: () => void Object.assign(shown, after) });
+  /** The runs opening the last of `runs` marks read; each write reads it and those above it. */
+  const reads = async (runs: EnrichedRun[], shown: Parameters<typeof view>[1] = {}) => {
+    await view(runs, {
+      onRead: () => runs.forEach((each) => Object.assign(each, { unread: false })),
+      ...shown,
+    });
     return markedRead();
   };
+  const opener = (over: Partial<EnrichedRun> = {}) => message(1, null, over);
+  const last = (over: Partial<EnrichedRun> = {}) => message(3, 2, over);
 
-  it("reads it, and the messages before it that are not", async () => {
-    const conversation = makeConversation({ unread: true });
-    expect(await reads({ unread: true })).toEqual(["run_2"]);
-    // The answer leaves a later message unread: it is not written again.
-    expect(await reads({ unread: false, conversation })).toEqual(["run_2"]);
-    expect(await reads({ unread: false, conversation: makeConversation() })).toEqual([]);
-    expect(await reads({ status: "running", unread: true, conversation })).toEqual([]);
+  it("reads it, and those above it that are not, one another person continued included", async () => {
+    const theirs = () => message(2, 1, { userId: "usr_other" });
+    expect(await reads([opener(), theirs(), last({ unread: true })])).toEqual(["run_3"]);
+    expect(await reads([opener({ unread: true }), theirs(), last()])).toEqual(["run_3"]);
+    expect(await reads([opener(), theirs(), last()])).toEqual([]);
+    expect(await reads([opener({ unread: true }), theirs(), last({ status: "running" })])).toEqual(
+      [],
+    );
   });
 
-  it("reads the notice of a failed message that a later one read, once", async () => {
-    const read = { unread: false, conversation: makeConversation() };
+  it("writes once for a run above that stays unread, and for none past a deleted one", async () => {
+    const runs = () => [opener({ unread: true }), message(2, 1), last()];
+    expect(await reads(runs(), { onRead: () => {} })).toEqual(["run_3"]);
+    const after = last({ previous_response_id: null, previous_run: null });
+    expect(await reads([opener({ unread: true }), after])).toEqual([]);
+  });
+
+  it("reads the runs above the last one once, from the page of another", async () => {
+    const runs = [opener({ unread: true }), message(2, 1), last()];
+    expect(await reads(runs, { at: "run_2" })).toEqual(["run_2"]);
+    const between = [opener(), message(2, 1, { unread: true }), last()];
+    expect(await reads(between, { at: "run_1" })).toEqual(["run_3"]);
+  });
+
+  it("leaves those above unread when the exchange cannot be read", async () => {
+    const runs = [opener({ unread: true }), message(2, 1), last()];
+    expect(await reads(runs, { exchange: "failed" })).toEqual([]);
+  });
+
+  it("reads the notice of a failed run each time it is shown, once", async () => {
     for (const status of ["failed", "timeout"] as const) {
-      expect(await reads({ status, ...read })).toEqual(["run_2"]);
-      const unread = { unread: true, conversation: makeConversation({ unread: true }) };
-      expect(await reads({ status, ...unread }, read)).toEqual(["run_2"]);
-      // A task's notice is read with it.
-      expect(await reads({ status, unread: false, conversation: null })).toEqual([]);
+      const failed = () => [opener(), message(2, 1), last({ status })];
+      expect(await reads(failed())).toEqual(["run_3"]);
+      expect(await reads(failed(), { exchange: "failed" })).toEqual(["run_3"]);
+      expect(await reads([opener({ status, message_field: null })])).toEqual(["run_1"]);
+      expect(await reads([opener({ status, unread: true })])).toEqual(["run_1"]);
     }
-    expect(await reads({ status: "cancelled", ...read })).toEqual([]);
+    expect(await reads([opener(), message(2, 1), last({ status: "cancelled" })])).toEqual([]);
+  });
+});
+
+describe("what a conversation cost, in the panel of a run", () => {
+  const costOf = async (runs: EnrichedRun[], shown: Parameters<typeof view>[1] = {}) => {
+    const text = (await view(runs, shown)).text().replace(/\s/g, " ");
+    return /Coût de la conversation(\S+) \$(\*?)/.exec(text)?.slice(1).join("");
+  };
+  const runs = (over: Partial<EnrichedRun> = {}) => [
+    message(1, null, { cost: 0.01 }),
+    message(2, 1, { cost: 0.02, sub_runs: makeSubRuns({ cost: 0.3 }) }),
+    // Another branch.
+    message(3, 1, { cost: 5 }),
+    message(4, 2, { cost: 0.04, ...over }),
+  ];
+
+  const below = { root_run_id: "run_2", origin_run_id: "run_2", cost: 0.3 };
+  const tree = [message(9, null, below)];
+
+  it("is not said while the thread holds one run, or is not read", async () => {
+    expect(await costOf([message(1, null)])).toBeUndefined();
+    expect(await costOf([message(1, null), message(2, null)])).toBeUndefined();
+    for (const exchange of ["held", "failed"] as const) {
+      expect(await costOf(runs(), { exchange })).toBeUndefined();
+    }
+  });
+
+  it("adds up the runs of the thread shown with their sub-runs, whichever is selected", async () => {
+    for (const at of ["run_2", "run_4"]) {
+      expect(await costOf(runs(), { at, tree })).toBe("0,3700");
+    }
+    expect(await costOf(runs(), { at: "run_3" })).toBe("5,0100");
+  });
+
+  it("is a floor while a run goes, or has no price", async () => {
+    expect(await costOf(runs({ status: "running" }))).toBe("0,3700*");
+    expect(await costOf(runs({ cost: 0, cost_pricing_status: "unpriced" }))).toBe("0,3300*");
+  });
+
+  it("follows the live cost of the run on screen, without a read", async () => {
+    const page = await view(runs({ status: "running" }));
+    page.reads.length = 0;
+    await act(async () =>
+      page.queryClient.setQueryData<EnrichedRun>(
+        runKeys.detail("org_1", "spc_a", "run_4"),
+        (run) => run && { ...run, cost: 0.14 },
+      ),
+    );
+    await page.settle();
+    expect(page.text()).toMatch(/Coût de la conversation0,4700/);
+    expect(page.reads).toEqual([]);
+  });
+
+  it("counts the run on screen, just launched, before its exchange lists it", async () => {
+    const page = await view(runs(), { tree });
+    await act(async () =>
+      page.queryClient.setQueryData<EnrichedRun[]>(runExchangeKeys.of("org_1", "run_1"), (listed) =>
+        listed?.filter(({ id }) => id !== "run_4"),
+      ),
+    );
+    await page.settle();
+    expect(page.parts()).toHaveLength(3);
+    expect(page.text()).toMatch(/Coût de la conversation0,3700/);
   });
 });
 
@@ -301,7 +388,7 @@ describe("« Relancer » on a run that continues another", () => {
   });
 
   it("is refused before the press once that run was deleted, and says why", async () => {
-    const mounted = await page(run({ conversation_id: "run_1" }));
+    const mounted = await page(run({ exchange_id: "run_1" }));
     expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
     expect(mounted.text()).toContain(
       "Le run que celui-ci poursuivait a été supprimé : il ne peut plus être relancé. Lancez un nouveau run.",

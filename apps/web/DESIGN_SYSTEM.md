@@ -887,7 +887,9 @@ picks a model uses this component.
      always in reach. A scroll is better than a lost control, and a « … » menu is not the place for
      a dropdown: a control that is the setting (role, share, default) stays in its own column.
   2. **A row is a link.** The cover link stretches over the row; the named link lives in the name
-     cell.
+     cell, around its whole content. A name cell with a link of its own draws the row's itself
+     (`drawsLink`): `CellIdentity` takes it as `link`, and the other one as `aside`, beside it at the
+     end of the name's line, never inside it.
   3. **Columns resize.** Drag the right edge of a head; a double-click gives the column back its
      declared width. The width is kept per table (its `tableId`) in `localStorage`, never goes under
      the declared one, and the table works without it (`stores/column-widths-store.ts`). Fixed-size
@@ -934,17 +936,17 @@ picks a model uses this component.
     is cut, whole on hover, its duration never. On a line under 20rem the pills keep their figures
     alone and « Inline » leaves its room to the name; in a table under 32rem the tile does too. A
     name of some twenty characters is whole down to level 2.
-  - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`;
-    `everyRun` for a read that counts runs and draws none). The line shows the message the API
-    chose, and says of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`)
-    and, from two runs on, their number (`ExchangePill`: « 2 runs »). From the first run on it
-    unfolds nothing and does not count its sub-runs (`isConversationLine`). It opens that run's
-    page, or the chat for a message of it (`useRunLineLink`: a list's line goes through it, a link
-    that names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
-    filter than « Type » (agent, inline).
-  - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
-    an `ExchangePill`; both share their drawing (`RunCountPill`). An inline run has a name and no
-    number.
+  - **One line is one run**, in every list, a reply included: its status, its duration, its unread dot
+    and, in a table, its cost with its sub-runs (`totalRunCost`). It opens that run's page, or the
+    chat for a message of it (`useRunLineLink`: a list's line goes through it, a link that names one
+    run keeps `useRunPageLink`). A schedule's history unfolds as « Racines » does; the dashboard's
+    rows (`RunRow`) are roots and unfold nothing.
+  - A run that continues another says so at the end of the name's line (`PreviousRunMark`): « Poursuit
+    le run #12 », a link of its own to that run, or plain text where no page opens. Under 28rem it is
+    its icon and the number, the words then being its name and its tooltip; a deleted run has an icon
+    of its own. An unfolded sub-run carries it too, a message to the assistant never.
+  - `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
+    name and no number.
     Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
     nothing is recorded; a sub-run unfolded under its parent leaves it blank.
   - `RunLine` is the one line that ties a run to another page.
@@ -1017,8 +1019,9 @@ picks a model uses this component.
     taller than the view), else at its end, as in the chat. When other runs follow its run, it opens on
     that run, whose top stands under the top of the screen, with nothing of the row above it, or as high
     as the end of the thread allows (the thread at its very top for its first run); and where it is when
-    that top is already on screen. `ThreadSkeleton` stands there while the runs it continues are read:
-    nothing is drawn before where it opens is known. The reader's own scroll takes over (`createThreadScroll`,
+    that top is already on screen. `ThreadSkeleton` stands there while the runs of its exchange are read,
+    those it continues and, once it is over, those that may follow it: nothing is drawn before where it
+    opens is known, and it opens once. A first run in progress waits for nothing. The reader's own scroll takes over (`createThreadScroll`,
     the one controller of its scroll). Until a part comes near the screen its two sides are
     skeletons, and its row already says which run it is; the runs read above, of any height, move
     nothing in view. The focus
@@ -1889,7 +1892,10 @@ The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
 without changing that choice, and once it has slid out the address names none. Its pages are a line
 of the Trace and a file; the address of a line opens its page, unless the link asks for the
-line alone (`RunPageState`). A line takes the place of the one shown: the band stays, with the focus.
+line alone (`RunPageState`). The usage of the Overview says what the run cost, then with its sub-runs,
+then « Coût de la conversation »: every run of the thread shown with its sub-runs, whichever is
+selected, once the thread holds two (`spendOfTurns`). The chat's panel of an agent conversation says
+the same. A line takes the place of the one shown: the band stays, with the focus.
 `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first frame when it
 will be open, with the blocks of the tab it opens on.
 

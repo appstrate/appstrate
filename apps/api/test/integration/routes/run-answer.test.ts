@@ -166,7 +166,7 @@ describe("a question a run asked", () => {
       expect(await runEnded(run.id)).toMatchObject({
         status: "success",
         previousRunId: asked.id,
-        conversationId: asked.id,
+        exchangeId: asked.id,
         versionRef: "1.0.0",
         input: null,
       });

@@ -122,8 +122,8 @@ acts for the owner or is refused.
   (`RESPONSES_API.md`): a client of that format talks to it unmodified, as its owner, and gets the
   instructions, the memory and the integrations of its own list, as on a schedule. A schedule and a
   launch give their request in `message` too, which its runs return as their `message_field`. It is
-  talked to in the chat: whatever its manifest names, `of_assistant` keeps those runs out of the
-  run conversations (`in_conversation`). Such a run can ask with `ask_user` too, and ends on its
+  talked to in the chat: whatever its manifest names, a run with `of_assistant` takes no message on its
+  page (`takesMessages`, `lib/run-exchange.ts`). Such a run can ask with `ask_user` too, and ends on its
   question.
 
 ## Memory

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Exchange, MessageRun } from "../../hooks/use-run-conversation";
+import type { Exchange, MessageRun } from "../../hooks/use-run-exchange";
 import { branchTo, conversationThread, type ConversationTurn } from "../../lib/conversation-thread";
 import { useDrawnEnd, useHeldEnd } from "./thread-drafts";
 

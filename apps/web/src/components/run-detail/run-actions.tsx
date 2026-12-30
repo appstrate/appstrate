@@ -12,7 +12,7 @@ import { useReplyToRun } from "../../hooks/use-reply-to-run";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { useChatPath, useCurrentSpaceId, useStudioPath } from "../../hooks/use-scope";
 import { chatStartRest, type SpaceId } from "../../lib/addresses";
-import { mayDiscuss } from "../../lib/run-conversation";
+import { mayDiscuss } from "../../lib/run-exchange";
 import { gaveAnswer, replayLaunch } from "../../lib/run-launch";
 import { turnReplayRefusal } from "../../lib/run-turns";
 import { authStore } from "../../stores/auth-store";

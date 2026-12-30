@@ -769,7 +769,7 @@ describe("run MCP server", () => {
         organization: { id: ctx.orgId, name: "Run Tools" },
         space: { id: ctx.defaultSpaceId, name: "Default", personal: false },
         chat_session: { id: "chs_ada", url: `${ORIGIN}/o/${ctx.orgId}/s/all/chat/chs_ada` },
-        conversation_id: "run_ada",
+        exchange_id: "run_ada",
         schedule: null,
       });
     });
@@ -802,7 +802,7 @@ describe("run MCP server", () => {
             id: "chs_tree",
             url: `${ORIGIN}/o/${ctx.orgId}/s/all/chat/chs_tree`,
           },
-          conversation_id: id,
+          exchange_id: id,
           schedule: null,
         });
       }
@@ -956,22 +956,22 @@ describe("run MCP server", () => {
       const second = await seedRunningRun({
         userId: other.user.id,
         previousRunId: first.id,
-        conversationId: first.id,
+        exchangeId: first.id,
       });
       expect(await contextOf(second)).toMatchObject({
         person: { type: "user", id: other.user.id, email: other.user.email, role: "member" },
-        conversation_id: "run_first",
+        exchange_id: "run_first",
       });
       const key = await seedApiKey({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId });
       const third = await seedRunningRun({
         apiKeyId: key.id,
         previousRunId: second.id,
-        conversationId: first.id,
+        exchangeId: first.id,
       });
       expect(await contextOf(third)).toMatchObject({
         launched_by: "api_key",
         person: null,
-        conversation_id: "run_first",
+        exchange_id: "run_first",
       });
     });
 

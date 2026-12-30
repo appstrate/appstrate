@@ -6,10 +6,11 @@ import { useStore } from "zustand";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
+import { takesWords } from "../../lib/run-said";
 import { createThreadScroll } from "../../lib/thread-scroll";
 import { ThreadSkeleton } from "../loading-skeletons";
 import { RunsReadError } from "../runs-read-error";
@@ -62,7 +63,7 @@ export function RunThread({
     if (launched && !selected) scroll.follow(true);
   }, [launched, selected, scroll]);
 
-  const { runs, loading, failure, known, followed, turns, last } = thread;
+  const { runs, loading, failure, known, turns, last } = thread;
   const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;
   const { spaceId, status, answered } = opened;
   const host = useNestedRunHost(spaceId, undefined);
@@ -76,11 +77,14 @@ export function RunThread({
   };
 
   // Where it opens is known with the runs of its exchange.
-  if (loading) return <ThreadSkeleton numbered={!!selected} />;
+  if (loading) {
+    const wordless = last.exchange_id === null && !takesWords(last);
+    return <ThreadSkeleton numbered={!!selected} wordless={wordless} />;
+  }
 
   const waits = status === "input_required" && !answered;
-  // As in the chat, but for a run that others follow, or may.
-  const passed = !!selected && (opened !== last || followed);
+  // As in the chat, but for a run that others follow, or may: they could not be read.
+  const passed = !!selected && (opened !== last || !!failure);
 
   return (
     <ThreadScroller

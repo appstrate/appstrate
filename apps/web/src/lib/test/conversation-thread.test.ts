@@ -18,7 +18,7 @@ const rows = (text: string) =>
       return {
         id,
         previous_response_id: previous || null,
-        conversation_id: previous === undefined ? null : "a",
+        exchange_id: previous === undefined ? null : "a",
       };
     })
     .reverse();

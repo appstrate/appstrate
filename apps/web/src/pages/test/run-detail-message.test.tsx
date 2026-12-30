@@ -11,7 +11,7 @@ installSpaStorage({ location: { pathname: "/", origin: "http://localhost" } });
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { RunDetailPage } = await import("../run-detail.tsx");
-const { runKeys } = await import("../../lib/query-keys.ts");
+const { runExchangeKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { makeNotification } = await import("../../test/notification-fixture.ts");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { failRead, memberSpaceClient, renderInSpace, testSpace } =
@@ -43,6 +43,7 @@ function page(
   const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "agents:read"])]);
   const run = makeRun({ id: "run_1", spaceId: "spc_a", packageId: "@acme/worker" });
   queryClient.setQueryData(runKeys.detail("org_1", "spc_a", "run_1"), run);
+  queryClient.setQueryData(runExchangeKeys.of("org_1", "run_1"), [run]);
   if (spanning) {
     queryClient.setQueryData(
       ["get", "/api/orgs/{orgId}/runs/{id}", { params: { path: { orgId: "org_1", id: "run_1" } } }],

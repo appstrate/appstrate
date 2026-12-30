@@ -13,7 +13,7 @@ import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import { useAnswerRun, useCancelRun } from "../../hooks/use-mutations";
 import { useWritesInChat } from "../../hooks/use-permissions";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useChatPath } from "../../hooks/use-scope";
 import { errorMessage } from "../../lib/mutation-error";
 import { answeredUnseen } from "../../lib/run-answer";

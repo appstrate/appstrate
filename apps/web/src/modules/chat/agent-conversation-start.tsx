@@ -17,7 +17,7 @@ import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useRun } from "../../hooks/use-runs";
 import { useChatPath, useCurrentSpaceId } from "../../hooks/use-scope";
 import { isQueryInFlight } from "../../lib/query-state";
-import { mayDiscuss } from "../../lib/run-conversation";
+import { mayDiscuss } from "../../lib/run-exchange";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 
 interface Start {

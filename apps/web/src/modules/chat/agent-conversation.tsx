@@ -38,7 +38,7 @@ import { isUnreadable } from "../../api/errors";
 import { ReadSpaceProvider } from "../../hooks/read-space";
 import { refreshChatSession } from "../../hooks/use-global-run-sync";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useExchange } from "../../hooks/use-run-conversation";
+import { useExchange, useThreadSpend } from "../../hooks/use-run-exchange";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";
@@ -196,6 +196,7 @@ function ConversationFrame({
         conversation={conversation}
         panel={panel}
         runId={panel.pickedRunId ?? lastId}
+        lastId={lastId}
       />
     </>
   );
@@ -206,10 +207,13 @@ function ConversationPanel({
   conversation: { agent },
   panel,
   runId,
+  lastId,
 }: {
   conversation: AgentConversationRow;
   panel: AgentConversationPanel;
   runId: string;
+  /** The run its thread ends on. */
+  lastId: string;
 }) {
   const { t } = useTranslation("agents");
   const agentName = useConversationAgentName();
@@ -238,7 +242,7 @@ function ConversationPanel({
   const title = t("run.breadcrumb", { number: run.runNumber });
   return (
     <RunSidePanel panel={panel} run={run} agent={named} title={title}>
-      <ConversationRunTab key={runId} run={run} title={title} panel={panel} />
+      <ConversationRunTab key={runId} run={run} lastId={lastId} title={title} panel={panel} />
     </RunSidePanel>
   );
 }
@@ -246,14 +250,17 @@ function ConversationPanel({
 /** Mounted while the panel is drawn: what is closed reads nothing. */
 function ConversationRunTab({
   run,
+  lastId,
   title,
   panel,
 }: {
   run: EnrichedRun;
+  lastId: string;
   title: string;
   panel: AgentConversationPanel;
 }) {
   const view = useRunView(run, { memories: true });
+  const threadSpend = useThreadSpend(view.run, lastId);
   const [turns, setTurns] = useState(false);
   const { state, dispatch, filter } = panel;
   // As from the thread: the panel's state follows no address here, which would tell it the run.
@@ -263,6 +270,7 @@ function ConversationRunTab({
     <RunTab
       tab={panel.tab}
       view={view}
+      threadSpend={threadSpend}
       title={title}
       turnsDetail={{ open: turns, onOpen: () => setTurns(true), onClose: () => setTurns(false) }}
       trace={{ key: filter ?? "", opening: { filter }, over: lineRead(state, run.id) }}
