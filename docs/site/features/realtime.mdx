@@ -112,7 +112,7 @@ On `/api/realtime/runs` you receive the channels you are allowed to read: `run_u
 | `run_update`          | A run row changes: created, started, finished.                                |
 | `run_metric`          | The running cost and token totals change (throttled per run).                 |
 | `connection_update`   | An integration connection of yours is created, updated or deleted.            |
-| `chat_session_update` | One of your chat sessions changed.                                            |
+| `chat_session_update` | A conversation of your chat list changed, with your assistant or an agent.    |
 | `ping`                | Keep-alive, sent on connect and after 30 seconds without a frame. Empty data. |
 
 There is no separate `result` event. The result is on the run: fetch `GET /api/runs/{id}` once the status is terminal. A run's progress (its messages, tool calls and steps) is its [transcript](#transcript-stream).

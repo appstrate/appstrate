@@ -8,8 +8,11 @@
 
 import { and, eq, exists, isNotNull, isNull, not, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import type { Actor } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
+import type { EnrichedRun } from "@appstrate/shared-types";
+import { actorOwns } from "./actor.ts";
 
 /** The id of the run that opened the conversation, which may be deleted. */
 export const conversationKey = sql<string>`coalesce(${runs.conversationId}, ${runs.id})`;
@@ -17,6 +20,44 @@ export const conversationKey = sql<string>`coalesce(${runs.conversationId}, ${ru
 /** The runs whose {@link conversationKey} is `key`, in the form the indexes answer. */
 export function runsOfConversation(key: string | AnyPgColumn): SQL {
   return or(and(eq(runs.id, key), isNull(runs.conversationId)), eq(runs.conversationId, key))!;
+}
+
+/**
+ * What of a run says who may go on with its exchange by messages, named as a read gives it, for a
+ * select on `runs` that joins `packages`.
+ */
+export const messagedRunColumns = {
+  message_field: runs.messageField,
+  packageId: runs.packageId,
+  package_ephemeral: sql<boolean>`coalesce(${packages.ephemeral}, false)`,
+  runOrigin: runs.runOrigin,
+  client_tools: runs.clientTools,
+  of_assistant: runs.ofAssistant,
+  root_run_id: runs.rootRunId,
+  origin_chat_session_id: runs.originChatSessionId,
+  message_session_id: runs.messageSessionId,
+  userId: runs.userId,
+  endUserId: runs.endUserId,
+};
+type MessagedRun = Pick<EnrichedRun, keyof typeof messagedRunColumns>;
+
+/** Whether `actor` may go on with the exchange of `run` by messages, as far as the run says. */
+export function takesMessages<R extends MessagedRun>(
+  actor: Actor | null,
+  run: R,
+): run is R & { message_field: string; packageId: string } {
+  return (
+    run.message_field !== null &&
+    run.packageId !== null &&
+    !run.package_ephemeral &&
+    run.runOrigin !== "remote" &&
+    run.client_tools === null &&
+    !run.of_assistant &&
+    run.root_run_id === null &&
+    run.origin_chat_session_id === null &&
+    run.message_session_id === null &&
+    actorOwns(actor, run)
+  );
 }
 
 /**

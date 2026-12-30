@@ -24,6 +24,7 @@ import {
   initialInputValues,
   inputValuesPatch,
   launchInput,
+  messageValues,
   toggleInputLock,
   changedInputValues,
   storedInputValues,
@@ -313,6 +314,25 @@ describe("launchInput", () => {
 
   it("is one object per detail, so a memoized partition holds", () => {
     expect(launchInput(detailInput)).toBe(launchInput(detailInput));
+  });
+});
+
+describe("messageValues", () => {
+  it("fills a required field as the person does, over what its form fills in", () => {
+    const input = {
+      ...WRAPPER,
+      values: {},
+      locked_fields: [],
+      in_force: { values: {}, sources: {} },
+    };
+    const content = { message: "", files: [], filled: { query: "a", folder: "b" } };
+    expect(
+      messageValues(
+        input,
+        { text: "message", asked: ["query"] },
+        { ...content, settings: { query: "c" } },
+      ),
+    ).toEqual({ query: "c" });
   });
 });
 

@@ -7,9 +7,12 @@ import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 import { agentLaunchRefusal } from "../../hooks/use-agent-readiness";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
-import { usePermissions } from "../../hooks/use-permissions";
+import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
-import { useChatPath, useCurrentSpaceId } from "../../hooks/use-scope";
+import { useCanReach } from "../../hooks/use-can-reach";
+import { useChatPath, useCurrentSpaceId, useStudioPath } from "../../hooks/use-scope";
+import { chatStartRest, type SpaceId } from "../../lib/addresses";
+import { mayDiscuss } from "../../lib/run-conversation";
 import { gaveAnswer, replayLaunch } from "../../lib/run-launch";
 import { turnReplayRefusal } from "../../lib/run-turns";
 import { authStore } from "../../stores/auth-store";
@@ -19,9 +22,8 @@ import { DeedSkeleton } from "../skeleton-line";
 import { RunHeaderActions } from "./run-header-actions";
 
 /**
- * What the reader does to a run from the head of its page: open its conversation, reply, re-run,
- * cancel. Keyed by the run:
- * what one was asked for, or refused, is not the next one's.
+ * What the reader does to a run from the head of its page: go to the chat with it, reply, re-run,
+ * cancel. Keyed by the run: what one was asked for, or refused, is not the next one's.
  */
 export function RunActions({
   run,
@@ -47,6 +49,23 @@ export function RunActions({
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
   const chat = useChatPath();
+  const studio = useStudioPath();
+  const canReach = useCanReach();
+  const writesInChat = useWritesInChat();
+  // The reader's conversation with its agent it is a message of, else the one it may start.
+  const withAgent = run.agent_conversation_id
+    ? { href: chat(run.agent_conversation_id), label: t("run.openInChat") }
+    : writesInChat && mayDiscuss(run)
+      ? {
+          href: studio(chatStartRest(run.id), run.spaceId as SpaceId),
+          label: t("run.discussInChat"),
+        }
+      : undefined;
+  const toChat = run.message_session_id
+    ? { href: chat(run.message_session_id, "all"), label: t("run.openConversation") }
+    : withAgent && canReach(withAgent.href)
+      ? withAgent
+      : undefined;
   const isRunning = !isTerminalRunStatus(run.status);
   const reviewsInput = canReadAgent && !gaveAnswer(run);
 
@@ -72,7 +91,7 @@ export function RunActions({
   return (
     <>
       <RunHeaderActions
-        conversationHref={run.message_session_id ? chat(run.message_session_id, "all") : undefined}
+        toChat={toChat}
         onReply={run.can_reply ? () => reply.mutate(run.id) : undefined}
         replyPending={reply.isPending}
         canRerun={canRerun}
@@ -84,9 +103,9 @@ export function RunActions({
         cancelPending={cancelRun.isPending}
         onRerun={() => {
           if (reviewsInput) setRerunRequested(true);
-          // The API conceals resolved input from runners, and an answer is given again as it was:
-          // replay that snapshot server-side, keeping its parameters.
-          else launcher.launch(replayLaunch(run, agent?.home_writable, null), spaceId);
+          // A runner is served only part of the input, which a form would send as the whole, and an
+          // answer is given again as it was: the server replays the run's own.
+          else launcher.launch(replayLaunch(run, agent?.home_writable), spaceId);
         }}
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}
       />

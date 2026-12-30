@@ -185,7 +185,7 @@ describe("RunSnapshotInspector — the run's facts", () => {
           },
         ]),
       });
-    const refused = "ne donne pas accès aux valeurs d’entrée de ce run";
+    const refused = "ne donne pas accès à toutes les valeurs d’entrée de ce run";
     const none = agentsFr["run.snapshotNoInput"];
     const bare = { spaceId: "spc_a", input: null, file_counts: { input: 0, output: 0 } };
 

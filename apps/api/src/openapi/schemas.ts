@@ -1999,9 +1999,10 @@ export const schemas = {
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
     // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt`,
-    // `final_message` (added by `getRunFull`), `can_reply`, `can_message` and `question` are detail-only and stay optional. Keeping this
-    // list exhaustive lets the SPA consume the generated `Run` type with no
-    // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
+    // `final_message` (added by `getRunFull`), `can_reply`, `can_message`,
+    // `agent_conversation_id` and `question` are detail-only and stay optional. Keeping this list
+    // exhaustive lets the SPA consume the generated `Run` type with no cast and lets verify-openapi
+    // step 7 guard it against `EnrichedRun` drift.
     required: [
       "id",
       "packageId",
@@ -2094,7 +2095,7 @@ export const schemas = {
         type: ["object", "null"],
         additionalProperties: true,
         description:
-          "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way.",
+          "The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. A field they left at its default, or at the value of a run they replayed and had not given there, is not one they gave. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way.",
       },
       client_tools: {
         type: ["array", "null"],
@@ -2336,7 +2337,12 @@ export const schemas = {
       can_message: {
         type: "boolean",
         description:
-          "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a text alone: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and a value for `message_field` only. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here or needs a value besides the message (a file is never required), and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.",
+          "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and the text in `message_field`. The agent may require other fields that have no value yet, which that launch gives too: they are read from its `input`, as for any launch. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.",
+      },
+      agent_conversation_id: {
+        type: ["string", "null"],
+        description:
+          "Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A run a conversation started from is not one of its messages. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space.",
       },
       question: {
         type: ["object", "null"],
@@ -4299,6 +4305,7 @@ const {
   final_message: _finalMessage,
   can_reply: _canReply,
   can_message: _canMessage,
+  agent_conversation_id: _agentConversationId,
   question: _question,
   ...runListRowProperties
 } = schemas.Run.properties;

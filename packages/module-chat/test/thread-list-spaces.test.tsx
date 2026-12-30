@@ -13,18 +13,26 @@ import { SidebarProvider } from "@appstrate/ui/components/sidebar";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
 import { ChatConversationList } from "../src/ui/thread-list.tsx";
 import { ChatTransportProvider } from "../src/ui/runtime-context.ts";
-import { sessionsQueryKey, type SessionsCache, type SessionSummary } from "../src/ui/sessions.ts";
+import {
+  sessionsQueryKey,
+  type ListedConversation,
+  type SessionsCache,
+  type SessionSummary,
+} from "../src/ui/sessions.ts";
 import { transportOf } from "./fake-request.ts";
-import { sessionRow } from "./test-host.ts";
+import { agentConversations, agentConversationRow, sessionRow } from "./test-host.ts";
 
-const sessions = [
+const sessions: ListedConversation[] = [
   sessionRow({ id: "chs_1", spaceId: null, space_ids: ["spc_a"] }),
   sessionRow({ id: "chs_2", spaceId: null, space_ids: ["spc_a", "spc_b"] }),
   sessionRow({ id: "chs_3", spaceId: null, space_ids: [] }),
 ];
 
 /** The list under `filter` (`null`: « Tous les espaces »), seeded with `rows`, for a writer or a reader. */
-function render(filter: string | null, { write = true, rows = sessions } = {}): string {
+function render(
+  filter: string | null,
+  { write = true, rows = sessions, conversations = agentConversations } = {},
+): string {
   const transport = transportOf(() => ({ "X-Org-Id": "org_1" }), filter);
   const qc = new QueryClient();
   qc.setQueryData<SessionsCache>(sessionsQueryKey("org_1", filter), {
@@ -38,6 +46,8 @@ function render(filter: string | null, { write = true, rows = sessions } = {}): 
           <ChatTransportProvider value={transport}>
             <ChatConversationList
               activeId={null}
+              agentConversations={conversations}
+              RenameModal={() => null}
               t={(key) => key}
               can={(permission) => write || permission !== "chat:write"}
               renderSpaces={(ids, options) => (
@@ -63,7 +73,7 @@ const MODES = [
 
 describe("a conversation row's status", () => {
   const status = (over: Partial<SessionSummary>) => {
-    const html = render(null, { rows: [{ ...sessions[0]!, ...over }] });
+    const html = render(null, { rows: [sessionRow(over)] });
     return (["generating", "unread"] as const)
       .filter((key) => html.includes(`aria-label="threads.${key}"`))
       .map(String)
@@ -100,3 +110,56 @@ for (const [who, write] of [
     });
   });
 }
+
+describe("the row of a conversation with an agent", () => {
+  const html = render(null, {
+    rows: [
+      sessionRow({ title: "Budget" }),
+      agentConversationRow({ spaceId: "spc_b", unread: true }),
+      agentConversationRow({ id: "chs_10", title: null, runNumber: 12, generating: true }),
+      agentConversationRow({
+        id: "chs_11",
+        title: "Orpheline",
+        agent: { packageId: null, display_name: null, icon: null, color: null },
+      }),
+    ],
+  });
+  const [assistant, named, unnamed, orphan] = html.split('data-sidebar="menu-item"').slice(-4) as [
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  it("stands among those with the assistant, in the order served", () => {
+    expect(assistant).toContain("Budget");
+    expect(named).toContain("Contrat Dupont");
+    expect(unnamed).toContain("run 12");
+    expect(orphan).toContain("Orpheline");
+  });
+
+  it("leads with its agent's tile, which one with the assistant has not", () => {
+    expect(named).toContain("bg-identity-");
+    expect(orphan).toContain("lucide-bot");
+    expect(assistant).not.toMatch(/bg-identity-|lucide-bot/);
+  });
+
+  it("closes with the tile of its space, then its state", () => {
+    expect(named).toContain('data-spaces="spc_b" data-tiles-only=""');
+    expect(named).toContain('aria-label="threads.unread"');
+    expect(unnamed).toContain('aria-label="threads.generating"');
+    expect(orphan).not.toMatch(/threads\.(unread|generating)/);
+  });
+
+  it("has a « … » of actions for who writes, and for a reader when its runs open", () => {
+    const actions = (write: boolean, runLink = agentConversations.runLink) =>
+      render(null, {
+        write,
+        rows: [agentConversationRow()],
+        conversations: { ...agentConversations, runLink },
+      }).includes('aria-label="threads.actions.openFor"');
+    expect(actions(true)).toBe(true);
+    expect(actions(false)).toBe(false);
+    expect(actions(false, () => <a href="/runs" />)).toBe(true);
+  });
+});

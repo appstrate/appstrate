@@ -19,8 +19,6 @@ import { joinSpace, registerUser } from "../../helpers/seed.ts";
 
 const form = (page: Page) => page.getByTestId("run-question");
 const parts = (page: Page) => page.getByRole("main").getByRole("article");
-const following = (page: Page) =>
-  page.getByRole("button", { name: /^Afficher les? .*runs? suivants?$/ });
 const answer = (page: Page) => page.getByRole("button", { name: "Répondre", exact: true });
 
 test("from the notification to the answer, then to the next run and the next message", async ({
@@ -100,19 +98,10 @@ test("from the notification to the answer, then to the next run and the next mes
 
     // The page of the run that asked keeps the card, filled in, and shows its answer under it.
     await page.goto(at.studio(runRest(agent, asking)));
-    await expect(parts(page)).toHaveCount(1);
+    await expect(parts(page)).toHaveCount(3);
     await expectOutOfUse(form(page), height);
     await expect(form(page).getByRole("radio", { name: /^Clients/ })).toBeChecked();
-    // Under the card, the button may be out of view: the click would scroll to it.
-    await following(page).scrollIntoViewIfNeeded();
-    const cardTop = (await form(page).boundingBox())!.y;
-    await following(page).click();
-    await expect(parts(page)).toHaveCount(3);
-    // The button pressed is gone: a keyboard goes on from the run it brought, drawn in its place.
-    await expect(parts(page).nth(1)).toBeFocused();
-    await expect(parts(page).nth(1)).toBeInViewport();
     await expect(parts(page).nth(1)).toContainText("Rangé dans Clients.");
-    expect((await form(page).boundingBox())!.y).toBeCloseTo(cardTop, 0);
   });
 });
 
@@ -177,7 +166,6 @@ test("answered elsewhere while it is being filled in, its page shows that answer
     expect(elsewhere.status(), await elsewhere.text()).toBe(201);
     await expectOutOfUse(form(page), height);
     await expect(form(page).getByRole("textbox")).toHaveValue("");
-    await following(page).click();
     await expect(parts(page).nth(1)).toContainText("Passé, sans réponse.");
   });
 });
@@ -210,7 +198,6 @@ test("answered elsewhere as this page answers, the click says so and that answer
     expect(refused).toBe(409);
     await expectOutOfUse(form(page));
     await expect(form(page).getByRole("textbox")).toHaveValue("octobre.pdf");
-    await following(page).click();
     await expect(parts(page).nth(1)).toContainText("octobre.pdf");
   });
 });
@@ -235,7 +222,6 @@ test("an answer the server took is shown, though nothing came back of it", async
     await answer(page).click();
     await expectOutOfUse(form(page));
     await expect(form(page).getByRole("textbox")).toHaveValue("factures-2026.pdf");
-    await following(page).click();
     await expect(parts(page).nth(1)).toContainText("factures-2026.pdf");
   });
 });
@@ -311,6 +297,7 @@ test("a message refused for want of a chosen connection leaves again at its read
     });
     await page.goto(addressesOf(org).studio(runRest(agent, run)));
     await page.getByRole("textbox", { name: "Message à Rangement" }).fill("Et maintenant ?");
+    await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toBeEnabled();
     await page.keyboard.press("Enter");
     await page.getByTestId(`member-pick-edit-${integration}`).click();
     await page.getByTestId(`member-pick-option-${first}`).click();

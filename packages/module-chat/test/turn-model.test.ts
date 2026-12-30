@@ -14,7 +14,7 @@ import {
   turnConnectionLabel,
   turnModelId,
   turnModelLabel,
-  turnModelSentenceKey,
+  turnModelFailed,
 } from "../src/ui/turn-model.ts";
 import { assistantEntry, threadOf, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
@@ -71,17 +71,13 @@ describe("reading a turn's model", () => {
 
   it("says a failed turn failed with its model, not that the model answered", () => {
     // The `turn_end` closes failed turns too, and is read the same after a reload.
-    expect(turnModelSentenceKey(reply(OPUS))).toBe("model.answeredBy");
-    expect(turnModelSentenceKey(reply(OPUS, { finish_reason: "error" }))).toBe("model.failedWith");
+    expect(turnModelFailed(reply(OPUS))).toBe(false);
+    expect(turnModelFailed(reply(OPUS, { finish_reason: "error" }))).toBe(true);
     // Same verdict as the error alert under it (`turnFailed`): a turn cut by
     // the deadline while failing failed; one that simply ran out of clock did not.
     expect(
-      turnModelSentenceKey(
-        reply(OPUS, { finish_reason: "deadline", error_category: "rate_limited" }),
-      ),
-    ).toBe("model.failedWith");
-    expect(turnModelSentenceKey(reply(OPUS, { finish_reason: "deadline" }))).toBe(
-      "model.answeredBy",
-    );
+      turnModelFailed(reply(OPUS, { finish_reason: "deadline", error_category: "rate_limited" })),
+    ).toBe(true);
+    expect(turnModelFailed(reply(OPUS, { finish_reason: "deadline" }))).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import type { SpaceGrant } from "../lib/package-permissions.ts";
 import { useAddress, useCurrentSpaceId } from "./use-scope.ts";
 import { grantsInRowSpace, permissionSetReady } from "../lib/space-lists.ts";
 import type { OrgRole } from "@appstrate/shared-types";
+import { chatActsIn } from "@appstrate/core/chat-contract";
 import type { CorePermission } from "@appstrate/core/permissions";
 import { hasFullOrgAccess } from "../lib/org-role.ts";
 
@@ -91,6 +92,12 @@ export function useSpaceGrant(spaceId: string | null | undefined): SpaceGrant | 
     personal: space.personal,
     access: space.access,
   };
+}
+
+/** Whether the caller may send from the chat in the working space, as the server judges it. */
+export function useWritesInChat(): boolean {
+  const grant = useSpaceGrant(useCurrentSpaceId());
+  return !!grant && chatActsIn(grant.permissions);
 }
 
 /** Whether `permission` holds in a row's space (`spaceId`; the working space's when absent). */

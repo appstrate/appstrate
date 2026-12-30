@@ -38,6 +38,23 @@ export async function waitsOn(blockerPid: number, waiters = 1): Promise<void> {
   throw new Error("the concurrent write never waited on the blocker");
 }
 
+/**
+ * Resolves once `n` transactions wait for a lock, whoever holds it. Of this database: the other test
+ * processes have theirs on the same server.
+ */
+export async function waiting(n: number): Promise<void> {
+  for (let left = 500; left > 0; left -= 1) {
+    const [row] = toRows<{ n: number }>(
+      await db.execute(sql`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`),
+    );
+    if (row!.n >= n) return;
+    await Bun.sleep(10);
+  }
+  throw new Error(`${n} transactions never waited`);
+}
+
 /** Transactions a test holds open. `releaseAll` in `afterEach`: a failed test would hold the base. */
 export function heldTransactions() {
   let open: (() => Promise<void>)[] = [];

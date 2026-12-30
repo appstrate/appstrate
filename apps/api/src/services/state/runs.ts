@@ -2,6 +2,7 @@
 
 import type { LaunchOrigin } from "../../lib/internal-dispatch.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { RunLaunchedStepData, TranscriptEntryBody } from "@appstrate/core/transcript";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
 import {
@@ -70,6 +71,7 @@ import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
 import { notifyRunMetric } from "@appstrate/db/notify";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { extractFileIds } from "@appstrate/core/file-uri";
+import { asRecord } from "@appstrate/core/safe-json";
 import { getEnv } from "@appstrate/env";
 import { logger } from "../../lib/logger.ts";
 import { listResponse } from "@appstrate/core/list-query";
@@ -83,7 +85,7 @@ import {
   type Tx,
 } from "../../lib/db-helpers.ts";
 import { orgOrSystemFilter } from "../../lib/package-helpers.ts";
-import { type Actor, actorFilter } from "../../lib/actor.ts";
+import { type Actor, actorFilter, actorOwns } from "../../lib/actor.ts";
 import { ownConversation } from "../../lib/own-conversation.ts";
 import { runReadCondition, type MessageReader } from "../../lib/run-visibility.ts";
 import { inIds } from "../../lib/sql-lists.ts";
@@ -102,6 +104,13 @@ import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
 import { VERSION_SELECTOR_DRAFT } from "../agent-version-resolver.ts";
+import {
+  deleteAgentConversations,
+  holdConversation,
+  moveConversation,
+  type ConversationMove,
+  type HeldConversation,
+} from "../agent-conversations.ts";
 import { assertSameRequest, awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
   continuedRunId,
@@ -212,6 +221,7 @@ const enrichedRunColumns = {
   scheduleId: runs.scheduleId,
   status: runs.status,
   input: runs.input,
+  authoredFields: runs.authoredFields,
   clientTools: runs.clientTools,
   result: runs.result,
   artifacts: runs.artifacts,
@@ -483,19 +493,35 @@ function projectIntegrationsUnbound(
   );
 }
 
+/**
+ * The input of a run as `actor` reads it. It holds what the author, the space or a schedule set, and
+ * the placement's current locks cannot protect past values after an unlock or a reinstall: without
+ * `agents:read` a registered agent's is hidden, but for what the person wrote themselves
+ * (`runs.authored_fields`). An inline run's is entirely its caller's.
+ */
+function readableInput(
+  { run, packageEphemeral }: EnrichedRunRow,
+  actor: Actor | null,
+  canReadAgentInput: boolean,
+): RunProjection["input"] {
+  if (canReadAgentInput || packageEphemeral === true) return run.input;
+  if (!actorOwns(actor, run)) return null;
+  const own = Object.entries(asRecord(run.input)).filter(([field]) =>
+    run.authoredFields?.includes(field),
+  );
+  return own.length > 0 ? Object.fromEntries(own) : null;
+}
+
 function mapEnrichedRun(
   r: EnrichedRunRow,
+  actor: Actor | null,
   canReadAgentInput: boolean,
   relatives: RunRelatives,
 ): EnrichedRun {
   const snapshot = readResolvedConnections(r.run.resolvedConnections);
   return {
     ...runRowToWireDto(r.run),
-    // Resolved input includes editor-imposed values. The placement's current locks
-    // cannot protect historical values after an unlock or reinstall, so readers
-    // without agents:read get no registered-agent input. Inline input is entirely
-    // caller-provided. Storage remains complete for execution and server-side rerun.
-    input: canReadAgentInput || r.packageEphemeral === true ? r.run.input : null,
+    input: readableInput(r, actor, canReadAgentInput),
     user_name: r.userName ?? null,
     end_user_name: r.endUserName ?? null,
     api_key_name: r.apiKeyName ?? null,
@@ -738,11 +764,13 @@ export async function refuseReservedForDeletion(
   if (await isOrgDeletionReserved(executor, orgId)) throw orgDeletingError();
 }
 
-interface CreateRunParams {
+export interface CreateRunParams {
   id: string;
   packageId: string;
   actor: Actor | null;
   input: Record<string, unknown> | null;
+  /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
+  authoredFields?: string[] | null;
   /**
    * Existing durable files referenced by the run input, locked, revalidated in
    * the org (each in its own space) and linked to the new run in the run
@@ -858,6 +886,10 @@ interface CreateRunParams {
   clientTools?: readonly ClientTool[] | undefined;
   /** What its transcript opens on, before anything its loop records. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
+  /** See `RunPipelineParams.answer`. */
+  answer?: QuestionOutcome | undefined;
+  /** See `RunPipelineParams.conversation`. */
+  conversation?: ConversationMove | undefined;
 }
 
 /** A tree root's living (`pending`/`running`) descendants, at most; its depth is unbounded. */
@@ -940,7 +972,7 @@ async function assertTurnsStored(
 }
 
 /**
- * What a launch continues, judged again in the run's transaction. A run that asked is held, so that
+ * The run a launch continues, judged again in the run's transaction. One that asked is held, so that
  * of two launches that answer it one alone goes through; the conversation that launches this run is
  * held before it, as the INSERT would hold it after.
  */
@@ -956,7 +988,6 @@ async function holdContinuation(
   continuation: RunContinuation,
   chatSessionId: string | null,
 ): Promise<void> {
-  await assertTurnsStored(tx, scope, continuation);
   const { again, resends } = continuation;
   const { runId, status } = continuedTurn(continuation);
   if (status !== "input_required") return;
@@ -1094,8 +1125,12 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
 
     // Before the files: the deletion of a conversation holds its messages, then what they hold.
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
-    if (params.continuation) {
-      await holdContinuation(tx, scope, params, params.continuation, origin.conversationId);
+    const { continuation } = params;
+    let held: HeldConversation | null = null;
+    if (continuation) {
+      await assertTurnsStored(tx, scope, continuation);
+      held = await holdConversation(tx, scope, params, continuation);
+      await holdContinuation(tx, scope, params, continuation, origin.conversationId);
     }
 
     const consumedFileIds = params.consumedFileIds ?? [];
@@ -1128,6 +1163,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     await acquireRunNumberLock(tx, scope, packageId);
     const runNumber = await nextRunNumber(tx, scope, packageId);
 
+    const startedAt = new Date();
     await tx.insert(runs).values({
       id,
       packageId,
@@ -1138,7 +1174,8 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       status: "pending",
       toolCallCount: 0,
       input,
-      startedAt: new Date(),
+      authoredFields: params.authoredFields ?? null,
+      startedAt,
       scheduleId: params.scheduleId,
       versionLabel: params.versionLabel,
       versionRef: params.versionRef ?? "draft",
@@ -1184,8 +1221,8 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       ...launchOriginColumns(origin),
       platformCeiling: params.platformCeiling ?? null,
       rootRunId,
-      previousRunId: params.continuation ? continuedRunId(params.continuation) : null,
-      conversationId: params.continuation?.conversationId ?? null,
+      previousRunId: continuation ? continuedRunId(continuation) : null,
+      conversationId: continuation?.conversationId ?? null,
       clientTools: params.clientTools ? [...params.clientTools] : null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }
@@ -1200,6 +1237,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         ? { resolvedIntegrationVersions: params.resolvedIntegrationVersions }
         : {}),
     });
+    if (held) await moveConversation(tx, scope, held, { id, startedAt });
 
     if (linkedFileIds.length > 0) {
       await tx
@@ -2080,6 +2118,7 @@ export async function getRun(scope: SpaceScope, id: string) {
       // Raw input snapshot (file fields keep their `upload://` URIs) — read
       // by the `rerun_from` path to replay the same input on a new run.
       input: runs.input,
+      authoredFields: runs.authoredFields,
       // Same path: a replayed turn continues the run it continued, and gives it the same answer.
       previousRunId: runs.previousRunId,
       conversationId: runs.conversationId,
@@ -2099,9 +2138,10 @@ export interface DeletedPackageRuns {
 }
 
 /**
- * Delete every run of `packageId` in `scope`, with their files and workspace
- * objects. The messages of conversations stay: they go with their conversation, and are only
- * counted for the answer to say so. Throws `conflict("run_in_progress")` when the package still has an
+ * Delete every run of `packageId` in `scope`, with their files, workspace
+ * objects and agent conversations. The messages of a conversation with the assistant stay: they go
+ * with it, and are only counted for the answer to say so.
+ * Throws `conflict("run_in_progress")` when the package still has an
  * active run — checked INSIDE the transaction, under the per-org run-admission
  * advisory lock, so a run admitted concurrently cannot be deleted mid-flight.
  */
@@ -2168,6 +2208,7 @@ export async function deletePackageRuns(
     const runIds = packageRuns.filter((run) => !isChatMessage(run)).map((run) => run.id);
     const messagesKept = packageRuns.length - runIds.length;
     if (runIds.length === 0) return { deleted: 0, messagesKept };
+    await deleteAgentConversations(tx, scope.orgId, inIds(chatSessions.headRunId, runIds));
     // In id order, as a conversation that tells their ends: the DELETE follows its plan's order.
     await tx
       .select({ id: runs.id })
@@ -2274,7 +2315,7 @@ async function listRunsWithFilter(
   );
   const data = pageRows.map((row) =>
     projectFields(
-      mapEnrichedRun(row, canReadAgentInput(row.run.spaceId), relativesOf(row.run)),
+      mapEnrichedRun(row, actor, canReadAgentInput(row.run.spaceId), relativesOf(row.run)),
       fields,
       ["id"],
     ),
@@ -2444,8 +2485,9 @@ async function globalRunConditions(
 
 /**
  * One page of those runs. Powers `GET /api/runs` (one grant, the request's space) and
- * `GET /api/orgs/{orgId}/runs` (one per space the caller reaches): a row shows its `input` when its
- * space's grant reads agent content. No grant, no row. `messages`: whose messages are listed too.
+ * `GET /api/orgs/{orgId}/runs` (one per space the caller reaches): a row shows its whole `input` when
+ * its space's grant reads agent content ({@link readableInput}). No grant, no row. `messages`: whose
+ * messages are listed too.
  */
 export async function listGlobalRuns(
   orgId: string,
@@ -2547,6 +2589,7 @@ export async function getRunFull(
   return {
     ...mapEnrichedRun(
       row,
+      actor,
       grants.some((g) => g.spaceId === row.run.spaceId && readsAgentContent(g.permissions)),
       relativesOf(row.run),
     ),

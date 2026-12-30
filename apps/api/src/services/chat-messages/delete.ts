@@ -5,6 +5,7 @@
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { assistantConversation } from "@appstrate/db/conversation-spaces";
 import { chatSessions, fileLinks, files, runs } from "@appstrate/db/schema";
 import { lockOrganizationRow, type Tx } from "../../lib/db-helpers.ts";
 import { inIds } from "../../lib/sql-lists.ts";
@@ -100,7 +101,7 @@ async function deleteUnlessAnswering(orgId: string, chatSessionId: string): Prom
     const { messageIds, conversations, crossed } = await lockConversations(
       tx,
       and(eq(runs.messageSessionId, chatSessionId), eq(runs.orgId, orgId))!,
-      and(eq(chatSessions.id, chatSessionId), eq(chatSessions.orgId, orgId))!,
+      assistantConversation(orgId, chatSessionId),
     );
     const [row] = conversations;
     if (!row) return null;

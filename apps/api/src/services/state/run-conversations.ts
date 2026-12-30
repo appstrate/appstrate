@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { Actor } from "@appstrate/connect";
+import type { AgentConversationState } from "@appstrate/core/chat-contract";
+import { asRecord } from "@appstrate/core/safe-json";
+import { readAgentAppearance } from "@appstrate/core/validation";
 import { db, toRows } from "@appstrate/db/client";
-import { runs } from "@appstrate/db/schema";
+import { ACTIVE_RUN_STATUSES } from "@appstrate/db/run-status";
+import { packages, runs } from "@appstrate/db/schema";
 import type { ConversationSummary } from "@appstrate/shared-types";
+import { getPackageDisplayName, orgOrSystemFilter } from "../../lib/package-helpers.ts";
 import { conversationKey, inConversation } from "../../lib/run-conversation.ts";
+import { placedSql } from "../package-activation.ts";
 import { unreadRunCondition } from "./run-reads.ts";
 import { runCosts, runCounts, subRunsOf, summedRunColumns } from "./sub-runs.ts";
 
@@ -60,4 +66,52 @@ export async function readConversations(
   );
   const byKey = new Map(summaries.map(({ key, ...summary }) => [key, summary]));
   return (row) => byKey.get(keyOf(row)) ?? null;
+}
+
+/**
+ * What the last messages `headRunIds` of agent conversations of `userId` say of them, by run, in one
+ * read.
+ */
+export async function agentConversationStates(
+  orgId: string,
+  userId: string,
+  headRunIds: readonly string[],
+): Promise<Map<string, AgentConversationState>> {
+  if (headRunIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      runId: runs.id,
+      runNumber: runs.runNumber,
+      status: runs.status,
+      unread: unreadRunCondition({ type: "user", id: userId }).mapWith(Boolean),
+      packageId: runs.packageId,
+      agentName: runs.agentName,
+      agent: { id: packages.id, draftManifest: packages.draftManifest },
+    })
+    .from(runs)
+    .leftJoin(
+      packages,
+      and(eq(packages.id, runs.packageId), orgOrSystemFilter(orgId), placedSql(runs.spaceId)),
+    )
+    .where(and(eq(runs.orgId, orgId), inArray(runs.id, [...headRunIds])));
+  return new Map(
+    rows.map(({ runId, runNumber, status, unread, packageId, agentName, agent }) => [
+      runId,
+      {
+        runNumber,
+        generating: ACTIVE_RUN_STATUSES.has(status),
+        unread,
+        agent: {
+          packageId,
+          // An agent its space no longer holds keeps the name its run was stamped with.
+          ...(agent
+            ? {
+                display_name: getPackageDisplayName(agent),
+                ...readAgentAppearance(asRecord(agent.draftManifest)),
+              }
+            : { display_name: agentName ?? packageId, icon: null, color: null }),
+        },
+      },
+    ]),
+  );
 }

@@ -28,7 +28,7 @@ const MAX_RUN_NUMBER = 2_147_483_647;
  * Keys of a run row that `?fields=` may select: every key of the list row,
  * `Record` making a field added to `EnrichedRun` without being listed here a
  * type error. `inline_manifest`, `inline_prompt`, `final_message`, `can_reply`,
- * `can_message` and `question` only exist on the detail read.
+ * `can_message`, `agent_conversation_id` and `question` only exist on the detail read.
  */
 const RUN_LIST_FIELD_FLAGS = {
   id: true,
@@ -101,7 +101,13 @@ const RUN_LIST_FIELD_FLAGS = {
 } satisfies Record<
   Exclude<
     keyof EnrichedRun,
-    "inline_manifest" | "inline_prompt" | "final_message" | "can_reply" | "can_message" | "question"
+    | "inline_manifest"
+    | "inline_prompt"
+    | "final_message"
+    | "can_reply"
+    | "can_message"
+    | "agent_conversation_id"
+    | "question"
   >,
   true
 >;

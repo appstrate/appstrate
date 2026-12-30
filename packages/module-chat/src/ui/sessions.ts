@@ -13,7 +13,7 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import type { ChatPath } from "@appstrate/core/chat-contract";
+import type { ChatPath, AgentConversationState } from "@appstrate/core/chat-contract";
 import type { TokenUsage } from "@appstrate/core/token-usage";
 import type { PricingStatus } from "@appstrate/db/pricing-status";
 import type { SkillSettingsPatch, PinnedSkill } from "@appstrate/shared-types/chat/skills";
@@ -22,10 +22,9 @@ import type { ModelChoice, ModelChoiceChange } from "./model-choice.ts";
 import { errorStatus, jsonInit, type ChatTransport } from "./runtime-context.ts";
 import { chatPath } from "./chat-route.ts";
 
-/** Fresh session id, minted client-side (`chs_` shape) — re-exported from the shared module. */
-export { mintSessionId } from "../session-id.ts";
-
+/** A conversation with the assistant, as the list serves it. */
 export interface SessionSummary extends ModelChoice {
+  object: "chat_session";
   id: string;
   title: string | null;
   /** True while a turn is generating — drives the poll cadence + unread badge. */
@@ -43,6 +42,30 @@ export interface SessionSummary extends ModelChoice {
   /** The spaces the conversation touched (origin first); empty when it touched none. */
   space_ids: string[];
 }
+
+/** A conversation with an agent. It is made of runs, which the host reads and draws. */
+export interface AgentConversationRow extends AgentConversationState {
+  object: "agent_conversation";
+  id: string;
+  /** Null when its first message had no text and its person gave it no name. */
+  title: string | null;
+  /** The space of its runs. */
+  spaceId: string;
+  /** Its last message: the run the next one continues. */
+  runId: string;
+  updatedAt: string;
+}
+
+export type ListedConversation = SessionSummary | AgentConversationRow;
+
+/** The spaces a conversation touched, its own first. */
+export const spacesOfConversation = (row: ListedConversation): readonly string[] =>
+  row.object === "agent_conversation" ? [row.spaceId] : row.space_ids;
+
+/** `row` when it is one with the assistant. */
+export const assistantOnly = <T extends SessionSummary>(
+  row: T | AgentConversationRow | null | undefined,
+): T | null => (row?.object === "chat_session" ? row : null);
 
 /**
  * Prefix every chat-session-list key starts with (module-local, not the typed
@@ -91,7 +114,7 @@ export function sessionQueryKey(orgId: string | undefined, id: string | null): r
 }
 
 export interface SessionsPage {
-  data: SessionSummary[];
+  data: ListedConversation[];
   hasMore: boolean;
 }
 
@@ -115,27 +138,31 @@ export async function fetchSessionsPage(
 /** Patch every loaded page (`first` = head page); an absent cache stays absent unless seeded. */
 export function patchSessionsCache(
   prev: SessionsCache | undefined,
-  fn: (rows: SessionSummary[], first: boolean) => SessionSummary[],
-  seed?: SessionSummary,
+  fn: (rows: ListedConversation[], first: boolean) => ListedConversation[],
+  seed?: ListedConversation,
 ): SessionsCache | undefined {
   if (!prev)
     return seed ? { pages: [{ data: [seed], hasMore: false }], pageParams: [undefined] } : prev;
   return { ...prev, pages: prev.pages.map((p, i) => ({ ...p, data: fn(p.data, i === 0) })) };
 }
 
-/** Writes what changed in conversation `id` on its own reading and on its row in every cached list. */
+/**
+ * Writes what changed in conversation `id`, one with the assistant, on its own reading and on its row
+ * in every cached list.
+ */
 export function patchSession(
   queryClient: QueryClient,
   orgId: string | undefined,
   id: string,
   update: <T extends SessionSummary>(row: T) => T,
 ): void {
-  queryClient.setQueryData<SessionHistory | null>(
-    sessionQueryKey(orgId, id),
-    (row) => row && update(row),
+  queryClient.setQueryData<ReadConversation | null>(sessionQueryKey(orgId, id), (row) =>
+    row?.object === "chat_session" ? update<SessionHistory>(row) : row,
   );
   queryClient.setQueriesData<SessionsCache>({ queryKey: orgSessionsQueryKey(orgId) }, (prev) =>
-    patchSessionsCache(prev, (rows) => rows.map((row) => (row.id === id ? update(row) : row))),
+    patchSessionsCache(prev, (rows) =>
+      rows.map((row) => (row.id === id && row.object === "chat_session" ? update(row) : row)),
+    ),
   );
 }
 
@@ -154,12 +181,11 @@ export function startTurnRow(
   },
 ): SessionsCache | undefined {
   const { id, created, now } = turn;
-  const listed: SessionSummary | undefined = prev?.pages
-    .flatMap((p) => p.data)
-    .find((s) => s.id === id);
+  const listed = assistantOnly(prev?.pages.flatMap((p) => p.data).find((s) => s.id === id));
   const base =
     listed ??
     (created && {
+      object: "chat_session" as const,
       id,
       title: null,
       unread: false,
@@ -196,7 +222,7 @@ export async function dropSessionFromLists(
 }
 
 /** Flatten the loaded pages; a row seen twice (bumped mid-walk) keeps its first occurrence. */
-export function flattenSessions(cache: SessionsCache): SessionSummary[] {
+export function flattenSessions(cache: SessionsCache): ListedConversation[] {
   const seen = new Set<string>();
   return cache.pages.flatMap((p) => p.data.filter((s) => !seen.has(s.id) && seen.add(s.id)));
 }
@@ -290,11 +316,13 @@ export interface SessionHistory extends SessionDetail {
   skills: StoredSkills;
 }
 
+export type ReadConversation = SessionHistory | AgentConversationRow;
+
 /** `null` when the caller has no such conversation (the route's 404). */
 export async function loadHistory(
   transport: ChatTransport,
   id: string,
-): Promise<SessionHistory | null> {
+): Promise<ReadConversation | null> {
   let res: Response;
   try {
     res = await transport.request(chatPath(transport, `/sessions/${id}`));
@@ -302,10 +330,10 @@ export async function loadHistory(
     if (errorStatus(error) === 404) return null;
     throw error;
   }
-  const { skill_discovery, pins, ...row } = (await res.json()) as SessionDetail & {
-    skill_discovery: boolean;
-    pins: PinnedSkill[];
-  };
+  const read = (await res.json()) as
+    AgentConversationRow | (SessionDetail & { skill_discovery: boolean; pins: PinnedSkill[] });
+  if (read.object === "agent_conversation") return read;
+  const { skill_discovery, pins, ...row } = read;
   return { ...row, skills: storedSkillsOf({ skill_discovery, pins }) };
 }
 

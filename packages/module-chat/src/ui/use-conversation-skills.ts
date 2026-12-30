@@ -31,9 +31,11 @@ import {
   type StoredSkills,
 } from "./chat-skills.ts";
 import {
+  assistantOnly,
   sessionQuery,
   sessionQueryKey,
   updateSessionSkills,
+  type ReadConversation,
   type SessionHistory,
 } from "./sessions.ts";
 import { useSessionAwaitingCreation } from "./session-creation.ts";
@@ -69,7 +71,7 @@ function applyChange(
   return change.pin ? withPin(next, change.pin.id, change.pin.pinned) : next;
 }
 
-const selectSkills = (row: SessionHistory | null) => row?.skills ?? null;
+const selectSkills = (row: ReadConversation | null) => assistantOnly(row)?.skills ?? null;
 
 export function useConversationSkills({
   transport,

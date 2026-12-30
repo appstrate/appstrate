@@ -11,6 +11,10 @@ export type ConversationLine = Partial<Pick<EnrichedRun, "conversation">>;
 export const conversationKey = (run: Pick<EnrichedRun, "id" | "conversation_id">): string =>
   run.conversation_id ?? run.id;
 
+/** Whether a conversation of the chat may start from `run`: not once its question has its answer. */
+export const mayDiscuss = (run: Pick<EnrichedRun, "can_message" | "answered">): boolean =>
+  !!run.can_message && !run.answered;
+
 /**
  * A listed run in a conversation: its line stands for the conversation and unfolds nothing, from the
  * first message on.

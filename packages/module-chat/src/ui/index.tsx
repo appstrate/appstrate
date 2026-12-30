@@ -46,6 +46,7 @@ import type {
   UseFileImageSrc,
 } from "./runtime-context.ts";
 export type {
+  AgentConversations,
   AttachTarget,
   ChatCan,
   ChatRequest,
@@ -70,7 +71,8 @@ export { ChatTransportProvider, SelectConversationProvider } from "./runtime-con
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
 import { fetchModelsEnvelope, selectChatModels, type OrgModelOption } from "./models-data.ts";
-import { markSessionRead, mintSessionId, patchSession, sessionQuery } from "./sessions.ts";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
+import { assistantOnly, markSessionRead, patchSession, sessionQuery } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
 import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
 import { conversationGate } from "./conversation-gate.ts";
@@ -543,7 +545,7 @@ const Conversation = memo(function Conversation({
   });
   // No composer on a 404: the server would create a session under that id.
   if (gate === "missing") {
-    return <ConversationNotFound canWrite={canWrite} onNew={rest.onConversationChange} />;
+    return <ConversationNotFound t={t} canWrite={canWrite} onNew={rest.onConversationChange} />;
   }
   if (gate === "error") {
     return <ConversationLoadFailed onRetry={transcript.retry} retrying={transcript.retrying} />;
@@ -567,7 +569,7 @@ const Conversation = memo(function Conversation({
           transport={transport}
           isPersisted={persistedAtMount}
           transcript={transcript}
-          versions={history.data?.versions ?? NO_VERSIONS}
+          versions={assistantOnly(history.data)?.versions ?? NO_VERSIONS}
           onCreated={onCreated}
           composerTools={tools}
           turnSkills={conversationSkills}
@@ -606,14 +608,15 @@ function ConversationLoadFailed({ onRetry, retrying }: { onRetry: () => void; re
   );
 }
 
-function ConversationNotFound({
+export function ConversationNotFound({
+  t,
   canWrite,
   onNew,
 }: {
+  t: ChatTranslate;
   canWrite: boolean;
   onNew: SelectConversation | undefined;
 }) {
-  const { t } = useChatHost();
   return (
     <div
       role="status"

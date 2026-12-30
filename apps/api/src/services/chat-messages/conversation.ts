@@ -10,7 +10,11 @@ import { and, asc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-or
 import { db } from "@appstrate/db/client";
 import { idleConversation } from "@appstrate/db/conversation-runs";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
-import { sessionVisible, touchedSpaces } from "@appstrate/db/conversation-spaces";
+import {
+  assistantConversation,
+  sessionVisible,
+  touchedSpaces,
+} from "@appstrate/db/conversation-spaces";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { chatSessions, files, runs } from "@appstrate/db/schema";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -220,8 +224,7 @@ async function findSession(
     .from(chatSessions)
     .where(
       and(
-        eq(chatSessions.id, id),
-        eq(chatSessions.orgId, orgId),
+        assistantConversation(orgId, id),
         eq(chatSessions.userId, userId),
         sessionVisible(readable),
       ),

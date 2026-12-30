@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Whether the caller of a run's read may go on with its exchange by a message alone. */
+/** Whether the caller of a run's read may go on with its exchange by a message. */
 
 import type { Context } from "hono";
 import type { SchemaWrapper } from "@appstrate/core/form";
+import {
+  missingRequiredFields,
+  rawTextField,
+  type AgentLaunchInput,
+} from "@appstrate/core/input-resolution";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
 import type { AppEnv } from "../types/index.ts";
-import { actorOwns, getActor } from "../lib/actor.ts";
+import { getActor } from "../lib/actor.ts";
 import { ApiError } from "../lib/errors.ts";
 import { agentExecutionBlock, assertDraftSelectorAllowed } from "../lib/package-access.ts";
+import { takesMessages } from "../lib/run-conversation.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
 import { recordedAgentManifest } from "./agent-version-resolver.ts";
-import { otherRequiredFields, textField, type AgentInput } from "./chat-messages/agent-input.ts";
 import { inputInForce, readSettingLevels } from "./package-settings.ts";
 import { isContextWhole } from "./run-continuation.ts";
 
@@ -28,23 +33,9 @@ export async function canMessage(
   question: RunQuestion | null,
   permissions: ReadonlySet<string>,
 ): Promise<boolean> {
-  const { message_field: field, packageId: agentId } = run;
   const actor = getActor(c);
-  if (
-    field === null ||
-    agentId === null ||
-    run.package_ephemeral ||
-    run.runOrigin === "remote" ||
-    run.client_tools !== null ||
-    run.of_assistant ||
-    run.root_run_id !== null ||
-    run.origin_chat_session_id !== null ||
-    run.message_session_id !== null ||
-    !permissions.has("agents:run") ||
-    !actorOwns(actor, run)
-  ) {
-    return false;
-  }
+  if (!takesMessages(actor, run) || !permissions.has("agents:run")) return false;
+  const { message_field: field, packageId: agentId } = run;
   if (run.answered && run.answered_by_run_id === null) return false;
   if (run.status === "input_required" && !run.answered && !question?.can_answer) return false;
 
@@ -62,7 +53,7 @@ export async function canMessage(
       assertDraftSelectorAllowed(c, agentId, run.version_ref, run.spaceId),
     ]);
     if (block !== null || !manifest || !whole) return false;
-    const input: AgentInput = {
+    const input: AgentLaunchInput = {
       ...((manifest.input as SchemaWrapper | undefined) ?? {
         schema: { type: "object", properties: {} },
       }),
@@ -70,19 +61,10 @@ export async function canMessage(
       locked_fields: settings.space.locked,
       in_force: inputInForce(settings.space, settings.organization),
     };
-    return takesRawText(input, field) && otherRequiredFields(input, field).length === 0;
+    // The caller can give what else the agent requires, but nobody what the space locks empty.
+    return rawTextField(input) !== undefined && missingRequiredFields(input).locked.length === 0;
   } catch (err) {
     if (err instanceof ApiError && err.status < 500) return false;
     throw err;
   }
-}
-
-/**
- * The chat reads the JSON a text holds for an object or a list; a message box sends the text as it
- * is, which the launch makes neither of these nor `null`.
- */
-function takesRawText(input: AgentInput, field: string): boolean {
-  if (textField(input) === undefined) return false;
-  const types = [input.schema.properties[field]?.type].flat();
-  return !types.every((type) => type === "object" || type === "array" || type === "null");
 }

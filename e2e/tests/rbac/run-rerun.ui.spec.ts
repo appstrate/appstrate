@@ -15,8 +15,8 @@
  * Who does not read the agent replays their own runs only: the input of someone else's is not
  * theirs to hand to a new run, and the button says so before the click.
  *
- * A run that continues another is replayed after that same run: launched with its
- * input alone, it would open a conversation of its own.
+ * It names the run in every case, the reviewed input beside it: the server continues the run that one
+ * continued, and knows whose each value is.
  */
 
 import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts";
@@ -139,10 +139,7 @@ for (const scenario of [
     expect(sent.postDataJSON()).toEqual(
       scenario.role === "runner"
         ? { rerun_from: runId }
-        : {
-            input: { topic: "reviewed-input" },
-            ...(continues && { previous_response_id: continues }),
-          },
+        : { rerun_from: runId, input: { topic: "reviewed-input" } },
     );
   });
 }

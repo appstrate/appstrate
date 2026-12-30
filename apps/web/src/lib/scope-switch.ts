@@ -9,7 +9,9 @@ import {
   ALL_SPACES,
   chatConversationOf,
   chatRest,
+  isChatAddress,
   readAddress,
+  START_RUN_PARAM,
   studioPath,
   withSpaceSegment,
   type StudioSpace,
@@ -26,8 +28,9 @@ export function conversationInScope(spaceIds: readonly string[], space: StudioSp
 export type ChatScopeOutcome = "show" | "pending" | "notFound" | "toAll";
 
 /**
- * `spaceIds` is `undefined` while unread, `null` when the server holds none. Out of scope, one the
- * page already showed here follows to « Tous les espaces », never turning not-found under the eyes.
+ * `spaceIds` is `undefined` while the conversation is unread, `null` when the server holds none. Out
+ * of scope, one the page already showed here follows to « Tous les espaces », never turning not-found
+ * under the eyes.
  */
 export function chatScopeOutcome({
   spaceIds,
@@ -39,7 +42,7 @@ export function chatScopeOutcome({
   seenInScope: boolean;
 }): ChatScopeOutcome {
   if (spaceIds === null) return "show";
-  if (spaceIds === undefined) return space === ALL_SPACES || seenInScope ? "show" : "pending";
+  if (spaceIds === undefined) return seenInScope ? "show" : "pending";
   if (conversationInScope(spaceIds, space)) return "show";
   return seenInScope ? "toAll" : "notFound";
 }
@@ -69,6 +72,8 @@ export function spaceSwitchTarget(
   if (fallback && next !== ALL_SPACES && next !== address.space) return studioPath(scope, fallback);
   const query = new URLSearchParams(from.search);
   if (next !== ALL_SPACES) query.delete(SPACE_PARAM);
+  // A conversation about to start from a run is of that run's space.
+  if (isChatAddress(address) && next !== ALL_SPACES) query.delete(START_RUN_PARAM);
   const search = query.toString();
   return withSpaceSegment(address, next, `${search ? `?${search}` : ""}${from.hash}`);
 }

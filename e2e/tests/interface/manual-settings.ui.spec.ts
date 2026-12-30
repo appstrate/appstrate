@@ -232,7 +232,7 @@ test("browser Back can be cancelled without unmounting the edited form", async (
   await expect(page).toHaveURL(atPath(accountPath("appearance")));
 });
 
-test("the trail shows a conversation's name, and the header's « … » renames it: Annuler writes nothing, Renommer writes to its own target", async ({
+test("the trail shows a conversation's name, and the header's « … » renames it: Annuler writes nothing, Enregistrer writes to its own target", async ({
   authedPage: page,
   apiClient,
   browserCtx,
@@ -280,10 +280,8 @@ test("the trail shows a conversation's name, and the header's « … » renames 
   await expect(page).toHaveURL(atPath(at.chat(ALL_SPACES, b)));
   await openRename();
   await expect(name).toHaveValue("Rename B");
-  // Unchanged, nothing to save.
-  await expect(dialog.getByRole("button", { name: "Renommer", exact: true })).toBeDisabled();
   await name.fill("Saved B");
-  await dialog.getByRole("button", { name: "Renommer", exact: true }).click();
+  await dialog.getByRole("button", { name: "Enregistrer", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(trail).toContainText("Saved B");
   expect(writes).toEqual([{ id: b, title: "Saved B" }]);

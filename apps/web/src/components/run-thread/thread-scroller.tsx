@@ -24,6 +24,7 @@ export function ThreadScroller({
   itemId,
   start,
   grows,
+  follows,
   inPanel = false,
   children,
 }: {
@@ -35,6 +36,8 @@ export function ThreadScroller({
   start: ThreadStart;
   /** Lines still come at its end, or it waits on its question: a reader who left is offered the way back. */
   grows: boolean;
+  /** `runId` is whichever run the thread ends on: another one takes its place where the reader stands. */
+  follows?: boolean;
   /** On the left edge of a side panel, not in the column of a thread. */
   inPanel?: boolean;
   children: ReactNode;
@@ -42,7 +45,7 @@ export function ThreadScroller({
   const { t } = useTranslation("agents");
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const away = useSyncExternalStore(scroll.subscribe, scroll.isAway, scroll.isAway);
-  const open = useEffectEvent(() => scroll.open(runId, itemId, start));
+  const open = useEffectEvent(() => scroll.open(runId, itemId, start, follows));
   useLayoutEffect(() => (element ? scroll.attach(element) : undefined), [element, scroll]);
   useLayoutEffect(() => {
     if (element) open();

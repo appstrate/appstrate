@@ -1,0 +1,864 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The agent conversations, as their person and an API client observe them: what opens one, what moves
+ * it, which runs are its messages, its name, who is told of it, and what takes it away (what erases a
+ * person's data takes theirs: `integration/services/assistant-erase.test.ts`). Two writes at once:
+ * `integration/services/agent-conversation-concurrency.test.ts`; its signals:
+ * `chat-session-signals.test.ts`; the chat's own routes: `packages/module-chat/test/chat-sessions.test.ts`.
+ */
+
+import { beforeEach, describe, expect, it } from "bun:test";
+import { asc, eq, isNotNull } from "drizzle-orm";
+import { fileUri } from "@appstrate/core/file-uri";
+import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
+import { chatSessions, chatSessionSpaces, runReads, runs } from "@appstrate/db/schema";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
+import { overrideJwks } from "../../../src/modules/oidc/services/enduser-token.ts";
+import { ensureCliClient } from "../../../src/modules/oidc/services/ensure-cli-client.ts";
+import { resetOidcGuardsLimiters } from "../../../src/modules/oidc/auth/guards.ts";
+import { mintCliToken } from "../../../src/modules/oidc/test/helpers/cli-token.ts";
+import { claimMessage } from "../../../src/services/chat-messages/claim.ts";
+import { openSession } from "../../../src/services/chat-messages/conversation.ts";
+import { deleteConversation } from "../../../src/services/chat-messages/delete.ts";
+import { createFileFromStream } from "../../../src/services/files.ts";
+import { deleteOrganization } from "../../../src/services/organizations.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import { assistantOf, chatHeaders, runHeaders } from "../../helpers/assistant.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  memberHolding,
+  orgOnlyHeaders,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import { mcpInstanceDispatchHeaders } from "../../helpers/mcp.ts";
+import { messageClaim, seedConversation } from "../../helpers/message-fixtures.ts";
+import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
+import { flushRedis } from "../../helpers/redis.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import {
+  created,
+  runEnded,
+  scriptedRuns,
+  scriptModel,
+  seedScriptedModel,
+} from "../../helpers/scripted-model.ts";
+import {
+  seedAgent,
+  seedApiKey,
+  seedSchedule,
+  seedSpace,
+  seedSpacePackage,
+} from "../../helpers/seed.ts";
+
+const app = getTestApp();
+await registerTestPlatformApp();
+
+type Headers = Record<string, string>;
+type Turn = NonNullable<Parameters<typeof seedTurn>[2]>;
+type Run = { id: string };
+interface Listed {
+  object: string;
+  id: string;
+  title: string | null;
+  runId: string;
+  runNumber: number;
+  generating: boolean;
+  unread: boolean;
+  updatedAt: string;
+}
+
+const LONG_AGO = new Date(Date.UTC(2026, 0, 1));
+
+describe("agent conversations", () => {
+  let ctx: TestContext;
+  let agent: string;
+  let minute: number;
+  scriptedRuns();
+
+  beforeEach(async () => {
+    await truncateAll();
+    await flushRedis();
+    ctx = await createTestContext({ orgSlug: "talks" });
+    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+    scriptModel(async () => "Done.");
+    agent = await seedServedAgent(ctx, "agent");
+    minute = 0;
+  });
+
+  /** A finished run of the agent, a minute after the one before. */
+  const ran = (message = "Hello", overrides: Turn = {}) =>
+    seedTurn(ctx, agent, {
+      messageField: "message",
+      input: { message },
+      startedAt: new Date(Date.now() - 3_600_000 + 60_000 * minute++),
+      ...overrides,
+    });
+
+  const call = (
+    method: string,
+    path: string,
+    body?: object,
+    headers: Headers = authHeaders(ctx),
+  ): Promise<Response> =>
+    Promise.resolve(
+      app.request(path, {
+        method,
+        headers: { ...headers, "Content-Type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      }),
+    );
+  const launch = (body: object, headers?: Headers) =>
+    call("POST", `/api/agents/${agent}/run`, body, headers);
+  const answer = (id: string, body: object, headers?: Headers) =>
+    call("POST", `/api/runs/${id}/answer`, body, headers);
+  /** The launch that goes on from `to` by `message`, in the conversation `chat` if given. */
+  const saying = (to: Run, message: string, chat?: string) => ({
+    input: { message },
+    previous_response_id: to.id,
+    ...(chat && { agent_conversation_id: chat }),
+  });
+  /** The run a launch created, once it ended. */
+  const ended = async (response: Response | Promise<Response>): Promise<Run> => {
+    const run = await created(await response);
+    await runEnded(run.id);
+    await waitForRunPipelineSettled();
+    return run;
+  };
+  const say = (to: Run, message = "Go on", chat?: string, headers?: Headers) =>
+    ended(launch(saying(to, message, chat), headers));
+  /** A conversation opened from `from`: its id, and its first message. */
+  const discuss = async (from: Run, message = "And then?", headers?: Headers) => {
+    const chat = mintSessionId();
+    return { chat, first: await say(from, message, chat, headers) };
+  };
+
+  const stored = () =>
+    db
+      .select()
+      .from(chatSessions)
+      .where(isNotNull(chatSessions.exchangeId))
+      .orderBy(asc(chatSessions.createdAt));
+  const heads = async () =>
+    Object.fromEntries((await stored()).map(({ id, headRunId }) => [id, headRunId]));
+  const refusal = async (res: Response) =>
+    `${res.status} ${((await res.json()) as { code: string }).code}`;
+  /** The field a refusal names. */
+  const refusedField = async (res: Response) => {
+    const { param, errors } = (await res.json()) as {
+      param?: string;
+      errors?: { field: string }[];
+    };
+    return `${res.status} ${param ?? errors?.[0]?.field}`;
+  };
+  /** The conversation a run says it is a message of. */
+  const messageOf = async (run: Run, headers: Headers = authHeaders(ctx)) => {
+    const res = await call("GET", `/api/runs/${run.id}`, undefined, headers);
+    expect(res.status, await res.clone().text()).toBe(200);
+    return ((await res.json()) as { agent_conversation_id: string | null }).agent_conversation_id;
+  };
+  const sessions = () => `/api/orgs/${ctx.orgId}/chat/sessions`;
+  const listed = async (who = ctx, query = "") => {
+    const res = await call("GET", `${sessions()}${query}`, undefined, orgOnlyHeaders(who));
+    expect(res.status, await res.clone().text()).toBe(200);
+    return ((await res.json()) as { data: Listed[] }).data;
+  };
+
+  const apiKey = async (): Promise<Headers> => {
+    const { rawKey } = await seedApiKey({
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      createdBy: ctx.user.id,
+      scopes: ["agents:run", "agents:read", "agents:write", "runs:read"],
+    });
+    return { Authorization: `Bearer ${rawKey}` };
+  };
+  /** The credentials that act for the person without them at the dashboard. */
+  const others: [string, () => Promise<Headers>][] = [
+    ["an API key", apiKey],
+    [
+      "an MCP token",
+      async () => ({
+        ...(await mcpInstanceDispatchHeaders(app, ctx)),
+        "X-Space-Id": ctx.defaultSpaceId,
+      }),
+    ],
+    [
+      "the CLI",
+      async () => {
+        resetOidcGuardsLimiters();
+        overrideJwks(null);
+        await ensureCliClient();
+        return {
+          Authorization: `Bearer ${await mintCliToken(app, ctx)}`,
+          "X-Org-Id": ctx.orgId,
+          "X-Space-Id": ctx.defaultSpaceId,
+        };
+      },
+    ],
+    ["another run of theirs", async () => runHeaders(ctx, (await ran("Elsewhere")).id)],
+    ["a message of their chat", async () => chatHeaders(ctx, await seedConversation(ctx))],
+  ];
+
+  describe("nothing opens one but a message sent in it", () => {
+    it("not a launch, a reply, a relaunch nor an answer from the dashboard", async () => {
+      const first = await ended(launch({ input: { message: "Hello" } }));
+      await say(first);
+      await ended(launch({ rerun_from: first.id }));
+      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      await ended(answer(asking.id, { skipped: true }));
+      expect(await stored()).toEqual([]);
+      expect(await listed()).toEqual([]);
+    });
+
+    it("not the Responses API, even signed in at the dashboard, which moves none either", async () => {
+      const { chat, first } = await discuss(await ran());
+      const body = { model: agent, input: "Go on", previous_response_id: first.id };
+      const res = await call("POST", "/api/responses", body);
+      expect(res.status, await res.clone().text()).toBe(200);
+      expect(await heads()).toEqual({ [chat]: first.id });
+      const named = await call("POST", "/api/responses", { ...body, agent_conversation_id: chat });
+      expect(named.status).toBe(400);
+    });
+
+    it.each(others)("not %s, which may name none and moves none", async (_, headersOf) => {
+      const headers = await headersOf();
+      const { chat, first } = await discuss(await ran());
+      await say(first, "Elsewhere", undefined, headers);
+      expect(await heads()).toEqual({ [chat]: first.id });
+      // Nor is it told of it.
+      expect(await messageOf(first, headers)).toBeNull();
+
+      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const count = await db.$count(runs);
+      for (const id of [chat, mintSessionId()]) {
+        expect(await refusal(await launch(saying(first, "Go on", id), headers))).toBe(
+          "403 dashboard_session_required",
+        );
+        // Whoever may not answer is told so first.
+        const answered = await answer(
+          asking.id,
+          { skipped: true, agent_conversation_id: id },
+          headers,
+        );
+        expect(answered.status).toBe(403);
+      }
+      expect(await db.$count(runs)).toBe(count);
+      expect(await heads()).toEqual({ [chat]: first.id });
+    });
+  });
+
+  describe("agent_conversation_id", () => {
+    it("opens the conversation on this message, whoever launched the run it starts from", async () => {
+      const { id: scheduleId } = await seedSchedule({
+        packageId: agent,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+      });
+      const from = await ran("Every morning", { scheduleId });
+      const { chat, first } = await discuss(from, "And yesterday?");
+      const [row, ...more] = await stored();
+      expect(more).toEqual([]);
+      const run = await runEnded(first.id);
+      expect(row).toMatchObject({
+        id: chat,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        exchangeId: from.id,
+        headRunId: first.id,
+        title: "And yesterday?",
+        createdAt: run.startedAt,
+      });
+    });
+
+    it("moves it to each message sent in it, by a text or an answer", async () => {
+      const { chat, first } = await discuss(await ran());
+      const second = await say(first, "And next?", chat);
+      expect(await heads()).toEqual({ [chat]: second.id });
+      const asking = await seedAskingTurn(ctx, agent, {
+        messageField: "message",
+        previous: { id: second.id, conversationId: (await stored())[0]!.exchangeId },
+      });
+      await db.update(chatSessions).set({ headRunId: asking.id });
+      const third = await ended(answer(asking.id, { skipped: true, agent_conversation_id: chat }));
+      expect(await heads()).toEqual({ [chat]: third.id });
+      expect((await stored())[0]!.title).toBe("And then?");
+    });
+
+    it("opens one by an answer too", async () => {
+      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const chat = mintSessionId();
+      const run = await ended(answer(asking.id, { skipped: true, agent_conversation_id: chat }));
+      expect(await heads()).toEqual({ [chat]: run.id });
+    });
+
+    it("is refused when the conversation ends on another run, and nothing is launched", async () => {
+      const from = await ran();
+      const { chat, first } = await discuss(from);
+      const second = await say(first, "And next?", chat);
+      const count = await db.$count(runs);
+      for (const earlier of [from, first]) {
+        expect(await refusal(await launch(saying(earlier, "Otherwise", chat)))).toBe(
+          "409 chat_head_moved",
+        );
+      }
+      expect(await db.$count(runs)).toBe(count);
+      expect(await heads()).toEqual({ [chat]: second.id });
+    });
+
+    it("is unknown when it is any other conversation's, and nothing is launched", async () => {
+      const colleague = await memberContext(ctx, "admin");
+      const theirs = await discuss(await ran("Theirs", { userId: colleague.user.id }), "Mine", {
+        ...authHeaders(colleague),
+      });
+      const mine = await discuss(await ran("Another exchange"));
+      const outsider = await createTestContext({ orgSlug: "outside" });
+      const from = await ran();
+      const kept = await db.select().from(chatSessions).orderBy(chatSessions.id);
+      const count = await db.$count(runs);
+      const details = new Set<string>();
+      for (const chat of [
+        theirs.chat,
+        mine.chat,
+        await seedConversation(ctx),
+        await seedConversation(outsider),
+      ]) {
+        const res = await launch(saying(from, "Go on", chat));
+        expect(res.status, await res.clone().text()).toBe(404);
+        details.add(((await res.json()) as { detail: string }).detail);
+      }
+      expect(details.size).toBe(1);
+      expect(await db.$count(runs)).toBe(count);
+      const seeded = new Set(kept.map((row) => row.id));
+      const after = await db.select().from(chatSessions).orderBy(chatSessions.id);
+      expect(after.filter((row) => seeded.has(row.id))).toEqual(kept);
+    });
+
+    it("needs a run to continue, one that takes the caller's messages", async () => {
+      const chat = mintSessionId();
+      const from = await ran();
+      const colleagues = await ran("Hello", {
+        userId: (await memberContext(ctx, "admin")).user.id,
+      });
+      for (const body of [
+        { input: { message: "Hello" }, agent_conversation_id: chat },
+        { rerun_from: from.id, agent_conversation_id: chat },
+        saying(from, "Go on", "chs_short"),
+        saying(colleagues, "Go on", chat),
+        saying(await ran("Hello", { messageField: null }), "Go on", chat),
+        saying(await ran("Hello", { clientTools: [] }), "Go on", chat),
+        saying(await ran("Hello", { originChatSessionId: await seedConversation(ctx) }), "a", chat),
+        saying(await ran("Hello", { originRunId: from.id, rootRunId: from.id }), "Go on", chat),
+      ]) {
+        expect(await refusedField(await launch(body)), JSON.stringify(body)).toBe(
+          "400 agent_conversation_id",
+        );
+      }
+      expect(await stored()).toEqual([]);
+    });
+
+    it("is taken by no inline launch, nor by the answer to one", async () => {
+      const chat = mintSessionId();
+      const manifest = { name: "@inline/asks", version: "0.0.0", type: "agent" };
+      const inline = { manifest, prompt: "Hi", agent_conversation_id: chat };
+      const launched = await call("POST", "/api/runs/inline", inline);
+      expect(launched.status).toBe(400);
+      expect(await launched.text()).toContain("agent_conversation_id");
+      const shadow = `@inline/r-${crypto.randomUUID()}`;
+      await seedAgent({ id: shadow, orgId: ctx.orgId, ephemeral: true });
+      const asking = await seedAskingTurn(ctx, shadow, { versionRef: "draft" });
+      const body = { skipped: true, agent_conversation_id: chat };
+      expect(await refusedField(await answer(asking.id, body))).toBe("400 agent_conversation_id");
+      expect(await refusal(await answer(asking.id, body, await apiKey()))).toBe(
+        "403 dashboard_session_required",
+      );
+      expect(await stored()).toEqual([]);
+    });
+
+    it("needs the permissions of the chat in the space", async () => {
+      const launching = ["agents:run", "agents:read", "runs:read"];
+      const without = await memberHolding(ctx, launching);
+      const reading = await memberHolding(ctx, [...launching, "chat:read", "mcp:read"]);
+      const writing = await memberHolding(ctx, [
+        ...launching,
+        "chat:read",
+        "mcp:read",
+        "chat:write",
+      ]);
+      for (const [who, allowed] of [
+        [without, false],
+        [reading, false],
+        [writing, true],
+      ] as const) {
+        const from = await ran("Hello", { userId: who.user.id });
+        const body = saying(from, "Go on", mintSessionId());
+        const res = await launch(body, authHeaders(who));
+        expect(res.status, await res.clone().text()).toBe(allowed ? 201 : 403);
+      }
+      await waitForRunPipelineSettled();
+      expect(await stored()).toMatchObject([{ userId: writing.user.id }]);
+    });
+
+    it("sent twice alike, opens one conversation and launches one run", async () => {
+      const from = await ran();
+      const chat = mintSessionId();
+      const replies = await Promise.all([1, 2].map(() => launch(saying(from, "And then?", chat))));
+      expect(replies.map((res) => res.status).toSorted()).toEqual([201, 409]);
+      expect(await refusal(replies.find((res) => res.status === 409)!)).toBe("409 chat_head_moved");
+      expect(await db.$count(runs, eq(runs.previousRunId, from.id))).toBe(1);
+      expect(await stored()).toHaveLength(1);
+      await waitForRunPipelineSettled();
+    });
+  });
+
+  describe("from the page of a run", () => {
+    it("a reply, an answer and a relaunch of the last message move the conversation", async () => {
+      const { chat, first } = await discuss(await ran());
+      const replied = await say(first, "From the Studio");
+      expect(await heads()).toEqual({ [chat]: replied.id });
+
+      const relaunched = await ended(launch({ rerun_from: replied.id }));
+      expect(await heads()).toEqual({ [chat]: relaunched.id });
+      const reworded = await ended(
+        launch({ rerun_from: relaunched.id, input: { message: "Otherwise" } }),
+      );
+      expect(await heads()).toEqual({ [chat]: reworded.id });
+
+      const asking = await seedAskingTurn(ctx, agent, {
+        messageField: "message",
+        previous: { id: reworded.id, conversationId: (await stored())[0]!.exchangeId },
+      });
+      await db.update(chatSessions).set({ headRunId: asking.id });
+      const answered = await ended(answer(asking.id, { skipped: true }));
+      expect(await heads()).toEqual({ [chat]: answered.id });
+      expect(await stored()).toHaveLength(1);
+    });
+
+    it("what goes on from an earlier run moves none", async () => {
+      const from = await ran();
+      const { chat, first } = await discuss(from);
+      const second = await say(first, "And next?", chat);
+      await say(first, "Otherwise");
+      await say(from, "From the start");
+      await ended(launch({ rerun_from: first.id }));
+      expect(await heads()).toEqual({ [chat]: second.id });
+    });
+
+    it("a colleague's reply or relaunch moves none, nor gives them one", async () => {
+      const { chat, first } = await discuss(await ran());
+      const colleague = authHeaders(await memberContext(ctx, "admin"));
+      await say(first, "Let me", undefined, colleague);
+      await ended(launch({ rerun_from: first.id }, colleague));
+      expect(await heads()).toEqual({ [chat]: first.id });
+    });
+
+    it("moves its last activity, as the end of its last message does", async () => {
+      const { chat, first } = await discuss(await ran());
+      await db.update(chatSessions).set({ updatedAt: LONG_AGO });
+      const gate = Promise.withResolvers<void>();
+      scriptModel(async () => {
+        await gate.promise;
+        return "Done.";
+      });
+      const activity = async () => (await stored())[0]!.updatedAt.getTime();
+      const second = await created(await launch(saying(first, "Go on")));
+      expect(await activity()).toBeGreaterThan(LONG_AGO.getTime());
+      expect(await listed()).toMatchObject([{ id: chat, runId: second.id, generating: true }]);
+
+      await db.update(chatSessions).set({ updatedAt: LONG_AGO });
+      gate.resolve();
+      await runEnded(second.id);
+      await waitForRunPipelineSettled();
+      expect(await activity()).toBeGreaterThan(LONG_AGO.getTime());
+      expect(await listed()).toMatchObject([{ id: chat, runId: second.id, generating: false }]);
+    });
+
+    it("the end of another run of the exchange moves no activity", async () => {
+      const from = await ran();
+      await discuss(from);
+      await db.update(chatSessions).set({ updatedAt: LONG_AGO });
+      await say(from, "Beside");
+      expect((await stored())[0]!.updatedAt).toEqual(LONG_AGO);
+    });
+  });
+
+  describe("several from one run", () => {
+    it("keep each its name, its branch and its last message", async () => {
+      const from = await ran();
+      const one = await discuss(from, "One");
+      const two = await discuss(from, "Two");
+      const beside = await say(from, "Three");
+      const oneNext = await say(one.first, "One again", one.chat);
+      // A conversation may start from a message of another one.
+      const three = await discuss(one.first, "From one");
+      const four = await discuss(beside, "From three");
+      expect(await heads()).toEqual({
+        [one.chat]: oneNext.id,
+        [two.chat]: two.first.id,
+        [three.chat]: three.first.id,
+        [four.chat]: four.first.id,
+      });
+      expect((await stored()).map((row) => row.title)).toEqual([
+        "One",
+        "Two",
+        "From one",
+        "From three",
+      ]);
+      for (const [run, chat] of [
+        [from, null],
+        [beside, null],
+        [one.first, one.chat],
+        [oneNext, one.chat],
+        [two.first, two.chat],
+        [three.first, three.chat],
+        [four.first, four.chat],
+      ] as const) {
+        expect(await messageOf(run)).toBe(chat);
+      }
+      // Relaunched, a last message leaves its place to the new run.
+      const again = await ended(launch({ rerun_from: two.first.id }));
+      expect(await messageOf(again)).toBe(two.chat);
+      expect(await messageOf(two.first)).toBeNull();
+    });
+
+    it("a run read beside others says nothing of it", async () => {
+      const { first } = await discuss(await ran());
+      const res = await call("GET", "/api/runs?limit=1");
+      const { data } = (await res.json()) as { data: object[] };
+      expect(data).toMatchObject([{ id: first.id }]);
+      expect(data[0]).not.toHaveProperty("agent_conversation_id");
+    });
+  });
+
+  describe("its name", () => {
+    const titleOf = async (chat: string) => (await stored()).find((row) => row.id === chat)!.title;
+
+    it("is its first message, cut, and no later one's", async () => {
+      const { chat, first } = await discuss(
+        await ran("Not mine"),
+        `Summarize ${"everything ".repeat(30)}`,
+      );
+      const title = await titleOf(chat);
+      expect(title).toStartWith("Summarize everything");
+      expect(title!.length).toBeLessThanOrEqual(80);
+      await say(first, "Later", chat);
+      expect(await titleOf(chat)).toBe(title);
+    });
+
+    it.each([
+      [
+        "what they wrote",
+        { answers: [{ choices: ["Monthly"], text: "From January" }] },
+        "From January",
+      ],
+      ["nothing, by a choice the agent offered", { answers: [{ choices: ["Monthly"] }] }, null],
+      ["nothing, by a question skipped", { skipped: true }, null],
+    ])("is, of an answer, %s", async (_, body, title) => {
+      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const chat = mintSessionId();
+      await ended(answer(asking.id, { ...body, agent_conversation_id: chat }));
+      expect(await titleOf(chat)).toBe(title);
+    });
+
+    it("is none for a message left at the agent's default, a file, or of another type than a text", async () => {
+      const text = { type: "string", default: "Sum up the day" };
+      const object = { type: "object", properties: { text: { type: "string" } } };
+      const file = { type: "string", format: "uri", contentMediaType: "text/plain" };
+      const { row } = await createFileFromStream(
+        { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId },
+        (await ran()).id,
+        { userId: ctx.user.id, endUserId: null },
+        null,
+        { name: "report.txt", mime: "text/plain", body: new Blob(["Hello"]).stream() },
+      );
+      for (const [name, message, value] of [
+        ["ready", text, "Sum up the day"],
+        ["filed", file, fileUri(row.id)],
+        ["inlined", file, "data:text/plain;base64,SGVsbG8="],
+        ["typed", object, { text: "Hello" }],
+      ] as const) {
+        const id = await seedServedAgent(ctx, name, { fields: { message } });
+        const from = await seedTurn(ctx, id, { messageField: "message" });
+        const chat = mintSessionId();
+        const body = { ...saying(from, "", chat), input: { message: value } };
+        await ended(call("POST", `/api/agents/${id}/run`, body));
+        expect(await titleOf(chat)).toBeNull();
+      }
+    });
+
+    it("is changed by its person alone, and keeps its place in the list", async () => {
+      const older = await discuss(await ran());
+      const newer = await discuss(await ran());
+      const before = await stored();
+      const rename = (id: string, body: object, who = ctx) =>
+        call("PATCH", `${sessions()}/${id}`, body, orgOnlyHeaders(who));
+      expect((await rename(older.chat, { title: "Invoices" })).status).toBe(204);
+      expect(await stored()).toEqual(
+        before.map((row) => (row.id === older.chat ? { ...row, title: "Invoices" } : row)),
+      );
+      expect((await listed()).map((row) => row.id)).toEqual([newer.chat, older.chat]);
+      expect((await listed(ctx, "?q=invoi")).map((row) => row.id)).toEqual([older.chat]);
+
+      const colleague = await memberContext(ctx, "admin");
+      expect((await rename(older.chat, { title: "Mine" }, colleague)).status).toBe(404);
+      expect(await titleOf(older.chat)).toBe("Invoices");
+    });
+  });
+
+  it("is told to its person alone: neither its id, its name nor itself to another reader", async () => {
+    const from = await ran();
+    const { chat, first } = await discuss(from, "Between us");
+    await call("PATCH", `${sessions()}/${chat}`, { title: "Secret name" }, orgOnlyHeaders(ctx));
+    const reader = await memberContext(ctx, "admin");
+    expect(await listed(reader)).toEqual([]);
+    for (const method of ["GET", "DELETE"]) {
+      const res = await call(method, `${sessions()}/${chat}`, undefined, orgOnlyHeaders(reader));
+      expect(res.status).toBe(404);
+    }
+    expect(await messageOf(first, authHeaders(reader))).toBeNull();
+    // No run says the name, not even to its person.
+    for (const who of [ctx, reader]) {
+      for (const path of ["/api/runs", `/api/orgs/${ctx.orgId}/runs`, `/api/runs/${first.id}`]) {
+        const text = await (await call("GET", path, undefined, authHeaders(who))).text();
+        expect(text).not.toContain("Secret name");
+      }
+      const found = await call("GET", "/api/runs?q=secret", undefined, authHeaders(who));
+      expect(((await found.json()) as { data: unknown[] }).data).toEqual([]);
+    }
+    expect(await stored()).toMatchObject([{ id: chat, title: "Secret name" }]);
+  });
+
+  it("goes with the right to read its runs or the chat, and comes back with it", async () => {
+    const holding = async (permissions: string[]) => {
+      const who = await memberHolding(ctx, permissions);
+      const from = await ran("Hello", { userId: who.user.id });
+      const last = await ran("Go on", { userId: who.user.id, previous: from });
+      const chat = mintSessionId();
+      await db.insert(chatSessions).values({
+        id: chat,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: who.user.id,
+        exchangeId: from.id,
+        headRunId: last.id,
+        title: "Invoices",
+        createdAt: last.startedAt,
+      });
+      return { who, chat, last };
+    };
+    const chatting = ["chat:read", "chat:write", "mcp:read"];
+    const both = await holding([...chatting, "runs:read"]);
+    expect((await listed(both.who)).map((row) => row.id)).toEqual([both.chat]);
+    expect(await messageOf(both.last, authHeaders(both.who))).toBe(both.chat);
+
+    const runless = await holding(chatting);
+    expect(await listed(runless.who)).toEqual([]);
+    expect(await listed(runless.who, "?q=invoices")).toEqual([]);
+    const headers = orgOnlyHeaders(runless.who);
+    const one = `${sessions()}/${runless.chat}`;
+    expect(
+      (await call("GET", `${sessions()}?startingAfter=${runless.chat}`, undefined, headers)).status,
+    ).toBe(400);
+    expect((await call("GET", one, undefined, headers)).status).toBe(404);
+    expect((await call("PATCH", one, { title: "Mine" }, headers)).status).toBe(404);
+    expect((await call("DELETE", one, undefined, headers)).status).toBe(404);
+
+    const chatless = await holding(["runs:read"]);
+    expect(await messageOf(chatless.last, authHeaders(chatless.who))).toBeNull();
+  });
+
+  it("is unread as its last message is", async () => {
+    const { chat, first } = await discuss(await ran());
+    const unread = async () => (await listed()).map((row) => [row.id, row.unread]);
+    expect(await unread()).toEqual([[chat, true]]);
+    const read = await call("PUT", `/api/runs/${first.id}/read`);
+    expect(read.status).toBeLessThan(300);
+    expect(await unread()).toEqual([[chat, false]]);
+    // Another unread run of the exchange is none of its business.
+    await say(first, "Beside", undefined, authHeaders(await memberContext(ctx, "admin")));
+    await ended(launch({ rerun_from: (await stored())[0]!.exchangeId! }));
+    expect(await unread()).toEqual([[chat, false]]);
+  });
+
+  describe("two opened from one report", () => {
+    const unread = async () => {
+      const res = await call("GET", "/api/runs?unread=true");
+      return new Set(((await res.json()) as { data: Run[] }).data.map(({ id }) => id));
+    };
+    const read = async (run: Run) =>
+      expect((await call("PUT", `/api/runs/${run.id}/read`)).status).toBe(204);
+    const scene = async () => {
+      const report = await ended(launch({ input: { message: "The report" } }));
+      const one = await discuss(report, "One");
+      const two = await discuss(report, "Two");
+      return { report, one, two };
+    };
+
+    it("keep each its unread answer, when the other one's ends or is opened", async () => {
+      const { one, two } = await scene();
+      const dots = async () =>
+        Object.fromEntries((await listed()).map((row) => [row.id, row.unread]));
+      expect(await dots()).toEqual({ [one.chat]: true, [two.chat]: true });
+      const next = await say(two.first, "And then?", two.chat);
+      expect(await dots()).toEqual({ [one.chat]: true, [two.chat]: true });
+      expect(await unread()).toEqual(new Set([one.first.id, next.id]));
+      await read(next);
+      expect(await dots()).toEqual({ [one.chat]: true, [two.chat]: false });
+      await read(one.first);
+      expect(await unread()).toEqual(new Set());
+    });
+
+    it("are read with what they follow: their earlier messages and the report", async () => {
+      const { report, one, two } = await scene();
+      const last = await say(one.first, "And then?", one.chat);
+      await db.update(runReads).set({ readAt: null });
+      expect(await unread()).toEqual(new Set([report.id, one.first.id, last.id, two.first.id]));
+      await read(last);
+      expect(await unread()).toEqual(new Set([two.first.id]));
+    });
+
+    it("are told apart by the end of a run an API key launched too", async () => {
+      const { one, two } = await scene();
+      const byKey = await say(one.first, "And then?", undefined, await apiKey());
+      expect(await unread()).toEqual(new Set([byKey.id, two.first.id]));
+    });
+  });
+
+  describe("goes", () => {
+    const remove = async (path: string, headers: Headers = authHeaders(ctx)) => {
+      const res = await call("DELETE", path, undefined, headers);
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+    };
+
+    it("alone when it is taken out of the chat, its runs left where they are", async () => {
+      const from = await ran();
+      const { chat, first } = await discuss(from);
+      const count = await db.$count(runs);
+      await remove(`${sessions()}/${chat}`, orgOnlyHeaders(ctx));
+      expect(await stored()).toEqual([]);
+      expect(await db.$count(runs)).toBe(count);
+      expect(await messageOf(first)).toBeNull();
+      // A later reply brings none back.
+      await say(first);
+      expect(await stored()).toEqual([]);
+    });
+
+    it("with the runs of its agent, and no other", async () => {
+      await discuss(await ran());
+      const other = await seedServedAgent(ctx, "other");
+      const from = await seedTurn(ctx, other, { messageField: "message" });
+      const kept = mintSessionId();
+      await ended(call("POST", `/api/agents/${other}/run`, saying(from, "Go on", kept)));
+      await remove(`/api/agents/${agent}/runs`);
+      expect((await stored()).map((row) => row.id)).toEqual([kept]);
+    });
+
+    it("with its space, where the assistant's are only detached", async () => {
+      const space = await seedSpace({ orgId: ctx.orgId, name: "Second" });
+      await seedSpacePackage(space.id, agent);
+      const headers = { ...authHeaders(ctx), "X-Space-Id": space.id };
+      await discuss(await ran("Hello", { spaceId: space.id }), "Go on", headers);
+      const assistants = await seedConversation(ctx, { spaceId: space.id });
+      expect(await db.$count(chatSessions)).toBe(2);
+      await remove(`/api/spaces/${space.id}`, orgOnlyHeaders(ctx));
+      expect(await db.select().from(chatSessions)).toMatchObject([
+        { id: assistants, spaceId: null },
+      ]);
+    });
+
+    it("with its organization", async () => {
+      await discuss(await ran());
+      await deleteOrganization(ctx.orgId);
+      expect(await db.$count(chatSessions)).toBe(0);
+      expect(await db.$count(runs)).toBe(0);
+    });
+
+    it("not with its agent, which it goes on naming as a run does", async () => {
+      const { chat, first } = await discuss(await ran());
+      expect(await listed()).toMatchObject([{ agent: { packageId: agent } }]);
+      await remove(`/api/packages/agents/${agent}`);
+      const { agentName } = await runEnded(first.id);
+      expect(await listed()).toMatchObject([
+        {
+          object: "agent_conversation",
+          id: chat,
+          runId: first.id,
+          agent: { packageId: null, display_name: agentName, icon: null, color: null },
+        },
+      ]);
+      expect(await messageOf(first)).toBe(chat);
+    });
+  });
+
+  describe("and the assistant", () => {
+    it("whose runs open none", async () => {
+      const { packageId, scope } = await assistantOf(ctx);
+      const from = await seedTurn(ctx, packageId, {
+        messageField: "message",
+        input: { message: "Hello" },
+        ofAssistant: true,
+        spaceId: scope.spaceId,
+        versionRef: "draft",
+      });
+      const body = saying(from, "Go on", mintSessionId());
+      const headers = { ...authHeaders(ctx), "X-Space-Id": scope.spaceId };
+      const res = await call("POST", `/api/agents/${packageId}/run`, body, headers);
+      expect(await refusedField(res)).toBe("400 agent_conversation_id");
+      expect(await stored()).toEqual([]);
+    });
+
+    it("whose services find no conversation under its id", async () => {
+      const { chat } = await discuss(await ran());
+      const kept = await stored();
+      const other = await seedSpace({ orgId: ctx.orgId, name: "Other" });
+      const opened = openSession(chat, ctx.orgId, ctx.user.id, [ctx.defaultSpaceId]);
+      expect(await opened.catch((err) => err.status)).toBe(404);
+      const read = { spaceId: ctx.defaultSpaceId, restricted: false, headRunId: null };
+      const claim = messageClaim(await assistantOf(ctx), { chatSessionId: chat, read });
+      expect(await claimMessage(claim)).toEqual({ claimed: false, reason: "moved" });
+      await deleteConversation(ctx.orgId, chat);
+      await touchLaunchingSessionSpaces(ctx.orgId, chat, [other.id]);
+      expect(await stored()).toEqual(kept);
+      expect(await db.$count(chatSessionSpaces)).toBe(0);
+    });
+
+    it("whose model, skills, limit and read marks the database refuses it", async () => {
+      const { chat } = await discuss(await ran());
+      const change = async (set: Partial<typeof chatSessions.$inferInsert>) => {
+        const refused = await db
+          .update(chatSessions)
+          .set(set)
+          .where(eq(chatSessions.id, chat))
+          .then(
+            () => undefined,
+            (error: Error) => error,
+          );
+        return String((refused?.cause as Error | undefined)?.message);
+      };
+      const held: Partial<typeof chatSessions.$inferInsert>[] = [
+        { spaceId: null },
+        { headRunId: null },
+        { restricted: true },
+        { modelId: "model" },
+        { generation: { temperature: 1 } },
+        { lastReadEntryId: 1 },
+        { lastAnswerEntryId: 1 },
+        { pinnedSkills: ["@talks/skill"] },
+        { skillDiscovery: false },
+      ];
+      for (const set of held) {
+        expect(await change(set), JSON.stringify(set)).toContain(
+          "chat_sessions_agent_holds_nothing",
+        );
+      }
+    });
+  });
+});

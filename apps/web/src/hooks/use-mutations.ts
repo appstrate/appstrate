@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import {
   useMutation,
   useQueryClient,
@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
+import { ApiError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -45,8 +46,10 @@ import {
   type LaunchRefusal,
   type RunLaunch,
 } from "../lib/run-launch";
+import { ThreadConversationContext, useThreadDrafts } from "../components/run-thread/thread-drafts";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";
+import type { MessageRun } from "./use-run-conversation";
 import { useAllSpaces, useCurrentOrgId, useCurrentSpaceId, useStudioPath } from "./use-scope";
 
 // The positional families of `lib/query-keys.ts`: use-global-run-sync.ts writes run events into
@@ -337,27 +340,40 @@ function refreshRuns(qc: QueryClient): Promise<unknown> {
 type ExchangeRun = Pick<EnrichedRun, "id" | "packageId" | "spaceId">;
 
 /**
- * Opens the page of the run just launched, on the tab its panel shows, in place of the one it
- * continues, unless the reader left the page they sent it from (`sentFrom`, its path). Its page
- * starts from what the launch answered, nothing on screen waits for it: whether a message may
- * follow is said as of the run it continues.
+ * Shows the run just launched under the one it continues, from what the launch answered, nothing on
+ * screen waiting for it: whether a message may follow is said as of the run it continues. From a
+ * run's page (`sentFrom`, its path) its own opens in place of that one, on the tab its panel shows,
+ * unless the reader left it; a conversation of the chat is told.
  */
 function useOpenNextRun() {
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const navigate = useNavigate();
   const pageHref = useRunPageLink();
+  const drafts = useThreadDrafts();
+  const conversation = useContext(ThreadConversationContext);
   return (launched: EnrichedRun, sentFrom: string) => {
+    drafts.setState({ launched: launched.id });
     const exchange = conversationKey(launched);
     const detail = (id: string | null) => runKeys.detail(orgId, launched.spaceId, id);
     const continued = qc.getQueryData<EnrichedRun>(detail(launched.previous_response_id));
     qc.setQueryData<EnrichedRun>(detail(launched.id), {
       ...launched,
       can_message: continued?.can_message,
+      agent_conversation_id: conversation?.id ?? continued?.agent_conversation_id,
     });
+    // Only a reply to the last message of a conversation is one of it: its page reads which it is.
+    if (!conversation && continued?.agent_conversation_id) {
+      void qc.invalidateQueries({ queryKey: detail(launched.id) });
+    }
+    qc.setQueryData<MessageRun[]>(
+      runConversationKeys.of(orgId, exchange),
+      (runs) => runs && [launched, ...runs.filter(({ id }) => id !== launched.id)],
+    );
     // Read live: the reader may have changed tab, or page, while the launch was on its way.
     const href = pageHref(launched, namedTab(window.location) ?? "overview");
-    if (href && window.location.pathname === sentFrom) {
+    if (conversation) conversation.onSent(launched);
+    else if (href && window.location.pathname === sentFrom) {
       // The frame of its end may come before its page and forget that detail: the page on screen
       // waits for it, told that it is of its exchange.
       navigate(href, {
@@ -374,6 +390,9 @@ function useOpenNextRun() {
   };
 }
 
+/** The conversation of the chat ends on another run than the one the message was to follow. */
+const isHeadMoved = (error: Error) => error instanceof ApiError && error.code === "chat_head_moved";
+
 interface RunAnswer {
   reply: QuestionReply;
   connectionOverrides?: ConnectionPicks;
@@ -382,13 +401,18 @@ interface RunAnswer {
 /** Answers the question `run` asks, then opens the run the answer launched. */
 export function useAnswerRun(run: ExchangeRun) {
   const qc = useQueryClient();
+  const conversation = useContext(ThreadConversationContext);
   const open = useOpenNextRun();
   const toastWarnings = useLaunchWarningsToast();
   const { mutateAsync, error } = useMutation({
     mutationFn: async ({ reply, connectionOverrides }: RunAnswer) => {
       const { data } = await client.POST("/api/runs/{id}/answer", {
         params: { path: { id: run.id }, header: scopeHeader({ spaceId: run.spaceId }) },
-        body: { ...reply, connection_overrides: connectionOverrides },
+        body: {
+          ...reply,
+          connection_overrides: connectionOverrides,
+          agent_conversation_id: conversation?.id,
+        },
       });
       return data!;
     },
@@ -402,7 +426,10 @@ export function useAnswerRun(run: ExchangeRun) {
       return open(launched, sentFrom);
     },
     // Settled first elsewhere, or by this answer when its response was lost: the page reads that it is.
-    onError: () => void refreshRuns(qc),
+    onError: (refusal) => {
+      if (isHeadMoved(refusal)) conversation?.onMoved();
+      void refreshRuns(qc);
+    },
   });
   const launcher = useLauncher<RunAnswer>((answer) => mutateAsync(answer));
   return {
@@ -412,17 +439,27 @@ export function useAnswerRun(run: ExchangeRun) {
   };
 }
 
-/** Goes on with the exchange `run` ends by a message in `field`, at the version `run` executed. */
+/** Goes on with the exchange `run` ends by a message, at the version `run` executed. */
 export function useSendMessage(
   run: Pick<EnrichedRun, "id" | "packageId" | "spaceId" | "version_ref">,
-  field: string,
   { onSent }: { onSent: () => void },
 ) {
+  const qc = useQueryClient();
+  const conversation = useContext(ThreadConversationContext);
   const open = useOpenNextRun();
   const runAgent = useRunAgent(run.packageId ?? "", { errorHandledByCaller: true });
   const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
     const sentFrom = window.location.pathname;
-    const launched = await runAgent.mutateAsync({ launch, spaceId });
+    const launched = await runAgent.mutateAsync(
+      { launch, spaceId },
+      {
+        onError: (refusal) => {
+          if (!isHeadMoved(refusal)) return;
+          conversation?.onMoved();
+          void refreshRuns(qc);
+        },
+      },
+    );
     onSent();
     await open(launched, sentFrom);
   });
@@ -432,9 +469,14 @@ export function useSendMessage(
     ...launcher,
     refusal: here ? launcher.refusal : null,
     error: here ? runAgent.error : null,
-    send: (message: string) =>
+    send: (input: Record<string, unknown>) =>
       launcher.launch(
-        { input: { [field]: message }, previous_response_id: run.id, version: run.version_ref },
+        {
+          input,
+          previous_response_id: run.id,
+          agent_conversation_id: conversation?.id,
+          version: run.version_ref,
+        },
         run.spaceId,
       ),
   };

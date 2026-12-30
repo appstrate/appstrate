@@ -149,8 +149,8 @@ async function parseReplay(
   schema: JSONSchemaObject,
   agentPackageId = AGENT,
 ) {
-  const replayed = await resolveReplayedRun(c, { rerun_from: rerunFrom }, agentPackageId);
-  return resolveRunInput(requestInputCaller(c), {}, runId, schema, { replayed: replayed!.input });
+  const replayed = await resolveReplayedRun(c, rerunFrom, agentPackageId);
+  return resolveRunInput(requestInputCaller(c), {}, runId, schema, { replayed });
 }
 
 describe("resolveRunInput — streamed file consume", () => {
@@ -538,14 +538,6 @@ describe("resolveRunInput — rerun_from (#634)", () => {
       else process.env.ORG_STORAGE_QUOTA_BYTES = prev;
       _resetCacheForTesting();
     }
-  });
-
-  it("rejects when both input and rerun_from are sent", async () => {
-    const ctx = await createTestContext({ orgSlug: "org-rerun-both" });
-    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-    await expect(
-      resolveReplayedRun(fakeCtx(scope), { input: {}, rerun_from: "run_x" }, AGENT),
-    ).rejects.toMatchObject({ status: 400 });
   });
 
   it("hides another tenant's run behind not-found (RBAC)", async () => {

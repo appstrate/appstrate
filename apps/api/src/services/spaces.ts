@@ -18,6 +18,7 @@ import { conflict, invalidRequest, notFound } from "../lib/errors.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { lockOrganizationRow, scopedWhere, type Tx } from "../lib/db-helpers.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
+import { deleteAgentConversations } from "./agent-conversations.ts";
 import { decrementOrgFileBytes, storageKeyToDeletionJob } from "./files.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { packageStorageDeletionJobs } from "./package-storage-deletion.ts";
@@ -225,7 +226,7 @@ export async function deleteSpace(
 ): Promise<{ removedShares: ConnectionShare[] }> {
   const deletion = await db.transaction(async (tx) => {
     // Before the organization row, as an erasure (`eraseAssistant`) takes it: both then write
-    // conversations, this one to detach those opened here.
+    // conversations, this one to delete or detach those opened here.
     await lockRunAdmission(tx, orgId);
     const space = await lockSpaceForDeletion(tx, orgId, spaceId);
     return deleteLockedSpace(tx, orgId, space, "request");
@@ -327,6 +328,8 @@ async function deleteLockedSpace(
   // detached here (the FK has no delete action), and its limit, which needs an origin
   // (`chat_sessions_restricted_needs_space`), falls in the same statement. What it holds in
   // this space leaves with the space, like any file here; what it holds elsewhere stays with it.
+  // An agent conversation goes with its runs.
+  await deleteAgentConversations(tx, orgId, eq(chatSessions.spaceId, spaceId));
   await tx
     .update(chatSessions)
     .set({ spaceId: null, restricted: false })

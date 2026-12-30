@@ -43,15 +43,16 @@ The call is fire-and-forget: it answers `201` with the created run resource (the
 
 The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field: a run's `api_call` calls and its sandbox's traffic go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
 
-| Field                  | Meaning                                                                                                                                                              |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `input`                | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                  |
-| `rerun_from`           | A previous run id whose stored input is replayed. Mutually exclusive with `input`. The run must belong to the same agent (`409 rerun_agent_mismatch`).               |
-| `previous_response_id` | A finished run of the same agent to [continue](/features/continuing-runs) (Preview). `input` is then the new message. Mutually exclusive with `rerun_from`.          |
-| `modelId`              | Model for this run only (system model key or organization model id).                                                                                                 |
-| `generation`           | Per-run `temperature` and `reasoning_level`.                                                                                                                         |
-| `connection_overrides` | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it. |
-| `dependency_overrides` | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                              |
+| Field                   | Meaning                                                                                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `input`                 | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                               |
+| `rerun_from`            | A previous run id to replay, under its stored input or under the `input` sent beside it (Preview). The run must belong to the same agent (`409 rerun_agent_mismatch`).            |
+| `previous_response_id`  | A finished run of the same agent to [continue](/features/continuing-runs) (Preview). `input` is then the new message. Mutually exclusive with `rerun_from`.                       |
+| `agent_conversation_id` | Beside `previous_response_id`, from your signed-in session: the run is a message of [a conversation of your chat](/features/continuing-runs#discuss-a-run-in-the-chat) (Preview). |
+| `modelId`               | Model for this run only (system model key or organization model id).                                                                                                              |
+| `generation`            | Per-run `temperature` and `reasoning_level`.                                                                                                                                      |
+| `connection_overrides`  | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it.              |
+| `dependency_overrides`  | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                                           |
 
 Query parameter `version` chooses the agent definition: `published` (default, the latest published version), a version, dist-tag or semver range, or `draft` for callers who can write the agent. The run records the definition it used in `version_ref`.
 
@@ -87,7 +88,7 @@ The `start_run` (Preview) tool of the [MCP server](/using-appstrate/mcp-clients)
 
 A run starts from nothing. Two fields start one from an earlier run of the same agent:
 
-- `rerun_from` replays its input, for a second attempt;
+- `rerun_from` replays its input, or a corrected one, for a second attempt;
 - `previous_response_id` (Preview) gives the new run the whole exchange, to ask a follow-up question or have a result corrected.
 
 See [Continue or repeat a run](/features/continuing-runs) for who may do it, what is refused and what the new run knows.
@@ -189,13 +190,22 @@ A run that waits for an answer is marked **waiting for an answer**, then **quest
 
 ## The run page
 
-Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, an **Open the conversation** button when the run is a message of the chat (Preview), and the **Re-run** and **Cancel** buttons. Where the header is narrow, a button is its icon alone. On a run your personal assistant made without you, **Reply** opens a conversation that starts from it (Preview). When the run waits for you, the page opens on [its question](/features/continuing-runs#answer-a-run-that-asked) (Preview).
+Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. When the run waits for you, the page opens on [its question](/features/continuing-runs#answer-a-run-that-asked) (Preview).
 
-The page is the run's **Journal**: what the person asked, what the agent did and what it answered, drawn as in the chat (Preview). When the run is part of a conversation, buttons show [the runs before and after it](/features/continuing-runs#read-a-conversation) (Preview).
+The header shows the run status, the **Re-run** and **Cancel** buttons, and the way to the chat (Preview):
+
+- **Open the conversation**, when the run is a message of the chat;
+- **Discuss in the chat**, when you may go on with the run and write in the chat, unless its question already has its answer;
+- **Open in the chat**, when it is a message of [a conversation you hold with an agent](/using-appstrate/chat#conversations-with-agents);
+- **Reply**, on a run your personal assistant made without you: it opens a conversation that starts from it.
+
+Where the header is narrow, a button is its icon alone.
+
+The page is the run's **Journal**: what the person asked, what the agent did and what it answered, drawn as in the chat (Preview). When the run is part of a conversation, the Journal shows [the runs before and after it](/features/continuing-runs#read-a-conversation) too, and opens at the end, or on this run when others follow it (Preview).
 
 Beside the Journal, a panel holds the rest in three tabs (Preview). You can resize it, enlarge it over the whole page or close it, and the page remembers whether you left it open. On a phone it starts closed and opens over the page: the button beside the title opens it. The URL hash (`#results`, `#trace`) opens the panel on a tab:
 
-- **Overview** (the default): why the run failed or was cancelled and what it lost on the way, then its execution (agent, with a **Remote** badge for a remote run, version, trigger, the run that launched it, start, end, duration), activity, results, usage, input, connections used and metadata. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). A role without `agents:read` is told that the input of a saved agent's run is out of its reach (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
+- **Overview** (the default): why the run failed or was cancelled and what it lost on the way, then its execution (agent, with a **Remote** badge for a remote run, version, trigger, the run that launched it, start, end, duration), activity, results, usage, input, connections used and metadata. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). Without `agents:read`, a saved agent's input shows only [the fields you gave yourself](/features/roles-and-permissions#rules-that-sit-on-top), and says so (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
 - **Results**: the files, the structured output, the memory the run produced, and the last message of a run that returned no structured output (Preview).
 - **Trace**: everything the run did, line by line, described [below](#the-trace) (Preview).
 

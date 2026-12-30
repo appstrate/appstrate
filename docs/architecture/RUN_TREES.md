@@ -93,13 +93,16 @@ continue a run of any tree, or of none.
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
   given, for a run that is not its own. An API key acts for its creator, so the runs of its creator are
   its own, whatever launched them. This is where continuing says more than reading: without
-  `agents:read`, a caller is not shown the input of its own runs, and one it did not write (a schedule
+  `agents:read`, a caller is shown of the input of its own runs only what its person gave from the
+  dashboard, and an input it did not write (a schedule
   that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
   and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.
-  `rerun_from`, which gives the new run the input of the old one, asks the same of the run it names. It
-  refuses a run launched with an application's tools, or with its results of their calls
-  (`409 run_has_client_tools`): an input is all it replays.
+  `rerun_from`, which gives the new run the input of the old one, or the `input` sent in its place,
+  asks the same of the run it names. It refuses a run launched with an application's tools, or with
+  its results of their calls (`409 run_has_client_tools`): an input is all it replays. One that
+  answered a question gives that answer again, and takes no `input` (`409 run_already_answered`): it
+  would be a second answer.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
@@ -143,20 +146,55 @@ its conversation, so a later one always carries `conversation_id`. The condition
   them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
   `services/state/run-conversations.ts`), from the keys of its rows, over the trees `sub_runs` reads
   (`subRunsOf`); none when `?fields=` leaves it out.
-- **Read state.** A message reads the ones before it, in the order of the lists
-  (`earlierMessages`, `services/state/run-reads.ts`): when it finishes, for its own recipients, and
-  when its reader opens it. A run launched by a chat session does so though it records no read state
-  of its own; a child run does not, as its parent alone is told its end. No failure notice is
-  acknowledged that way. Two branches that finish at once can both stay unread: `conversation.unread`
-  says so on the folded row.
+- **Read state.** A message reads the ones it follows, its ancestors by `previous_run_id`, and none of
+  another branch (`onBranchOf`, `services/state/run-reads.ts`): when it finishes, for its own
+  recipients, and when its reader opens it. A run launched by a chat session does so though it records
+  no read state of its own; a child run does not, as its parent alone is told its end. No failure notice
+  is acknowledged that way. A branch stays unread until one of its own runs is opened or it goes on:
+  `conversation.unread` says so on the folded row, though its latest run is read. A deletion takes the
+  edge with it: what comes before the deleted run is no longer read with what follows.
+
+### Agent conversations
+
+A person takes a run to their chat to go on with it there: an agent conversation, a row of
+`chat_sessions` whose `exchange_id` is the key above. It follows one branch, by its last message
+(`head_run_id`), as a conversation with the assistant follows its own. It holds a name, a space (that of
+its runs) and nothing else (the CHECK `chat_sessions_agent_holds_nothing`): the rest is read from the
+runs. An exchange holds as many as its people opened. `apps/api/src/services/agent-conversations.ts`
+writes them.
+
+- **It is opened by its first message alone**: a launch or an answer that carries `agent_conversation_id`,
+  an id the page mints. An id that names one of the caller's moves it, when it ends on the run
+  continued (else `409 chat_head_moved`); any other answers as an unknown one.
+- **It moves to each run its person launches after its last message**, from the page of that run too:
+  a reply, an answer, or a relaunch, which takes its place. What goes on from an earlier run is another
+  branch, which no conversation follows.
+- **Only its person moves it, and only from the dashboard's own session** (`fromDashboard`, decided at
+  the door). What an API key, MCP, the CLI, a schedule, a run or a colleague launches in the exchange
+  opens none and moves none.
+- **It is written with the run**, in its transaction (`holdConversation`, `moveConversation`), so a
+  refused launch leaves it as it was, and the same message sent twice launches one run. The end of its
+  last message moves its last activity once committed (`recordLastMessageEnd`); reading and renaming never
+  do.
+- **Its messages are the runs of its branch since it was opened**: the run it started from is none. The
+  read of one run names it to its person (`agent_conversation_id`, `conversationOfRun`).
+- **Its name is the person's own words**: the text of its first message, when `runs.authored_fields` says
+  they wrote it ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
+  With none, it has no name. No run carries the name, nor does the search of Runs match it.
+- **It goes with its runs**, its space or its person ([ASSISTANT.md](ASSISTANT.md#when-its-owner-leaves)),
+  and stays when its agent is deleted, as the runs do. Taking it out of the chat deletes the row and no
+  run.
+
+What the chat does with one: [CHAT.md](CHAT.md#the-list-holds-two-kinds).
 
 ### A conversation in the Journal
 
-The web app draws a conversation from the reads above, in the Journal of each of its runs
-(`apps/web/src/components/run-thread/`): that run alone as it opens, then, each side at a click, the runs
-it continues and those that continue it. What was drawn stays while the reader moves along the
-conversation (`RunThread`), and a run is drawn the same whether the page is its own or not: what the
-platform wrote to the agent and its routine steps are in the Trace of each run, never here.
+The web app draws a conversation from the reads above, in the Journal of each of its runs and in the
+chat ([CHAT.md](CHAT.md#drawn-by-the-web-app-not-by-the-module))
+(`apps/web/src/components/run-thread/`): the whole branch that run is on. What was drawn
+stays while the reader moves along the conversation (`RunThread`), and a run is drawn the same whether
+the page is its own or not: what the platform wrote to the agent and its routine steps are in the Trace
+of each run, never here.
 
 - **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
   again whenever a run of the conversation, or of the tree of one of its messages, moves
@@ -181,14 +219,16 @@ platform wrote to the agent and its routine steps are in the Trace of each run, 
 - **The message box follows the last run of the branch**, drawn or not, so that it neither moves nor goes
   when the reader opens an earlier run. When that run waits on a question of the reader's, the message is
   its answer, sent only while that run is drawn: the launch carries it as `previous_response_id` alone.
-  When the run a written message was to follow is deleted or takes none any more, the message goes after
-  the new last run by a click on the button, which names it, never by Enter (`moved`,
-  `components/run-thread/thread-drafts.ts`).
+  A written message belongs to the run it was written for. When the thread comes to end on another, by
+  neither the reader's choice nor a launch of this page (that run is deleted, takes none any more, or
+  another tab went on from it), the message goes after the new last run by a click on the button, which
+  names it, never by Enter (`moved`, `components/run-thread/thread-drafts.ts`).
   Whether there is a box is the API's answer, `can_message` of that run's own read (`canMessage`,
-  `apps/api/src/services/run-message.ts`): who may go on and with what, never when, which the box judges
-  by the state of the run. Neither what a launch answers nor a row of a list carries it. The run just
-  launched is given the answer of the one it continues, until it is read (`useOpenNextRun`). Under a row,
-  the box holds its place, out of use, when the row makes it likely.
+  `apps/api/src/services/run-message.ts`): who may go on by a message. It never says when, which the box
+  judges by the state of the run, nor what else the agent requires, which its input says
+  (`missingRequiredFields`, `@appstrate/core/input-resolution`). Neither what a launch answers nor a row of
+  a list carries it. The run just launched is given the answer of the one it continues, until it is read
+  (`useOpenNextRun`). Under a row, the box holds its place, out of use, when the row makes it likely.
 - **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.
@@ -197,7 +237,8 @@ platform wrote to the agent and its routine steps are in the Trace of each run, 
 - **One branch is shown** (`conversationThread`, `apps/web/src/lib/conversation-thread.ts`): the one
   the page's run is on, down to the run started last under it, as in the chat (`branchEnd`,
   `@appstrate/core/run-branch`), or under the end it had while something is written after it
-  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). The parent of a message is the run it
+  (`useHeldEnd`, `components/run-thread/thread-drafts.ts`). An agent conversation
+  ends on its last message, whatever continues it: what a colleague adds is read on the page of a run. The parent of a message is the run it
   continues, when the reader may read it; else the message just before it in the order of the lists,
   with a gap between the two. Messages that continue the same unreadable run still compete for one
   place, since `previous_response_id` names it.

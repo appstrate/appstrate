@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { Lock } from "lucide-react";
 import type { SchemaWrapper } from "@appstrate/core/form";
+import type { SchemaFormProps } from "@appstrate/ui/schema-form";
 import { AdvancedSection } from "./advanced-section";
 import { LazySchemaForm as SchemaForm } from "./lazy-schema-form";
 import { useSchemaFormLabels } from "../hooks/use-schema-form-labels";
@@ -14,7 +15,7 @@ import {
   resolvedInputDefaults,
   type AgentInputSettings,
 } from "@appstrate/core/input-resolution";
-import { formatInputValue, hasInputFields, subsetWrapper } from "../lib/agent-input";
+import { fieldTitle, formatInputValue, hasInputFields, subsetWrapper } from "../lib/agent-input";
 
 /** For a caller whose own `<form>` submits the values: it asks first whether they are valid. */
 export interface AgentInputFormHandle {
@@ -56,28 +57,11 @@ export function AgentInputForm({
   ref,
 }: AgentInputFormProps) {
   const { t } = useTranslation(["agents"]);
-  const labels = useSchemaFormLabels();
-  const upload = useUploadClient();
   const promptedRef = useRef<RjsfForm>(null);
   const advancedRef = useRef<RjsfForm>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const partition = useMemo(() => partitionInputFields(wrapper, settings), [wrapper, settings]);
-  const promptedWrapper = useMemo(
-    () => subsetWrapper(wrapper, partition.prompted),
-    [wrapper, partition.prompted],
-  );
-  const advancedWrapper = useMemo(
-    () => subsetWrapper(wrapper, partition.prefilled),
-    [wrapper, partition.prefilled],
-  );
-  const lockedValues = useMemo(() => resolvedInputDefaults(wrapper, settings), [wrapper, settings]);
-
-  const mergedWith = (keys: string[], formData: Record<string, unknown>) => {
-    const next = { ...value };
-    for (const key of keys) delete next[key];
-    return { ...next, ...formData };
-  };
 
   useImperativeHandle(ref, () => ({
     validate: () => {
@@ -93,54 +77,22 @@ export function AgentInputForm({
 
   return (
     <div className="flex flex-col gap-3" data-testid="agent-input-form">
-      {partition.locked.length > 0 && (
-        <div
-          className="border-border bg-muted/40 flex flex-col gap-2 rounded-lg border p-3"
-          data-testid="locked-input-fields"
-        >
-          <div className="text-foreground flex items-center gap-1.5 text-xs font-medium">
-            <Lock className="size-3.5" aria-hidden />
-            {t("input.lockedTitle")}
-          </div>
-          <p className="text-muted-foreground text-xs">{t("input.lockedHint")}</p>
-          <dl className="flex flex-col gap-1.5">
-            {partition.locked.map((key) => (
-              <div
-                key={key}
-                className="flex items-baseline justify-between gap-3"
-                data-testid={`locked-input-${key}`}
-              >
-                <dt className="text-muted-foreground text-xs">
-                  {fieldTitle(wrapper, key)}
-                  <span className="sr-only"> — {t("input.lockedBadge")}</span>
-                </dt>
-                <dd className="text-foreground truncate font-mono text-xs">
-                  {formatInputValue(lockedValues[key])}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
+      <LockedFields wrapper={wrapper} settings={settings} />
 
-      {promptedWrapper && (
+      {partition.prompted.length > 0 && (
         <div data-testid="prompted-input-fields">
-          <SchemaForm
+          <InputFields
             ref={promptedRef}
             autoFocus={autoFocus}
-            wrapper={promptedWrapper}
-            formData={pick(value, partition.prompted)}
-            upload={upload}
-            labels={labels}
-            tagName="div"
-            onChange={(e) =>
-              onChange(mergedWith(partition.prompted, e.formData as Record<string, unknown>))
-            }
+            wrapper={wrapper}
+            keys={partition.prompted}
+            value={value}
+            onChange={onChange}
           />
         </div>
       )}
 
-      {advancedWrapper && (
+      {partition.prefilled.length > 0 && (
         <AdvancedSection
           title={t("input.advancedTitle")}
           open={advancedOpen}
@@ -150,16 +102,12 @@ export function AgentInputForm({
           contentClassName="flex flex-col gap-2"
         >
           <p className="text-muted-foreground text-xs">{t("input.advancedHint")}</p>
-          <SchemaForm
+          <InputFields
             ref={advancedRef}
-            wrapper={advancedWrapper}
-            formData={pick(value, partition.prefilled)}
-            upload={upload}
-            labels={labels}
-            tagName="div"
-            onChange={(e) =>
-              onChange(mergedWith(partition.prefilled, e.formData as Record<string, unknown>))
-            }
+            wrapper={wrapper}
+            keys={partition.prefilled}
+            value={value}
+            onChange={onChange}
           />
         </AdvancedSection>
       )}
@@ -167,12 +115,86 @@ export function AgentInputForm({
   );
 }
 
+/** The fields the space decides, with the value a run will use; nothing when it locks none. */
+export function LockedFields({
+  wrapper,
+  settings,
+}: Pick<AgentInputFormProps, "wrapper" | "settings">) {
+  const { t } = useTranslation(["agents"]);
+  const { locked } = useMemo(() => partitionInputFields(wrapper, settings), [wrapper, settings]);
+  const values = useMemo(() => resolvedInputDefaults(wrapper, settings), [wrapper, settings]);
+  if (locked.length === 0) return null;
+  return (
+    <div
+      className="border-border bg-muted/40 flex flex-col gap-2 rounded-lg border p-3"
+      data-testid="locked-input-fields"
+    >
+      <div className="text-foreground flex items-center gap-1.5 text-xs font-medium">
+        <Lock className="size-3.5" aria-hidden />
+        {t("input.lockedTitle")}
+      </div>
+      <p className="text-muted-foreground text-xs">{t("input.lockedHint")}</p>
+      <dl className="flex flex-col gap-1.5">
+        {locked.map((key) => (
+          <div
+            key={key}
+            className="flex items-baseline justify-between gap-3"
+            data-testid={`locked-input-${key}`}
+          >
+            <dt className="text-muted-foreground text-xs">
+              {fieldTitle(wrapper, key)}
+              <span className="sr-only"> — {t("input.lockedBadge")}</span>
+            </dt>
+            <dd className="text-foreground truncate font-mono text-xs">
+              {formatInputValue(values[key])}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+interface InputFieldsProps extends Omit<
+  SchemaFormProps,
+  "wrapper" | "formData" | "upload" | "labels" | "tagName" | "onChange"
+> {
+  wrapper: SchemaWrapper | undefined;
+  /** The fields of `wrapper` it draws. */
+  keys: string[];
+  /** The values, those of the fields drawn elsewhere included. */
+  value: Record<string, unknown>;
+  /** `byPerson` is false for what the form fills in by itself (a `const`, a nested default). */
+  onChange: (next: Record<string, unknown>, byPerson: boolean) => void;
+  ref?: Ref<RjsfForm>;
+}
+
+/** Some fields of an agent's input, to fill in, inside a caller's own `<form>`. */
+export function InputFields({ wrapper, keys, value, onChange, ...form }: InputFieldsProps) {
+  const labels = useSchemaFormLabels();
+  const upload = useUploadClient();
+  const drawn = useMemo(() => subsetWrapper(wrapper, keys), [wrapper, keys]);
+  if (!drawn) return null;
+  return (
+    <SchemaForm
+      {...form}
+      wrapper={drawn}
+      formData={pick(value, keys)}
+      upload={upload}
+      labels={labels}
+      tagName="div"
+      // RJSF names a field, if only as `undefined`, for a person's change alone.
+      onChange={(event, ...field) => {
+        const next = { ...value };
+        for (const key of keys) delete next[key];
+        onChange({ ...next, ...(event.formData as Record<string, unknown>) }, field.length > 0);
+      }}
+    />
+  );
+}
+
 function pick(values: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of keys) if (values[key] !== undefined) out[key] = values[key];
   return out;
-}
-
-function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): string {
-  return wrapper?.schema?.properties?.[key]?.title || key;
 }

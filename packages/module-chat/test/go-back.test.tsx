@@ -101,7 +101,12 @@ async function openAs(
   let endReload: (held: readonly PublicTranscriptEntry[]) => void = () => {};
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const key = sessionQueryKey("org_1", SESSION);
-  queryClient.setQueryData(key, { id: SESSION, head_turn_id: "trn_read", versions: [] });
+  queryClient.setQueryData(key, {
+    object: "chat_session",
+    id: SESSION,
+    head_turn_id: "trn_read",
+    versions: [],
+  });
   const answer = (path: string, init: RequestInit | undefined) => {
     requests.push({
       method: init?.method ?? "GET",

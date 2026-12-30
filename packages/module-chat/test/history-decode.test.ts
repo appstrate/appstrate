@@ -3,6 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import { loadHistory, stopSession } from "../src/ui/sessions.ts";
 import { requestAnswering, transportOver } from "./fake-request.ts";
+import { agentConversationRow } from "./test-host.ts";
 
 const json = (body: unknown) => () => Response.json(body);
 
@@ -10,6 +11,7 @@ describe("loadHistory", () => {
   it("reads the conversation's row, its skills apart: its transcript is read elsewhere", async () => {
     const request = requestAnswering(
       json({
+        object: "chat_session",
         id: "chs_1",
         title: "Plan",
         generating: false,
@@ -34,6 +36,7 @@ describe("loadHistory", () => {
 
     const loaded = await loadHistory(transportOver(request), "chs_1");
     expect(loaded).toEqual({
+      object: "chat_session",
       id: "chs_1",
       title: "Plan",
       generating: false,
@@ -62,10 +65,18 @@ describe("loadHistory", () => {
       { id: "@scope/b", status: "over_budget", chars: null },
       { id: "@scope/c", status: null, chars: null },
     ];
-    const request = requestAnswering(json({ id: "chs_1", skill_discovery: false, pins }));
+    const request = requestAnswering(
+      json({ object: "chat_session", id: "chs_1", skill_discovery: false, pins }),
+    );
 
     const loaded = await loadHistory(transportOver(request), "chs_1");
-    expect(loaded?.skills).toEqual({ skillDiscovery: false, pins } as never);
+    expect(loaded).toMatchObject({ skills: { skillDiscovery: false, pins } });
+  });
+
+  it("hands over a conversation with an agent as served, and reads nothing else of it", async () => {
+    const request = requestAnswering(json(agentConversationRow()));
+    expect(await loadHistory(transportOver(request), "chs_9")).toEqual(agentConversationRow());
+    expect(request.calls).toHaveLength(1);
   });
 
   it("reports a conversation the caller does not have (404) as null, not as an empty one", async () => {

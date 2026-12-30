@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Chat sessions, served at `/api/orgs/:orgId/chat/*`: the one kind of conversation.
+ * Chat sessions, served at `/api/orgs/:orgId/chat/*`, and the agent conversations, which the list,
+ * the read of one, its renaming and its removal serve too. How a message opens and moves one:
+ * `apps/api/test/integration/routes/agent-conversations.test.ts`.
  *
- * A conversation belongs to the organization and its author. Its nullable origin space
+ * A conversation with the assistant belongs to the organization and its author. Its nullable origin space
  * (`chat_sessions.space_id`) is not an owner: the touched set (the origin space plus
  * `chat_session_spaces`) filters it (`?spaceId=`), and its author opens it only while they
  * reach every space of that set with `chat:read`. `restricted` limits it to the origin space.
@@ -13,7 +15,14 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { invalidRequest } from "@appstrate/core/api-errors";
-import { chatSessions, chatSessionSpaces, runs, spaces } from "@appstrate/db/schema";
+import {
+  chatSessions,
+  chatSessionSpaces,
+  packages,
+  runs,
+  spaceMembers,
+  spaces,
+} from "@appstrate/db/schema";
 import { getTestApp } from "../../../apps/api/test/helpers/app.ts";
 import { truncateAll } from "../../../apps/api/test/helpers/db.ts";
 import {
@@ -25,6 +34,7 @@ import {
   type TestContext,
 } from "../../../apps/api/test/helpers/auth.ts";
 import {
+  seedAgent,
   seedApiKey,
   seedRun,
   seedSpace,
@@ -408,7 +418,7 @@ describe("chat sessions", () => {
       expect(row).toMatchObject({ title: "T", restricted: true });
     });
 
-    it("reorders the sidebar for a rename only, never for the limit", async () => {
+    it("leaves the conversation in its place, limited or renamed", async () => {
       const created = await createSession(ctx, { spaceId: spaceB });
       const updatedAtOf = async () =>
         (await db.select().from(chatSessions).where(eq(chatSessions.id, created.id)))[0]!.updatedAt;
@@ -419,9 +429,8 @@ describe("chat sessions", () => {
         .where(eq(chatSessions.id, created.id));
       expect((await patch(ctx, created.id, { restricted: true })).status).toBe(204);
       expect((await patch(ctx, created.id, { restricted: false })).status).toBe(204);
-      expect((await updatedAtOf()).getTime()).toBe(before.getTime());
       expect((await patch(ctx, created.id, { title: "Renamed" })).status).toBe(204);
-      expect((await updatedAtOf()).getTime()).toBeGreaterThan(before.getTime());
+      expect((await updatedAtOf()).getTime()).toBe(before.getTime());
     });
 
     it("refuses a limit without an origin space (400 naming the field), but lifts one always", async () => {
@@ -1116,5 +1125,321 @@ describe("touchSessionSpaces", () => {
     expect(await touchedBy("chs_touch")).toEqual([other]);
     const dto = (await (await orgCallAs(ctx, "chs_touch")).json()) as SessionDto;
     expect(dto.space_ids).toEqual([ctx.defaultSpaceId, other]);
+  });
+});
+
+describe("an agent conversation, to the routes of the assistant", () => {
+  const TALK = `chs_${"a".repeat(32)}`;
+  const UNKNOWN = `chs_${"b".repeat(32)}`;
+  let ctx: TestContext;
+  let theirs: string;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "agenttalk" });
+    const run = await seedRun({
+      packageId: null,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      status: "success",
+    });
+    await db.insert(chatSessions).values({
+      id: TALK,
+      orgId: ctx.orgId,
+      userId: ctx.user.id,
+      spaceId: ctx.defaultSpaceId,
+      exchangeId: run.id,
+      headRunId: run.id,
+      title: "Invoices",
+    });
+    const colleague = await memberContext(ctx, "member", "operator");
+    theirs = (await createSession(colleague, { spaceId: ctx.defaultSpaceId })).id;
+  });
+
+  /** What each request of the chat that names a conversation sends, for the routes that read a body. */
+  const BODIES: Record<string, object> = {
+    "PATCH /": { restricted: true },
+    "PATCH /skills": { skill_discovery: false },
+    "PUT /head": { turn_id: "run_a", head_turn_id: "run_b" },
+  };
+  /** An answer, less what names the request or the conversation asked for. */
+  const said = async (res: Response, id: string) => ({
+    status: res.status,
+    body: (await res.text())
+      .replaceAll(id, "ID")
+      .replaceAll(/req_[\w-]+/g, "REQUEST")
+      .replaceAll(ctx.orgId, "ORG"),
+  });
+
+  it("is unknown to each of them", async () => {
+    const prefix = "/api/orgs/:orgId/chat/sessions/:id";
+    const routes = new Set(
+      app.routes
+        .filter(({ path, method }) => path.startsWith(prefix) && method !== "ALL")
+        .map(({ path, method }) => `${method} ${path.slice(prefix.length) || "/"}`),
+    );
+    // Those that serve both kinds; the renaming alone of what the third one changes.
+    expect(["GET /", "DELETE /"].map((route) => routes.delete(route))).toEqual([true, true]);
+    expect(routes.size).toBeGreaterThanOrEqual(7);
+    const before = await db.select().from(chatSessions);
+    for (const route of routes) {
+      const [method, path] = route.split(" ") as [string, string];
+      const ask = async (id: string) => {
+        const body = BODIES[route] ?? (method === "GET" ? undefined : {});
+        const res = await orgCall(ctx, `/sessions/${id}${path === "/" ? "" : path}`, {
+          method,
+          ...(body && { body: JSON.stringify(body) }),
+        });
+        return said(res, id);
+      };
+      const refused = await ask(TALK);
+      expect(refused.status, route).toBe(404);
+      expect(refused, route).toEqual(await ask(UNKNOWN));
+    }
+    expect(await db.select().from(chatSessions)).toEqual(before);
+  });
+
+  it("takes no message, as someone else's conversation", async () => {
+    const send = async (id: string, body: object) =>
+      said(await orgCall(ctx, "", { method: "POST", body: JSON.stringify({ id, ...body }) }), id);
+    for (const body of [
+      {
+        message: { id: "msg_1", role: "user", parts: [{ type: "text", text: "Hello" }] },
+        spaceId: ctx.defaultSpaceId,
+      },
+      { answer: { runId: "run_a", skipped: true }, head_turn_id: "run_a" },
+      { replaces_turn_id: "run_a", head_turn_id: "run_a" },
+    ]) {
+      const refused = await send(TALK, body);
+      expect(refused.status, refused.body).toBe(404);
+      expect(refused).toEqual(await send(theirs, body));
+    }
+    expect(await db.$count(runs)).toBe(1);
+  });
+
+  it("is in no filter of a list of runs or files, and has no stream", async () => {
+    const place = `orgId=${ctx.orgId}&spaceId=${ctx.defaultSpaceId}`;
+    for (const path of [
+      (id: string) => `/api/realtime/transcript?chat_session_id=${id}&${place}`,
+      ...["runs", "files"].flatMap((list) =>
+        ["chat_session_id", "context_chat_session_id"].map(
+          (filter) => (id: string) => `/api/${list}?${filter}=${id}`,
+        ),
+      ),
+    ]) {
+      const ask = async (id: string) =>
+        said(await app.request(path(id), { headers: authHeaders(ctx) }), id);
+      expect(await ask(TALK), path("ID")).toEqual(await ask(UNKNOWN));
+    }
+  });
+});
+
+describe("the list of conversations, with the assistant and with agents", () => {
+  let ctx: TestContext;
+  let agent: string;
+  let minute: number;
+
+  beforeEach(async () => {
+    await truncateAll();
+    ctx = await createTestContext({ orgSlug: "bothkinds" });
+    minute = 0;
+    ({ id: agent } = await seedAgent({
+      id: "@bothkinds/sorter",
+      orgId: ctx.orgId,
+      homeSpaceId: ctx.defaultSpaceId,
+      draftManifest: {
+        name: "@bothkinds/sorter",
+        type: "agent",
+        display_name: "Sorter",
+        icon: "lucide:inbox",
+        _meta: { "dev.appstrate/ui": { color: "blue" } },
+      },
+    }));
+  });
+
+  type RunFields = Partial<Parameters<typeof seedRun>[0]>;
+  /** A run of the agent by the reader, a minute after the one before. */
+  const sent = (fields: RunFields = {}) =>
+    seedRun({
+      packageId: agent,
+      agentName: "Sorter then",
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      status: "success",
+      runNumber: ++minute,
+      startedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)),
+      ...fields,
+    });
+  /** The conversation that ends on `last`. */
+  const talk = async (
+    last: { id: string },
+    fields: Partial<typeof chatSessions.$inferInsert> = {},
+  ) => {
+    const [row] = await db
+      .insert(chatSessions)
+      .values({
+        id: `chs_${crypto.randomUUID().replaceAll("-", "")}`,
+        orgId: ctx.orgId,
+        userId: ctx.user.id,
+        spaceId: ctx.defaultSpaceId,
+        exchangeId: last.id,
+        headRunId: last.id,
+        title: "Invoices",
+        ...fields,
+      })
+      .returning();
+    return row!;
+  };
+
+  interface TalkDto {
+    object: string;
+    runId: string;
+    generating: boolean;
+    unread: boolean;
+    agent: Record<string, string | null>;
+  }
+  const open = async (id: string, who = ctx) => {
+    const res = await orgCallAs(who, id);
+    expect(res.status, await res.clone().text()).toBe(200);
+    return (await res.json()) as TalkDto;
+  };
+  const rowsOf = async (query = "") =>
+    ((await (await orgCall(ctx, `/sessions${query}`)).json()) as { data: TalkDto[] }).data;
+
+  it("says of one with an agent what its runs do, in the list as opened", async () => {
+    const last = await sent();
+    const row = await talk(last);
+    const dto = {
+      object: "agent_conversation",
+      id: row.id,
+      title: "Invoices",
+      agent: { packageId: agent, display_name: "Sorter", icon: "lucide:inbox", color: "blue" },
+      spaceId: ctx.defaultSpaceId,
+      runId: last.id,
+      runNumber: 1,
+      generating: false,
+      unread: false,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+    const assistant = await createSession(ctx);
+    const rows = await rowsOf();
+    expect(rows.map(({ object }) => object)).toEqual(["chat_session", "agent_conversation"]);
+    expect(rows[0]).toMatchObject({ id: assistant.id, restricted: false });
+    expect(rows[1] as unknown).toEqual(dto);
+    expect((await open(row.id)) as unknown).toEqual(dto);
+  });
+
+  it("orders, pages, searches and filters the two kinds as one", async () => {
+    const second = await seedSpace({ orgId: ctx.orgId, name: "Second" });
+    const at = (hour: number) => new Date(Date.UTC(2026, 0, 2, hour));
+    const chat = async (title: string, hour: number, spaceId: string) => {
+      const { id } = await createSession(ctx, { title, spaceId });
+      await db
+        .update(chatSessions)
+        .set({ updatedAt: at(hour) })
+        .where(eq(chatSessions.id, id));
+      return id;
+    };
+    const withAgent = async (title: string, hour: number, spaceId: string) =>
+      (await talk(await sent({ spaceId }), { title, updatedAt: at(hour), spaceId })).id;
+    const here = ctx.defaultSpaceId;
+    const ids = [
+      await withAgent("Invoices of May", 5, here),
+      await chat("Invoices, how to", 4, here),
+      await withAgent("Invoices of April", 3, second.id),
+      await chat("Weather", 2, second.id),
+      await withAgent("Contracts", 1, here),
+    ];
+    const pick = (...at: number[]) => at.map((n) => ids[n]!);
+
+    expect(await listSessionIds(ctx)).toEqual(ids);
+    expect(await listSessionIds(ctx, "?limit=2")).toEqual(pick(0, 1));
+    expect(await listSessionIds(ctx, `?limit=2&startingAfter=${ids[1]}`)).toEqual(pick(2, 3));
+    expect(await listSessionIds(ctx, `?limit=2&startingAfter=${ids[2]}`)).toEqual(pick(3, 4));
+    expect(await listSessionIds(ctx, "?q=invoices")).toEqual(pick(0, 1, 2));
+    expect(await listSessionIds(ctx, `?q=invoices&startingAfter=${ids[0]}`)).toEqual(pick(1, 2));
+    expect(await listSessionIds(ctx, `?spaceId=${here}`)).toEqual(pick(0, 1, 4));
+    expect(await listSessionIds(ctx, `?spaceId=${second.id}`)).toEqual(pick(2, 3));
+    const outside = await orgCall(ctx, `/sessions?spaceId=${here}&startingAfter=${ids[2]}`);
+    expect(outside.status).toBe(400);
+  });
+
+  it("is its person's alone, while they reach the space of its runs", async () => {
+    const closed = await seedSpace({ orgId: ctx.orgId, name: "Closed", visibility: "closed" });
+    const member = await memberContext(ctx, "member", "operator");
+    const mine = { userId: member.user.id, spaceId: closed.id };
+    const { id } = await talk(await sent(mine), mine);
+    const join = () => seedSpaceMember({ spaceId: closed.id, userId: member.user.id });
+    const reads = async (who: TestContext) => [
+      (await orgCallAs(who, id)).status,
+      (await listSessionIds(who)).length,
+    ];
+
+    expect(await reads(member)).toEqual([404, 0]);
+    await join();
+    expect(await reads(member)).toEqual([200, 1]);
+    await db.delete(spaceMembers).where(eq(spaceMembers.spaceId, closed.id));
+    expect(await reads(member)).toEqual([404, 0]);
+    await join();
+    expect(await reads(member)).toEqual([200, 1]);
+    // An owner of the organization reads every run of that space.
+    expect(await reads(ctx)).toEqual([404, 0]);
+  });
+
+  it.each([
+    ["runs:read", 200],
+    ["runs:read-all", 200],
+    [null, 404],
+  ] as const)("is read as its runs are, with chat:read and %s: %p", async (right, status) => {
+    const reader = await memberHolding(ctx, ["chat:read", ...(right ? [right] : [])]);
+    const mine = { userId: reader.user.id };
+    const run = await sent(mine);
+    const { id } = await talk(run, mine);
+    const assistant = `chs_${"c".repeat(32)}`;
+    const older = new Date(Date.UTC(2026, 0, 1));
+    await db.insert(chatSessions).values({
+      id: assistant,
+      orgId: ctx.orgId,
+      ...mine,
+      spaceId: ctx.defaultSpaceId,
+      title: "Invoices, how to",
+      updatedAt: older,
+    });
+    const read = await app.request(`/api/runs/${run.id}`, { headers: authHeaders(reader) });
+    const after = await orgCall(reader, `/sessions?startingAfter=${id}`);
+    const seen = status === 200;
+
+    expect([read.status, (await orgCallAs(reader, id)).status]).toEqual([seen ? 200 : 403, status]);
+    expect(await listSessionIds(reader, "?q=Invoices")).toEqual(
+      seen ? [id, assistant] : [assistant],
+    );
+    // The page is not cut short by one it leaves out.
+    expect(await listSessionIds(reader, "?limit=1")).toEqual([seen ? id : assistant]);
+    expect(after.status).toBe(seen ? 200 : 400);
+  });
+
+  it.each([
+    ["pending", true],
+    ["running", true],
+    ["input_required", false],
+    ["success", false],
+    ["failed", false],
+    ["cancelled", false],
+  ] as const)("on a last run that is %s, is working: %p", async (status, generating) => {
+    expect(await open((await talk(await sent({ status }))).id)).toMatchObject({ generating });
+  });
+
+  it("keeps the name its agent had once the space holds it no more", async () => {
+    const { id } = await talk(await sent());
+    const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Elsewhere" });
+    const gone = { display_name: "Sorter then", icon: null, color: null };
+    await db.update(packages).set({ homeSpaceId: elsewhere.id }).where(eq(packages.id, agent));
+    expect((await open(id)).agent).toEqual({ packageId: agent, ...gone });
+    await db.delete(packages).where(eq(packages.id, agent));
+    expect((await open(id)).agent).toEqual({ packageId: null, ...gone });
+    expect(await rowsOf()).toHaveLength(1);
   });
 });
