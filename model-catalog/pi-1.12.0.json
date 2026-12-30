@@ -1,0 +1,401 @@
+{
+  "schema": 1,
+  "sdk_version": "1.12.0",
+  "source_version": "sha256-ddd18bd0a393b33d62cad3b541cd3ccd3ede9662034c5571bd3ee7b5dc9a62b6",
+  "serial": 1798659504,
+  "records": [
+    {
+      "provider": "fireworks",
+      "api": "openai-completions",
+      "id": "accounts/fireworks/routers/glm-5p4-spot",
+      "name": "GLM-5.4 Spot",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.7,
+        "output": 2.2,
+        "cacheRead": 0.13,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048573,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsStore": false,
+        "sendSessionAffinityHeaders": true,
+        "supportsLongCacheRetention": false
+      }
+    },
+    {
+      "provider": "fireworks",
+      "api": "anthropic-messages",
+      "id": "accounts/fireworks/routers/muse-spark-open-ultrafast",
+      "name": "Muse Spark Open Ultra-fast",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 3.125,
+        "output": 10.625,
+        "cacheRead": 0.375,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": null
+      },
+      "compat": {
+        "allowEmptySignature": true,
+        "sendSessionAffinityHeaders": true,
+        "supportsEagerToolInputStreaming": false,
+        "supportsCacheControlOnTools": false,
+        "supportsLongCacheRetention": false,
+        "forceAdaptiveThinking": true
+      }
+    },
+    {
+      "provider": "google-vertex",
+      "api": "google-vertex",
+      "id": "gemini-helium",
+      "name": "Gemini Helium",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 1.5,
+        "output": 7.5,
+        "cacheRead": 0.075,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": "minimal",
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": null
+      },
+      "compat": {
+        "thinkingConfig": "level",
+        "requiresToolCallId": true,
+        "supportsStrictMode": true
+      }
+    },
+    {
+      "provider": "moonshotai",
+      "api": "openai-completions",
+      "id": "kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.006,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStore": false,
+        "supportsReasoningEffort": true,
+        "maxTokensField": "max_tokens",
+        "supportsStrictMode": false,
+        "thinkingFormat": "openai",
+        "requiresReasoningContentOnAssistantMessages": true,
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
+      }
+    },
+    {
+      "provider": "moonshotai-cn",
+      "api": "openai-completions",
+      "id": "kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.2991,
+        "output": 1.1966,
+        "cacheRead": 0.006,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStore": false,
+        "supportsReasoningEffort": true,
+        "maxTokensField": "max_tokens",
+        "supportsStrictMode": false,
+        "thinkingFormat": "openai",
+        "requiresReasoningContentOnAssistantMessages": true,
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "deepseek/deepseek-v3.2:tee",
+      "name": "DeepSeek: DeepSeek V3.2 (TEE)",
+      "reasoning": true,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 1.42,
+        "output": 4.7,
+        "cacheRead": 0.2982,
+        "cacheWrite": 0
+      },
+      "contextWindow": 163840,
+      "maxTokens": 65536,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "meta/muse-glimmer-1.5:tee",
+      "name": "Meta: Muse Glimmer 1.5 (TEE)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.039,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": null
+      },
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "mistralai/mistral-nemo:tee",
+      "name": "Mistral: Mistral Nemo (TEE)",
+      "reasoning": false,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.03,
+        "output": 0.03,
+        "cacheRead": 0.015,
+        "cacheWrite": 0
+      },
+      "contextWindow": 131072,
+      "maxTokens": 65536,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "openai/gpt-oss-120b:tee",
+      "name": "OpenAI: gpt-oss-120b (TEE)",
+      "reasoning": true,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.12,
+        "output": 0.5,
+        "cacheRead": 0.042,
+        "cacheWrite": 0
+      },
+      "contextWindow": 131072,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": null,
+        "max": null
+      },
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "qwen/qwen3-30b-a3b-instruct-2507:tee",
+      "name": "Qwen: Qwen3 30B A3B Instruct 2507 (TEE)",
+      "reasoning": false,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.1,
+        "output": 0.32,
+        "cacheRead": 0.05,
+        "cacheWrite": 0
+      },
+      "contextWindow": 262144,
+      "maxTokens": 65536,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "qwen/qwen3-coder-next:tee",
+      "name": "Qwen: Qwen3 Coder Next (TEE)",
+      "reasoning": false,
+      "input": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.11,
+        "output": 0.8,
+        "cacheRead": 0.0495,
+        "cacheWrite": 0
+      },
+      "contextWindow": 262144,
+      "maxTokens": 65536,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "qwen/qwen3-vl-30b-a3b-instruct:tee",
+      "name": "Qwen: Qwen3 VL 30B A3B Instruct (TEE)",
+      "reasoning": false,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.17,
+        "output": 0.65,
+        "cacheRead": 0.085,
+        "cacheWrite": 0
+      },
+      "contextWindow": 262144,
+      "maxTokens": 16384,
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "tencent/hy4.1-flash:tee",
+      "name": "Tencent: Hy4.1 flash (TEE)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.6,
+        "output": 2.4,
+        "cacheRead": 0.06,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": null
+      },
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    }
+  ]
+}
