@@ -321,12 +321,7 @@ describe("a message sent from the chat", () => {
     });
     await page.type("Question 4", page.area());
     await page.submit();
-    expect(sent).toEqual([
-      {
-        input: { message: "Question 4" },
-        previous_response_id: "run_3",
-      },
-    ]);
+    expect(sent).toEqual([{ message: { text: "Question 4" }, previous_response_id: "run_3" }]);
   });
 
   it.each(["chat:write", "mcp:read"])(
@@ -928,7 +923,7 @@ describe("a new conversation with an agent, at its address", () => {
   type Start = NonNullable<Parameters<typeof view>[1]>;
   const AGENT = "@acme/reporter";
   const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" };
-  /** The agent as its author reads it, asked for what `input` says besides a message. */
+  /** The agent as its author reads it, asked for what `schema` says besides a message. */
   const agentWith = (
     { properties = {}, required = [] }: { properties?: object; required?: string[] } = {},
     over: object = {},
@@ -938,13 +933,9 @@ describe("a new conversation with an agent, at its address", () => {
     has_unarchived_changes: true,
     version: "1.2.0",
     message_space_ids: ["spc_a"],
+    message: { required: false, attachments: false },
     input: {
-      schema: {
-        type: "object",
-        properties: { message: { type: "string" }, ...properties },
-        required,
-      },
-      message_field: "message",
+      schema: { type: "object", properties, required },
       locked_fields: [],
       in_force: { values: {}, sources: {} },
     },
@@ -955,7 +946,8 @@ describe("a new conversation with an agent, at its address", () => {
     version: unknown;
     after: unknown;
     id: string;
-    input: Record<string, unknown>;
+    message: Record<string, unknown>;
+    input?: Record<string, unknown>;
   }
 
   /** The page at the agent's address; `launch` answers a message, the first run by default. */
@@ -987,7 +979,7 @@ describe("a new conversation with an agent, at its address", () => {
           version: (params.query as { version?: string }).version,
           after: body.previous_response_id,
           id: String(body.agent_conversation_id),
-          input: JSON.parse(JSON.stringify(body.input)),
+          ...JSON.parse(JSON.stringify({ message: body.message, input: body.input })),
         };
         sent.push(one);
         return launch ? launch(one, sent.length) : accept(one);
@@ -1052,7 +1044,7 @@ describe("a new conversation with an agent, at its address", () => {
         version,
         after: undefined,
         id: expect.stringMatching(/^chs_[0-9a-f]{32}$/),
-        input: { message: "Question 1" },
+        message: { text: "Question 1" },
       },
     ]);
     expect(says(page)).not.toContain(version === "draft" ? "1.2.0" : "brouillon");
@@ -1156,13 +1148,32 @@ describe("a new conversation with an agent, at its address", () => {
     await pick(page, "Facture", "mars.pdf");
     expect(says(page)).not.toContain("À remplir");
     await page.send();
-    expect(page.sent.map(({ input }) => input)).toEqual([
-      { message: "Question 1", facture: "upload://mars.pdf" },
+    expect(page.sent).toMatchObject([
+      { message: { text: "Question 1" }, input: { facture: "upload://mars.pdf" } },
     ]);
     await page.type("Question 2", page.area());
     expect(says(page)).not.toContain("À remplir");
     await page.send();
-    expect(page.sent[1]!.input).toEqual({ message: "Question 2" });
+    expect(page.sent[1]!.message).toEqual({ text: "Question 2" });
+    expect(page.sent[1]!.input).toBeUndefined();
+  });
+
+  it("fills no field with a file joined to the message, which it names as missing", async () => {
+    const facture = { properties: { facture: { ...PDF, title: "Facture" } } };
+    const attachments = { message: { required: false, attachments: true } };
+    const agent = agentWith({ ...facture, required: ["facture"] }, attachments);
+    const page = await open({ agent });
+    await pick(page, "Joindre au message", "notes.pdf");
+    await page.send();
+    expect(says(page)).toContain("À remplir : Facture.");
+    expect(says(page)).toContain("notes.pdf");
+    expect(page.sent).toEqual([]);
+    await pick(page, "Facture", "mars.pdf");
+    await page.send();
+    expect(page.sent).toMatchObject([
+      { message: { files: ["upload://notes.pdf"] }, input: { facture: "upload://mars.pdf" } },
+    ]);
+    expect(page.sent[0]!.message).not.toHaveProperty("text");
   });
 
   it("keeps all that is written when it is refused, and its conversation at the next try", async () => {
@@ -1187,11 +1198,8 @@ describe("a new conversation with an agent, at its address", () => {
     await page.send();
     const [one, two] = page.sent;
     expect(two).toEqual(one);
-    expect(two!.input).toEqual({
-      message: "Question 1",
-      facture: "upload://mars.pdf",
-      ton: "formel",
-    });
+    expect(two!.message).toEqual({ text: "Question 1" });
+    expect(two!.input).toEqual({ facture: "upload://mars.pdf", ton: "formel" });
     expect(page.address()).toBe(`REPLACE ${one!.id}`);
   });
 
@@ -1432,9 +1440,8 @@ describe("a new conversation with an agent, at its address", () => {
     let offered = true;
     const page = await open({
       agent: () => {
-        const agent = agentWith();
-        if (offered) return agent;
-        return { ...agent, message_space_ids: [], input: { ...agent.input, message_field: null } };
+        if (offered) return agentWith();
+        return agentWith({}, { message_space_ids: [], message: null });
       },
       launch: () => {
         throw new ApiError("agent_not_active", "no", 409);
@@ -1446,7 +1453,7 @@ describe("a new conversation with an agent, at its address", () => {
     await page.settle();
     expect(page.written()).toEqual(["Question 1"]);
     await page.send();
-    expect(page.sent.map(({ input }) => input)).toEqual([{ message: "Question 1" }]);
+    expect(page.sent.map(({ message }) => message)).toEqual([{ text: "Question 1" }]);
     expect(says(page)).toContain("Cet agent n'est pas activé dans cet espace.");
     expect(page.written()).toEqual(["Question 1"]);
   });

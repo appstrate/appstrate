@@ -13,13 +13,15 @@ import { FILES_READ, roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refu
 import { launchedOnResultsAlone, runInputWithheld } from "../../lib/run-external-tools";
 import { DocumentListPanel } from "../document-list-panel";
 import { JsonView } from "../json-view";
+import { SentFiles } from "../run-thread/message-files";
 import type { OpenFile } from "../side-panel/file-page";
 import { SkeletonLine } from "../skeleton-line";
 
 /**
- * The input the run was given: the results of external tools that opened it, its values, then the
- * files it consumed. Fed an already-resolved file list, so what it says without `files:read`,
- * without `agents:read` or under a capped page is testable without a query harness.
+ * What the run was given: the results of external tools that opened it, its message, then its
+ * parameters and the files among them, apart from the message whatever they are called. Fed an
+ * already-resolved file list, so what it says without `files:read`, without `agents:read` or under a
+ * capped page is testable without a query harness.
  */
 export function RunInputFacts({
   run,
@@ -51,17 +53,22 @@ export function RunInputFacts({
   onOpenFile: OpenFile;
 }) {
   const { t } = useTranslation("agents");
-  const { spaceId } = run;
+  const { spaceId, message } = run;
   const filesRefusal = useRoleRefusal(spaceId, FILES_READ, filesDenied);
   const inputDenied = runInputWithheld(run, canReadAgent);
   const inputRefusal = useRoleRefusal(spaceId, RUN_INPUT_READ, inputDenied);
-  const inputDocuments = files.filter((file) => runFileDirection(file, run.id) === "input");
   const input = (run.input as Record<string, unknown> | null) ?? null;
+  // A file given both ways is among the parameters too.
+  const inInput = extractFileIds(input);
+  const sent = extractFileIds(message?.files).filter((id) => !inInput.includes(id));
+  const inputDocuments = files.filter(
+    (file) => runFileDirection(file, run.id) === "input" && !sent.includes(file.id),
+  );
   const inputEntries = input ? Object.entries(input) : [];
   const isDocumentEntry = ([, value]: [string, unknown]) => extractFileIds(value).length > 0;
   const inputValueEntries = inputEntries.filter((entry) => !isDocumentEntry(entry));
   const inputDocumentEntries = inputEntries.filter(isDocumentEntry);
-  const inputFileCount = run.file_counts.input;
+  const inputFileCount = run.file_counts.input - sent.length;
   const inputDocumentLabel =
     inputDocumentEntries.length === 1
       ? humanizeInputKey(inputDocumentEntries[0]![0])
@@ -71,15 +78,51 @@ export function RunInputFacts({
   const inputsCut = hasMore && inputDocuments.length < inputFileCount;
   // The run already says how many input files it consumed: a run with none has no files row to wait for.
   const showFiles = inputFileCount > 0 || inputDocuments.length > 0 || Boolean(error);
+  const showParameters = inputValueEntries.length > 0 || showFiles;
 
   const awaitsResults = launchedOnResultsAlone(run, canReadAgent) && resultsLoading;
-  const showFacts =
-    results.length > 0 || awaitsResults || inputValueEntries.length > 0 || showFiles;
+  const showFacts = results.length > 0 || awaitsResults || !!message || showParameters;
   const notice = inputDenied
     ? roleRefusalText(t, "agents:run.snapshotInputNoAccess", inputRefusal)
     : !showFacts &&
       // An answer, or results that could not be read: the Journal shows either.
       t(run.previous_response_id !== null ? "run.snapshotContinues" : "run.snapshotNoInput");
+
+  const parameters = (
+    <>
+      {inputValueEntries.map(([key, value]) => (
+        <Fact key={key} label={humanizeInputKey(key)}>
+          <SnapshotValue value={value} />
+        </Fact>
+      ))}
+      {showFiles && (
+        <Fact label={inputDocumentLabel}>
+          <div className="min-w-0">
+            <DocumentListPanel
+              documents={inputDocuments}
+              isLoading={isLoading}
+              error={error}
+              empty={{
+                message: filesDenied
+                  ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
+                  : t("run.snapshotInputFilesUnavailable"),
+                compact: true,
+              }}
+              display="compact"
+              onOpen={onOpenFile}
+              footer={
+                inputsCut && (
+                  <p className="text-muted-foreground text-xs">
+                    {t("run.truncated", { ns: "files" })}
+                  </p>
+                )
+              }
+            />
+          </div>
+        </Fact>
+      )}
+    </>
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -105,37 +148,33 @@ export function RunInputFacts({
               <SkeletonLine className="w-48" />
             </Fact>
           )}
-          {inputValueEntries.map(([key, value]) => (
-            <Fact key={key} label={humanizeInputKey(key)}>
-              <SnapshotValue value={value} />
-            </Fact>
-          ))}
-          {showFiles && (
-            <Fact label={inputDocumentLabel}>
-              <div className="min-w-0">
-                <DocumentListPanel
-                  documents={inputDocuments}
-                  isLoading={isLoading}
-                  error={error}
-                  empty={{
-                    message: filesDenied
-                      ? roleRefusalText(t, "files:run.noAccess", filesRefusal)
-                      : t("run.snapshotInputFilesUnavailable"),
-                    compact: true,
-                  }}
-                  display="compact"
-                  onOpen={onOpenFile}
-                  footer={
-                    inputsCut && (
-                      <p className="text-muted-foreground text-xs">
-                        {t("run.truncated", { ns: "files" })}
-                      </p>
-                    )
-                  }
-                />
+          {message && (
+            <Fact label={t("run.message.name")}>
+              <div className="flex flex-col gap-2">
+                {message.text.trim() && <p>{message.text}</p>}
+                {message.files.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    <SentFiles
+                      sent={message.files}
+                      listed={isLoading || error || filesDenied ? undefined : files}
+                      cut={hasMore}
+                      spaceId={spaceId}
+                      onOpen={onOpenFile}
+                    />
+                  </div>
+                )}
               </div>
             </Fact>
           )}
+          {!message
+            ? parameters
+            : showParameters && (
+                <Fact label={t("run.message.settings")}>
+                  <FactGrid columns={1} className="border-l pl-3">
+                    {parameters}
+                  </FactGrid>
+                </Fact>
+              )}
         </FactGrid>
       )}
     </div>

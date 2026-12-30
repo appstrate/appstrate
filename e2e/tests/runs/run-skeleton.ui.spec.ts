@@ -6,8 +6,8 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import { assistantText, mockRunTranscript, userEntry } from "../../helpers/chat-transcript.ts";
-import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
-import { createAgent } from "../../helpers/seed.ts";
+import { exchangeRuns, stubRunTree, textMessage } from "../../helpers/run-tree.ts";
+import { createAgentWithInputSchema } from "../../helpers/seed.ts";
 
 /** As long as the platform's own, which the Overview writes on two lines; `stubRunTree` takes letters. */
 const RUN_ID = "run".padEnd(40, "abcdefghij");
@@ -82,14 +82,15 @@ for (const { width, hash, closed = false } of [
   }) => {
     const scope = `@${browserCtx.org.orgSlug}`;
     const packageId = `${scope}/assistant`;
-    await createAgent(apiClient, scope, "assistant");
+    // Listed as taking a message, whose place the skeleton holds.
+    await createAgentWithInputSchema(apiClient, scope, "assistant", {}, { message: {} });
     const spaceId = browserCtx.org.defaultSpaceId;
     const { runs } = await stubRunTree(page, spaceId);
     const shared = {
       spaceId,
       agent_name: "Assistant",
       packageId,
-      message_field: "message",
+      message: textMessage("Résume"),
       final_message: "Voici le résumé.",
       file_counts: { input: 0, output: 0 },
     };
@@ -117,9 +118,7 @@ for (const { width, hash, closed = false } of [
     await watchPanel(page);
 
     // Not before: a list of the sidebar that held the run would have the page drawn from its row.
-    runs.push(
-      ...exchangeRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
-    );
+    runs.push(...exchangeRuns(shared, [{ id: RUN_ID, runNumber: 51 }]));
     answer();
     await expect(page.locator("main article")).toBeAttached();
     await expect(page.locator("main article")).toContainText("Voici");
@@ -147,10 +146,9 @@ for (const { width, act, kept } of [
     const spaceId = browserCtx.org.defaultSpaceId;
     const { runs } = await stubRunTree(page, spaceId);
     const packageId = `@${browserCtx.org.orgSlug}/assistant`;
-    const shared = { spaceId, agent_name: "Assistant", packageId, message_field: "message" };
-    runs.push(
-      ...exchangeRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
-    );
+    const message = textMessage("Résume");
+    const shared = { spaceId, agent_name: "Assistant", packageId, message };
+    runs.push(...exchangeRuns(shared, [{ id: RUN_ID, runNumber: 51 }]));
     await mockRunTranscript(page, RUN_ID, [userEntry(1, "Résume"), assistantText(2, "Voici.")]);
     let load = () => {};
     const held = new Promise<void>((resolve) => (load = resolve));

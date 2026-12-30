@@ -30,6 +30,7 @@ const INPUT_REFUSED =
 
 await i18nReady;
 await i18n.changeLanguage("fr");
+await i18n.loadNamespaces(["chat"]);
 
 const RUN_ID = "run_1";
 
@@ -43,6 +44,7 @@ const PRODUCED = fileFixture({ name: "rapport.md", runId: RUN_ID });
 function facts(
   files: FileDto[],
   extra: {
+    message?: EnrichedRun["message"];
     input?: Record<string, unknown>;
     inputCount?: number;
     hasMore?: boolean;
@@ -58,6 +60,7 @@ function facts(
   const run: EnrichedRun = makeRun({
     id: RUN_ID,
     spaceId: "spc_a",
+    message: extra.message ?? null,
     input: extra.input ?? null,
     client_tools: extra.clientTools ?? null,
     ...(extra.continues && continuing()),
@@ -86,6 +89,57 @@ describe("the files the run consumed", () => {
     expect(html).toContain("brief.pdf");
     expect(html).toContain("source.csv");
     expect(html).not.toContain("rapport.md");
+  });
+});
+
+describe("the message the run was given", () => {
+  const upload = (id: string, name: string) =>
+    fileFixture({ id, uri: `appfile://${id}`, name, purpose: "user_upload", spaceId: "spc_a" });
+  const NOTES = upload("file_notes0001", "notes.md");
+  const LEDGER = upload("file_ledger001", "releve.csv");
+  const sent = { uri: NOTES.uri, name: NOTES.name, mime_type: "text/markdown", size: 1 };
+  /** What is drawn, tags left out, each on its own. */
+  const lines = (html: string) => html.split(/<[^>]*>/).filter(Boolean);
+
+  it("is apart from a parameter called as it is", () => {
+    const message = { text: "Et jeudi ?", files: [] };
+    const html = facts([], { message, input: { message: "Bonjour", ton: "Sobre" } });
+    const { "run.message.name": name, "run.message.settings": parameters } = agentsFr;
+    expect(lines(html)).toEqual([
+      ...[name, "Et jeudi ?"],
+      ...[parameters, "Message", "Bonjour", "Ton", "Sobre"],
+    ]);
+    // Alone, it is not said to be a run without an input, and none of its parameters are named.
+    expect(lines(facts([], { message }))).toEqual([name, "Et jeudi ?"]);
+    expect(lines(facts([], { input: { message: "Bonjour" } }))).toEqual(["Message", "Bonjour"]);
+  });
+
+  it("has the files sent with it, those of a field staying under its name", () => {
+    const html = facts([LEDGER, NOTES], {
+      message: { text: "", files: [sent] },
+      input: { releve: LEDGER.uri },
+      inputCount: 2,
+    });
+    expect(lines(html)).toEqual([
+      ...["Message", "notes.md"],
+      ...["Paramètres", "Releve", "releve.csv"],
+    ]);
+  });
+
+  it("names its files before they are listed, and to who may not list them", () => {
+    const message = { text: "Lis", files: [sent] };
+    for (const state of [{ loading: true }, { filesDenied: true }]) {
+      expect(lines(facts([], { message, inputCount: 1, ...state }))).toEqual([
+        ...["Message", "Lis", "notes.md"],
+      ]);
+    }
+  });
+
+  it("has a file given both ways among its parameters too", () => {
+    const input = { releve: NOTES.uri };
+    const message = { text: "Lis", files: [sent] };
+    const html = facts([NOTES], { message, input, inputCount: 1 });
+    expect(lines(html).filter((line) => line === "notes.md")).toHaveLength(2);
   });
 });
 
@@ -172,12 +226,12 @@ describe("a run launched with external tools", () => {
   const none = agentsFr["run.snapshotNoInput"];
 
   it("shows the results it received, beside its message when it has one", () => {
-    for (const input of [undefined, { message: "Et jeudi ?" }]) {
-      const html = facts([], { clientTools, results, input });
+    for (const message of [undefined, { text: "Et jeudi ?", files: [] }]) {
+      const html = facts([], { clientTools, results, message });
       expect(html).toContain(commonFr.externalTool);
       expect(html).toContain("find_slots");
       expect(html).toContain("Mardi 10 h");
-      expect(html.includes("Et jeudi ?")).toBe(input !== undefined);
+      expect(html.includes("Et jeudi ?")).toBe(message !== undefined);
       expect(html).not.toContain(none);
     }
   });
@@ -190,9 +244,12 @@ describe("a run launched with external tools", () => {
     for (const html of [loading, failed]) expect(html).not.toContain(none);
   });
 
-  it("claims nothing of them for a run given an input, nor to a role that may not read it", () => {
-    const input = { message: "Bleu" };
+  it("claims nothing of them for a run given something else, nor to a role that may not read it", () => {
+    const input = { couleur: "Bleu" };
+    const message = { text: "Bleu", files: [] };
     expect(facts([], { clientTools, continues: true, input })).not.toContain(inJournal);
+    const loading = facts([], { clientTools, continues: true, message, resultsLoading: true });
+    expect(loading).not.toContain("animate-pulse");
     expect(facts([], { clientTools, continues: true, inputDenied: true })).not.toContain(inJournal);
   });
 });

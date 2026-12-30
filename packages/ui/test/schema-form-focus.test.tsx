@@ -96,12 +96,11 @@ it("follows the order drawn, and passes over a field that only shows its value",
           type: "object",
           properties: {
             subject: { type: "string" },
-            request: { type: "string" },
+            request: { type: "string", maxLength: 4000 },
             shown: { type: "string", readOnly: true },
           },
         },
         property_order: ["shown", "request", "subject"],
-        message_field: "request",
       },
     },
   );

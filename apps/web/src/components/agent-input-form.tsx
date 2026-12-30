@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { Lock } from "lucide-react";
 import type { SchemaWrapper } from "@appstrate/core/form";
-import type { SchemaFormProps } from "@appstrate/ui/schema-form";
+import type { SchemaFormProps, UploadFn } from "@appstrate/ui/schema-form";
 import { AdvancedSection } from "./advanced-section";
 import { LazySchemaForm as SchemaForm } from "./lazy-schema-form";
 import { useSchemaFormLabels } from "../hooks/use-schema-form-labels";
@@ -23,14 +23,16 @@ export interface AgentInputFormHandle {
   validate: () => boolean;
 }
 
-interface AgentInputFormProps {
+interface AgentInputFormProps extends Pick<
+  InputFieldsProps,
+  "onChange" | "fileNames" | "onUploads"
+> {
   /** The agent's single parameter schema (AFPS wrapper). */
   wrapper: SchemaWrapper | undefined;
   /** Stored values + locks for this space — the platform layers. */
   settings: AgentInputSettings;
   /** Current caller-editable values (locked fields are never part of this). */
   value: Record<string, unknown>;
-  onChange: (next: Record<string, unknown>) => void;
   /** The first control asked for takes the focus: the form loads after the dialog has placed its own. */
   autoFocus?: boolean;
   ref?: Ref<AgentInputFormHandle>;
@@ -51,10 +53,9 @@ interface AgentInputFormProps {
 export function AgentInputForm({
   wrapper,
   settings,
-  value,
-  onChange,
   autoFocus,
   ref,
+  ...fields
 }: AgentInputFormProps) {
   const { t } = useTranslation(["agents"]);
   const promptedRef = useRef<RjsfForm>(null);
@@ -82,12 +83,11 @@ export function AgentInputForm({
       {partition.prompted.length > 0 && (
         <div data-testid="prompted-input-fields">
           <InputFields
+            {...fields}
             ref={promptedRef}
             autoFocus={autoFocus}
             wrapper={wrapper}
             keys={partition.prompted}
-            value={value}
-            onChange={onChange}
           />
         </div>
       )}
@@ -102,13 +102,7 @@ export function AgentInputForm({
           contentClassName="flex flex-col gap-2"
         >
           <p className="text-muted-foreground text-xs">{t("input.advancedHint")}</p>
-          <InputFields
-            ref={advancedRef}
-            wrapper={wrapper}
-            keys={partition.prefilled}
-            value={value}
-            onChange={onChange}
-          />
+          <InputFields {...fields} ref={advancedRef} wrapper={wrapper} keys={partition.prefilled} />
         </AdvancedSection>
       )}
     </div>
@@ -155,7 +149,7 @@ export function LockedFields({
   );
 }
 
-interface InputFieldsProps extends Omit<
+export interface InputFieldsProps extends Omit<
   SchemaFormProps,
   "wrapper" | "formData" | "upload" | "labels" | "tagName" | "onChange"
 > {
@@ -166,13 +160,33 @@ interface InputFieldsProps extends Omit<
   value: Record<string, unknown>;
   /** `byPerson` is false for what the form fills in by itself (a `const`, a nested default). */
   onChange: (next: Record<string, unknown>, byPerson: boolean) => void;
+  /** One more upload is on its way (1), or no longer (-1): its field holds no file until it lands. */
+  onUploads?: (by: 1 | -1) => void;
   ref?: Ref<RjsfForm>;
 }
 
 /** Some fields of an agent's input, to fill in, inside a caller's own `<form>`. */
-export function InputFields({ wrapper, keys, value, onChange, ...form }: InputFieldsProps) {
+export function InputFields({
+  wrapper,
+  keys,
+  value,
+  onChange,
+  onUploads,
+  ...form
+}: InputFieldsProps) {
   const labels = useSchemaFormLabels();
-  const upload = useUploadClient();
+  const stage = useUploadClient();
+  const upload = useCallback<UploadFn>(
+    async (file, signal) => {
+      onUploads?.(1);
+      try {
+        return await stage(file, signal);
+      } finally {
+        onUploads?.(-1);
+      }
+    },
+    [stage, onUploads],
+  );
   const drawn = useMemo(() => subsetWrapper(wrapper, keys), [wrapper, keys]);
   if (!drawn) return null;
   return (

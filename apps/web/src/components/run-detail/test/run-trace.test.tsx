@@ -196,11 +196,11 @@ describe("a run's Trace", () => {
     expect(detailed(page)).toBe(false);
   });
 
-  it("starts with the input it was launched with, whatever field the agent names", async () => {
+  it("starts with the parameters it was launched with, its message aside", async () => {
     const INPUT = "Entrée · 2 champs";
     const input = { message: "Le bilan", period: "octobre" };
-    for (const message_field of [null, "message"]) {
-      const page = await trace("", { input, message_field });
+    for (const words of [null, { text: "Question 1", files: [] }]) {
+      const page = await trace("", { input, message: words });
       expect(page.said()).toStartWith(`${INPUT}Instructions système`);
       expect(page.said()).not.toContain("octobre");
       await page.press(INPUT);

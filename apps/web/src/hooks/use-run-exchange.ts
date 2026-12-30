@@ -32,7 +32,6 @@ const MESSAGE_FIELDS = [
   "error",
   "answered",
   "unread",
-  "message_field",
   "of_assistant",
   "client_tools",
   "started_at",
@@ -42,7 +41,9 @@ const MESSAGE_FIELDS = [
   "sub_runs",
 ] as const satisfies readonly (keyof EnrichedRun)[];
 
-export type MessageRun = Pick<EnrichedRun, (typeof MESSAGE_FIELDS)[number]>;
+/** The one read by itself says its message too. */
+export type MessageRun = Pick<EnrichedRun, (typeof MESSAGE_FIELDS)[number]> &
+  Partial<Pick<EnrichedRun, "message" | "message_withheld">>;
 
 /** Exported for its test. */
 export function runExchangeQuery(orgId: string | null, exchangeId: string) {

@@ -16,7 +16,7 @@ import {
   userEntry,
   type TranscriptEntry,
 } from "../../helpers/chat-transcript.ts";
-import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
+import { exchangeRuns, stubRunTree, textMessage } from "../../helpers/run-tree.ts";
 
 /**
  * Nothing of a text is cut by the box holding it, `within` included. Tried again while the page
@@ -127,7 +127,8 @@ async function stubReplies(
 ) {
   const { runs } = await stubRunTree(page, spaceId);
   const { sub_runs } = runs.find(({ id }) => id === "veille")!;
-  const agent = { agent_name: WRITER, packageId: "@acme/assistant", message_field: "message" };
+  const message = textMessage("Résume");
+  const agent = { agent_name: WRITER, packageId: "@acme/assistant", message };
   runs.push(
     ...exchangeRuns(
       { spaceId, ...agent, ...shared },

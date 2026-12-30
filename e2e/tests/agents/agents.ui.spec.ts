@@ -102,8 +102,7 @@ test.describe("Agent visibility in UI", () => {
         version: "0.1.0",
         type: "agent",
         description: "Talks",
-        _meta: { "dev.appstrate/interaction": { message_field: "request" } },
-        input: { schema: { type: "object", properties: { request: { type: "string" } } } },
+        _meta: { "dev.appstrate/interaction": { message: {} } },
       },
       content: "You are a test agent.",
     });
@@ -128,7 +127,7 @@ test.describe("Agent visibility in UI", () => {
 
     await launcher(marked).click();
     const dialog = page.getByRole("dialog");
-    const message = dialog.getByRole("textbox", { name: "request" });
+    const message = dialog.getByRole("textbox", { name: "Message à Mail assistant", exact: true });
     await expect(message).toBeFocused();
     await page.keyboard.type("Sort my mail");
     await page.keyboard.press("Enter");
@@ -137,7 +136,7 @@ test.describe("Agent visibility in UI", () => {
     const launched = page.waitForRequest((request) => isLaunch(new URL(request.url())));
     await page.keyboard.press("ControlOrMeta+Enter");
     expect((await launched).postDataJSON()).toEqual({
-      input: { request: "Sort my mail\nthen archive it" },
+      message: { text: "Sort my mail\nthen archive it" },
     });
     await expect(page).toHaveURL(atPath(at.studio(runRest(id, run), defaultSpaceId)));
   });

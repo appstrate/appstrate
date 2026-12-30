@@ -29,6 +29,9 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   cost: 0.01,
   cost_pricing_status: "priced",
   tool_call_count: 2,
+  message: null,
+  message_withheld: false,
+  reported_history: null,
   client_tools: null,
   origin_run_id: null,
   root_run_id: null,
@@ -54,6 +57,9 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
   cost_pricing_status: "priced",
   tool_call_count: total * 2,
 });
+
+/** What a run records of a message that is a text alone. */
+export const textMessage = (text: string): NonNullable<RunRow["message"]> => ({ text, files: [] });
 
 /**
  * The runs of one exchange, told oldest first, a minute apart: newest first, as the API lists them, to

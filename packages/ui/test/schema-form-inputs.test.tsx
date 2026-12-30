@@ -87,13 +87,12 @@ describe("SchemaForm inputs", () => {
   });
 });
 
-it("draws the message field on several lines, with its error's border", () => {
+it("draws a long text on several lines, with its error's border", () => {
   const draw = (extraErrors?: object) =>
     renderToStaticMarkup(
       <SchemaForm
         wrapper={{
-          schema: { type: "object", properties: { field: { type: "string" } } },
-          message_field: "field",
+          schema: { type: "object", properties: { field: { type: "string", maxLength: 4000 } } },
         }}
         formData={{ field: "one\ntwo" }}
         extraErrors={extraErrors}
@@ -102,6 +101,24 @@ it("draws the message field on several lines, with its error's border", () => {
   expect(draw()).toMatch(/<textarea[^>]*id="root_field"[^>]*>one\ntwo<\/textarea>/);
   expect(draw()).not.toContain("border-destructive");
   expect(draw({ field: { __errors: ["refused"] } })).toMatch(/<textarea[^>]*border-destructive/);
+});
+
+it("draws the files a field already holds, a stored one under the name it is given", () => {
+  const file = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
+  const html = renderToStaticMarkup(
+    <SchemaForm
+      wrapper={{
+        schema: { type: "object", properties: { field: { type: "array", items: file } } },
+      }}
+      formData={{ field: ["appfile://file_mars2026", "upload://upl_avril2026", "https://x.test"] }}
+      fileNames={{ "appfile://file_mars2026": "mars.pdf" }}
+    />,
+  );
+  expect([...html.matchAll(/aria-label="Remove ([^"]*)"/g)].map(([, name]) => name)).toEqual([
+    "mars.pdf",
+    "upl_avril2026",
+  ]);
+  expect(html).toContain(">mars.pdf<");
 });
 
 describe("SelectWidget option matching", () => {

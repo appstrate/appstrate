@@ -10,12 +10,13 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { usePermissions } from "../../hooks/use-permissions";
 import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRun } from "../../hooks/use-runs";
+import type { FilePlace } from "../../lib/agent-input";
 
 /** A file of the message being written, from the moment it is chosen. */
 export interface DraftFile {
   id: string;
-  /** The field of the agent's input it goes to; `null` until one takes it: it does not go yet. */
-  field: string | null;
+  /** Absent until one is found for it: it does not go yet. */
+  place?: FilePlace;
   file: File;
   /** Once uploaded. */
   uri?: string;
@@ -28,7 +29,7 @@ export interface DraftFile {
 interface MessageDraft {
   message: string;
   files: readonly DraftFile[];
-  /** The other fields the person set, by name; `undefined` for one they are emptying. */
+  /** The parameters the person set, by name; `undefined` for one they are emptying. */
   settings: Readonly<Record<string, unknown>>;
 }
 
@@ -46,10 +47,9 @@ interface ThreadDrafts extends MessageDraft {
 
 const NOTHING: MessageDraft = { message: "", files: [], settings: {} };
 
-/** `file` in the message, for no field yet. */
+/** `file` in the message, for no place yet. */
 export const unplacedFile = (file: File): DraftFile => ({
   id: crypto.randomUUID(),
-  field: null,
   file,
   upload: new AbortController(),
 });
@@ -108,7 +108,7 @@ export function useMessageDraft() {
   };
 }
 
-/** Gives up what is still uploaded for a message that will not be sent: its files have no field again. */
+/** Gives up what is still uploaded for a message that will not be sent: its files have no place again. */
 export const abandonUploads = (drafts: ReturnType<typeof createThreadDrafts>) => {
   const { files } = drafts.getState();
   for (const { upload } of files) upload.abort();

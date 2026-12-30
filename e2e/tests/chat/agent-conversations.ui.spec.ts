@@ -77,28 +77,31 @@ async function createAgent(
   properties: Record<string, object> = {},
   required: string[] = [],
 ) {
-  await createAgentWithInputSchema(
-    apiClient,
-    scope,
-    "contrats",
-    { message: { type: "string" }, ...properties },
-    { displayName: "Contrats", messageField: "message", required },
-  );
+  await createAgentWithInputSchema(apiClient, scope, "contrats", properties, {
+    displayName: "Contrats",
+    message: {},
+    required,
+  });
   return `${scope}/contrats`;
 }
 
 /**
- * Sends `input` to `agent` and resolves once its run is over: after the run `previous` when given, as
- * a message of the conversation `chat` when given.
+ * Says `text` to `agent`, with the parameters of `input` when given, and resolves once its run is
+ * over: after the run `previous` when given, as a message of the conversation `chat` when given.
  */
 async function runOnce(
   apiClient: ApiClient,
   agent: string,
-  input: Record<string, unknown>,
-  { previous, chat }: { previous?: string; chat?: string } = {},
+  text: string,
+  {
+    input,
+    previous,
+    chat,
+  }: { input?: Record<string, unknown>; previous?: string; chat?: string } = {},
 ) {
   const launched = await apiClient.post(`/agents/${agent}/run`, {
-    input,
+    message: { text },
+    ...(input && { input }),
     ...(previous && { previous_response_id: previous }),
     ...(chat && { agent_conversation_id: chat }),
   });
@@ -115,10 +118,10 @@ async function runOnce(
  */
 async function exchange(apiClient: ApiClient, agent: string, count: number) {
   const chat = `chs_${randomUUID().replaceAll("-", "")}`;
-  const ids = [await runOnce(apiClient, agent, { message: "Demande un" })];
+  const ids = [await runOnce(apiClient, agent, "Demande un")];
   for (const asked of ["deux", "trois", "quatre", "cinq", "six"].slice(0, count - 1)) {
     const previous = ids.at(-1);
-    ids.push(await runOnce(apiClient, agent, { message: `Demande ${asked}` }, { previous, chat }));
+    ids.push(await runOnce(apiClient, agent, `Demande ${asked}`, { previous, chat }));
   }
   return { ids: ids as [string, string, ...string[]], chat };
 }
@@ -129,7 +132,7 @@ async function scheduledReport(apiClient: ApiClient, agent: string) {
     name: "Rapport",
     cron_expression: "* * * * *",
     timezone: "UTC",
-    input: { message: "Demande rapport" },
+    message: { text: "Demande rapport" },
   });
   expect(created.ok(), await created.text()).toBe(true);
   const { id: schedule } = (await created.json()) as { id: string };
@@ -347,7 +350,7 @@ test("a reply on the page of a run stores nothing in the chat", async ({
   const at = addressesOf(org);
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const first = await runOnce(apiClient, agent, { message: "Demande un" });
+    const first = await runOnce(apiClient, agent, "Demande un");
     await page.goto(at.studio(runRest(agent, first)));
     await say(page, "Demande deux");
     await expect(parts(page).last()).toContainText("Réponse deux");
@@ -418,7 +421,7 @@ test("the second message of a run opened alone moves nothing of what is above it
 }) => {
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const first = await runOnce(apiClient, agent, { message: "Demande un" });
+    const first = await runOnce(apiClient, agent, "Demande un");
     await page.goto(addressesOf(org).studio(runRest(agent, first)));
     const opening = parts(page).first();
     await expect(box(page)).toBeVisible();
@@ -450,7 +453,7 @@ test("the number of a run stays in place as the run ends, under that of the run 
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const first = await runOnce(apiClient, agent, { message: "Demande un" });
+      const first = await runOnce(apiClient, agent, "Demande un");
       await page.goto(addressesOf(org).studio(runRest(agent, first)));
       await say(page, "Demande deux lentement");
       const [above, sent] = [parts(page).first(), parts(page).last()];
@@ -571,7 +574,7 @@ test("a file and a required setting go with one message, and the next one starts
       },
       ["periode"],
     );
-    const first = await runOnce(apiClient, agent, { message: "Demande un", periode: "T1" });
+    const first = await runOnce(apiClient, agent, "Demande un", { input: { periode: "T1" } });
     await page.goto(at.studio(runRest(agent, first)));
     await discuss(page);
 
@@ -609,13 +612,15 @@ test("a file and a required setting go with one message, and the next one starts
     await send.click();
     await expect(parts(page).last()).toContainText("Réponse trois");
     const { data } = await (await apiClient.get(`/runs?exchange_id=${first}`)).json();
-    const inputs = (data as { id: string; input: unknown }[]).map(({ input }) => input);
-    expect(inputs.slice(0, 2)).toEqual([
-      { message: "Demande trois", periode: "T3" },
+    const given = (data as { message: unknown; input: unknown }[]).map(({ message, input }) => ({
+      message,
+      input,
+    }));
+    expect(given.slice(0, 2)).toEqual([
+      { message: { text: "Demande trois", files: [] }, input: { periode: "T3" } },
       {
-        message: "Demande deux sur contrat.txt",
-        periode: "T2",
-        contrat: expect.stringMatching(/^appfile:/),
+        message: { text: "Demande deux sur contrat.txt", files: [] },
+        input: { periode: "T2", contrat: expect.stringMatching(/^appfile:/) },
       },
     ]);
   });
@@ -654,12 +659,7 @@ test("a long conversation opens at its end in the chat, and stays where its read
       await expect(parts(page).last()).not.toBeInViewport();
       const read = await lineRead(page);
       const previous = ids.at(-1);
-      const last = await runOnce(
-        apiClient,
-        agent,
-        { message: "Demande six" },
-        { previous, chat: id },
-      );
+      const last = await runOnce(apiClient, agent, "Demande six", { previous, chat: id });
       await expect(parts(page)).toHaveCount(6);
       await expect(parts(page).last()).toContainText("Paragraphe 30.");
       await expectUnmoved(page, read);

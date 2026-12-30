@@ -62,11 +62,3 @@ export function agentMessagePatch(
     },
   );
 }
-
-/** Names the input field that holds what a person says to the agent; `null` names none. */
-export function agentMessageFieldPatch(
-  manifest: Record<string, unknown>,
-  name: string | null,
-): Record<string, unknown> {
-  return agentMetaPatch(manifest, AGENT_INTERACTION_META_KEY, "message_field", name);
-}

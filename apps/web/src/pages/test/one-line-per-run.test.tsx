@@ -247,7 +247,7 @@ describe("the runs list", () => {
   });
 
   it("leads each message to the assistant to its conversation", async () => {
-    const said = { message_session_id: "chs_1", message_field: "message" };
+    const said = { message_session_id: "chs_1" };
     held = [run("second", { ...continuing({ id: "opener" }), ...said }), run("opener", said)];
     const page = await mount(<RunsPage />, SPACES, `${at("runs")}?messages=shown`);
     expect(asked).toContainEqual(expect.objectContaining({ include_messages: true }));
@@ -491,7 +491,7 @@ describe("the mark of a run that continues another", () => {
   });
 
   it("is absent from a message to the assistant", async () => {
-    held = [run("second", { ...previous, message_session_id: "chs_1", message_field: "message" })];
+    held = [run("second", { ...previous, message_session_id: "chs_1" })];
     const drawn = await mount(<RunsPage />, SPACES, `${at("runs")}?messages=shown`);
     expect(rowsOf(drawn)).toHaveLength(1);
     expect(marksOf(drawn)).toEqual([]);

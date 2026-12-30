@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defaultRunVersion, VERSION_DRAFT, VERSION_PUBLISHED } from "../lib/version-selector";
-import { useRef, useState, type FormEvent } from "react";
+import { useReducer, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { FormModal } from "./form-modal";
+import type { LaunchMessage } from "@appstrate/core/agent-message";
 import type { SchemaWrapper } from "@appstrate/core/form";
 import { AgentInputForm, type AgentInputFormHandle } from "./agent-input-form";
+import { LaunchMessageControl } from "./launch-message-control";
 import { launchInput, storedInputValues } from "../lib/agent-input";
+import { launchFromForm, type LaunchContent } from "../lib/run-launch";
 import { RunOverridesPanel } from "./run-overrides-panel";
 import { withConnectionOverride } from "../lib/connection-set";
 import type { RunOverridesValue } from "../lib/schedule-payload";
@@ -22,8 +25,7 @@ import type { AgentDetail } from "@appstrate/shared-types";
  * `RunOverridesPanel`); `dependencyOverrides` the per-skill
  * `dependency_overrides` map. Defaults across the board mirror plain "Lancer".
  */
-export interface RunWithOptionsSubmit {
-  input: Record<string, unknown>;
+export interface RunWithOptionsSubmit extends LaunchContent {
   version: string;
   overrides: RunOverridesValue;
   /**
@@ -45,10 +47,10 @@ interface RunWithOptionsModalProps {
 
 /**
  * "Run with options" — the advanced run launcher. Surfaces every per-run
- * override the run API accepts (input, version, model, connection
+ * override the run API accepts (message, input, version, model, connection
  * overrides, and per-skill dependency overrides), so the dashboard reaches
  * parity with a hand-built run POST. Composed from existing pieces:
- * `AgentInputForm` (as in `RunModal`), `RunOverridesPanel` (the schedule
+ * `LaunchMessageControl` and `AgentInputForm` (as in `RunModal`), `RunOverridesPanel` (the schedule
  * editor's override surface), and the per-skill `DependencyOverridesSection`.
  */
 export function RunWithOptionsModal({ open, ...props }: RunWithOptionsModalProps) {
@@ -70,6 +72,7 @@ function RunWithOptionsForm({
   // send them as caller input (the top precedence layer) for whatever version
   // the user later selects. The version-pinned wrapper supplies its own.
   const stored = launchInput(agent.input);
+  const name = agent.display_name ?? agent.id;
   const [inputData, setInputData] = useState<Record<string, unknown>>(() =>
     storedInputValues(stored),
   );
@@ -80,6 +83,8 @@ function RunWithOptionsForm({
   // selector resolves to, said explicitly because a `<Select>` needs a value.
   const [picked, setPicked] = useState<string>();
   const version = picked ?? defaultRunVersion(agent.home_writable) ?? VERSION_PUBLISHED;
+  const [message, setMessage] = useState<LaunchMessage>({});
+  const [uploads, countUpload] = useReducer((count: number, by: number) => count + by, 0);
   const [overrides, setOverrides] = useState<RunOverridesValue>({});
   const [dependencyOverrides, setDependencyOverrides] = useState<Record<string, string>>({});
   // Deps follow the selected version: the input / integrations / skills
@@ -89,6 +94,11 @@ function RunWithOptionsForm({
   // Version-pinned input wrapper / skills (fall back to the draft the parent
   // passed while the version-aware detail is still loading).
   const inputWrapper: SchemaWrapper = deps?.inputWrapper ?? stored;
+  const takes = deps ? deps.message : agent.message;
+  const content = launchFromForm(
+    { takes, wrapper: inputWrapper, settings: stored },
+    { message, values: inputData },
+  );
   // The fallback is the WIRE shape, so `home_writable` is renamed here rather
   // than left absent — an absent one silently hides the draft option for the
   // one render before the version-aware detail lands.
@@ -105,7 +115,7 @@ function RunWithOptionsForm({
     e.preventDefault();
     if (!(inputRef.current?.validate() ?? true)) return;
     onSubmit({
-      input: inputData,
+      ...content,
       version,
       overrides,
       declaredIntegrations: deps?.agentIntegrations.map((i) => i.id),
@@ -117,19 +127,31 @@ function RunWithOptionsForm({
     <FormModal
       inSpace
       onClose={onClose}
-      title={t("run.options.title", { name: agent.display_name })}
+      title={t("run.options.title", { name })}
       onSubmit={submit}
       isPending={isPending}
       submitLabel={t("input.run")}
+      submitDisabled={uploads > 0 || (!!takes?.required && !content.message)}
     >
+      {takes && (
+        <LaunchMessageControl
+          takes={takes}
+          agentName={name}
+          value={message}
+          onChange={setMessage}
+          onUploads={countUpload}
+          autoFocus={!picked}
+        />
+      )}
       <AgentInputForm
         ref={inputRef}
         wrapper={inputWrapper}
         settings={stored}
         value={inputData}
         onChange={setInputData}
+        onUploads={countUpload}
         // The fields of a version just picked leave the focus on its select.
-        autoFocus={!picked}
+        autoFocus={!picked && !takes}
       />
 
       {/* Run version — a run has no schedule-style "inherit" to defer to, so

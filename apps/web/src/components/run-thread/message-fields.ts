@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import { fileFieldLimits, fileRefusal } from "@appstrate/core/form";
+import { fileFieldLimits, fileRefusal, type FileFieldLimits } from "@appstrate/core/form";
 import { useSchemaFormLabels } from "../../hooks/use-schema-form-labels";
 import { useUploadClient } from "../../hooks/use-upload";
-import { changedInputValues, initialInputValues, type MessageInput } from "../../lib/agent-input";
+import {
+  changedInputValues,
+  initialInputValues,
+  type FilePlace,
+  type MessageInput,
+} from "../../lib/agent-input";
 import { useMessageDraft, type DraftFile } from "./thread-drafts";
 
 const NO_VALUES: Record<string, unknown> = {};
 
 /**
- * The fields of `input` besides the message: what they hold, and what the person sets there. `filled`
- * is what the forms fill in by themselves (a `const`), which no one set.
+ * What the fields of `input` hold beside a message, and what the person sets there. `filled` is what
+ * the forms fill in by themselves (a `const`), which no one set.
  */
 export function useSettings(input: MessageInput | undefined) {
   const { settings, change } = useMessageDraft();
@@ -37,18 +42,21 @@ export function useSettings(input: MessageInput | undefined) {
   return { filled, values, set, refill };
 }
 
-export const limitsOf = (input: MessageInput, field: string) =>
-  fileFieldLimits(input.schema.properties[field]!, input.file_constraints?.[field]);
+/** Those of a file field; the message has none of its own, the upload answers with the platform's. */
+export const limitsOf = (input: MessageInput | undefined, place: FilePlace): FileFieldLimits =>
+  place === null
+    ? { multiple: true }
+    : fileFieldLimits(input!.schema.properties[place]!, input!.file_constraints?.[place]);
 
-/** Puts files in the message for a field of `input`: each goes up at once, or says why it does not. */
+/** Puts files in a place of the message: each goes up at once, or says why it does not. */
 export function useAttach(input: MessageInput | undefined) {
   const draft = useMessageDraft();
   const labels = useSchemaFormLabels();
   const upload = useUploadClient();
-  return (field: string, files: File[]) => {
-    const { multiple, maxFiles, accept, maxSize } = limitsOf(input!, field);
+  return (place: FilePlace, files: File[]) => {
+    const { multiple, maxFiles, accept, maxSize } = limitsOf(input, place);
     const most = multiple ? maxFiles : 1;
-    let count = draft.files.filter((held) => held.field === field && !held.error).length;
+    let count = draft.files.filter((held) => held.place === place && !held.error).length;
     const added = files.map((file): DraftFile => {
       const refusal = fileRefusal(file, { accept, maxSize });
       let error: string | undefined;
@@ -56,7 +64,7 @@ export function useAttach(input: MessageInput | undefined) {
       else if (refusal === "size") error = labels.sizeError(file.name, labels.formatSize(maxSize!));
       else if (count === most) error = labels.maxFiles(most);
       else count += 1;
-      return { id: crypto.randomUUID(), field, file, error, upload: new AbortController() };
+      return { id: crypto.randomUUID(), place, file, error, upload: new AbortController() };
     });
     draft.change((held) => ({ files: [...held.files, ...added] }));
     const land = (id: string, end: Pick<DraftFile, "uri" | "error">) =>

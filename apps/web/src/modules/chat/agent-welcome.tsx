@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import type { NewMessage, RecipientSlot } from "@appstrate/module-chat/ui";
-import { rawTextField } from "@appstrate/core/input-resolution";
 import { AgentWelcomeFrame } from "../../components/run-thread/agent-welcome-frame";
 import { MessageForm } from "../../components/run-thread/message-form";
 import {
@@ -19,7 +18,7 @@ import { useAgentModelBlocker } from "../../hooks/use-agent-readiness";
 import { useSendMessage } from "../../hooks/use-mutations";
 import { packageDetailQueryOptions, usePackageDetail } from "../../hooks/use-packages";
 import { useCurrentOrgId } from "../../hooks/use-scope";
-import { firstMessageFields, launchInput } from "../../lib/agent-input";
+import { firstMessageParameters, launchInput, type MessageTakes } from "../../lib/agent-input";
 import { servedVersion, VERSION_DRAFT } from "../../lib/version-selector";
 
 /**
@@ -43,10 +42,10 @@ export function AgentWelcome({
   const { data: agent } = usePackageDetail("agent", packageId);
   const input = agent && launchInput(agent.input);
   // An agent that stops taking messages leaves the box as it is: the launch says so.
-  const [openedOn] = useState(() => input && rawTextField(input));
-  const fields = useMemo(
-    () => input && firstMessageFields(input, rawTextField(input) ?? openedOn ?? ""),
-    [input, openedOn],
+  const declared = agent?.message ?? null;
+  const takes = useMemo<MessageTakes | undefined>(
+    () => input && { message: declared, parameters: firstMessageParameters(input) },
+    [input, declared],
   );
   const version = agent && servedVersion(agent);
   const blocker = useAgentModelBlocker(packageId);
@@ -94,7 +93,7 @@ export function AgentWelcome({
             ref={area}
             agentName={agentName}
             packageId={packageId}
-            fields={fields}
+            takes={takes}
             sender={sender}
             ready={blocker === null}
             waits={blocker && t(blocker)}

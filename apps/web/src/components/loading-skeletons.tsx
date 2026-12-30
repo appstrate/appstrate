@@ -98,6 +98,7 @@ import {
 } from "../hooks/use-scope";
 import { chatConversationOf, isChatAddress, startAgentOf } from "../lib/addresses";
 import type { RunPanelTab } from "../lib/run-panel";
+import { takesWords } from "../lib/run-said";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
 export function Waiting({ className, children }: { className?: string; children: ReactNode }) {
@@ -508,7 +509,8 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
   const { scope, name } = useParams();
   const packageId = `${scope}/${name}`;
   const listCrumb = usePackageListCrumb("agent", packageId);
-  const agentCrumb = useAgentCrumb(packageId, useListedAgent(packageId), true);
+  const agent = useListedAgent(packageId);
+  const agentCrumb = useAgentCrumb(packageId, agent, true);
   const studio = useStudioPath();
   const inline = scope === "@inline";
   const mayRerun = usePermissions().can("agents:run") && !inline;
@@ -525,7 +527,7 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
         badges={1}
         panelToggle={<RunPanelToggle panel={panel} />}
       />
-      <ThreadSkeleton />
+      <ThreadSkeleton wordless={!takesWords({ package_ephemeral: inline }, agent)} />
       <RunPanelFrame
         panel={panel}
         subject={

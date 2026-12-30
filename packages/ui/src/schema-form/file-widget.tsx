@@ -9,7 +9,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { Button } from "../components/button.tsx";
 import { Label } from "../components/label.tsx";
 import { cn } from "../cn.ts";
-import { isUploadUri } from "@appstrate/core/file-uri";
+import { isAttachmentUri } from "@appstrate/core/file-uri";
 import { fileRefusal, type FileFieldLimits } from "@appstrate/core/form";
 import type { UploadFn } from "./upload-client.ts";
 import type { SchemaFormContext } from "./context.ts";
@@ -24,8 +24,8 @@ function attachmentsFromValue(value: unknown): Attachment[] {
   const list: Attachment[] = [];
   const raw = Array.isArray(value) ? value : value != null ? [value] : [];
   for (const v of raw) {
-    if (isUploadUri(v)) {
-      const tail = v.slice("upload://".length);
+    if (isAttachmentUri(v)) {
+      const tail = v.slice(v.indexOf("://") + 3);
       list.push({ uri: v, name: tail, size: 0 });
     }
   }
@@ -86,6 +86,7 @@ export function FileWidget(props: WidgetProps) {
     [ctx.labels],
   );
   const upload: UploadFn | null = ctx.upload ?? null;
+  const nameOf = ({ uri, name }: Attachment) => ctx.fileNames?.[uri] ?? name;
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -258,7 +259,7 @@ export function FileWidget(props: WidgetProps) {
                 key={`${a.uri}-${i}`}
                 className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
               >
-                <span className="truncate font-medium">{a.name}</span>
+                <span className="truncate font-medium">{nameOf(a)}</span>
                 {a.size > 0 && (
                   <span className="text-muted-foreground ml-2 shrink-0">
                     {labels.formatSize(a.size)}
@@ -270,7 +271,7 @@ export function FileWidget(props: WidgetProps) {
                   size="icon-sm"
                   className="text-muted-foreground desktop-pointer:size-7 ml-2 shrink-0"
                   disabled={locked}
-                  aria-label={`${ctx.labels?.removeItem ?? "Remove"} ${a.name}`}
+                  aria-label={`${ctx.labels?.removeItem ?? "Remove"} ${nameOf(a)}`}
                   data-remove-file=""
                   onClick={() => remove(i)}
                 >

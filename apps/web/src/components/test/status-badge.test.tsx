@@ -72,8 +72,8 @@ it("shownRunStatus: a run's status, but for an answered question, which waits no
   expect(shown({ status: "input_required" })).toBe("input_required");
   // By a chat message, or by a run the reader may not read: nothing names it.
   expect(shown({ status: "input_required", answered: true })).toBe("answered");
-  // An agent made to be talked to is no exception.
-  for (const message_field of [null, "request"]) {
-    expect(shown({ message_field, status: "success" })).toBe("success");
+  // One a person talked to is no exception.
+  for (const message of [null, { text: "Bonjour", files: [] }]) {
+    expect(shown({ message, status: "success" })).toBe("success");
   }
 });

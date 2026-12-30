@@ -65,14 +65,7 @@ function SubRunFiles({
   if (!readable) return null;
   return (
     <div className="flex flex-wrap gap-1.5 pb-1.5">
-      <MessageFiles
-        runId={runId}
-        direction="output"
-        count={count}
-        spaceId={spaceId}
-        query={query}
-        onOpen={onOpen}
-      />
+      <MessageFiles runId={runId} count={count} spaceId={spaceId} query={query} onOpen={onOpen} />
     </div>
   );
 }

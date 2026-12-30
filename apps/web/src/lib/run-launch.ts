@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AgentMessageDeclaration, LaunchMessage } from "@appstrate/core/agent-message";
+import type { SchemaWrapper } from "@appstrate/core/form";
+import type { AgentInputSettings } from "@appstrate/core/input-resolution";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
+import {
+  changedInputValues,
+  messageInputValues,
+  sameInputValue,
+  type MessageParameters,
+} from "./agent-input";
 import { withDeclaredConnections } from "./connection-set";
 import { splitPackageRef } from "./package-paths";
+import { runSaid } from "./run-said";
 import { scopeHeader } from "./scoping-headers";
 import { replayVersion } from "./version-selector";
 import {
@@ -17,8 +27,10 @@ import {
 export type ConnectionPicks = Record<string, string[]>;
 
 export interface RunLaunch {
+  /** What is said to the agent, apart from its parameters. */
+  message?: LaunchMessage;
   input?: Record<string, unknown>;
-  /** Replay a prior run, under its persisted input when `input` is absent. */
+  /** Replay a prior run, under its own `message` and `input`, each where it is absent. */
   rerun_from?: string;
   /** The finished run this one continues. Never beside `rerun_from`, which continues the same run by itself. */
   previous_response_id?: string;
@@ -37,6 +49,7 @@ export interface RunLaunch {
 /** It names `spaceId` itself, so the launch never depends on the address it leaves from. */
 export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: string | null) {
   const {
+    message,
     input,
     rerun_from,
     previous_response_id,
@@ -56,6 +69,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       header: scopeHeader({ spaceId }),
     },
     body: {
+      ...(message !== undefined ? { message } : {}),
       // The spec types free-form input as `Record<string, never>`; the server validates it.
       ...(input !== undefined ? { input: input as Record<string, never> } : {}),
       ...(rerun_from !== undefined ? { rerun_from } : {}),
@@ -125,20 +139,92 @@ export function retryLaunch<L extends Pick<RunLaunch, "connectionOverrides">>(
   return { ...launch, connectionOverrides: Object.keys(picks).length > 0 ? picks : undefined };
 }
 
+/** What is said to the agent and, apart, its parameters: each is there for what it holds alone. */
+export type LaunchContent = Pick<RunLaunch, "message" | "input">;
+
+const launchContent = (
+  message: LaunchMessage | undefined,
+  input: Record<string, unknown>,
+): LaunchContent => ({
+  ...(message ? { message } : {}),
+  ...(Object.keys(input).length > 0 ? { input } : {}),
+});
+
+/** `message` as a launch brings it: none when nothing is written and no file comes with it. */
+function launchMessage({ text = "", files = [] }: LaunchMessage): LaunchMessage | undefined {
+  const said = text.trim();
+  if (!said && files.length === 0) return undefined;
+  return { ...(said ? { text: said } : {}), ...(files.length > 0 ? { files } : {}) };
+}
+
+/** What of `message` a launch brings an agent that `takes` one, or none (`null`). */
+export const takenMessage = (
+  takes: AgentMessageDeclaration | null,
+  { text, files }: LaunchMessage,
+): LaunchMessage | undefined =>
+  takes ? launchMessage({ text, files: takes.attachments ? files : [] }) : undefined;
+
+/** What a message to an agent launches: what it says and, apart, the `parameters` that go with it. */
+export function launchFromMessage(
+  parameters: MessageParameters | null,
+  { text, files, ...given }: { text: string } & Parameters<typeof messageInputValues>[1],
+): LaunchContent {
+  const attached = files.flatMap(({ place, uri }) => (place === null && uri ? [uri] : []));
+  return launchContent(
+    launchMessage({ text, files: attached }),
+    parameters ? messageInputValues(parameters, { files, ...given }) : {},
+  );
+}
+
+/** What a launch form sends: the message written in it, and the parameters it changes. */
+export const launchFromForm = (
+  {
+    takes,
+    wrapper,
+    settings,
+  }: {
+    takes: AgentMessageDeclaration | null;
+    wrapper: SchemaWrapper;
+    settings: AgentInputSettings;
+  },
+  { message, values }: { message: LaunchMessage; values: Record<string, unknown> },
+): LaunchContent =>
+  launchContent(takenMessage(takes, message), changedInputValues(wrapper, settings, values));
+
+/** What was said to `run`, for a form to say it again. */
+export function saidAgain(run: EnrichedRun): LaunchMessage {
+  const said = runSaid(run);
+  return { text: said?.text ?? "", files: said?.files.map(({ uri }) => uri) ?? [] };
+}
+
+/**
+ * What a form changed of `run`, whose replay takes the rest from it. `values` once a parameter was
+ * changed, and then all of them, even none: they stand for the run's.
+ */
+export function changedFromRun(
+  run: EnrichedRun,
+  takes: AgentMessageDeclaration | null,
+  { message, values }: { message: LaunchMessage; values?: Record<string, unknown> },
+): LaunchContent {
+  const said = takenMessage(takes, message);
+  const same = sameInputValue(said, launchMessage(saidAgain(run)));
+  return { ...(said && !same ? { message: said } : {}), ...(values ? { input: values } : {}) };
+}
+
 /** Whether `run` answered a question: launched again, it gives the same answer, never another. */
 export const gaveAnswer = (run: Pick<EnrichedRun, "previous_run">): boolean =>
   run.previous_run?.status === "input_required";
 
 /**
- * « Relancer »: the definition `run` executed, as far as this caller may replay it. `input`: what the
- * reader reviewed; left out when they may not, and the server replays the run's own.
+ * « Relancer »: the definition `run` executed, as far as this caller may replay it. `changed`: what
+ * the reader changed of it ({@link changedFromRun}); the server replays the run's own for the rest.
  */
 export function replayLaunch(
   run: Pick<EnrichedRun, "id" | "version_ref">,
   homeWritable: boolean | undefined,
-  input?: Record<string, unknown>,
+  changed?: LaunchContent,
 ): RunLaunch {
-  return { rerun_from: run.id, input, version: replayVersion(run.version_ref, homeWritable) };
+  return { rerun_from: run.id, ...changed, version: replayVersion(run.version_ref, homeWritable) };
 }
 
 export interface LaunchRefusal {
@@ -170,6 +256,7 @@ export function launchRefusal(err: unknown): LaunchRefusal | null {
  * the run could bind another account, whereas the server refuses an undeclared key, 400).
  */
 export function launchFromOptions({
+  message,
   input,
   version,
   overrides,
@@ -182,7 +269,8 @@ export function launchFromOptions({
     connection_overrides: connectionOverrides,
   } = withDeclaredConnections(overrides, declaredIntegrations);
   return {
-    ...(Object.keys(input).length > 0 ? { input } : {}),
+    ...(message ? { message } : {}),
+    ...(input ? { input } : {}),
     version,
     ...(modelId ? { modelId } : {}),
     ...(generation ? { generation } : {}),

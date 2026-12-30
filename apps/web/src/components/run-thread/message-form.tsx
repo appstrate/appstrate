@@ -14,8 +14,16 @@ import { cn } from "@appstrate/ui/cn";
 import { COMPOSER_FRAME_CLASS } from "@appstrate/ui/transcript/turn";
 import { PendingButton } from "@/components/app-ui/pending-button";
 import type { useSendMessage } from "../../hooks/use-mutations";
-import { fieldTitle, messageValues, takenByInput, type MessageFields } from "../../lib/agent-input";
+import {
+  fieldTitle,
+  filePlaces,
+  ownPlace,
+  takenByMessage,
+  type FilePlace,
+  type MessageTakes,
+} from "../../lib/agent-input";
 import { errorMessage } from "../../lib/mutation-error";
+import { launchFromMessage } from "../../lib/run-launch";
 import { InputFields, LockedFields } from "../agent-input-form";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { AttachButton, MessageAttachments } from "./message-attachments";
@@ -25,14 +33,14 @@ import { unplacedFile, useMessageDraft, useThreadDrafts, writesMessage } from ".
 const NONE: string[] = [];
 
 /**
- * What a message to an agent is written and sent in: its text, its files and the fields the agent
- * asks for, kept in the thread's draft. Whoever draws it says to whom it goes and when it may.
+ * What a message to an agent is written and sent in: its text, its files and the parameters that go
+ * with it, kept in the thread's draft. Whoever draws it says to whom it goes and when it may.
  */
 export function MessageForm({
   ref,
   agentName,
   packageId,
-  fields,
+  takes,
   sender: { send, error, ...launcher },
   ready,
   waits = null,
@@ -45,8 +53,8 @@ export function MessageForm({
   ref?: Ref<HTMLTextAreaElement>;
   agentName: string;
   packageId: string | null;
-  /** `undefined` until the agent is read: nothing leaves before. */
-  fields: MessageFields | undefined;
+  /** What it may hold; `undefined` until the agent is read: nothing leaves before. */
+  takes: MessageTakes | undefined;
   sender: ReturnType<typeof useSendMessage>;
   /** Whether a message may leave, whatever is written. */
   ready: boolean;
@@ -65,11 +73,11 @@ export function MessageForm({
   head?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const input = fields?.input;
+  const parameters = takes?.parameters;
+  const input = parameters?.input;
   const draft = useMessageDraft();
   const { message, change } = draft;
-  const { files, settings } = takenByInput(fields, draft);
-  const writes = writesMessage({ message, files, settings });
+  const { files, settings } = takenByMessage(takes, draft);
   const { filled, values, set, refill } = useSettings(input);
   const attach = useAttach(input);
   const drafts = useThreadDrafts();
@@ -82,21 +90,26 @@ export function MessageForm({
 
   const { isPending } = launcher;
   const moved = after !== null;
-  const asked = fields?.asked ?? NONE;
-  const changed = fields?.settings.filter((key) => key in settings).length ?? 0;
-  const sent = fields && messageValues(fields.input, fields, { message, files, filled, settings });
-  const uploading = files.some(({ uri, error: refused }) => !uri && !refused);
-  const missing = sent
-    ? [
-        // The message itself is not named while nothing is written.
-        ...missingRequiredFields(fields.input, sent).open.filter(
-          (key) => writes || key !== fields.text,
-        ),
-        ...fields.requiredFiles.filter(
-          (key) => !files.some(({ field, error: refused }) => field === key && !refused),
-        ),
-      ]
-    : NONE;
+  const asked = parameters?.asked ?? NONE;
+  const changed = parameters?.settings.filter((key) => key in settings).length ?? 0;
+  const sent =
+    takes && launchFromMessage(takes.parameters, { text: message, files, filled, settings });
+  const going = files.filter(({ error: refused }) => !refused);
+  const uploading = going.some(({ uri }) => !uri);
+  const writes = writesMessage({ message, files, settings });
+  // A file says something by itself: with the message always, in a field where none is required.
+  const says =
+    message.trim() !== "" || going.some(({ place }) => place === null || !takes?.message?.required);
+  const missing = [
+    // Not named while nothing is prepared.
+    ...(sent && writes && !says ? [t("run.message.name")] : []),
+    ...(input
+      ? [
+          ...missingRequiredFields(input, sent?.input).open,
+          ...parameters.requiredFiles.filter((key) => !going.some(({ place }) => place === key)),
+        ].map((key) => fieldTitle(input, key))
+      : []),
+  ];
   const sendable = !!sent && ready && writes && !uploading && missing.length === 0;
   const submit = () => {
     if (!sendable || isPending) return;
@@ -105,42 +118,39 @@ export function MessageForm({
     if (!setRight) setSettingsOpen(true);
     if (asksRight && setRight) send(sent);
   };
-  const fileFields = isPending ? NONE : (fields?.files ?? NONE);
-  const takesFiles = fileFields.length > 0;
+  const places = takes ? filePlaces(takes) : [];
+  const own = takes && ownPlace(takes);
+  const takesFiles = !isPending && places.length > 0;
   /** Files dropped or pasted: whether the message takes them. */
   const take = (given: File[]) => {
     if (given.length === 0 || !takesFiles) return false;
-    if (fileFields.length === 1) attach(fileFields[0]!, given);
+    if (own !== undefined) attach(own, given);
     else {
       draft.change((held) => ({ files: [...held.files, ...given.map(unplacedFile)] }));
       setAsks(true);
     }
     return true;
   };
-  const waiting = draft.files.filter(({ field }) => field === null).length;
-  /** Puts in `field` the files for none. */
-  const place = (field: string) => {
+  const waiting = draft.files.filter(({ place }) => place === undefined).length;
+  /** Puts in `to` the files for no place. */
+  const placeIn = (to: FilePlace) => {
     const held = drafts.getState().files;
-    const given = held.filter((each) => each.field === null).map(({ file }) => file);
+    const given = held.filter(({ place }) => place === undefined).map(({ file }) => file);
     if (given.length === 0) return;
-    draft.change(() => ({ files: held.filter((each) => each.field !== null) }));
-    attach(field, given);
+    draft.change(() => ({ files: held.filter(({ place }) => place !== undefined) }));
+    attach(to, given);
   };
-  const only = fields?.files.length === 1 ? fields.files[0]! : null;
-  const placeInOnly = useEffectEvent(() => {
-    if (only !== null) place(only);
+  const placeInOwn = useEffectEvent(() => {
+    if (own !== undefined) placeIn(own);
   });
-  useEffect(() => placeInOnly(), [only, waiting]);
+  useEffect(() => placeInOwn(), [own, waiting]);
 
-  const says = [
+  const notes = [
     moved && t("run.message.moved"),
-    missing.length > 0 &&
-      t("run.message.missing", {
-        fields: missing.map((key) => fieldTitle(input, key)).join(", "),
-      }),
+    missing.length > 0 && t("run.message.missing", { fields: missing.join(", ") }),
   ].filter(Boolean);
   const drawn = {
-    wrapper: fields?.form,
+    wrapper: parameters?.form,
     value: values,
     onChange: set,
     disabled: isPending,
@@ -186,12 +196,7 @@ export function MessageForm({
         }}
       >
         {head}
-        <MessageAttachments
-          input={input}
-          fields={fields?.files}
-          onPlace={() => setAsks(true)}
-          disabled={isPending}
-        />
+        <MessageAttachments takes={takes} onPlace={() => setAsks(true)} disabled={isPending} />
         <Textarea
           ref={ref}
           aria-label={t("run.message.label", { agent: agentName })}
@@ -223,18 +228,18 @@ export function MessageForm({
             moved && "flex-wrap",
           )}
         >
-          {input && fields.files.length > 0 && (
+          {places.length > 0 && (
             <AttachButton
               input={input}
-              fields={fields.files}
+              places={places}
               attach={attach}
-              waiting={asks && fields.files.length > 1 ? waiting : 0}
-              place={place}
+              waiting={asks && own === undefined ? waiting : 0}
+              place={placeIn}
               onAsked={() => setAsks(false)}
               disabled={isPending}
             />
           )}
-          {input && fields.settings.length + input.locked_fields.length > 0 && (
+          {input && parameters.settings.length + input.locked_fields.length > 0 && (
             <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
               <PopoverTrigger
                 render={
@@ -267,7 +272,7 @@ export function MessageForm({
                 className="flex max-h-(--available-height) w-96 flex-col gap-4 overflow-y-auto"
               >
                 <LockedFields wrapper={input} settings={input} />
-                <InputFields {...drawn} ref={settingsForm} keys={fields.settings} />
+                <InputFields {...drawn} ref={settingsForm} keys={parameters.settings} />
               </PopoverContent>
             </Popover>
           )}
@@ -278,7 +283,7 @@ export function MessageForm({
               moved && "grow basis-60",
             )}
           >
-            {waits ?? (says.join(" ") || hint)}
+            {waits ?? (notes.join(" ") || hint)}
           </p>
           <PendingButton
             type="submit"

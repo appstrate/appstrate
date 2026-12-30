@@ -191,6 +191,8 @@ export function useDeleteSchedule() {
 }
 
 interface ScheduleFormDeps {
+  /** The message the agent takes; `null` for none. */
+  message: AgentDetail["message"];
   /** Full input wrapper (schema + ui_hints + …) for `<SchemaForm>`; also carries the stored layers as a launch reads them (`launchInput`: `values` + `locked_fields`). */
   inputWrapper: AgentDetail["input"];
   persistedModelId: string | null;
@@ -242,6 +244,7 @@ export function useScheduleFormDeps(
   }));
   return {
     deps: {
+      message: agentDetail.message,
       // One object per detail (`launchInput`): a fresh literal would defeat the launch form's
       // memoized partition.
       inputWrapper: launchInput(agentDetail.input),

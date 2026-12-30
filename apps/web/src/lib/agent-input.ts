@@ -9,6 +9,7 @@
  */
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import {
   getOrderedKeys,
   isFileField,
@@ -51,13 +52,11 @@ export function subsetWrapper(
   const fileConstraints = pickKeys(wrapper.file_constraints, kept);
   const uiHints = pickKeys(wrapper.ui_hints, kept);
   const order = (wrapper.property_order ?? []).filter((key) => key in properties);
-  const messageField = wrapper.message_field;
   return {
     schema,
     ...(fileConstraints ? { file_constraints: fileConstraints } : {}),
     ...(uiHints ? { ui_hints: uiHints } : {}),
     ...(order.length > 0 ? { property_order: order } : {}),
-    ...(messageField && messageField in properties ? { message_field: messageField } : {}),
   };
 }
 
@@ -119,11 +118,9 @@ export function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): str
 /** The input an agent's detail serves, as {@link launchInput} reads it. */
 export type MessageInput = AgentLaunchInput & AgentInputSettings;
 
-/** What a message to an agent holds, as the agent's `input` declares it, each list in presentation order. */
-export interface MessageFields {
+/** The parameters that go with a message to an agent, each list in presentation order. */
+export interface MessageParameters {
   input: MessageInput;
-  /** Its text's. */
-  text: string;
   files: string[];
   /** Those of `files` that must hold one. */
   requiredFiles: string[];
@@ -138,11 +135,8 @@ export interface MessageFields {
   form: MessageInput;
 }
 
-/**
- * The fields of a message whose text goes to `text`. No file is required: the agent still has those
- * of the messages before it.
- */
-export function messageFields(input: MessageInput, text: string): MessageFields {
+/** No file is required: the agent still has those of the messages before it. */
+export function messageParameters(input: MessageInput): MessageParameters {
   const keys = getOrderedKeys(input.schema, input.property_order);
   const open = keys.filter((key) => !input.locked_fields.includes(key));
   const files = open.filter((key) => isFileField(input.schema.properties[key]));
@@ -152,10 +146,9 @@ export function messageFields(input: MessageInput, text: string): MessageFields 
     ...input,
     schema: { ...input.schema, required: missingRequiredFields(input, empty).open },
   };
-  const others = open.filter((key) => key !== text && !files.includes(key));
+  const others = open.filter((key) => !files.includes(key));
   return {
     input,
-    text,
     form,
     files,
     requiredFiles: [],
@@ -164,33 +157,57 @@ export function messageFields(input: MessageInput, text: string): MessageFields 
   };
 }
 
-/** {@link messageFields} of a first message, which no other gave its required files before. */
-export function firstMessageFields(input: MessageInput, text: string): MessageFields {
-  const fields = messageFields(input, text);
+/** {@link messageParameters} of a first message, which no other gave its required files before. */
+export function firstMessageParameters(input: MessageInput): MessageParameters {
+  const parameters = messageParameters(input);
   const given = resolvedInputDefaults(input, {
     values: input.in_force.values,
     locked_fields: input.locked_fields,
   });
-  const requiredFiles = fields.files.filter(
+  const requiredFiles = parameters.files.filter(
     (key) =>
       input.schema.required?.includes(key) &&
       !(key in input.in_force.sources) &&
       [given[key] ?? ""].flat().every((uri) => uri === ""),
   );
-  return { ...fields, requiredFiles };
+  return { ...parameters, requiredFiles };
+}
+
+/** What the next message to an agent may hold. */
+export interface MessageTakes {
+  /** `null`: the agent takes no message, which the launch says. */
+  message: AgentMessageDeclaration | null;
+  /** `null`: it answers a question, and an answer takes none. */
+  parameters: MessageParameters | null;
+}
+
+/** Where a file of a message goes: with the message itself (`null`), or to a file field, by its key. */
+export type FilePlace = string | null;
+
+export const filePlaces = ({ message, parameters }: MessageTakes): FilePlace[] => [
+  ...(message?.attachments ? [null] : []),
+  ...(parameters?.files ?? []),
+];
+
+/** The place a file goes to without being asked: with the message if it takes files, else the only field. */
+export function ownPlace(takes: MessageTakes): FilePlace | undefined {
+  const places = filePlaces(takes);
+  return places[0] === null || places.length === 1 ? places[0] : undefined;
 }
 
 /**
- * What was prepared of a message that the agent's input still takes, `fields` (all of it while they
- * are not known): the agent may have changed since. A file for no field is not, nor an emptied setting.
+ * What was prepared of a message that still goes with it (all of it while `takes` is not known): the
+ * agent may have changed since, or asked a question. A file for no place does not, nor an emptied
+ * setting.
  */
-export function takenByInput<F extends { field: string | null }>(
-  fields: Pick<MessageFields, "files" | "asked" | "settings"> | undefined,
+export function takenByMessage<F extends { place?: FilePlace }>(
+  takes: MessageTakes | undefined,
   { files, settings }: { files: readonly F[]; settings: Record<string, unknown> },
-): { files: readonly (F & { field: string })[]; settings: Record<string, unknown> } {
-  const open = fields && [...fields.asked, ...fields.settings];
-  const goes = (file: F): file is F & { field: string } =>
-    file.field !== null && (!fields || fields.files.includes(file.field));
+): { files: readonly (F & { place: FilePlace })[]; settings: Record<string, unknown> } {
+  const places = takes && filePlaces(takes);
+  const open = takes && [...(takes.parameters?.asked ?? []), ...(takes.parameters?.settings ?? [])];
+  const goes = (file: F): file is F & { place: FilePlace } =>
+    file.place !== undefined && (!places || places.includes(file.place));
   return {
     files: files.filter(goes),
     settings: Object.fromEntries(
@@ -201,37 +218,35 @@ export function takenByInput<F extends { field: string | null }>(
   };
 }
 
-/** What a message holds: `filled` is what the forms fill in by themselves, `settings` what the person set. */
-interface MessageContent {
-  message: string;
-  files: readonly { field: string; uri?: string | undefined }[];
-  filled: Record<string, unknown>;
-  settings: Record<string, unknown>;
-}
-
 /**
- * The launch input of a message whose text goes to the field `text`: the fields `asked` with what
- * fills them, the settings that differ from their value, the files that are up, and the text if any.
+ * The launch input that goes with a message: the fields `asked` with what fills them, the settings
+ * that differ from their value, the files of the fields that are up. `filled` is what the forms fill
+ * in by themselves, `settings` what the person set.
  */
-export function messageValues(
-  input: MessageInput,
-  { text, asked }: Pick<MessageFields, "text" | "asked">,
-  { message, files, filled, settings }: MessageContent,
+export function messageInputValues(
+  { input, asked }: Pick<MessageParameters, "input" | "asked">,
+  {
+    files,
+    filled,
+    settings,
+  }: {
+    files: readonly { place: FilePlace; uri?: string | undefined }[];
+    filled: Record<string, unknown>;
+    settings: Record<string, unknown>;
+  },
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {
     ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
     ...changedInputValues(input, input, settings),
   };
-  for (const { field, uri } of files) {
-    if (!uri) continue;
-    const property = input.schema.properties[field];
-    values[field] =
+  for (const { place, uri } of files) {
+    if (place === null || !uri) continue;
+    const property = input.schema.properties[place];
+    values[place] =
       property && isMultipleFileField(property)
-        ? [...((values[field] as string[] | undefined) ?? []), uri]
+        ? [...((values[place] as string[] | undefined) ?? []), uri]
         : uri;
   }
-  const said = message.trim();
-  if (said) values[text] = said;
   return values;
 }
 

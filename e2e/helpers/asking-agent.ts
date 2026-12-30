@@ -40,7 +40,7 @@ export const withAskingModel = <T>(
     },
   );
 
-/** A published agent taking a `message`, which may ask; `requires`: an integration it cannot do without. */
+/** A published agent taking a message, which may ask; `requires`: an integration it cannot do without. */
 export async function createAskingAgent(
   client: Pick<ApiClient, "post">,
   scope: string,
@@ -55,8 +55,7 @@ export async function createAskingAgent(
       name: id,
       version: "1.0.0",
       display_name: "Rangement",
-      _meta: { "dev.appstrate/interaction": { message_field: "message" } },
-      input: { schema: { type: "object", properties: { message: { type: "string" } } } },
+      _meta: { "dev.appstrate/interaction": { message: {} } },
       dependencies: {
         integrations: { "@appstrate/platform": "^1.0.0", ...(requires && { [requires]: "1.0.0" }) },
       },
@@ -78,7 +77,10 @@ export async function launchUntilAsked(
   message: string,
   options: { connection_overrides?: Record<string, string[]> } = {},
 ): Promise<string> {
-  const launched = await client.post(`/agents/${agent}/run`, { input: { message }, ...options });
+  const launched = await client.post(`/agents/${agent}/run`, {
+    message: { text: message },
+    ...options,
+  });
   if (!launched.ok()) throw new Error(`Launch failed: ${await launched.text()}`);
   const { id } = (await launched.json()) as { id: string };
   const { status, error } = (await (await client.get(`/runs/${id}?wait=true`)).json()) as {

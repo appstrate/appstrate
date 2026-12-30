@@ -31,7 +31,6 @@ export const RUN_TREE_FIELDS = [
   "runOrigin",
   "status",
   "error",
-  "message_field",
   "of_assistant",
   "unread",
   "metadata",

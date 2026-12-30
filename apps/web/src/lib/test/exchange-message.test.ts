@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Which runs are read as messages, and which a message may follow. */
+/** Which runs a message goes on with, guessed before they are read, and which one may follow. */
 
 import { expect, it } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { makeRun } from "../../test/run-fixture.ts";
 import { isAtRest, isTalkedTo } from "../exchange-message.ts";
 
-it("is read as a message where the agent names its field, whatever it took, but an assistant's", () => {
-  const talked = (over: Partial<EnrichedRun>) => isTalkedTo(makeRun(over));
-  expect(talked({ message_field: "request", input: null })).toBe(true);
-  expect(talked({ message_field: null, input: { message: "Hello" } })).toBe(false);
-  expect(talked({ message_field: "message", of_assistant: true })).toBe(false);
+const TALKS = { message: { required: false, attachments: false } };
+const HELLO = { message: { text: "Hello", files: [] } };
+
+it("is talked to where its agent takes a message, whatever it was given, but an assistant's", () => {
+  const talked = (over: Partial<EnrichedRun>, agent: Parameters<typeof isTalkedTo>[1]) =>
+    isTalkedTo(makeRun(over), agent);
+  expect(talked({ message: null }, TALKS)).toBe(true);
+  expect(talked({ input: { message: "Hello" } }, { message: null })).toBe(false);
+  expect(talked(HELLO, { message: null })).toBe(false);
+  expect(talked({ ...HELLO, of_assistant: true }, TALKS)).toBe(false);
+});
+
+it("is else talked to where it was given a message itself", () => {
+  expect(isTalkedTo(makeRun(HELLO), undefined)).toBe(true);
+  expect(isTalkedTo(makeRun({ input: { message: "Hello" } }), undefined)).toBe(false);
 });
 
 it("is at rest once ended, but on a question", () => {

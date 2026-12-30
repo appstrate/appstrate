@@ -26,7 +26,7 @@ const { view } = runPage(container);
 
 it("draws a question that arrives without taking the page back to its skeleton", async () => {
   const questions = [{ question: "Quel format ?", choices: [{ label: "PDF" }, { label: "Word" }] }];
-  const run = message(1, null, { status: "running", message_field: null, input: null });
+  const run = message(1, null, { status: "running", message: null });
   // The words of a question are drawn for the first time with it.
   const page = await view([run], { transcripts: { run_1: [] } });
   const opening = page.waits();

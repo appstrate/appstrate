@@ -84,6 +84,8 @@ export interface SchemaFormProps extends Omit<
   upload?: UploadFn;
   /** Translated strings for the form's chrome and validation messages. Defaults are English. */
   labels?: SchemaFormLabels;
+  /** The names of files its values already hold, by URI: a URI does not carry one. */
+  fileNames?: SchemaFormContext["fileNames"];
   /** The first control that takes a value has the focus when the form arrives. */
   autoFocus?: boolean;
 }
@@ -101,7 +103,7 @@ const CONTROL =
  * forwarded ref, so RJSF's built-in button would only ever be a duplicate.
  */
 export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaForm(
-  { wrapper, uiSchema: extraUi, upload, labels, autoFocus, ...rest },
+  { wrapper, uiSchema: extraUi, upload, labels, fileNames, autoFocus, ...rest },
   ref,
 ) {
   const mapped = mapAfpsToRjsf(wrapper);
@@ -119,8 +121,8 @@ export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaF
 
   // Stable identity so downstream `useMemo`s in FileWidget actually memoize.
   const ctx = useMemo(
-    () => ({ upload, labels }) as SchemaFormContext & Record<string, unknown>,
-    [upload, labels],
+    () => ({ upload, labels, fileNames }) as SchemaFormContext & Record<string, unknown>,
+    [upload, labels, fileNames],
   );
 
   const validationError = labels?.validationError;

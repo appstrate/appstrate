@@ -84,7 +84,7 @@ async function open({
   asks = {},
   ...over
 }: Shown & { asks?: Record<string, object> } = {}) {
-  const sent: { id: string; input: object }[] = [];
+  const sent: { id: string; message: object; input?: object }[] = [];
   const uploads: (AbortSignal | null | undefined)[] = [];
   const page = await view([], {
     permissions: WRITER,
@@ -95,13 +95,13 @@ async function open({
     agent: (_version?: string, name?: string) => ({
       display_name: name === "bilan" ? "Bilan" : "Veille",
       message_space_ids: ["spc_a", "spc_b"],
+      message: { required: false, attachments: false },
       input: {
         schema: {
           type: "object",
-          properties: { message: { type: "string" }, ...asks[name!] },
+          properties: asks[name!] ?? {},
           required: Object.keys(asks[name!] ?? {}).filter((key) => key === "ton"),
         },
-        message_field: "message",
         locked_fields: [],
         in_force: { values: {}, sources: {} },
         file_constraints: { facture: { accept: ".pdf" } },
@@ -111,7 +111,8 @@ async function open({
       if (path === "/api/uploads") {
         return { uri: `upload://${body.name}`, url: STORAGE, method: "PUT", headers: {} };
       }
-      sent.push({ id: String(body.agent_conversation_id), input: body.input as object });
+      const { agent_conversation_id: id, message, input } = body;
+      sent.push({ id: String(id), message, input } as (typeof sent)[number]);
       throw new ApiError("invalid_request", "non", 400);
     },
     ...over,
@@ -322,9 +323,10 @@ describe("another recipient", () => {
     await page.submit();
     await page.settle();
     const [first, second, again] = page.sent;
-    expect(first!.input).toEqual({ message: "Bonjour", ton: "formel" });
-    expect(second!.input).toEqual({ message: "Bonjour" });
-    expect(again).toEqual({ id: first!.id, input: { message: "Bonjour", ton: "bref" } });
+    const message = { text: "Bonjour" };
+    expect(first).toEqual({ id: first!.id, message, input: { ton: "formel" } });
+    expect(second).toEqual({ id: second!.id, message });
+    expect(again).toEqual({ id: first!.id, message, input: { ton: "bref" } });
     expect(second!.id).not.toBe(first!.id);
   });
 
@@ -412,7 +414,7 @@ describe("the files another recipient is given", () => {
     // What they are not in goes without them.
     await page.submit();
     await page.settle();
-    expect(page.sent.map(({ input }) => input)).toEqual([{ message: "Bonjour" }]);
+    expect(page.sent).toEqual([{ id: page.sent[0]!.id, message: { text: "Bonjour" } }]);
     const items = heldBy(fieldMenu(page)!.children).filter(({ type }) => type === DropdownMenuItem);
     const facture = items.find(({ props }) => props.children === "Facture")!;
     await act(async () => (facture.props as { onClick: () => void }).onClick());
@@ -429,7 +431,7 @@ describe("the files another recipient is given", () => {
     expect(box(page).textContent).toContain("ceux-ci ne seront pas envoyés");
     await page.submit();
     await page.settle();
-    expect(page.sent.map(({ input }) => input)).toEqual([{ message: "Bonjour" }]);
+    expect(page.sent).toEqual([{ id: page.sent[0]!.id, message: { text: "Bonjour" } }]);
   });
 
   it("say why its field refuses one, which stays", async () => {

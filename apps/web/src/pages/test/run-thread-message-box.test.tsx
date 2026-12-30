@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What the box under an exchange takes besides a text: what the agent's input declares. */
+/** What the box under an exchange takes and sends: the agent's message and, apart, its parameters. */
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { act, type ComponentProps, type ReactElement } from "react";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { JSONSchema7, SchemaWrapper } from "@appstrate/core/form";
 import {
   elementsOf,
@@ -45,10 +46,11 @@ const PERIOD: JSONSchema7 = { type: "string", title: "Période" };
 const INVOICES: JSONSchema7 = { type: "array", items: PDF, title: "Factures PDF", maxItems: 2 };
 const STATEMENT: JSONSchema7 = { ...PDF, title: "Relevé CSV", contentMediaType: "text/csv" };
 
-/** The input of an agent that takes a message, and `properties` besides. */
+/** An agent that takes a message, and `properties` as its parameters. */
 const input = (
   properties: Record<string, JSONSchema7>,
   over: Partial<SchemaWrapper> & {
+    message?: Partial<AgentMessageDeclaration> | null;
     required?: string[];
     locked?: string[];
     /** What the space gives. */
@@ -57,16 +59,12 @@ const input = (
     hidden?: string[];
   } = {},
 ) => {
-  const { required = [], locked = [], values = {}, hidden = [], ...wrapper } = over;
+  const { message, required = [], locked = [], values = {}, hidden = [], ...wrapper } = over;
   const given = [...Object.keys(values), ...hidden];
   return {
+    message: message === null ? null : { required: false, attachments: false, ...message },
     input: {
-      schema: {
-        type: "object",
-        properties: { message: { type: "string", title: "Votre demande" }, ...properties },
-        required,
-      },
-      message_field: "message",
+      schema: { type: "object", properties, required },
       locked_fields: locked,
       in_force: { values, sources: Object.fromEntries(given.map((key) => [key, "space"])) },
       ...wrapper,
@@ -165,16 +163,24 @@ const paste = (page: Page, ...given: File[]) =>
     return kept;
   });
 
+/** What a launch that goes on with run 1 sends: no member is there without what it holds. */
+const launch = (message?: object, input?: object) => ({
+  version: "1.0.0",
+  previous_response_id: "run_1",
+  ...(message && { message }),
+  ...(input && { input }),
+});
+
 /** The page of run 1, whose agent declares `agent`; what was sent, and the uploads. */
 async function opened(
   agent: NonNullable<Parameters<typeof view>[1]>["agent"],
   {
-    launch,
+    answer,
     runs = [message(1, null)],
     at,
-  }: { launch?: () => unknown; runs?: ReturnType<typeof message>[]; at?: string } = {},
+  }: { answer?: () => unknown; runs?: ReturnType<typeof message>[]; at?: string } = {},
 ) {
-  const sent: { input: unknown; after: unknown; version: unknown }[] = [];
+  const sent: ReturnType<typeof launch>[] = [];
   const staged: string[] = [];
   const versions: unknown[] = [];
   /** Held uploads, by the name of their file. */
@@ -198,12 +204,9 @@ async function opened(
           headers: {},
         };
       }
-      sent.push({
-        input: JSON.parse(JSON.stringify(body.input)),
-        after: body.previous_response_id,
-        version: (params.query as { version?: string }).version,
-      });
-      if (launch) return launch();
+      const { version } = params.query as { version?: string };
+      sent.push({ version, ...JSON.parse(JSON.stringify(body)) });
+      if (answer) return answer();
       const next = message(runs.length + 1, runs.length, { status: "running" });
       runs.push(next);
       const { can_message: _may, ...run } = next;
@@ -223,7 +226,7 @@ const REFUSED = () => {
   throw new ApiError("invalid_input", "no", 400, undefined, { param: "input.periode" });
 };
 
-describe("the message box takes what the agent's input declares", () => {
+describe("the message box takes what the agent declares", () => {
   it("a file of the type its field declares, without an « accept » of its own", async () => {
     const page = await opened(input({ piece: PDF }));
     await drop(page, file("photo.png", "image/png"));
@@ -240,9 +243,7 @@ describe("the message box takes what the agent's input declares", () => {
     expect(page.versions).toContain("1.0.0");
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent).toEqual([
-      { input: { message: "Et là ?" }, after: "run_1", version: "1.0.0" },
-    ]);
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
   });
 
   it("one file field: a menu that names it, its picker held to its own limits", async () => {
@@ -263,7 +264,7 @@ describe("the message box takes what the agent's input declares", () => {
     expect(boxOf(page).textContent).not.toContain("Relevé CSV");
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?", releve: "upload://mars.pdf" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" }, { releve: "upload://mars.pdf" })]);
   });
 
   it("several file fields: each file under the name of its field", async () => {
@@ -275,11 +276,12 @@ describe("the message box takes what the agent's input declares", () => {
     expect(boxOf(page).textContent).toMatch(/Relevé CSV.*mars\.csv.*Factures PDF.*1\.pdf.*2\.pdf/);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({
-      message: "Et là ?",
-      factures: ["upload://1.pdf", "upload://2.pdf"],
-      releve: "upload://mars.csv",
-    });
+    expect(page.sent).toEqual([
+      launch(
+        { text: "Et là ?" },
+        { factures: ["upload://1.pdf", "upload://2.pdf"], releve: "upload://mars.csv" },
+      ),
+    ]);
   });
 
   it("other fields: behind « Paramètres », with their values, sent once changed", async () => {
@@ -305,7 +307,26 @@ describe("the message box takes what the agent's input declares", () => {
     expect(buttons(page)).toEqual(["Paramètres", "Envoyer"]);
     await set(page, { periode: "T2" });
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?", periode: "T2" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" }, { periode: "T2" })]);
+  });
+
+  it("a parameter called as the message is: one more, never the text", async () => {
+    const page = await opened(input({ message: { type: "string", title: "Modèle de message" } }));
+    expect(settingsOf(page)!.form.keys).toEqual(["message"]);
+    await page.type("Et là ?", text(page));
+    await set(page, { message: "Bonjour {nom}" });
+    await page.submit();
+    expect(page.sent).toEqual([launch({ text: "Et là ?" }, { message: "Bonjour {nom}" })]);
+  });
+
+  it("a setting changed alone: nothing is sent, the message named as what is missing", async () => {
+    for (const required of [false, true]) {
+      const page = await opened(input({ periode: PERIOD }, { message: { required } }));
+      expect(boxOf(page).textContent).not.toContain("À remplir");
+      await set(page, { periode: "T2" });
+      expect(boxOf(page).textContent).toContain("À remplir : Message.");
+      expect(sending(page)).toBe(false);
+    }
   });
 
   it("a setting emptied: not counted nor sent, its value back once its reader leaves the field", async () => {
@@ -323,7 +344,7 @@ describe("the message box takes what the agent's input declares", () => {
       await act(async () => (propsOf(boxOf(page)) as unknown as { onBlur: () => void }).onBlur());
       expect(settingsOf(page)!.form.value).toEqual({ periode: "T1" });
       await page.submit();
-      expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+      expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
     }
   });
 
@@ -337,9 +358,7 @@ describe("the message box takes what the agent's input declares", () => {
     const page = await opened(
       input(
         { periode: PERIOD, ton: { type: "string", default: "neutre" } },
-        {
-          required: ["message", "periode", "ton"],
-        },
+        { message: { required: true }, required: ["periode", "ton"] },
       ),
     );
     const asked = () =>
@@ -356,7 +375,7 @@ describe("the message box takes what the agent's input declares", () => {
     // Seen in the box, it is not counted as a setting.
     expect(buttons(page)).toEqual(["Paramètres", "Envoyer"]);
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?", periode: "T2" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" }, { periode: "T2" })]);
     await page.settle();
     expect(asked()).toEqual([""]);
   });
@@ -395,7 +414,7 @@ describe("the message box takes what the agent's input declares", () => {
     expect(settingsOf(page)!.form.keys).toEqual([]);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
   });
 
   it("asks nothing for a required field whose value the reader is not shown", async () => {
@@ -404,7 +423,7 @@ describe("the message box takes what the agent's input declares", () => {
     expect(settingsOf(page)!.form.wrapper!.schema.required).toEqual([]);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
   });
 
   it("sends the one value a required field may have, which its form fills in", async () => {
@@ -416,7 +435,7 @@ describe("the message box takes what the agent's input declares", () => {
     expect(sending(page)).toBe(false);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?", mode: "rapport" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" }, { mode: "rapport" })]);
   });
 });
 
@@ -461,7 +480,7 @@ describe("the files of a message", () => {
     await menuOf(page)!.close();
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
     expect(page.staged).toEqual([]);
   });
 
@@ -504,10 +523,9 @@ describe("the files of a message", () => {
     expect(page.byTestId("message-file")).toHaveLength(4);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({
-      message: "Et là ?",
-      factures: ["upload://1.pdf", "upload://2.pdf"],
-    });
+    expect(page.sent).toEqual([
+      launch({ text: "Et là ?" }, { factures: ["upload://1.pdf", "upload://2.pdf"] }),
+    ]);
     await page.settle();
     expect(files(page)).toEqual([]);
   });
@@ -541,17 +559,140 @@ describe("the files of a message", () => {
     expect(sending(page)).toBe(true);
   });
 
-  it("alone, are a message where the text is not required, and wait for it where it is", async () => {
-    for (const required of [[], ["message"]]) {
-      const page = await opened(input({ releve: STATEMENT }, { required }));
+  it("in a field alone, leave without a message where it is not required, and wait for it where it is", async () => {
+    for (const required of [false, true]) {
+      const page = await opened(input({ releve: STATEMENT }, { message: { required } }));
       expect(boxOf(page).textContent).not.toContain("À remplir");
       await pick(page, "Relevé CSV", file("mars.csv"));
       await page.settle();
-      expect(sending(page)).toBe(required.length === 0);
-      expect(boxOf(page).textContent.includes("À remplir : Votre demande.")).toBe(
-        required.length > 0,
+      expect(sending(page)).toBe(!required);
+      expect(boxOf(page).textContent.includes("À remplir : Message.")).toBe(required);
+      await page.submit();
+      expect(page.sent).toEqual(
+        required ? [] : [launch(undefined, { releve: "upload://mars.csv" })],
       );
     }
+  });
+});
+
+describe("the files that come with the message", () => {
+  const ATTACHES = { attachments: true, required: true };
+
+  it("are offered before the fields, each place by its name, and leave in the message", async () => {
+    const page = await opened(input({ releve: STATEMENT }, { message: ATTACHES }));
+    expect(menuOf(page)!.names).toEqual(["Joindre au message", "Relevé CSV"]);
+    const given = picker(page, "Joindre au message");
+    // The platform's own limits, which the upload answers with.
+    expect(given.attributes.get("accept")).toBeUndefined();
+    expect(propsOf(given)).toHaveProperty("multiple", true);
+    await pick(page, "Joindre au message", file("photo.png", "image/png"), file("note.txt"));
+    await pick(page, "Relevé CSV", file("mars.csv", "text/csv"));
+    await page.settle();
+    expect(boxOf(page).textContent).toMatch(/photo\.png.*note\.txt.*Relevé CSV.*mars\.csv/);
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    expect(page.sent).toEqual([
+      launch(
+        { text: "Et là ?", files: ["upload://photo.png", "upload://note.txt"] },
+        { releve: "upload://mars.csv" },
+      ),
+    ]);
+  });
+
+  it("are a message by themselves, a required one too", async () => {
+    const page = await opened(input({}, { message: ATTACHES }));
+    expect(sending(page)).toBe(false);
+    await pick(page, "Joindre au message", file("note.txt"));
+    await page.settle();
+    expect(sending(page)).toBe(true);
+    await page.submit();
+    expect(page.sent).toEqual([launch({ files: ["upload://note.txt"] })]);
+  });
+
+  it("are the ones dropped or pasted, without asking, whatever fields the agent has", async () => {
+    const page = await opened(
+      input({ factures: INVOICES, releve: STATEMENT }, { message: ATTACHES }),
+    );
+    await drop(page, file("1.pdf"));
+    expect(await paste(page, file("2.pdf"))).toBe(false);
+    expect(menuOf(page)).toMatchObject({ open: false, asks: undefined });
+    await page.settle();
+    await page.submit();
+    expect(page.sent).toEqual([launch({ files: ["upload://1.pdf", "upload://2.pdf"] })]);
+  });
+
+  it("whose upload fails say so, and are no message", async () => {
+    const page = await opened(input({}, { message: ATTACHES }));
+    page.held["1.pdf"] = Promise.reject(new ApiError("upload_staging_limit_exceeded", "no", 429));
+    await pick(page, "Joindre au message", file("1.pdf"));
+    await page.settle();
+    expect(page.byTestId("message-file")[0]!.textContent).toContain("Trop de téléversements");
+    expect(sending(page)).toBe(false);
+  });
+});
+
+describe("while a question waits for its reader", () => {
+  const FULL = input(
+    { periode: PERIOD, ton: { type: "string", title: "Ton" }, releve: STATEMENT },
+    { message: { attachments: true, required: true }, required: ["periode"], locked: ["ton"] },
+  );
+  const asks = (over: Parameters<typeof message>[2] = {}) =>
+    message(1, null, {
+      status: "input_required",
+      question: {
+        asked: { call_id: "c1", questions: [{ question: "Quel format ?", choices: [] }] },
+        answer: null,
+        awaiting: "user",
+        can_answer: true,
+        can_abandon: false,
+      },
+      ...over,
+    });
+
+  /** By the box, under the form of the card. */
+  const send = (page: Page) => page.submit(1, 1);
+
+  it("the box shows no parameter and sends none: a message is an answer", async () => {
+    const page = await opened(FULL, { runs: [asks()] });
+    expect(buttons(page)).toEqual(["Joindre des fichiers", "Envoyer"]);
+    expect(menuOf(page)!.names).toEqual(["Joindre au message"]);
+    expect(page.byTestId("message-asked-fields")).toEqual([]);
+    expect(boxOf(page).textContent).not.toContain("À remplir");
+    expect(sending(page)).toBe(false);
+    await page.type("En PDF", text(page));
+    await pick(page, "Joindre au message", file("modele.pdf"));
+    await page.settle();
+    await send(page);
+    expect(page.sent).toEqual([launch({ text: "En PDF", files: ["upload://modele.pdf"] })]);
+  });
+
+  it("what was prepared for a parameter does not go, and a file says so", async () => {
+    const runs = [message(1, null, { status: "running" })];
+    const page = await opened(FULL, { runs });
+    await pick(page, "Relevé CSV", file("mars.csv"));
+    await page.type("T2", fieldsIn(page)[0]);
+    await page.settle();
+    await page.moves(() => void runs.splice(0, 1, asks()));
+    expect(files(page)).toEqual(["mars.csv"]);
+    expect(boxOf(page).textContent).toContain(
+      "Une réponse ne prend pas les champs de l’agent : ce fichier ne sera pas envoyé.",
+    );
+    // Neither is an answer.
+    expect(sending(page)).toBe(false);
+    await page.type("En PDF", text(page));
+    await send(page);
+    expect(page.sent).toEqual([launch({ text: "En PDF" })]);
+  });
+
+  it("an agent that takes no message is answered on the card alone, which is said", async () => {
+    const page = await opened(input({}, { message: null }), {
+      runs: [asks({ can_message: false })],
+    });
+    expect(page.byTestId("exchange-message")).toEqual([]);
+    expect(page.byTestId("run-question")).toHaveLength(1);
+    expect(page.text()).toContain(
+      "Répondez à la question ci-dessus : ce run ne prend pas de message.",
+    );
   });
 });
 
@@ -563,7 +704,7 @@ describe("what the box holds", () => {
     await set(page, { periode: "T2" });
     await page.settle();
   };
-  const SENT = { message: "Et là ?", releve: "upload://mars.csv", periode: "T2" };
+  const SENT = launch({ text: "Et là ?" }, { releve: "upload://mars.csv", periode: "T2" });
 
   it("is cleared once a message is accepted", async () => {
     const page = await opened(FULL);
@@ -573,14 +714,14 @@ describe("what the box holds", () => {
     await page.settle();
     expect(buttons(page)).toContain("Paramètres");
     expect(page.address()).toBe("REPLACE run_2");
-    expect(page.sent.map((each) => each.input)).toEqual([SENT]);
+    expect(page.sent).toEqual([SENT]);
     expect(page.written()).toEqual([""]);
     expect(files(page)).toEqual([]);
     expect(settingsOf(page)!.form.value).toEqual({ periode: "T1" });
   });
 
   it("stays after a refusal, which says why, to be sent again as it was", async () => {
-    const page = await opened(FULL, { launch: REFUSED });
+    const page = await opened(FULL, { answer: REFUSED });
     await write(page);
     await page.submit();
     await page.settle();
@@ -588,7 +729,7 @@ describe("what the box holds", () => {
     expect(page.written()).toEqual(["Et là ?"]);
     expect(files(page)).toEqual(["mars.csv"]);
     await page.submit();
-    expect(page.sent.map((each) => each.input)).toEqual([SENT, SENT]);
+    expect(page.sent).toEqual([SENT, SENT]);
     expect(page.staged).toEqual(["mars.csv"]);
   });
 
@@ -686,7 +827,7 @@ describe("what the box holds", () => {
     expect(sending(page)).toBe(false);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
     panel.unmount();
   });
 
@@ -706,7 +847,7 @@ describe("what the box holds", () => {
     expect(opens()).toBe(true);
     await panel.type("T2");
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?", code: "T2" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" }, { code: "T2" })]);
     panel.unmount();
   });
 
@@ -722,7 +863,7 @@ describe("what the box holds", () => {
   });
 });
 
-describe("what was prepared for a field the agent no longer takes", () => {
+describe("what was prepared for what the agent no longer takes", () => {
   const BEFORE = input({ periode: { ...PERIOD, default: "T1" }, releve: STATEMENT });
   /** The page, whose agent becomes `after` once `prepare` is done. */
   const edited = async (
@@ -746,7 +887,21 @@ describe("what was prepared for a field the agent no longer takes", () => {
     expect(sending(page)).toBe(false);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
+  });
+
+  it("a file of the message: says it does not go, as one of a field does", async () => {
+    const page = await edited(
+      input({ releve: STATEMENT }),
+      (at) => pick(at, "Joindre au message", file("note.txt")),
+      input({ releve: STATEMENT }, { message: { attachments: true } }),
+    );
+    expect(boxOf(page).textContent).toContain(
+      "L’agent ne prend plus ce fichier : il ne sera pas envoyé.",
+    );
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
   });
 
   it("several files: say once that they do not go, a refused one why it was", async () => {
@@ -777,7 +932,7 @@ describe("what was prepared for a field the agent no longer takes", () => {
     expect(sending(page)).toBe(false);
     await page.type("Et là ?", text(page));
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({ message: "Et là ?" });
+    expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
 
     const other = await edited(input({}), attached);
     await other.press("Retirer mars.csv");
@@ -858,11 +1013,14 @@ describe("while the agent is read", () => {
     expect(page.names()).not.toContain("Réessayer");
     expect(buttons(page)).toContain("Paramètres (1)");
     await page.submit();
-    expect(page.sent[0]!.input).toEqual({
-      message: "Et là ?",
-      periode: "T2",
-      factures: ["upload://a.pdf", "upload://b.pdf"],
-    });
+    expect(page.sent).toEqual([
+      {
+        version: "2.0.0",
+        previous_response_id: "run_2",
+        message: { text: "Et là ?" },
+        input: { periode: "T2", factures: ["upload://a.pdf", "upload://b.pdf"] },
+      },
+    ]);
   });
 
   it("is not where there is no box to draw", async () => {

@@ -8,7 +8,7 @@ import type { AgentDetail } from "@appstrate/shared-types";
 import { RunModal } from "../components/run-modal";
 import { RunLaunchRecovery } from "../components/run-launch-recovery";
 import { defaultRunVersion } from "../lib/version-selector";
-import { agentHasInput, runInputOpens } from "../lib/run-input";
+import { hasLaunchForm, runInputOpens } from "../lib/run-input";
 import type { LaunchRefusal } from "../lib/run-launch";
 import { recoverableInDialog } from "../lib/connection-choice";
 import { isNeverPublishedForReader } from "./use-agent-readiness";
@@ -90,7 +90,7 @@ export function useAgentRun({
   const detail: AgentDetail | undefined = providedDetail ?? fetchedDetail;
   const runVersion = defaultRunVersion(detail?.home_writable);
 
-  /** Start the run in `spaceId`: the input modal when the agent declares input, else fire directly. */
+  /** Start the run in `spaceId`: the input modal when the agent takes something, else fire directly. */
   const startRun = (
     agentDetail: AgentDetail,
     spaceId: string,
@@ -101,7 +101,7 @@ export function useAgentRun({
       toast.error(t("detail.titleNeverPublished"));
       return;
     }
-    const plain = !agentHasInput(agentDetail);
+    const plain = !hasLaunchForm(agentDetail);
     const launch = { version: defaultRunVersion(agentDetail.home_writable) };
     // The held verdict is raised only where the dialog can act on it. Otherwise the launch goes
     // out, so the server answers with a fresh verdict and its 409 opens the same dialog.
@@ -164,7 +164,7 @@ export function useAgentRun({
               open={inputShown}
               onClose={() => setInputOpen(false)}
               agent={detail}
-              onSubmit={(input) => launcher.launch({ input, version: runVersion }, target)}
+              onSubmit={(content) => launcher.launch({ ...content, version: runVersion }, target)}
               isPending={launcher.isPending}
             />
           </ReadSpaceProvider>

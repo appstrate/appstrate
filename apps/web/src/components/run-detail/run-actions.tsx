@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
+import { packageDetailQueryOptions } from "../../hooks/use-packages";
 import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
 import { useRerun } from "../../hooks/use-rerun";
 import { useCanReach } from "../../hooks/use-can-reach";
-import { useChatPath, useStudioPath } from "../../hooks/use-scope";
+import { useChatPath, useCurrentOrgId, useStudioPath } from "../../hooks/use-scope";
 import { chatStartRest, type SpaceId } from "../../lib/addresses";
 import { mayDiscuss } from "../../lib/run-exchange";
 import { gaveAnswer } from "../../lib/run-launch";
+import { replayVersion } from "../../lib/version-selector";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { RunModal } from "../run-modal";
 import { DeedSkeleton } from "../skeleton-line";
@@ -37,7 +39,8 @@ export function RunActions({
 }) {
   const { t } = useTranslation("agents");
   const { can } = usePermissions();
-  const [rerunRequested, setRerunRequested] = useState(false);
+  const qc = useQueryClient();
+  const orgId = useCurrentOrgId();
   const launcher = useRunLauncher(packageId);
   const { mayRerun, refusal: rerunRefusal, rerun } = useRerun(run, agent, launcher);
   const cancelRun = useCancelRun();
@@ -63,6 +66,18 @@ export function RunActions({
   const isRunning = !isTerminalRunStatus(run.status);
   const reviewsInput = can("agents:read") && !gaveAnswer(run);
   const canRerun = mayRerun && !!agent;
+  // The form asks what the version it launches takes, which is not always the one the page shows.
+  const review = useMutation({
+    mutationFn: () =>
+      qc.fetchQuery(
+        packageDetailQueryOptions(
+          "agent",
+          { orgId, spaceId: run.spaceId },
+          packageId,
+          replayVersion(run.version_ref, agent?.home_writable),
+        ),
+      ),
+  });
 
   return (
     <>
@@ -75,10 +90,10 @@ export function RunActions({
         // Hidden for remote-origin runs: the process runs on the caller's
         // host and the platform cannot signal it.
         canCancel={isRunning && run.runOrigin !== "remote" && can("runs:cancel")}
-        rerunPending={launcher.isPending}
+        rerunPending={review.isPending || launcher.isPending}
         cancelPending={cancelRun.isPending}
         onRerun={() => {
-          if (reviewsInput) setRerunRequested(true);
+          if (reviewsInput) review.mutate();
           // A runner is served only part of the input, which a form would send as the whole, and an
           // answer is given again as it was: the server replays the run's own.
           else rerun();
@@ -86,14 +101,14 @@ export function RunActions({
         onCancel={() => cancelRun.mutate({ id: run.id, spaceId: run.spaceId })}
       />
       {mayRerun && agentLoading && <DeedSkeleton className="w-28 max-sm:w-8 @max-xl/bar:w-8" />}
-      {agent && reviewsInput && (
+      {review.data && (
         <RunModal
-          open={rerunRequested && canRerun && !rerunRefusal}
-          onClose={() => setRerunRequested(false)}
-          agent={agent}
+          open={reviewsInput && canRerun && !rerunRefusal}
+          onClose={review.reset}
+          agent={review.data}
+          replayed={run}
           onSubmit={rerun}
           isPending={launcher.isPending}
-          initialInput={(run.input as Record<string, unknown>) ?? undefined}
         />
       )}
       <RunLaunchRecovery

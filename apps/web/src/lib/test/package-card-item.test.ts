@@ -46,7 +46,6 @@ describe("agentCardItem", () => {
       agentCardItem({ ...agent([]), ...facts }).conversation;
     expect(talks({})).toBe(false);
     expect(talks({ message: { required: false, attachments: false } })).toBe(true);
-    expect(talks({ message_field: "request" })).toBe(true);
   });
 
   it("carries the required integrations not active in the space, which refuse the launch", () => {

@@ -46,6 +46,7 @@ import {
   runAgentRequest,
   type ConnectionPicks,
   type LaunchRefusal,
+  type LaunchContent,
   type RunLaunch,
 } from "../lib/run-launch";
 import { ThreadConversationContext, useThreadDrafts } from "../components/run-thread/thread-drafts";
@@ -523,9 +524,9 @@ export function useSendMessage(
     ...launcher,
     refusal: here ? launcher.refusal : null,
     error: here ? error : null,
-    send: (input: Record<string, unknown>) =>
+    send: (said: LaunchContent) =>
       launcher.launch(
-        { input, previous_response_id: after ?? undefined, version: version_ref },
+        { ...said, previous_response_id: after ?? undefined, version: version_ref },
         spaceId,
       ),
   };

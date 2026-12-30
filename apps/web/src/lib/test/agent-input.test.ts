@@ -24,9 +24,11 @@ import {
   initialInputValues,
   inputValuesPatch,
   launchInput,
-  firstMessageFields,
-  messageFields,
-  messageValues,
+  firstMessageParameters,
+  messageInputValues,
+  messageParameters,
+  ownPlace,
+  takenByMessage,
   toggleInputLock,
   changedInputValues,
   storedInputValues,
@@ -63,12 +65,6 @@ describe("subsetWrapper", () => {
     });
     expect(subset!.file_constraints).toEqual({ query: { accept: ".pdf" } });
     expect(subset!.property_order).toEqual(["query", "tone"]);
-  });
-
-  it("names the message field where it is kept", () => {
-    const wrapper = { ...WRAPPER, message_field: "query" };
-    expect(subsetWrapper(wrapper, ["query"])!.message_field).toBe("query");
-    expect(subsetWrapper(wrapper, ["tone"])!).not.toHaveProperty("message_field");
   });
 
   it("drops `required` entries the subset does not contain", () => {
@@ -319,28 +315,56 @@ describe("launchInput", () => {
   });
 });
 
-describe("messageValues", () => {
+describe("messageInputValues", () => {
+  const FILE = { type: "string", format: "uri", contentMediaType: "text/csv" } as const;
+  const input: Parameters<typeof messageInputValues>[0]["input"] = {
+    schema: {
+      type: "object",
+      properties: {
+        ...WRAPPER.schema.properties,
+        releve: FILE,
+        pieces: { type: "array", items: FILE },
+      },
+      required: ["query"],
+    },
+    values: {},
+    locked_fields: [],
+    in_force: { values: {}, sources: {} },
+  };
+  const NOTHING = { files: [], filled: {}, settings: {} };
+
   it("fills a required field as the person does, over what its form fills in", () => {
-    const input = {
-      ...WRAPPER,
-      values: {},
-      locked_fields: [],
-      in_force: { values: {}, sources: {} },
-    };
-    const content = { message: "", files: [], filled: { query: "a", folder: "b" } };
+    const filled = { query: "a", folder: "b" };
+    expect(messageInputValues({ input, asked: ["query"] }, { ...NOTHING, filled })).toEqual({
+      query: "a",
+    });
     expect(
-      messageValues(
-        input,
-        { text: "message", asked: ["query"] },
-        { ...content, settings: { query: "c" } },
+      messageInputValues(
+        { input, asked: ["query"] },
+        { ...NOTHING, filled, settings: { query: "c" } },
       ),
     ).toEqual({ query: "c" });
   });
+
+  it("gives each field its files, never those of the message", () => {
+    const files = [
+      { place: null, uri: "upload://upl_note" },
+      { place: "releve", uri: "upload://upl_mars" },
+      { place: "pieces", uri: "upload://upl_a" },
+      { place: "pieces", uri: "upload://upl_b" },
+      // Still going up.
+      { place: "pieces" },
+    ];
+    expect(messageInputValues({ input, asked: [] }, { ...NOTHING, files })).toEqual({
+      releve: "upload://upl_mars",
+      pieces: ["upload://upl_a", "upload://upl_b"],
+    });
+  });
 });
 
-describe("firstMessageFields", () => {
+describe("firstMessageParameters", () => {
   const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
-  const fieldsOf = (
+  const parametersOf = (
     piece: object,
     { required = ["piece"], locked = [], values = {}, sources = {} }: Record<string, unknown> = {},
   ) => {
@@ -353,15 +377,20 @@ describe("firstMessageFields", () => {
       locked_fields: locked,
       values,
       in_force: { values, sources },
-    } as unknown as Parameters<typeof firstMessageFields>[0];
-    return { first: firstMessageFields(input, "message"), next: messageFields(input, "message") };
+    } as unknown as Parameters<typeof firstMessageParameters>[0];
+    return { first: firstMessageParameters(input), next: messageParameters(input) };
   };
 
   it("requires the file no message gave yet, which the next ones do not", () => {
-    const { first, next } = fieldsOf({});
+    const { first, next } = parametersOf({});
     expect(first.requiredFiles).toEqual(["piece"]);
     expect(next.requiredFiles).toEqual([]);
     expect(next).toEqual({ ...first, requiredFiles: [] });
+  });
+
+  it("asks for a parameter called `message` like any other", () => {
+    expect(parametersOf({}, { required: [] }).first.settings).toEqual(["message"]);
+    expect(parametersOf({}, { required: ["message"] }).first.asked).toEqual(["message"]);
   });
 
   it.each<[string, object, Record<string, unknown>]>([
@@ -371,13 +400,48 @@ describe("firstMessageFields", () => {
     ["is given by a level", {}, { values: { piece: "file://a" }, sources: { piece: "space" } }],
     ["is given a value the reader is not shown", {}, { sources: { piece: "organization" } }],
   ])("requires no file that %s", (_why, piece, over) => {
-    expect(fieldsOf(piece, over).first.requiredFiles).toEqual([]);
+    expect(parametersOf(piece, over).first.requiredFiles).toEqual([]);
   });
 
   it("requires the one whose default is empty, a list included", () => {
-    expect(fieldsOf({ default: "" }).first.requiredFiles).toEqual(["piece"]);
+    expect(parametersOf({ default: "" }).first.requiredFiles).toEqual(["piece"]);
     const several = { type: "array", items: PDF, format: undefined, default: [] };
-    expect(fieldsOf(several).first.requiredFiles).toEqual(["piece"]);
+    expect(parametersOf(several).first.requiredFiles).toEqual(["piece"]);
+  });
+
+  describe("the place of a file", () => {
+    const { first: parameters } = parametersOf({});
+    const ATTACHES = { required: false, attachments: true };
+
+    it("is the message where it takes files, else the only field", () => {
+      expect(ownPlace({ message: ATTACHES, parameters })).toBeNull();
+      expect(ownPlace({ message: null, parameters })).toBe("piece");
+      const two = { ...parameters, files: ["piece", "releve"] };
+      expect(ownPlace({ message: null, parameters: two })).toBeUndefined();
+      expect(ownPlace({ message: ATTACHES, parameters: two })).toBeNull();
+      expect(ownPlace({ message: null, parameters: null })).toBeUndefined();
+    });
+
+    it("goes with what the message still takes: an answer takes no field", () => {
+      const files = [{ place: null }, { place: "piece" }, { place: "gone" }, {}];
+      const settings = { message: "T2", gone: 1, emptied: undefined };
+      const taken = (takes: Parameters<typeof takenByMessage>[0]) =>
+        takenByMessage(takes, { files, settings });
+      expect(taken({ message: ATTACHES, parameters })).toEqual({
+        files: [{ place: null }, { place: "piece" }],
+        settings: { message: "T2" },
+      });
+      expect(taken({ message: ATTACHES, parameters: null })).toEqual({
+        files: [{ place: null }],
+        settings: {},
+      });
+      expect(taken({ message: null, parameters }).files).toEqual([{ place: "piece" }]);
+      // Not read yet: nothing is given up.
+      expect(taken(undefined)).toEqual({
+        files: [{ place: null }, { place: "piece" }, { place: "gone" }],
+        settings: { message: "T2", gone: 1 },
+      });
+    });
   });
 });
 

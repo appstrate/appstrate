@@ -36,6 +36,7 @@ const DEPS = {
     values: {},
     locked_fields: [],
   } as unknown as AgentDetail["input"],
+  message: null,
   persistedModelId: null,
   persistedGenerationConfig: null,
   homeWritable: true,

@@ -351,7 +351,8 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   `…/versions/<version>`) holds what the package IS, whatever the space: Aperçu, Définition,
   Fichiers, Versions, Accès, Utilisé par (`SHEET_TABS`, `lib/addresses.ts`), and the deeds on the
   package as a whole (version, duplicate, download, export, use in an agent, delete). It launches
-  nothing: a run acts in a space, from the Studio page.
+  nothing: a run acts in a space, from the Studio page. An agent whose message is required leaves at
+  once too, with a warning toast: another platform might run it without asking for one.
 
   Its **Studio page** (Work shell) holds what it does HERE: an agent's Aperçu · Runs · Mémoire ·
   Configuration (`pages/agent-detail.tsx`), an integration's Aperçu · Connexions · Utilisation ·
@@ -496,7 +497,7 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
 - **The « Package » card** (`PackageCard`, `components/package-detail/package-card.tsx`) stands beside
   « Définition » at the head of every package page of the Studio, two columns from `lg`: Identifiant
   (mono, with its copy button), Propriétaire, Espaces, « Dans cet espace » (outside « Tous les
-  espaces »), Type for an agent made to be talked to, and Accès with « Gérer l'accès ». It is
+  espaces »), Type for an agent that takes a message, and Accès with « Gérer l'accès ». It is
   read-only: its arrow leads to the package's sheet, for a reader the sheet opens for
   (`useSheetOpens`). The page's « Actions » menu holds « Voir le package » and « Copier l'identifiant »
   (`usePackageEntries`), for every tab.
@@ -830,6 +831,11 @@ picks a model uses this component.
   `@appstrate/ui/schema-form`, imported through `LazySchemaForm` (`components/lazy-schema-form.tsx`)
   so RJSF and AJV stay out of the entry chunk. Labels come from `useSchemaFormLabels`, file fields
   from `useUploadClient`; an agent's input form is `components/agent-input-form.tsx`.
+- **A form that launches an agent that takes a message** opens on the message, over the parameters:
+  `LaunchMessageControl` (`components/launch-message-control.tsx`), its text and, when the agent takes
+  any, its files. A required message says so and holds « Lancer »; an optional one left empty launches.
+  A re-run's form is read at the version it launches and opens on what the run was given; what its
+  reader did not touch is not sent.
 - Lists of text tokens use `app-ui/string-list-input.tsx`: auth/scopes commit on blur; metadata
   keywords keep their Enter/comma-only commit and normal typography.
 - Local advanced disclosures use shadcn `Collapsible`; the fields keep their own draft.
@@ -971,14 +977,18 @@ picks a model uses this component.
     phone the model is cut first, never the number, and in a row under 320 px « Trace » is its icon
     alone, here as in the chat. The part's own accessible name is « Run #42 ».
   - A part opens on the person's side, `UserTurn`: files, then `UserBubble`, then its row
-    (`UserTurnFooter`), with « Copier » when they wrote something. It holds what a person gave and
-    nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
-    inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
-    question muted over what was answered, and who gave it. The input of an agent that names no such
-    field is not there: its Trace has it, and the run opens on the agent's side. The run of a chat
+    (`UserTurnFooter`), with « Copier » when they wrote something. It holds what was said and nothing
+    else (`runOpening`): the answer to the question the run above asked (`GivenAnswer`), each
+    question muted over what was answered, and who gave it; the run's message, text and files; or an
+    inline run's prompt. Parameters are not there, whatever they are called: its Trace has them, and a
+    run launched with them alone opens on the agent's side. Beside something said, the files of the
+    file fields follow the message's, each group after its field's name. The run of a chat
     message has no input: what was said is read off its transcript and drawn as the chat draws it
-    (`SentMessage`), with nothing on that side when the platform opened the message. A message past its
-    retention is said in words in its place; so are words the reader's role does not show.
+    (`SentMessage`), with nothing on that side when the platform opened the message. A prompt past its
+    retention is said in words in its place; so is a message the reader's role does not show.
+  - What an application says came before its message (`reported_history`) is one folded line over the
+    person's side (`ReportedHistory`), never a turn of the thread, since nobody here recorded it, and
+    « Copier » leaves it out.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the files, and a failure as an `Alert` where the answer would be, said once. The files come
     once the transcript is read, or could not be, for it not to push them down.
@@ -1021,8 +1031,10 @@ picks a model uses this component.
     as the end of the thread allows (the thread at its very top for its first run); and where it is when
     that top is already on screen. `ThreadSkeleton` stands there while the runs of its exchange are read,
     those it continues and, once it is over, those that may follow it: nothing is drawn before where it
-    opens is known, and it opens once. A first run in progress waits for nothing. The reader's own scroll takes over (`createThreadScroll`,
-    the one controller of its scroll). Until a part comes near the screen its two sides are
+    opens is known, and it opens once. It holds the place of the person's words, but for an agent that
+    a list already read says takes no message (`takesWords`). A first run in progress waits for
+    nothing. The reader's own scroll takes over (`createThreadScroll`, the one controller of its
+    scroll). Until a part comes near the screen its two sides are
     skeletons, and its row already says which run it is; the runs read above, of any height, move
     nothing in view. The focus
     of a link that goes away once followed lands on the run opened, on its question first.
@@ -1032,18 +1044,21 @@ picks a model uses this component.
     over it: it comes and goes without moving a line.
   - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
     with an exchange of theirs, whichever of its runs the page is of: the message follows the last one.
-    Its note has its row, said or not. A question that waits takes the message as its answer; one
-    answered by a run that is not in the thread has the note link to that run. The page
-    then moves to the new run: what is drawn stays.
-    - It takes what the agent's input declares at that run's version (`messageFields`): `＋` names the
-      file fields, « Paramètres » holds the others in the launch form's own fields, and a required one
-      without a value stands in the box, a file apart: the agent still has the files of the earlier
-      messages, and the launch takes the message without one. An agent that asks for its message alone
-      has neither button.
+    Its note has its row, said or not. A question that waits takes the message as its answer, without
+    parameters: neither they nor the file fields show. Where the agent takes no message, a sentence in
+    the box's place leads to the card. A question answered by a run that is not in the thread has the
+    note link to that run. The page then moves to the new run: what is drawn stays.
+    - It takes what the agent declares at that run's version (`MessageTakes`). `＋` names each place a
+      file can go, « Joindre au message » first, then the file fields; with one place it opens the
+      file picker. A file dropped or pasted goes with the message when the agent takes any, else to
+      its only file field, else the menu asks. « Paramètres » holds the other fields as the launch
+      form draws them, and a required one without a value stands in the box, a file apart: the agent
+      still has the files of the earlier messages. An agent that takes a text alone has neither button.
     - Its last row is as tall with its buttons as without: they come once the agent is read.
-    - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings. It is
-      written for one run: once the thread ends on another that neither the reader chose nor this page
-      launched, the note says so, the button names that run and Enter sends nothing.
+    - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings. A
+      refusal keeps it whole, and it ends once sent. It is written for one run: once the thread ends on
+      another that neither the reader chose nor this page launched, the note says so, the button names
+      that run and Enter sends nothing.
     - While the agent's fields cannot be read, nothing leaves and the draft stays: the error stands under
       the box, with « Réessayer » (`RetryAlert`).
     - Under it, in a shared space, « Visible par les membres autorisés de l'espace X »
@@ -1053,9 +1068,9 @@ picks a model uses this component.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
   platform wrote to the agent and the system's steps included. What it was launched with comes
-  before them: the run it continues (`PreviousRunLine`), a link to that run's Trace, then its input,
-  whether or not the agent names a message field; a search or a filter leaves it out, and finds it in
-  the message received. The toolbar: search, « Type », copy, export.
+  before them: the run it continues (`PreviousRunLine`), a link to that run's Trace, then its input;
+  a search or a filter leaves it out, and finds it in the message received. The toolbar: search,
+  « Type », copy, export.
   - **Every line opens what it holds, pressed anywhere on it** (`TranscriptLine`): a call, a
     reasoning, a text, a step, the input. A wide panel reads it at the right of the list, whose line
     is marked; narrower, it is a page over the list (§13 « A list and its detail »). No icon stands at
@@ -1068,7 +1083,8 @@ picks a model uses this component.
   - The page of a line (`LinePage`) holds a call's values, else its text: what the model was given
     verbatim, in the box of a tool's values (`JsonView`), what it wrote in `TRACE_PROSE_CLASS`, its
     titles at the text's size; a step is its entry as it is stored, which « Copier l'entrée » copies
-    from every page. The input is drawn as the overview does (`RunInput`).
+    from every page. The input is drawn as the overview does (`RunInput`): the message, then,
+    under « Paramètres », what the agent's fields were given.
   - It has arrows and its place among the lines, « 9 / 31 » (`LineSteps`): all those of the run, or
     those a search or a filter kept. An arrow with nowhere to go is `aria-disabled`, so that it keeps
     the focus. The line read is marked in the list, and brought into view when it is not. A wide panel
@@ -1670,10 +1686,12 @@ the list says so with « Réessayer » (`RetryAlert`).
   reload keeps. An agent offered in several spaces asks for one first (`useMessageSpace`, §9), in the words
   « Discuter avec “…” dans quel espace ? »; the step closed without an answer changes nothing.
 - The text and the files go along, the fields of the agent left do not. What was named with `/` becomes its
-  plain name. A file stays in the box, said not to be sent, until it has a field that takes it.
+  plain name. A file goes with the message when the agent takes any; else it stays in the box, said not
+  to be sent, until it has a field that takes it.
 - Before the first message, the agent's icon, name and description stand over the box, laid out as the
   assistant's greeting (`AgentWelcomeFrame`), and the readers' line under it. The box asks for the
-  required files too, since no message gave them before. It has no `/`, tools nor model.
+  files of the required fields too, since no message gave them before: one joined to the message fills
+  none of them. It has no `/`, tools nor model.
 - An agent its reader cannot write to there is said not to be available, with « Nouvelle conversation » in
   place of the box: the page never falls back on the assistant.
 - The line goes once the first message is accepted: a conversation keeps its agent.

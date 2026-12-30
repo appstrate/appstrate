@@ -16,7 +16,7 @@ import {
   toolResultEntry,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
-import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
+import { exchangeRuns, stubRunTree, textMessage } from "../../helpers/run-tree.ts";
 
 const AGENT = "Assistant de rédaction";
 const runPage = (id: string) => runRest("@acme/assistant", id);
@@ -58,12 +58,11 @@ async function stubConversation(page: Page, spaceId: string) {
         spaceId,
         agent_name: AGENT,
         packageId: "@acme/assistant",
-        message_field: "message",
       },
       MESSAGES.map(({ id, runNumber, asked }) => ({
         id,
         runNumber,
-        input: { message: asked },
+        message: textMessage(asked),
         ...EDGES[id],
       })),
     ),
@@ -523,8 +522,9 @@ test("a wide panel reads the line of the Trace beside its list, a narrow one ove
   const detail = panel(page).getByRole("region", { name: "Détail de la ligne" });
   const marked = list.locator("[data-item-id][aria-current]");
   // None was opened: the first one.
-  await expect(marked).toContainText("Entrée");
-  await expect(detail).toContainText("Entrée");
+  await expect(list.locator("[data-item-id]").first()).toHaveAttribute("aria-current", "true");
+  await expect(marked).toContainText("Message reçu par l’agent");
+  await expect(detail).toContainText("Résume la réunion");
 
   await list.getByText("take_note").click();
   await expect(marked).toContainText("take_note");
@@ -635,14 +635,14 @@ test.describe("on a phone", () => {
   }) => {
     const { runs } = await stubRunTree(page, org.defaultSpaceId);
     const numbers = [7, 128, 12845, 128456];
-    const agent = { agent_name: AGENT, packageId: "@acme/assistant", message_field: "message" };
+    const agent = { agent_name: AGENT, packageId: "@acme/assistant" };
     runs.push(
       ...exchangeRuns(
         { spaceId: org.defaultSpaceId, ...agent },
         numbers.map((runNumber) => ({
           id: `run${"abcd"[numbers.indexOf(runNumber)]}`,
           runNumber,
-          input: { message: "Résume" },
+          message: textMessage("Résume"),
           duration: 59 * 60_000 + 59_000,
         })),
       ),

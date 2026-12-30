@@ -40,9 +40,8 @@ export interface CardItem {
 }
 
 /** Whether an agent is made to be talked to: people may say something to it. */
-export const isConversationAgent = (
-  agent: Pick<AgentListItem, "message" | "message_field">,
-): boolean => !!(agent.message || agent.message_field);
+export const isConversationAgent = (agent: Pick<AgentListItem, "message">): boolean =>
+  !!agent.message;
 
 export function agentCardItem(agent: AgentListItem): CardItem {
   return {

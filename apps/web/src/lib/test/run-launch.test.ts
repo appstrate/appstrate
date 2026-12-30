@@ -13,8 +13,13 @@
 import { describe, it, expect } from "bun:test";
 import { ApiError } from "../../api/errors.ts";
 import type { MissingIntegrationFieldError } from "../connection-choice.ts";
+import type { MessageParameters } from "../agent-input.ts";
+import { makeRun } from "../../test/run-fixture.ts";
 import {
+  changedFromRun,
   inheritedEntry,
+  launchFromForm,
+  launchFromMessage,
   launchFromOptions,
   launchRefusal,
   readinessRefusal,
@@ -102,6 +107,160 @@ describe("launchFlight", () => {
     const next = pendingLaunch();
     flight.run(next.start, {});
     expect(next.started()).toBe(1);
+  });
+});
+
+describe("launchFromMessage", () => {
+  const input: MessageParameters["input"] = {
+    schema: {
+      type: "object",
+      properties: {
+        message: { type: "string" },
+        releve: { type: "string", format: "uri", contentMediaType: "text/csv" },
+      },
+    },
+    values: {},
+    locked_fields: [],
+    in_force: { values: {}, sources: {} },
+  };
+  const PARAMETERS: MessageParameters = {
+    input,
+    form: input,
+    files: ["releve"],
+    requiredFiles: [],
+    asked: [],
+    settings: ["message"],
+  };
+  const NOTHING = { text: "", files: [], filled: {}, settings: {} };
+  const bodyOf = (...given: Parameters<typeof launchFromMessage>): Record<string, unknown> =>
+    runAgentRequest("@acme/agent", launchFromMessage(...given), null).body;
+
+  it("sends what is said apart from the parameters, one called `message` included", () => {
+    expect(
+      bodyOf(PARAMETERS, {
+        ...NOTHING,
+        text: "  Et en mars ?\n",
+        files: [
+          { place: null, uri: "upload://upl_note" },
+          { place: "releve", uri: "upload://upl_mars" },
+        ],
+        settings: { message: "T2" },
+      }),
+    ).toEqual({
+      message: { text: "Et en mars ?", files: ["upload://upl_note"] },
+      input: { message: "T2", releve: "upload://upl_mars" },
+    });
+  });
+
+  it("names nothing it does not hold", () => {
+    expect(Object.keys(bodyOf(PARAMETERS, { ...NOTHING, text: "Bonjour" }))).toEqual(["message"]);
+    expect(bodyOf(PARAMETERS, { ...NOTHING, text: "Bonjour" })).toEqual({
+      message: { text: "Bonjour" },
+    });
+    expect(
+      bodyOf(PARAMETERS, { ...NOTHING, text: " ", files: [{ place: null, uri: "upload://a" }] }),
+    ).toEqual({ message: { files: ["upload://a"] } });
+    const releve = { place: "releve", uri: "upload://upl_mars" };
+    expect(Object.keys(bodyOf(PARAMETERS, { ...NOTHING, text: " ", files: [releve] }))).toEqual([
+      "input",
+    ]);
+  });
+
+  it("answers a question by the message alone", () => {
+    expect(
+      Object.keys(bodyOf(null, { ...NOTHING, text: "En PDF", settings: { message: "T2" } })),
+    ).toEqual(["message"]);
+  });
+});
+
+describe("launchFromForm", () => {
+  const agent: Parameters<typeof launchFromForm>[0] = {
+    takes: { required: false, attachments: true },
+    wrapper: {
+      schema: {
+        type: "object",
+        properties: { topic: { type: "string", default: "weekly" }, lang: { type: "string" } },
+      },
+    },
+    settings: { values: { lang: "fr" }, locked_fields: [] },
+  };
+  const RESOLVED = { topic: "weekly", lang: "fr" };
+  const bodyOf = (...given: Parameters<typeof launchFromForm>): Record<string, unknown> =>
+    runAgentRequest("@acme/agent", launchFromForm(...given), null).body;
+
+  it("sends the message written and, apart, the parameters changed", () => {
+    expect(
+      bodyOf(agent, {
+        message: { text: " Trie mes courriels\n", files: ["upload://upl_note"] },
+        values: { ...RESOLVED, lang: "en" },
+      }),
+    ).toEqual({
+      message: { text: "Trie mes courriels", files: ["upload://upl_note"] },
+      input: { lang: "en" },
+    });
+  });
+
+  it("launches with neither when nothing is written or changed", () => {
+    expect(bodyOf(agent, { message: { text: " ", files: [] }, values: RESOLVED })).toEqual({});
+  });
+
+  it("leaves out what the agent does not take", () => {
+    const message = { text: "Bonjour", files: ["upload://upl_note"] };
+    const values = RESOLVED;
+    const textOnly = { ...agent, takes: { required: true, attachments: false } };
+    expect(bodyOf(textOnly, { message, values })).toEqual({ message: { text: "Bonjour" } });
+    expect(bodyOf({ ...agent, takes: null }, { message, values })).toEqual({});
+  });
+});
+
+describe("changedFromRun", () => {
+  const note = {
+    uri: "appfile://file_note2026",
+    name: "note.txt",
+    mime_type: "text/plain",
+    size: 3,
+  };
+  const ran = makeRun({ message: { text: "Bonjour\n", files: [note] }, input: { lang: "fr" } });
+  const takes = { required: false, attachments: true };
+  const asSent = { text: "Bonjour", files: [note.uri] };
+  /** Beside `rerun_from`, what the server does not take from the run. */
+  const sent = (...[over, form]: [Partial<typeof ran>, Parameters<typeof changedFromRun>[2]]) => {
+    const run = { ...ran, ...over };
+    const launch = replayLaunch(run, true, changedFromRun(run, takes, form));
+    const { rerun_from, ...body } = runAgentRequest("@acme/agent", launch, null).body as {
+      rerun_from?: string;
+    } & Record<string, unknown>;
+    expect(rerun_from).toBe(ran.id);
+    return body;
+  };
+
+  it("names nothing that was left as it was", () => {
+    expect(sent({}, { message: asSent })).toEqual({});
+    expect(sent({ message: null }, { message: {} })).toEqual({});
+  });
+
+  it("sends the message whole once its text or its files change, the parameters left to the run", () => {
+    expect(sent({}, { message: { ...asSent, text: "Bonsoir" } })).toEqual({
+      message: { text: "Bonsoir", files: [note.uri] },
+    });
+    expect(sent({}, { message: { ...asSent, files: [] } })).toEqual({
+      message: { text: "Bonjour" },
+    });
+    expect(sent({ message: null }, { message: { text: "Bonjour" } })).toEqual({
+      message: { text: "Bonjour" },
+    });
+  });
+
+  it("sends the parameters whole once one changes, emptied ones too, the message left to the run", () => {
+    expect(sent({}, { message: asSent, values: { lang: "en", topic: "weekly" } })).toEqual({
+      input: { lang: "en", topic: "weekly" },
+    });
+    expect(sent({}, { message: asSent, values: {} })).toEqual({ input: {} });
+  });
+
+  it("gives an agent that takes no file any more the text alone", () => {
+    const changed = changedFromRun(ran, { ...takes, attachments: false }, { message: asSent });
+    expect(changed).toEqual({ message: { text: "Bonjour" } });
   });
 });
 
@@ -256,7 +415,6 @@ describe("retryLaunch", () => {
 
 describe("launchFromOptions", () => {
   const untouched = {
-    input: {},
     version: "draft",
     overrides: {},
     declaredIntegrations: ["@acme/crm"],
@@ -276,6 +434,7 @@ describe("launchFromOptions", () => {
   it("maps every set option onto its launch field", () => {
     expect(
       launchFromOptions({
+        message: { text: "Bonjour" },
         input: { prompt: "bonjour" },
         version: "1.0.0",
         overrides: {
@@ -287,6 +446,7 @@ describe("launchFromOptions", () => {
         dependencyOverrides: { "@acme/skill": "draft" },
       }),
     ).toEqual({
+      message: { text: "Bonjour" },
       input: { prompt: "bonjour" },
       version: "1.0.0",
       modelId: "model_1",
@@ -362,14 +522,15 @@ describe("replayLaunch", () => {
     return { version: params.query.version, body: body as Record<string, unknown> };
   };
 
-  it("names the run, on the version it executed, with the input when it was reviewed", () => {
+  it("names the run, on the version it executed, with what was changed of it", () => {
     expect(sent(replayLaunch(ran, true))).toEqual({
       version: "1.2.0",
       body: { rerun_from: "run_2" },
     });
-    expect(sent(replayLaunch(ran, true, { topic: "reviewed" }))).toEqual({
+    const changed = { message: { text: "Bonsoir" }, input: { topic: "reviewed" } };
+    expect(sent(replayLaunch(ran, true, changed))).toEqual({
       version: "1.2.0",
-      body: { rerun_from: "run_2", input: { topic: "reviewed" } },
+      body: { rerun_from: "run_2", ...changed },
     });
   });
 

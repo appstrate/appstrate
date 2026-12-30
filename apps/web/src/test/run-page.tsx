@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
 import { act, Suspense, type ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ChatAgentCommand } from "@appstrate/shared-types/chat/commands";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
@@ -45,9 +46,9 @@ export const message = (
     root_run_id: null,
     message_session_id: null,
     agent_name: "reporter",
-    message_field: "message",
+    message: { text: `Question ${n}`, files: [] },
+    input: null,
     can_message: true,
-    input: { message: `Question ${n}` },
     file_counts: { input: 0, output: 0 },
     tool_call_count: 0,
     cost: 0.01,
@@ -74,6 +75,7 @@ interface Posted {
 
 interface ListedAgent {
   id: string;
+  message?: AgentMessageDeclaration | null;
   display_name?: string;
   icon?: string;
   color?: string;
@@ -92,6 +94,8 @@ interface Shown {
   transcripts?: Record<string, unknown[] | (() => unknown)>;
   /** Those of a run (`runId`) answer its reads alone. */
   files?: { id?: string; runId?: string | null }[];
+  /** They are answered once this settles. */
+  filesHeld?: Promise<unknown>;
   /** The runs below those of the exchange, in one tree. */
   tree?: EnrichedRun[];
   /** The agents of every space the reader reaches; a function answers instead (a failure, a wait). */
@@ -312,6 +316,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         if (path.endsWith("/persistence")) reads.push(`persistence ${params.query?.kind}`);
         if (path === "/api/files") {
           reads.push(`files ${params.query?.runId}`);
+          await shown.filesHeld;
           return list(files.filter(({ runId }) => !runId || runId === params.query?.runId));
         }
         if (path === "/api/files/{id}") return files.find((file) => file.id === id);
@@ -324,12 +329,9 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
             home_writable: true,
             space_ids: ["spc_a"],
             dependencies: { skills: [], integrations: [] },
+            message: { required: false, attachments: false },
             input: {
-              schema: {
-                type: "object",
-                properties: { message: { type: "string" } },
-              },
-              message_field: "message",
+              schema: { type: "object", properties: {} },
               locked_fields: [],
               in_force: { values: {}, sources: {} },
             },

@@ -27,4 +27,6 @@ export interface SchemaFormLabels extends FileWidgetLabels {
 export interface SchemaFormContext {
   upload?: UploadFn;
   labels?: SchemaFormLabels;
+  /** The names of files its values already hold, by URI. */
+  fileNames?: Readonly<Record<string, string>>;
 }
