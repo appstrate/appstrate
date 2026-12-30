@@ -9,14 +9,13 @@ import {
   useAuiEvent,
   useAuiState,
 } from "@assistant-ui/react";
-import { XIcon } from "lucide-react";
 import { cn } from "@appstrate/ui/cn";
+import { FileChipRemove } from "@appstrate/ui/components/file-chip";
 import { isImageMime, localPreviewKind } from "@appstrate/core/mime";
 import { PendingAttachmentChip } from "./file-attachment.tsx";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { resolveAttachmentContent } from "./run-events.ts";
 import { useChatHost } from "./runtime-context.ts";
-import { CHIP_REMOVE_CLASS } from "./touch-targets.ts";
 
 /**
  * A pending composer attachment: the one chip (an image's thumbnail or the file type's icon,
@@ -62,16 +61,7 @@ function ComposerAttachmentChip() {
         sizeLabel={size > 0 ? formatBytes(size) : undefined}
         remove={
           <AttachmentPrimitive.Remove asChild>
-            <button
-              type="button"
-              aria-label={t("composer.removeAttachment")}
-              className={cn(
-                "text-muted-foreground hover:text-foreground desktop-pointer:size-3.5",
-                CHIP_REMOVE_CLASS,
-              )}
-            >
-              <XIcon className="size-3.5" />
-            </button>
+            <FileChipRemove aria-label={t("composer.removeAttachment")} />
           </AttachmentPrimitive.Remove>
         }
       />

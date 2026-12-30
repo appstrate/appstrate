@@ -14,7 +14,7 @@ import { parseScopedName, toSlug } from "@appstrate/core/naming";
 import { isFileField, type JSONSchemaObject, type SchemaWrapper } from "@appstrate/core/form";
 import {
   partitionInputFields,
-  takesWords,
+  textField,
   type AgentInputSettings,
 } from "@appstrate/core/input-resolution";
 import {
@@ -126,8 +126,7 @@ export function renderAgentPrompt(view: AgentLaunchView, request?: string): stri
   const fields = partitionInputFields({ ...view.input, schema }, view.input);
   const open = [...fields.prefilled, ...fields.prompted];
   const isFile = (key: string) => isFileField(schema.properties[key]!);
-  const named = view.input.message_field;
-  const messageField = named && takesWords(view.input, view.input, named) ? named : undefined;
+  const messageField = textField(view.input);
   const contract = {
     schema,
     fields,

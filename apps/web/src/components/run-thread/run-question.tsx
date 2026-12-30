@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -12,16 +12,18 @@ import { draftsOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import { useAnswerRun, useCancelRun } from "../../hooks/use-mutations";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import { useWritesInChat } from "../../hooks/use-permissions";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useChatPath } from "../../hooks/use-scope";
 import { errorMessage } from "../../lib/mutation-error";
+import { answeredUnseen } from "../../lib/run-answer";
 import { pendingQuestion, type PendingQuestion } from "../../lib/pending-question";
 import { threadQuestionId } from "../../lib/thread-scroll";
 import { VERSION_DRAFT } from "../../lib/version-selector";
 import { authStore } from "../../stores/auth-store";
 import { ConfirmModal } from "../confirm-modal";
 import { RunLaunchRecovery } from "../run-launch-recovery";
-import { useAnswerDraft } from "./thread-drafts";
+import { ThreadConversationContext, useAnswerDraft } from "./thread-drafts";
 
 /**
  * The question run `run` asks, in its agent's turn: the form its reader answers it with, or whom it
@@ -46,6 +48,9 @@ export function RunQuestion({
   const settled = !!run && (run.answered || run.status !== "input_required");
   const [drafts, setDrafts] = useAnswerDraft(row.id);
   const answer = useAnswerRun(row);
+  const writesInChat = useWritesInChat();
+  const inChat = useContext(ThreadConversationContext) !== null;
+  const readOnly = pending === "answer" && inChat && !writesInChat;
   const inline = row.package_ephemeral;
   const agentId = pending === "answer" && !inline ? row.packageId : null;
   const chat = useChatPath();
@@ -61,7 +66,7 @@ export function RunQuestion({
     waited.current = waits;
   }, [waits]);
 
-  const said = run && saidOf(run, pending, t);
+  const said = readOnly ? t("chat:composer.readOnly") : run && saidOf(run, pending, t);
   return (
     <QuestionFrame
       ref={card}
@@ -76,7 +81,7 @@ export function RunQuestion({
         questions={questions}
         drafts={settled ? draftsOf(run.question?.answer) : drafts}
         onDrafts={setDrafts}
-        disabled={pending !== "answer"}
+        disabled={pending !== "answer" || readOnly}
         pending={answer.isPending}
         onReply={answer.reply}
         note={
@@ -129,10 +134,7 @@ function saidOf(run: EnrichedRun, pending: PendingQuestion | null, t: TFunction)
     case "others":
       return expectedSentence(run, t);
     case null:
-      // By a run its reader is not told of, nothing else on the page would say it.
-      if (!run.answered || run.answered_by_run_id) return null;
-      // Only the chat answers the assistant.
-      return t(run.of_assistant ? "run.answer.inChat" : "run.answer.unreadable");
+      return run.answered && !run.answered_by_run_id ? answeredUnseen(run, t) : null;
   }
 }
 

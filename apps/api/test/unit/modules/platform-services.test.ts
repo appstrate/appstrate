@@ -41,6 +41,7 @@ describe("ModuleInitContext.services — platform service wiring", () => {
     const { chatMessages } = services;
     for (const service of Object.values(chatMessages)) expect(typeof service).toBe("function");
     expect(Object.keys(chatMessages).sort()).toEqual([
+      "agentConversationStates",
       "commands",
       "judgeModelChoice",
       "path",

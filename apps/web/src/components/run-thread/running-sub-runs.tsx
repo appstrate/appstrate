@@ -2,7 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import { cn } from "@appstrate/ui/cn";
-import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { useRunAgentIdentity } from "../../hooks/use-run-agent-identity";
 import { useRunAgentName } from "../../hooks/use-run-agent-name";
 import { useGoingSubRuns, type LaunchingRun } from "../../hooks/use-run-in-tree";
@@ -27,12 +27,7 @@ export function RunningSubRuns({
   const { count, runs } = useGoingSubRuns(run);
   if (count === 0) return null;
   return (
-    <div
-      className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-full mx-auto px-4",
-        THREAD_WIDTH_CLASS,
-      )}
-    >
+    <div className={cn("pointer-events-none absolute inset-x-0 bottom-full", THREAD_COLUMN_CLASS)}>
       <RunningBand
         key={run.id}
         testId="running-sub-runs"

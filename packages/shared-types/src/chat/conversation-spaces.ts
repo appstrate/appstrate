@@ -5,6 +5,7 @@
 import { invalidRequest } from "@appstrate/core/api-errors";
 import { chatActsIn } from "@appstrate/core/chat-contract";
 import type { ReachableSpaceGrant } from "@appstrate/core/module";
+import { canReadRuns } from "@appstrate/core/permissions";
 import { isForeignKeyViolation } from "@appstrate/db/errors";
 
 /** The spaces of `spaces` whose effective set grants `permission`. */
@@ -18,6 +19,13 @@ export function spacesHolding(
 /** The ids of the spaces whose set grants `chat:read`: the spaces a conversation is opened in. */
 export function readableSpaceIds(reachable: readonly ReachableSpaceGrant[]): string[] {
   return spacesHolding(reachable, "chat:read").map((space) => space.id);
+}
+
+/** The ids of the spaces whose set reads runs, which a conversation with an agent also asks for. */
+export function runReadableSpaceIds(reachable: readonly ReachableSpaceGrant[]): string[] {
+  return reachable
+    .filter((space) => canReadRuns((permission) => space.permissions.includes(permission)))
+    .map((space) => space.id);
 }
 
 /**

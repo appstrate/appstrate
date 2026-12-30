@@ -16,7 +16,7 @@ import {
   toolResultEntry,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
-import { conversationRuns, stubRunTree } from "../../helpers/run-tree.ts";
+import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
 
 const AGENT = "Assistant de rédaction";
 const runPage = (id: string) => runRest("@acme/assistant", id);
@@ -44,7 +44,7 @@ const MESSAGES = [
   { id: "quatrieme", runNumber: 54, asked: `Ajoute ${"x".repeat(200)}`, answer: long(WIDE) },
   { id: "dernier", runNumber: 55, asked: "Merci", answer: "Avec plaisir." },
 ];
-const EDGES: Record<string, Partial<Parameters<typeof conversationRuns>[1][number]>> = {
+const EDGES: Record<string, Partial<Parameters<typeof exchangeRuns>[1][number]>> = {
   deuxieme: { status: "failed", error: "Quota du modèle épuisé" },
   variante: { previous_response_id: "premier" },
   dernier: { previous_response_id: null },
@@ -53,7 +53,7 @@ const EDGES: Record<string, Partial<Parameters<typeof conversationRuns>[1][numbe
 async function stubConversation(page: Page, spaceId: string) {
   const { runs } = await stubRunTree(page, spaceId);
   runs.push(
-    ...conversationRuns(
+    ...exchangeRuns(
       {
         spaceId,
         agent_name: AGENT,
@@ -79,11 +79,12 @@ const panel = (page: Page) => page.getByRole("complementary", { name: "Détails 
 /** The parts of the thread, in order. */
 const shown = (page: Page) => thread(page).getByRole("article");
 const part = (page: Page, id: string) => page.locator(`#part-${id}`);
+/** The panel is the page's own, which takes the place of its skeleton's: a press on that one may be lost. */
+const panelOfPage = (page: Page) => expect(part(page, "variante")).toBeVisible();
 
-const line = (page: Page, id: string) => page.locator(`#line-${id}`);
-const top = async (of: Locator) => (await of.boundingBox())!.y;
-
-const more = (page: Page, name: string) => thread(page).getByRole("button", { name, exact: true });
+/** Which run a part is, at the end of the row under its reply. */
+const named = (page: Page, id: string, name: string) =>
+  part(page, id).getByText(name, { exact: true });
 
 /** Where the thread stands: what is left to scroll, and how far a part is from its top. */
 const standing = (page: Page, id: string) =>
@@ -97,7 +98,15 @@ const standing = (page: Page, id: string) =>
     };
   });
 
-test("an exchange's line opens the page of its newest run, one branch at a time, and Back returns to the list", async ({
+/** The run the thread opened on is under the top of the screen, once `above` it is read. */
+async function expectOpenedOn(page: Page, id: string, above: Locator) {
+  await expect(above).toBeAttached();
+  await expect
+    .poll(async () => Math.abs((await standing(page, id)).offset - 8))
+    .toBeLessThanOrEqual(1);
+}
+
+test("the line of an exchange's newest run opens its page, one branch at a time, and Back returns to the list", async ({
   authedPage: page,
   browserCtx,
 }) => {
@@ -106,23 +115,17 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await page.goto(studio("runs"));
   await page
     .getByRole("table", { name: "Liste des runs" })
-    .getByRole("link", { name: `Run #55 (${AGENT}), 5 runs, 1 échec`, exact: true })
+    .getByRole("link", { name: `Run #55 (${AGENT})`, exact: true })
+    .getByText(AGENT, { exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`${studio(runPage("dernier"))}$`));
 
-  // Its run alone, under the way to those before it; the deleted one is said.
-  await expect(shown(page)).toHaveCount(1);
-  await expect(more(page, "Afficher les 3 runs précédents")).toBeInViewport();
-  await expect(part(page, "dernier").getByText("Avec plaisir.")).toBeVisible();
-  const stood = await top(line(page, "dernier"));
-  await more(page, "Afficher les 3 runs précédents").click();
-  // Under the others it stays where it was, short as it is.
-  await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
-  await expect
-    .poll(async () => Math.abs((await top(line(page, "dernier"))) - stood))
-    .toBeLessThanOrEqual(1);
   // The latest of the runs that compete, then what follows it.
   await expect(shown(page)).toHaveCount(4);
+  await expect(part(page, "dernier").getByText("Avec plaisir.")).toBeInViewport();
+  // On its last run, the thread opens at its end; the deleted one is said.
+  await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
+  await expect.poll(async () => (await standing(page, "dernier")).left).toBeLessThanOrEqual(1);
   await expect(part(page, "dernier").getByText("Run supprimé", { exact: true })).toBeVisible();
   await expect(page.getByText("Run supprimé", { exact: true })).toHaveCount(1);
   for (const [id, text] of [
@@ -137,12 +140,27 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await expect(
     part(page, "variante").getByRole("link", { name: "Run #53", exact: true }),
   ).toHaveAttribute("href", studio(runPage("variante")));
-  // A run's line opens its part: what the person said is under it.
-  expect(
-    await top(part(page, "variante").getByRole("link", { name: "Run #53", exact: true })),
-  ).toBeLessThan(await top(part(page, "variante").getByText("Plus formel", { exact: true })));
+  // A part opens on what the person said, and ends on which run it is, across from who answered.
+  const [whole, asked, trace, duration, status, name] = await Promise.all(
+    [
+      part(page, "variante"),
+      part(page, "variante").getByText("Plus formel", { exact: true }),
+      part(page, "variante").getByRole("link", { name: "Trace · Run #53", exact: true }),
+      part(page, "variante").getByText(/^1\smin\s0\ss$/),
+      part(page, "variante").getByText("succès", { exact: true }).locator(".."),
+      named(page, "variante", "Run #53"),
+    ].map(async (of) => (await of.boundingBox())!),
+  );
+  expect(asked!.y - whole!.y).toBeLessThan(20);
+  expect(whole!.y + whole!.height - (name!.y + name!.height)).toBeLessThan(20);
+  expect(trace!.x + trace!.width).toBeLessThan(duration!.x);
+  expect(duration!.x + duration!.width).toBeLessThan(status!.x);
+  expect(status!.x + status!.width).toBeLessThan(name!.x);
+  expect(name!.x + name!.width).toBeCloseTo(whole!.x + whole!.width, 0);
   // The page's own run is named and marked, not linked.
   await expect(part(page, "dernier")).toHaveAttribute("aria-current", "true");
+  await expect(part(page, "dernier")).toHaveAccessibleName("Run #55");
+  await expect(named(page, "dernier", "Run #55")).toBeVisible();
   await expect(
     part(page, "dernier").getByRole("link", { name: "Run #55", exact: true }),
   ).toHaveCount(0);
@@ -161,6 +179,7 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await expect(shown(page)).toHaveCount(2);
   const failed = part(page, "deuxieme");
   await expect(failed.getByRole("note")).toContainText("Quota du modèle épuisé");
+  await expect(failed.locator(".sr-only", { hasText: "échoué" })).toBeAttached();
   // The chooser stays under the pointer.
   const chosen = failed.getByText("1 / 2", { exact: true });
   await expect
@@ -170,7 +189,7 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   // The keyboard goes on from the chooser of the run now shown.
   await expect(failed.getByRole("button", { name: "Version suivante", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
-  // The version itself, with what was drawn after it.
+  // The version itself, with what follows it.
   await expect(page).toHaveURL(new RegExp(`${studio(runPage("variante"))}$`));
   await expect(shown(page)).toHaveCount(4);
   await expect(
@@ -181,39 +200,203 @@ test("an exchange's line opens the page of its newest run, one branch at a time,
   await expect(page).toHaveURL(new RegExp(`${studio("runs")}$`));
 });
 
-test("a thread opens on its run alone, and each side comes without moving what is in view", async ({
+test("a thread opened on its first run stands at its very top, those read under it included", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { studio } = addressesOf(browserCtx.org);
+  await stubConversation(page, browserCtx.org.defaultSpaceId);
+  await page.goto(studio(runPage("premier")));
+  const first = part(page, "premier").getByText("Paragraphe 24 de la réponse.");
+  await expect(first).toBeAttached();
+  await expect(shown(page)).toHaveCount(4);
+  expect((await standing(page, "premier")).scrolled).toBe(0);
+  // It is the reader's to leave.
+  await thread(page).hover();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(async () => (await standing(page, "premier")).scrolled).toBe(300);
+});
+
+test("a run near the end stands as high as the thread allows, and rises to its place as what follows is read", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  const { studio } = addressesOf(browserCtx.org);
+  await stubConversation(page, browserCtx.org.defaultSpaceId);
+  await mockRunTranscript(page, "quatrieme", [
+    userEntry(1, "Ajoute"),
+    assistantText(2, "C’est ajouté."),
+  ]);
+  await mockRunTranscript(page, "dernier", [
+    userEntry(1, "Merci"),
+    assistantText(2, long("Avec plaisir.")),
+  ]);
+  const read = Promise.withResolvers<void>();
+  await page.route(
+    ({ pathname }) => pathname === "/api/runs/dernier/transcript",
+    async (route) => {
+      await read.promise;
+      await route.fallback();
+    },
+  );
+  await page.goto(studio(runPage("quatrieme")));
+  await expect(part(page, "quatrieme").getByText("C’est ajouté.")).toBeAttached();
+  await expect(part(page, "variante").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
+  await expect.poll(async () => (await standing(page, "quatrieme")).left).toBeLessThanOrEqual(1);
+  expect((await standing(page, "quatrieme")).offset).toBeGreaterThan(9);
+
+  // Frame by frame, it only ever goes up.
+  await part(page, "quatrieme").evaluate((el) => {
+    const offsets: number[] = [];
+    Object.assign(window, { offsets });
+    const look = () => {
+      offsets.push(el.getBoundingClientRect().top);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  read.resolve();
+  await expectOpenedOn(page, "quatrieme", part(page, "dernier").getByText("Paragraphe 24"));
+  const offsets = await page.evaluate(() => (window as unknown as { offsets: number[] }).offsets);
+  expect(offsets.every((at, i) => i === 0 || at <= offsets[i - 1]! + 1)).toBe(true);
+});
+
+/** « dernier » is long, of blocks whose lines wrap at one width and not at another. */
+async function stubLongRun(page: Page, spaceId: string) {
+  await stubConversation(page, spaceId);
+  const block = (n: number) =>
+    Array.from({ length: 5 }, (_, i) => `Bloc ${n}.${i} ${"mot ".repeat((n * 5 + i * 13) % 60)}`);
+  await mockRunTranscript(page, "dernier", [
+    userEntry(1, "Merci"),
+    ...Array.from({ length: 30 }, (_, n) => [
+      assistantText(3 * n + 2, block(n).join("\n\n")),
+      toolCallEntry(3 * n + 3, { id: `call_${n}`, name: "take_note", arguments: {} }),
+      toolResultEntry(3 * n + 4, `call_${n}`, { saved: true }),
+    ]).flat(),
+  ]);
+}
+
+test("a thread at its end stays there as the panel goes from over the page to beside it", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await stubLongRun(page, browserCtx.org.defaultSpaceId);
+  // The panel is open where it stands beside the thread.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(addressesOf(browserCtx.org).studio(runPage("dernier")));
+  await expect(part(page, "dernier").getByText("Bloc 29.4")).toBeAttached();
+  const left = async () => (await standing(page, "dernier")).left;
+  await expect.poll(left).toBeLessThanOrEqual(1);
+  for (const [width, height] of [
+    [900, 900],
+    [1280, 900],
+    [834, 1194],
+    [1194, 834],
+    [1194, 500],
+    [1194, 834],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(300);
+    expect(await left()).toBeLessThanOrEqual(1);
+  }
+});
+
+/** The last paragraph of the long run: its text is one until the code that formats it has loaded. */
+const formatted = (page: Page) =>
+  part(page, "dernier")
+    .locator("p")
+    .filter({ hasText: /^Bloc 29\.4/ });
+
+test("what a reader stands on stays as the texts are formatted, long after they are drawn", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await stubLongRun(page, browserCtx.org.defaultSpaceId);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/markdown-impl-*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(addressesOf(browserCtx.org).studio(runPage("dernier")));
+  await expect(part(page, "dernier").getByText("Bloc 29.4")).toBeAttached();
+  await expect.poll(async () => (await standing(page, "dernier")).left).toBeLessThanOrEqual(1);
+  await thread(page).hover();
+  /** Where the block under the top stands, or the block `index`. */
+  const block = (index?: string) =>
+    thread(page).evaluate((el, index) => {
+      const { top } = el.getBoundingClientRect();
+      const at = (each: Element) => each.getBoundingClientRect();
+      const row = [...el.querySelectorAll("[data-index]")].find((each) =>
+        index ? each.getAttribute("data-index") === index : at(each).bottom > top + 1,
+      )!;
+      return { index: row.getAttribute("data-index")!, at: Math.round(at(row).top - top) };
+    }, index);
+  const end = await block();
+  await page.mouse.wheel(0, -400);
+  await expect.poll(async () => (await block()).index).not.toBe(end.index);
+  const stood = await block();
+
+  release();
+  await expect(formatted(page)).toBeAttached();
+  await expect.poll(async () => (await block(stood.index)).at).toBe(stood.at);
+  // It is not on its way elsewhere: what is above has been measured.
+  await page.waitForTimeout(300);
+  expect(await block(stood.index)).toEqual(stood);
+});
+
+test("a reader who goes up a long run moves by what they scroll, whatever is drawn above", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await stubLongRun(page, browserCtx.org.defaultSpaceId);
+  await page.goto(addressesOf(browserCtx.org).studio(runPage("dernier")));
+  await expect(formatted(page)).toBeAttached();
+  await expect.poll(async () => (await standing(page, "dernier")).left).toBeLessThanOrEqual(1);
+  await thread(page).hover();
+  /** Where the first line in view stands, or the line that starts with `words`. */
+  const line = (words?: string) =>
+    thread(page).evaluate((el, words) => {
+      const { top } = el.getBoundingClientRect();
+      const lines = [...el.querySelectorAll("p")].map((each) => ({
+        words: each.textContent!.split(" mot")[0]!,
+        at: each.getBoundingClientRect().top - top,
+      }));
+      return lines.find((each) => (words ? each.words === words : each.at >= 0))!;
+    }, words);
+  const moved: number[] = [];
+  for (let i = 0; i < 15; i++) {
+    const { words, at } = await line();
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(80);
+    moved.push(Math.round((await line(words)).at - at));
+  }
+  expect(moved).toEqual(moved.map(() => 200));
+});
+
+test("a thread opens on its run, which those read above it do not move", async ({
   authedPage: page,
   browserCtx,
 }) => {
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
-  await expect(part(page, "variante").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
-  await expect(shown(page)).toHaveCount(1);
-  expect((await standing(page, "variante")).scrolled).toBe(0);
-
-  // Its line is there from the start, and stands where it was once the run before it is read.
-  const stood = await top(line(page, "variante"));
-  await more(page, "Afficher le run précédent").click();
-  await expect(part(page, "premier").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
-  await expect
-    .poll(async () => Math.abs((await top(line(page, "variante"))) - stood))
-    .toBeLessThanOrEqual(1);
-  await expect(part(page, "variante")).toBeFocused();
-
-  // The next run takes the place of the button.
-  const next = more(page, "Afficher les 2 runs suivants");
-  await next.scrollIntoViewIfNeeded();
-  const pressed = await top(next);
-  await next.click();
   await expect(shown(page)).toHaveCount(4);
-  await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
-  await expect
-    .poll(async () => Math.abs((await top(line(page, "quatrieme"))) - pressed))
-    .toBeLessThanOrEqual(1);
-  await expect(part(page, "quatrieme")).toBeFocused();
+  await expect(part(page, "variante")).toHaveAttribute("aria-current", "true");
+  await expect(part(page, "variante").getByText("Paragraphe 24 de la réponse.")).toBeAttached();
+  const above = part(page, "premier").getByText("Paragraphe 24 de la réponse.");
+  await expectOpenedOn(page, "variante", above);
+  // Nothing of the row of the run above shows over it.
+  const row = (await named(page, "premier", "Run #51").locator("../..").boundingBox())!;
+  const edge = (await thread(page).boundingBox())!.y;
+  expect(row.height).toBe(28);
+  expect(row.y + row.height).toBeLessThanOrEqual(edge + 0.5);
 
   // A run gone to from the thread moves nothing: only the mark does.
+  await named(page, "quatrieme", "Run #54").scrollIntoViewIfNeeded();
+  await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
+  // The run under it is read too: its skeleton is taller than it.
+  await expect(part(page, "dernier").getByText("Avec plaisir.")).toBeAttached();
   const { scrolled } = await standing(page, "quatrieme");
   await part(page, "quatrieme").getByRole("link", { name: "Run #54", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${studio(runPage("quatrieme"))}$`));
@@ -233,7 +416,6 @@ test("the Trace is the page's run alone, and its search draws the matching lines
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
-  await more(page, "Afficher le run précédent").click();
   await expect(part(page, "premier")).toBeVisible();
   await page.getByRole("tab", { name: "Trace" }).click();
   const search = page.getByPlaceholder("Rechercher dans la Trace…");
@@ -250,7 +432,7 @@ test("the Trace is the page's run alone, and its search draws the matching lines
   await trace.getByRole("button", { name: "Tout effacer" }).click();
   await expect(trace).toContainText("Message reçu par l’agent");
   // The Journal beside it stands as it was.
-  await expect(shown(page)).toHaveCount(2);
+  await expect(shown(page)).toHaveCount(4);
 });
 
 test("another run is selected from the Journal, which stands still, and Back returns to the one before", async ({
@@ -268,7 +450,6 @@ test("another run is selected from the Journal, which stands still, and Back ret
     assistantText(5, said),
   ]);
   await page.goto(studio(runPage("variante")));
-  await more(page, "Afficher le run précédent").click();
   const [above, below] = [part(page, "premier"), part(page, "variante")];
   await above.getByRole("button", { name: "1 action" }).click();
   await above.scrollIntoViewIfNeeded();
@@ -308,7 +489,7 @@ test("another run is selected from the Journal, which stands still, and Back ret
   await expect(panel(page).getByRole("log")).not.toContainText("Je note.");
   expect(await places()).toEqual(read);
 
-  // Its line went out of view with the row scrolled to: Back leads to its head, where it stood.
+  // Its top went out of view with the row scrolled to: Back leads there, where it stood.
   await page.goBack();
   await expect(title).toHaveText("Run #51");
   await expect(panel(page).getByRole("log")).toContainText("Je note.");
@@ -335,6 +516,7 @@ test("a wide panel reads the line of the Trace beside its list, a narrow one ove
     assistantText(4, "C’est noté."),
   ]);
   await page.goto(studio(runPage("variante")));
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Agrandir le panneau" }).click();
   await panel(page).getByRole("tab", { name: "Trace" }).click();
   const list = panel(page).getByRole("log");
@@ -365,7 +547,7 @@ test("the panel is left as its reader wants it, whatever an address opens, and c
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
-  await expect(panel(page)).toContainText("Exécution");
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Fermer le panneau" }).click();
   await expect(panel(page)).toHaveAttribute("inert", "");
   const show = page.getByRole("button", { name: "Afficher les détails du run" });
@@ -399,6 +581,7 @@ test("what only the panel draws is read once it opens", async ({
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Fermer le panneau" }).click();
   let files = 0;
   page.on("request", (request) => {
@@ -406,7 +589,6 @@ test("what only the panel draws is read once it opens", async ({
   });
   await page.reload();
   await expect(part(page, "variante")).toContainText("Version formelle.");
-  await more(page, "Afficher le run précédent").click();
   await expect(part(page, "premier")).toContainText("Voici le résumé.");
   expect(files).toBe(0);
   await page.getByRole("button", { name: "Afficher les détails du run" }).click();
@@ -430,6 +612,7 @@ test("a preview's banner stays within reach of an enlarged panel", async ({
   });
   await stubConversation(page, org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Agrandir le panneau" }).click();
   await expect(page.getByRole("main")).toHaveAttribute("inert", "");
   const banner = page.getByTestId("view-as-banner");
@@ -446,6 +629,46 @@ test("a preview's banner stays within reach of an enlarged panel", async ({
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 640 } });
 
+  test("the number of a long run stays whole, at the edge of its row", async ({
+    authedPage: page,
+    browserCtx: { org },
+  }) => {
+    const { runs } = await stubRunTree(page, org.defaultSpaceId);
+    const numbers = [7, 128, 12845, 128456];
+    const agent = { agent_name: AGENT, packageId: "@acme/assistant", message_field: "message" };
+    runs.push(
+      ...exchangeRuns(
+        { spaceId: org.defaultSpaceId, ...agent },
+        numbers.map((runNumber) => ({
+          id: `run${"abcd"[numbers.indexOf(runNumber)]}`,
+          runNumber,
+          input: { message: "Résume" },
+          duration: 59 * 60_000 + 59_000,
+        })),
+      ),
+    );
+    for (const { id } of runs) {
+      await mockRunTranscript(page, id, [userEntry(1, "Résume"), assistantText(2, "Bonjour.")]);
+    }
+    await page.goto(addressesOf(org).studio(runPage("runa")));
+    await expect(shown(page)).toHaveCount(4);
+    for (const [i, number] of numbers.entries()) {
+      const row = shown(page).nth(i);
+      const [edge, name] = await Promise.all(
+        [row, row.getByText(`Run #${number}`, { exact: true })].map(
+          async (of) => (await of.boundingBox())!,
+        ),
+      );
+      expect(name!.height).toBeLessThan(24);
+      expect(name!.x + name!.width).toBeCloseTo(edge!.x + edge!.width, 0);
+      // Its Trace is still there to press, and to name.
+      const trace = row.getByRole("link", { name: `Trace · Run #${number}`, exact: true });
+      expect((await trace.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    }
+    const room = await thread(page).evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(room).toBe(0);
+  });
+
   test("a thread stays inside its column, and its chooser is wide enough to touch", async ({
     authedPage: page,
     browserCtx,
@@ -453,8 +676,7 @@ test.describe("on a phone", () => {
     const { studio } = addressesOf(browserCtx.org);
     await stubConversation(page, browserCtx.org.defaultSpaceId);
     await page.goto(studio(runPage("quatrieme")));
-    await more(page, "Afficher les 2 runs précédents").tap();
-    await expect(shown(page)).toHaveCount(3);
+    await expect(shown(page)).toHaveCount(4);
     await expect(part(page, "quatrieme").getByRole("table")).toBeAttached();
 
     // What scrolls or is cut inside its own box is not drawn past it.

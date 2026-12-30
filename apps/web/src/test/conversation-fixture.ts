@@ -98,6 +98,7 @@ export const TRANSCRIPT_KEY: QueryKey = [
 /** Seeds the record of conversation `chs_1`, of space `spc_a`. */
 export function seedSession(client: QueryClient, over: Record<string, unknown> = {}) {
   client.setQueryData(SESSION_KEY, {
+    object: "chat_session",
     id: "chs_1",
     title: "Rapport",
     generating: false,

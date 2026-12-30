@@ -8,13 +8,12 @@
  * and the runtime credential/spawn path live in their own services.
  */
 
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { likeContains } from "@appstrate/db/like-pattern";
-import { packages, packageVersions, packageDistTags } from "@appstrate/db/schema";
+import { packages, packageVersions } from "@appstrate/db/schema";
 import { integrationManifestSchema } from "@appstrate/core/integration";
 import type { IntegrationManifest } from "@appstrate/core/integration";
-import { resolveVersionFromCatalog } from "@appstrate/core/semver";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { BundleError } from "@appstrate/afps-runtime/bundle";
 import { canonicalUrl } from "@appstrate/afps-shared/authorized-uris";
@@ -28,7 +27,7 @@ import {
 } from "../lib/package-helpers.ts";
 import type { SpaceScope } from "../lib/scope.ts";
 import { placedSql } from "./package-activation.ts";
-import { getVersionManifests } from "./package-versions.ts";
+import { getVersionManifests, publishedVersionSelector } from "./package-versions.ts";
 import { VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import { logger } from "../lib/logger.ts";
 import { formatZodIssues } from "../lib/zod-format.ts";
@@ -227,7 +226,7 @@ async function resolvePublishedManifest(
     return { ok: false, reason: "wrong_type", actualType: pkgRow.type };
   }
 
-  const selectVersion = await integrationVersionCatalog([packageId], orgId, executor);
+  const selectVersion = await publishedVersionSelector("integration", [packageId], orgId, executor);
   const selected = selectVersion(packageId, pin);
   if (!selected.ok) return selected;
   const [row] = await executor
@@ -268,7 +267,7 @@ export async function readPublishedIntegrationManifests(
   }
   if (local.length === 0) return { manifests, unpublished };
 
-  const selectVersion = await integrationVersionCatalog(local, orgId, executor);
+  const selectVersion = await publishedVersionSelector("integration", local, orgId, executor);
   const packageOfVersion = new Map<number, string>();
   for (const id of local) {
     const selected = selectVersion(id);
@@ -313,48 +312,11 @@ export function governingIntegrationManifest(
     : undefined;
 }
 
-/** Load version metadata once for all requested packages. Only selected manifests need loading. */
-async function integrationVersionCatalog(ids: string[], orgId: string, executor: DbOrTx = db) {
-  const [versions, tags] = await Promise.all([
-    executor
-      .select({
-        packageId: packages.id,
-        id: packageVersions.id,
-        version: packageVersions.version,
-      })
-      .from(packageVersions)
-      .innerJoin(packages, eq(packages.id, packageVersions.packageId))
-      .where(
-        and(inArray(packages.id, ids), orgOrSystemFilter(orgId), eq(packages.type, "integration")),
-      )
-      .orderBy(desc(packageVersions.createdAt)),
-    executor
-      .select({
-        packageId: packages.id,
-        tag: packageDistTags.tag,
-        versionId: packageDistTags.versionId,
-      })
-      .from(packageDistTags)
-      .innerJoin(packages, eq(packages.id, packageDistTags.packageId))
-      .where(and(inArray(packages.id, ids), orgOrSystemFilter(orgId))),
-  ]);
-  const versionsByPackage = Map.groupBy(versions, (row) => row.packageId);
-  const tagsByPackage = Map.groupBy(tags, (row) => row.packageId);
-  return (packageId: string, pin?: string | null) => {
-    const available = versionsByPackage.get(packageId);
-    if (!available) return { ok: false, reason: "no_published_version" } as const;
-    const id = resolveVersionFromCatalog(
-      pin?.trim() || "latest",
-      available,
-      tagsByPackage.get(packageId) ?? [],
-    );
-    return id === null
-      ? ({ ok: false, reason: "unsatisfiable_pin" } as const)
-      : ({ ok: true, id } as const);
-  };
-}
-
-/** Each agent gets the versions it pins. Matching pins share their load and validation. */
+/**
+ * Each agent gets the versions it pins. Matching pins share their load and validation.
+ * `unresolved`: a pin of the agent selects no published version, which refuses its launch
+ * ({@link resolveRunIntegrationVersions}).
+ */
 export async function activationManifestCaches(
   manifests: readonly Record<string, unknown>[],
   orgId: string,
@@ -363,13 +325,19 @@ export async function activationManifestCaches(
   const ids = [...new Set(declarations.flat().map((entry) => entry.id))];
   const system = getSystemPackages();
   const local = ids.filter((id) => !system.has(id));
-  const selectVersion = local.length ? await integrationVersionCatalog(local, orgId) : null;
+  const selectVersion = local.length
+    ? await publishedVersionSelector("integration", local, orgId)
+    : null;
   // A numeric key is an immutable version. A package id is its system definition or the
   // draft fallback used by run readiness when the published pin cannot be resolved.
   const selections = declarations.map((entries) =>
     entries.map(({ id, version }) => {
       const selected = !system.has(id) && selectVersion?.(id, version);
-      return { id, key: selected && selected.ok ? selected.id : id };
+      return {
+        id,
+        key: selected && selected.ok ? selected.id : id,
+        resolved: !selected || selected.ok,
+      };
     }),
   );
   const keys = [...new Set(selections.flat().map(({ key }) => key))];
@@ -394,7 +362,10 @@ export async function activationManifestCaches(
         : manifestLoadResult(system.get(key) ?? drafts.get(key));
     loaded.set(key, Promise.resolve(result));
   }
-  return selections.map((entries) => new Map(entries.map(({ id, key }) => [id, loaded.get(key)!])));
+  return selections.map((entries) => ({
+    manifests: new Map(entries.map(({ id, key }) => [id, loaded.get(key)!])),
+    unresolved: entries.some(({ resolved }) => !resolved),
+  }));
 }
 
 // ---------------------------------------------------------------------------

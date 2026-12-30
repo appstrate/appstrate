@@ -6,6 +6,7 @@
  */
 
 import {
+  ALL_SPACES,
   chatConversationRest,
   orgPrefix,
   parseStudioSpace,
@@ -68,6 +69,7 @@ export type StudioRest =
   | "dashboard"
   | "chat"
   | `chat/${string}`
+  | `chat?${string}`
   | "assistant"
   | "runs"
   | "files"
@@ -153,6 +155,44 @@ export const notificationRest = (notificationId: string): StudioRest =>
 
 export const chatRest = (conversationId?: string): StudioRest =>
   conversationId ? chatConversationRest(conversationId) : "chat";
+
+export const START_RUN_PARAM = "run";
+
+/** A new conversation that starts from the run `runId`. */
+export const chatStartRest = (runId: string): StudioRest =>
+  `chat?${START_RUN_PARAM}=${encodeURIComponent(runId)}`;
+
+/** The run {@link chatStartRest} names. */
+export const startRunOf = (search: string): string | null =>
+  new URLSearchParams(search).get(START_RUN_PARAM);
+
+const START_AGENT_PARAM = "agent";
+const START_SPACE_PARAM = "space";
+
+/**
+ * A new conversation with the agent `packageId` in `spaceId`, under the scope `space`: its address
+ * names the space only where the scope does not.
+ */
+export const chatAgentRest = (
+  packageId: string,
+  spaceId: string,
+  space: StudioSpace,
+): StudioRest => {
+  const named = new URLSearchParams({ [START_AGENT_PARAM]: packageId });
+  if (space === ALL_SPACES) named.set(START_SPACE_PARAM, spaceId);
+  return `chat?${named}`;
+};
+
+/** The agent {@link chatAgentRest} names under the scope `space`; `spaceId` is `null` when nothing names it. */
+export function startAgentOf(
+  search: string,
+  space: StudioSpace,
+): { packageId: string; spaceId: string | null } | null {
+  const named = new URLSearchParams(search);
+  const packageId = named.get(START_AGENT_PARAM);
+  if (!packageId) return null;
+  return { packageId, spaceId: space === ALL_SPACES ? named.get(START_SPACE_PARAM) : space };
+}
 
 export type Address =
   | { level: "work"; org: string; space: StudioSpace; rest: string }

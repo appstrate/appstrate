@@ -100,7 +100,7 @@ describe("dashboard reuses its own runs", () => {
     expect(DASHBOARD_CONTENT).toContain("runs.slice(0, 7)");
   });
 
-  it("requests only the recent feed, the cards' figures and the independent running count", () => {
+  it("requests only the recent feed, the order of the agents and the independent running count", () => {
     // `spanning-spaces-pages.test.tsx` checks the scope, status and limit of the three keys.
     expect([...DASHBOARD.matchAll(/useFirstRunsPage\(/g)]).toHaveLength(3);
   });
@@ -377,7 +377,7 @@ describe("run cache reconciliation on reconnect", () => {
       '["get","/api/orgs/{orgId}/runs/summary"]',
       '["get","/api/orgs/{orgId}/runs/{id}"]',
       '["run-tree"]',
-      '["run-conversation"]',
+      '["run-exchange"]',
     ]);
     for (const key of broadRunKeys("org_1", "spc_1")) {
       const covered = orgRunKeys("org_1").some((prefix) =>

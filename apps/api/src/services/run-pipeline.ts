@@ -18,6 +18,7 @@ import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
+import type { QuestionOutcome } from "@appstrate/core/question";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ModelPayer } from "@appstrate/core/model-payer";
 import type { LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
@@ -33,6 +34,7 @@ import {
 } from "./run-context-builder.ts";
 import type { DroppedIntegration, UnavailableSelectedTool } from "./integration-spawn-resolver.ts";
 import { toBundleApiError } from "./run-launcher/bundle-error-mapping.ts";
+import type { ConversationMove } from "./agent-conversations.ts";
 import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { warningStep } from "./state/transcript.ts";
 import { assistantOwner } from "./assistant/lock.ts";
@@ -105,6 +107,8 @@ export interface RunPipelineParams {
    */
   payerUserId: string | null;
   input?: Record<string, unknown> | null;
+  /** See `ParsedInput.authoredFields`. */
+  authoredFields?: string[] | null;
   files?: FileReference[];
   /**
    * Staged uploads to materialize into durable `files` rows once the run
@@ -167,6 +171,10 @@ export interface RunPipelineParams {
   loopLimits?: Pick<AppstrateRunPlan, "maxModelCalls" | "onDeadline"> | undefined;
   /** What the run's transcript opens on: the application's results of the calls handed over to it. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
+  /** How it answers the question of the run it continues. */
+  answer?: QuestionOutcome | undefined;
+  /** For a launch from the dashboard: the agent conversation it may be a message of. */
+  conversation?: ConversationMove | undefined;
   /**
    * The resolver's launch-override layer: the caller's per-integration
    * connection sets for THIS run (`run_override`) or the firing schedule's
@@ -610,6 +618,7 @@ export async function prepareAndExecuteRun(
         packageId: agent.id,
         actor,
         input: input ?? null,
+        authoredFields: params.authoredFields,
         scheduleId,
         versionLabel: versionLabel ?? undefined,
         versionRef,
@@ -630,6 +639,8 @@ export async function prepareAndExecuteRun(
         continuation: params.continuation,
         clientTools: params.clientTools,
         openingEntries: params.openingEntries,
+        answer: params.answer,
+        conversation: params.conversation,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
         messageField: agentDenorm.messageField,

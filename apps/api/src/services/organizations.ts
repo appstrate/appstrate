@@ -68,6 +68,7 @@ import {
 import { countInProgressRuns, lockRunAdmission } from "./state/runs.ts";
 import { cancelRunsOfDeparted } from "./assistant/erase.ts";
 import { removeScheduleJobs } from "./scheduler.ts";
+import { deleteAgentConversations } from "./agent-conversations.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "./run-workspace-storage.ts";
 import { orgPackageStorageDeletionJobs } from "./package-storage-deletion.ts";
@@ -1262,6 +1263,8 @@ export async function deleteOrganization(orgId: string): Promise<void> {
     storageJobs.push(...(await orgPackageStorageDeletionJobs(tx, orgId, "org_deleted")));
     await enqueueStorageDeletion(tx, storageJobs);
 
+    // An agent conversation cannot be without its last message: before the runs.
+    await deleteAgentConversations(tx, orgId);
     await tx.delete(runs).where(eq(runs.orgId, orgId));
     // Org-scoped tables (package_schedules, org_models, model_provider_credentials,
     // and module-owned tables like webhooks) cascade via their orgId FK —

@@ -1,160 +1,151 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import { Button } from "@appstrate/ui/components/button";
+import { useStore } from "zustand";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import type { EnrichedRun } from "@appstrate/shared-types";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
+import { takesWords } from "../../lib/run-said";
 import { createThreadScroll } from "../../lib/thread-scroll";
 import { ThreadSkeleton } from "../loading-skeletons";
 import { RunsReadError } from "../runs-read-error";
+import { useThreadDrafts } from "./thread-drafts";
 import { ThreadPart, type ChooseVersion, type PartPanel } from "./thread-part";
 import { ThreadScroller } from "./thread-scroller";
 import type { Thread } from "./use-thread";
 
-/** The page's side panel, as its Journal follows it and opens it. */
+/** The page's side panel, as the thread follows it and opens it. Its openers are `undefined` for a run it cannot show. */
 export interface JournalPanel {
+  /** The run it shows. */
+  runId: string;
   /** The tab it shows; `null` while it is closed. */
   tab: RunPanelTab | null;
-  /** The page it shows over it, of the page's run. */
+  /** The page it shows over it, of that run. */
   page: RunPanelPage | null;
-  /** Selects `run`, when it is another than the page's, and opens `page`, which is of it. */
-  onOpen: (run: MessageRun, page: RunPanelPage) => void;
-  /** Selects `run` the same way, and opens a tab; `undefined` when it has no page. */
+  /** Shows `run` there, and opens a page of it. */
+  onOpen: (run: MessageRun) => ((page: RunPanelPage) => void) | undefined;
+  /** Shows `run` the same way, and opens a tab. */
   onOpenTab: (run: MessageRun, tab: RunPanelTab) => (() => void) | undefined;
 }
 
 /**
- * The runs of `thread` that are drawn, and the way to those on each side. Its transcripts are drawn as
- * far as they are near the screen, and its scroll alone moves it.
+ * The runs of `thread`, opened on its end, or on the one `selected` when others follow it.
+ * Their transcripts are drawn as far as they are near the screen, and its scroll alone moves it.
  */
 export function RunThread({
-  run,
   thread,
+  selected,
   panel,
+  onVersion,
 }: {
-  run: EnrichedRun;
   thread: Thread;
+  /** By its id: the run whose page this is. None in the chat, which has no run of its own. */
+  selected?: string;
   panel: JournalPanel;
+  /**
+   * Shows the branch of `run`, another version of a message; `undefined` when it cannot. Absent where
+   * a thread is one branch: a message then has no version.
+   */
+  onVersion?: (run: MessageRun) => (() => void) | undefined;
 }) {
   const { t } = useTranslation("agents");
-  const navigate = useNavigate();
   const runPage = useRunPageLink();
   const words = useTranscriptWords("runs");
-  const host = useNestedRunHost(run.spaceId, undefined);
   const [scroll] = useState(createThreadScroll);
+  // A run that comes from elsewhere leaves the reader where they are: the one they sent does not.
+  const launched = useStore(useThreadDrafts(), (held) => held.launched);
+  useLayoutEffect(() => {
+    if (launched && !selected) scroll.follow(true);
+  }, [launched, selected, scroll]);
 
-  const { runs, loading, failure, known, turns, single, start, end, show } = thread;
-  const drawn = turns.slice(start, end);
+  const { runs, loading, failure, known, turns, last } = thread;
+  const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;
+  const { spaceId, status, answered } = opened;
+  const host = useNestedRunHost(spaceId, undefined);
 
-  const more = (side: "previous" | "next") => {
-    const [hidden, under, Icon, label] =
-      side === "previous"
-        ? ([turns.slice(0, start), turns[start], ChevronUp, "run.thread.previous"] as const)
-        : ([turns.slice(end), turns[end], ChevronDown, "run.thread.next"] as const);
-    if (!under || hidden.length === 0) return null;
-    return (
-      <Button
-        variant="outline"
-        size="sm"
-        className="self-center max-sm:h-10"
-        onClick={() => scroll.extend(under.message.id, () => flushSync(() => show(hidden)))}
-      >
-        <Icon />
-        {t(label, { count: hidden.length })}
-      </Button>
-    );
-  };
   const choose: ChooseVersion = (from, to, step) => {
     const version = runs.find(({ id }) => id === to);
-    const href = version && runPage(version);
-    if (!href) return;
+    const show = version && onVersion?.(version);
+    if (!show) return;
     scroll.hold(from, to, step);
-    void navigate(href, { replace: true });
+    show();
   };
 
-  let content: ReactNode;
-  if (loading) content = <ThreadSkeleton />;
-  else {
-    content = (
-      <>
-        {failure && <RunsReadError message={t("run.thread.exchangeError")} {...failure} />}
-        {more("previous")}
-        {drawn.map((turn, index) => {
-          const { message } = turn;
-          const { id } = message;
-          const current = id === run.id;
-          const href = runPage(message);
-          const pick = () => {
-            if (!current) scroll.pick(id);
-          };
-          const openResults = panel.onOpenTab(message, "results");
-          const part: PartPanel = {
-            href,
-            traceHref: runPage(message, "trace"),
-            onPick: pick,
-            tab: current ? panel.tab : null,
-            page: current ? panel.page : null,
-            onOpen:
-              current || href
-                ? (page) => {
-                    pick();
-                    panel.onOpen(message, page);
-                  }
-                : undefined,
-            onOpenResults:
-              openResults &&
-              (() => {
-                pick();
-                openResults();
-              }),
-          };
-          return (
-            <ThreadPart
-              key={id}
-              turn={turn}
-              answers={!turn.gap && turns[start + index - 1]?.message.status === "input_required"}
-              first={index === 0}
-              current={current}
-              single={single}
-              alone={drawn.length === 1}
-              panel={part}
-              last={turn === turns[turns.length - 1]}
-              following={
-                known ? runs.filter((each) => each.previous_response_id === id) : undefined
-              }
-              onChoose={choose}
-            />
-          );
-        })}
-        {more("next")}
-      </>
-    );
+  // Where it opens is known with the runs of its exchange.
+  if (loading) {
+    const wordless = last.exchange_id === null && !takesWords(last);
+    return <ThreadSkeleton numbered={!!selected} wordless={wordless} />;
   }
 
-  const waits = run.status === "input_required" && !run.answered;
-  const goes = !isTerminalRunStatus(run.status);
-  const opensThread = drawn[0]!.message.id === run.id;
+  const waits = status === "input_required" && !answered;
+  // As in the chat, but for a run that others follow, or may: they could not be read.
+  const passed = !!selected && (opened !== last || !!failure);
 
   return (
     <ThreadScroller
-      runId={run.id}
+      runId={opened.id}
       scroll={scroll}
       itemId={null}
-      start={waits ? "question" : goes ? "end" : opensThread ? "top" : "head"}
-      grows={waits || !isTerminalRunStatus(drawn[drawn.length - 1]!.message.status)}
+      start={waits ? "question" : passed ? "run" : "end"}
+      follows={!selected}
+      grows={waits || !isTerminalRunStatus(last.status)}
     >
       <TranscriptTextContext value={words}>
-        <NestedRunHostContext value={host}>{content}</NestedRunHostContext>
+        <NestedRunHostContext value={host}>
+          {failure && <RunsReadError message={t("run.thread.exchangeError")} {...failure} />}
+          {turns.map((turn, index) => {
+            const { message } = turn;
+            const { id } = message;
+            const current = id === selected;
+            const pick = () => {
+              if (!current) scroll.pick(id);
+            };
+            const openPage = panel.onOpen(message);
+            const openResults = panel.onOpenTab(message, "results");
+            const shown = id === panel.runId;
+            const part: PartPanel = {
+              href: selected && runPage(message),
+              traceHref: selected && runPage(message, "trace"),
+              onOpenTrace: selected ? undefined : panel.onOpenTab(message, "trace"),
+              onPick: pick,
+              tab: shown ? panel.tab : null,
+              page: shown ? panel.page : null,
+              onOpen:
+                openPage &&
+                ((page) => {
+                  pick();
+                  openPage(page);
+                }),
+              onOpenResults:
+                openResults &&
+                (() => {
+                  pick();
+                  openResults();
+                }),
+            };
+            return (
+              <ThreadPart
+                key={id}
+                turn={turn}
+                answers={!turn.gap && turns[index - 1]?.message.status === "input_required"}
+                first={index === 0}
+                current={current}
+                numbered={!!selected}
+                panel={part}
+                last={message === last}
+                following={
+                  known ? runs.filter((each) => each.previous_response_id === id) : undefined
+                }
+                onChoose={onVersion && choose}
+              />
+            );
+          })}
+        </NestedRunHostContext>
       </TranscriptTextContext>
     </ThreadScroller>
   );

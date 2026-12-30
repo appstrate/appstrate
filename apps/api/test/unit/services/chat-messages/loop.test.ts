@@ -741,28 +741,25 @@ const agentRun = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
   status: "success",
   ...over,
 });
-/**
- * An agent's input as its detail serves it, `message` its message field when it is among its fields:
- * a `hidden` one has a value this reader is not shown.
- */
+/** An agent's input as its detail serves it, `message` its message field when it is among its fields. */
 const agentInputOf = (
   properties: Record<string, unknown>,
   {
     required = [],
     values = {},
     locked = [],
-    hidden = [],
-  }: Record<"required" | "locked", string[]> & {
-    values: Record<string, unknown>;
-    hidden?: string[];
-  } = { required: [], values: {}, locked: [] },
+  }: Record<"required" | "locked", string[]> & { values: Record<string, unknown> } = {
+    required: [],
+    values: {},
+    locked: [],
+  },
 ) => ({
   schema: { type: "object", properties, required },
   values: {},
   locked_fields: locked,
   in_force: {
     values,
-    sources: Object.fromEntries([...Object.keys(values), ...hidden].map((name) => [name, "space"])),
+    sources: Object.fromEntries(Object.keys(values).map((name) => [name, "space"])),
   },
   ...("message" in properties ? { message_field: "message" } : {}),
 });
@@ -3662,29 +3659,6 @@ describe("the run tools of a turn", () => {
     expect(launches[0]!.body).toMatchObject({ previous_response_id: "run_1" });
   }, 30_000);
 
-  it("accepts an agent whose other fields are optional, or have a value", async () => {
-    const { launches } = await turnOf([toBrand], {
-      runs: [run("run_1")],
-      agentInput: input(
-        {
-          message: text,
-          note: text,
-          tone: { type: "string", default: "neutral" },
-          account: text,
-          secret: text,
-          doc: { type: "string", format: "uri", contentMediaType: "application/pdf" },
-        },
-        {
-          required: ["message", "tone", "account", "secret", "doc"],
-          values: { account: "main" },
-          locked: ["secret"],
-          hidden: ["secret"],
-        },
-      ),
-    });
-    expect(launches).toHaveLength(1);
-  }, 30_000);
-
   it.each([
     ["a text", text, "Et en juillet ?", "Et en juillet ?"],
     ["a number", { type: "number" }, "42", 42],
@@ -3765,18 +3739,6 @@ describe("the run tools of a turn", () => {
       },
       withStartRun,
     ],
-    ...["", null].map((empty): Refusal => [
-      `an agent whose required field is left at ${JSON.stringify(empty)}`,
-      "agent_requires_other_input",
-      { message: "Go on" },
-      {
-        agentInput: input(
-          { message: text, topic: text },
-          { required: ["topic"], values: { topic: empty }, locked: [] },
-        ),
-      },
-      withStartRun,
-    ]),
     [
       "an agent whose required field the space locks with no value, which no launch can give",
       "agent_requires_other_input",
@@ -4088,8 +4050,8 @@ describe("the run tools of a turn", () => {
         [PDF_URI, "appfile://file_photo_png"],
       ],
       [
-        "a file its extension and its size suit",
-        takes({ doc: fileField("*/*") }, { accept: ".docx,.PDF", max_size: 1000 }),
+        "a file its extension and its size suit, whatever type the field declares",
+        takes({ doc: fileField("image/*") }, { accept: ".docx,.PDF", max_size: 1000 }),
         [pdf],
         PDF_URI,
       ],
@@ -4163,7 +4125,7 @@ describe("the run tools of a turn", () => {
         "a media type the field does not declare",
         takes({ doc: fileField("application/pdf") }),
         [photo],
-        { "photo.png": "`doc` takes `application/pdf` only" },
+        { "photo.png": "`doc` takes `application/pdf,.pdf` only" },
       ],
       [
         "a type the field does not accept",
@@ -4200,7 +4162,7 @@ describe("the run tools of a turn", () => {
         "one file of two that does not suit",
         takes({ doc: fileField("application/pdf") }),
         [photo, pdf],
-        { "photo.png": "`doc` takes `application/pdf` only" },
+        { "photo.png": "`doc` takes `application/pdf,.pdf` only" },
         PDF_URI,
       ],
     ];

@@ -228,7 +228,7 @@ describe("the band of the sub-runs that go", () => {
       status: "running",
       sub_runs: makeSubRuns({ total: 6, active: 5 }),
     });
-    const page = await view([message(1, null), last], { at: "run_1", permissions: ALL });
+    const page = await view([message(1, null), last], { at: "run_1", permissions: ALL, near: [] });
     expect(nameOf(band(page)!)).toBe("5 sous-runs en cours");
     expect(inBand(page)).not.toContain("Détails");
     expect(page.reads.filter((read) => read.startsWith("tree"))).toEqual([]);
@@ -245,7 +245,6 @@ describe("the band of the sub-runs that go", () => {
     const page = await view([message(1, null), last], {
       at: "run_1",
       permissions: ALL,
-      whole: true,
       tree: below,
     });
     await page.press("Détails");
@@ -370,7 +369,7 @@ describe("the runs a run launched, in its Journal", () => {
       scheduleId: null,
       rootRunId: "run_1",
       previousResponseId: null,
-      conversationId: null,
+      exchangeId: null,
       error: null,
       modelError: null,
       startedAt: null,

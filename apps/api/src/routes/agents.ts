@@ -26,8 +26,7 @@ import { updateSpacePackage } from "../services/space-packages.ts";
 import {
   readSettingLevels,
   scalarsInForce,
-  type OrgPackageSettings,
-  type SpacePackageSettings,
+  type SettingLevels,
 } from "../services/package-settings.ts";
 import { changedInputFields, recordSettingsChanges } from "../services/package-settings-audit.ts";
 import {
@@ -71,6 +70,7 @@ import {
   type Bundle,
 } from "@appstrate/afps-runtime/bundle";
 import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.ts";
+import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import {
@@ -301,14 +301,11 @@ export async function respondAgentIndex(
 ) {
   return c.json(
     listResponse(
-      await listAgentIndex(
-        orgId,
-        grants,
-        getActor(c),
-        packageAccessSpaces(c),
+      await listAgentIndex(orgId, grants, getActor(c), packageAccessSpaces(c), {
         singleSpaceId,
-        await unofferedAssistant(c),
-      ),
+        except: await unofferedAssistant(c),
+        writesMessages: isDashboardSession(c),
+      }),
     ),
   );
 }
@@ -327,8 +324,6 @@ export async function agentInputSchema(
   const { agent } = await resolveAgentRunVersion(loaded, selector);
   return asJSONSchemaObject(agent.manifest.input?.schema ?? { type: "object", properties: {} });
 }
-
-type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
 /** The model resource: the space's own choice (`null` inherits) beside its organization's, and the one in force. */
 function modelSetting({ space, organization }: SettingLevels) {

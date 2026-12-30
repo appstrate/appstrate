@@ -29,6 +29,7 @@ import {
   type AttachTarget,
 } from "../src/ui/runtime-context.ts";
 import {
+  assistantOnly,
   sessionQueryKey,
   sessionsQueryKey,
   type SessionHistory,
@@ -149,7 +150,7 @@ describe("changing the limit of an existing conversation", () => {
       let scope!: ConversationScope;
       let copies!: Array<SessionSummary | undefined | null>;
       function Probe() {
-        const list = useSessions().data?.[0];
+        const list = assistantOnly(useSessions().data?.[0]) ?? undefined;
         const detail = useSessionDetail(row.id).data;
         copies = [list, detail];
         scope = useConversationLimit({

@@ -1208,20 +1208,40 @@ export interface InactiveDeclaredIntegration {
   required: boolean;
 }
 
+/** What a manifest declares of integrations, at the versions it pins. */
+export interface DeclaredIntegrations {
+  /** Of those whose manifest loads. */
+  requirements: IntegrationRequirement[];
+  /** One does not load, or its pin selects no published version: every launch is refused. */
+  unavailable: boolean;
+}
+
+/** Per manifest (input order), its integrations. Published pins are read in one batch across the list. */
+export async function declaredIntegrations(
+  agentManifests: readonly Record<string, unknown>[],
+  orgId: string,
+): Promise<DeclaredIntegrations[]> {
+  const pinned = await activationManifestCaches(agentManifests, orgId);
+  return Promise.all(
+    agentManifests.map(async (manifest, i) => {
+      const { manifests, unresolved } = pinned[i]!;
+      const declared = manifests.size;
+      const requirements = await requirementsOf(manifest, manifests);
+      return { requirements, unavailable: unresolved || requirements.length < declared };
+    }),
+  );
+}
+
 /**
- * Per manifest (input order), the requirements of the integrations a run of it uses: those it
- * declares whose manifest loads at the version it pins, inert ones skipped as the run gate skips
- * them. Published dependency pins are read in one batch across the list.
+ * Per manifest (input order), the requirements of the integrations a run of it uses: its
+ * {@link declaredIntegrations} that load, inert ones skipped as the run gate skips them.
  */
 export async function usedIntegrations(
   agentManifests: readonly Record<string, unknown>[],
   orgId: string,
 ): Promise<IntegrationRequirement[][]> {
-  const caches = await activationManifestCaches(agentManifests, orgId);
-  const perAgent = await Promise.all(
-    agentManifests.map((manifest, i) => requirementsOf(manifest, caches[i]!)),
-  );
-  return perAgent.map((reqs) => reqs.filter((req) => !isInert(req)));
+  const declared = await declaredIntegrations(agentManifests, orgId);
+  return declared.map(({ requirements }) => requirements.filter((req) => !isInert(req)));
 }
 
 /**
@@ -1273,6 +1293,12 @@ function runsInSandbox(req: IntegrationRequirement): boolean {
   return getIntegrationSourceKind(req.manifest) === "local";
 }
 
+/** Whether a run starts it in its sandbox on the cascade's verdict `bound` ({@link cascadeVerdict}). */
+const carriedInSandbox = (
+  req: IntegrationRequirement,
+  bound: readonly ResolvedConnection[] | undefined,
+): boolean => runsInSandbox(req) && cascadeVerdict(bound, req.hasSelectedTools) === "carried";
+
 /** Whether `agentManifest` declares an integration that runs in a sandbox, bound or not. */
 export async function declaresLocalIntegration(
   agentManifest: Record<string, unknown>,
@@ -1303,8 +1329,37 @@ export async function sandboxMissingFor(
   return requirements.some(
     (req) =>
       !refused.has(req.integrationId) &&
-      runsInSandbox(req) &&
-      cascadeVerdict(resolution.resolved?.[req.integrationId], req.hasSelectedTools) === "carried",
+      carriedInSandbox(req, resolution.resolved?.[req.integrationId]),
+  );
+}
+
+/**
+ * Whether a launch in `spaceId` is refused for these integrations whatever accounts its person
+ * connects: the cascade refuses one with no connection for another reason than that, or a run
+ * needs a sandbox this instance does not have. An optional integration may be left unbound, so
+ * one that needs an account refuses nothing.
+ */
+export function refusedWhateverConnected(
+  { requirements, unavailable }: DeclaredIntegrations,
+  spaceId: string,
+  activeIds: ReadonlySet<string>,
+): boolean {
+  if (unavailable) return true;
+  const inactive = requirements.map((req) => req.integrationId).filter((id) => !activeIds.has(id));
+  const { errors, resolved } = resolveConnections({
+    requirements,
+    accessibleConnections: [],
+    pins: [],
+    opensRemoteServers: true,
+    inactive: { spaceId, integrationIds: new Set(inactive) },
+  });
+  if (errors.some((error) => error.code !== "not_connected")) return true;
+  if (getSandboxBackend() !== null) return false;
+  const toConnect = new Set(errors.map((error) => error.integrationId));
+  return requirements.some((req) =>
+    toConnect.has(req.integrationId)
+      ? runsInSandbox(req)
+      : carriedInSandbox(req, resolved[req.integrationId]),
   );
 }
 

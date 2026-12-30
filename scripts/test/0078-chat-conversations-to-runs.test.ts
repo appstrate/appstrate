@@ -220,7 +220,7 @@ describe("0078 — each turn becomes a run of its author's assistant", () => {
         ofAssistant: true,
         runOrigin: "platform",
         previousRunId: messages[at - 1]?.id ?? null,
-        conversationId: at === 0 ? null : messages[0]!.id,
+        exchangeId: at === 0 ? null : messages[0]!.id,
         cost: null,
         chatEndOwed: false,
         duration: (ends[at]![0].length - 1) * 1000,
@@ -553,7 +553,7 @@ describe("0078 — run twice, cut, refused", () => {
     expect(printed).not.toContain(launched.id);
     expect((await runOf(launched.id)).originRunId).toBe(first!.id);
     const [, second] = await messagesOf(id);
-    expect(second).toMatchObject({ previousRunId: first!.id, conversationId: first!.id });
+    expect(second).toMatchObject({ previousRunId: first!.id, exchangeId: first!.id });
     expect((await sessionOf(id)).headRunId).toBe(second!.id);
   });
 

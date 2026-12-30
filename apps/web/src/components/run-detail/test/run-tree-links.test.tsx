@@ -53,7 +53,7 @@ const listOf = (queryClient: QueryClient) =>
     .find(
       ({ queryKey }) =>
         queryKey[1] === "/api/orgs/{orgId}/runs" &&
-        !JSON.stringify(queryKey[2]).includes('"conversation_id":'),
+        !JSON.stringify(queryKey[2]).includes('"exchange_id":'),
     )!;
 const isEnabled = (query: { options: object }) =>
   (query.options as { enabled?: unknown }).enabled !== false;

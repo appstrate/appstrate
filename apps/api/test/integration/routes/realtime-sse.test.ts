@@ -430,7 +430,7 @@ describe("realtime SSE routes (integration)", () => {
         package_id: agentPkg.id,
         root_run_id: "run_tree_root",
         previous_response_id: "run_before",
-        conversation_id: "run_opening",
+        exchange_id: "run_opening",
         started_at: "2026-01-01T00:00:00.000Z",
         duration: 1234,
       });
@@ -454,7 +454,7 @@ describe("realtime SSE routes (integration)", () => {
       expect(data.duration).toBe(1234);
       expect(data.rootRunId).toBe("run_tree_root");
       expect(data.previousResponseId).toBe("run_before");
-      expect(data.conversationId).toBe("run_opening");
+      expect(data.exchangeId).toBe("run_opening");
       expect(data.scheduleId).toBeNull();
       expect(data.error).toBeNull();
     });
@@ -468,7 +468,7 @@ describe("realtime SSE routes (integration)", () => {
         originRunId: run.id,
         rootRunId: run.id,
         previousRunId: run.id,
-        conversationId: "run_opening",
+        exchangeId: "run_opening",
       });
       // The frame of its creation is delivered before the stream opens: only the snapshot is read.
       await wait();
@@ -483,7 +483,7 @@ describe("realtime SSE routes (integration)", () => {
         id: child.id,
         rootRunId: run.id,
         previousResponseId: run.id,
-        conversationId: "run_opening",
+        exchangeId: "run_opening",
       });
     });
 
@@ -1209,7 +1209,7 @@ describe("realtime SSE routes (integration)", () => {
           'schedule_id', NULL,
           'root_run_id', NULL,
           'previous_response_id', NULL,
-          'conversation_id', NULL,
+          'exchange_id', NULL,
           'message_session_id', NULL,
           'error', NULL,
           'model_error', NULL,
@@ -1255,7 +1255,7 @@ describe("realtime SSE routes (integration)", () => {
           'schedule_id', NULL,
           'root_run_id', NULL,
           'previous_response_id', NULL,
-          'conversation_id', NULL,
+          'exchange_id', NULL,
           'message_session_id', NULL,
           'error', NULL,
           'model_error', NULL,

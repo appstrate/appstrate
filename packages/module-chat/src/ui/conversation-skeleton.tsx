@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { AgentTurn, THREAD_WIDTH_CLASS, UserTurn } from "@appstrate/ui/transcript/turn";
-import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
-import { AgentTurnSkeleton, UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
+import { COMPOSER_FRAME_CLASS, THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import { ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { PlusIcon, SearchIcon } from "lucide-react";
 import {
   SidebarGroup,
@@ -14,9 +13,10 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@appstrate/ui/components/sidebar";
-import { COMPOSER_BUTTON_CLASS, USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
+import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
+  COMPOSER_HEAD_CLASS,
   COMPOSER_ROW_CLASS,
   COMPOSER_SEND_CLASS,
   COMPOSER_TOOLS_CLASS,
@@ -29,25 +29,6 @@ import {
 
 /** The box of the composer's `size="icon-sm"` buttons: 44 px on touch, 32 px under a mouse. */
 const COMPOSER_BUTTON_BOX_CLASS = cn("desktop-pointer:size-8 size-11", COMPOSER_BUTTON_CLASS);
-
-/** One exchange, in the boxes of the live one: each side with the row under it, empty. */
-function ExchangeSkeleton({
-  said,
-  ...answer
-}: { said: string } & ComponentProps<typeof AgentTurnSkeleton>) {
-  return (
-    <>
-      <UserTurn>
-        <UserTurnSkeleton width={said} />
-        <div className={USER_ACTION_BAR_CLASS} />
-      </UserTurn>
-      <AgentTurn>
-        <AgentTurnSkeleton {...answer} />
-        <TurnFooter />
-      </AgentTurn>
-    </>
-  );
-}
 
 /**
  * A saved conversation while its history loads: the turns it will show, in
@@ -100,15 +81,19 @@ export function ConversationSkeleton({
  * the welcome screen's.
  */
 export function ComposerSkeleton({
+  head,
   placeholder,
   limited = false,
 }: {
+  /** Over the input line: whom a new conversation is for (`RecipientSlot`). */
+  head?: ReactNode;
   placeholder: ReactNode;
   /** The limit chip is drawn: a new conversation started in a selected space is limited to it. */
   limited?: boolean;
 }) {
   return (
-    <div className="bg-card flex w-full flex-col gap-1 rounded-xl border px-3 py-2 shadow-sm">
+    <div className={cn(COMPOSER_FRAME_CLASS, "gap-1")}>
+      <div className={COMPOSER_HEAD_CLASS}>{head}</div>
       <div className={COMPOSER_ROW_CLASS}>
         <div className={COMPOSER_TOOLS_CLASS}>
           <div className="flex items-center gap-1.5">

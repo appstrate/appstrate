@@ -27,6 +27,11 @@ import {
   type QuestionReply,
 } from "@appstrate/core/question";
 import {
+  missingRequiredFields,
+  textField,
+  type AgentLaunchInput,
+} from "@appstrate/core/input-resolution";
+import {
   defaultMcpSpaceId,
   projectActiveInSpaces,
   spaceIdRefusal,
@@ -47,13 +52,7 @@ import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
 import type { AgentRun, InlineComposition } from "./owed-runs.ts";
 import type { UserEntryBody } from "./user-entry.ts";
-import {
-  otherRequiredFields,
-  placeFiles,
-  textField,
-  type AgentInput,
-  type FileNotSent,
-} from "./agent-input.ts";
+import { placeFiles, type FileNotSent } from "./agent-input.ts";
 import { toPiToolResult, withTurnBudgetNote } from "@appstrate/runner-pi/platform-result";
 import type { PiTurnBudget } from "./tool-result.ts";
 import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
@@ -293,7 +292,7 @@ async function readAgentInput(
   ctx: RunToolsContext,
   run: AgentRun,
   signal: AbortSignal,
-): Promise<{ input: AgentInput } | { refusal: Payload }> {
+): Promise<{ input: AgentLaunchInput } | { refusal: Payload }> {
   const path = `/api/packages/agents/${encodePackageIdPath(run.packageId)}?version=${encodeURIComponent(run.versionRef)}`;
   const { url, headers, fetch } = ctx.access;
   const response = await fetch(new URL(path, url).toString(), {
@@ -305,7 +304,7 @@ async function readAgentInput(
       refusal: { status: response.status, body: await response.json().catch(() => null) },
     };
   }
-  return (await response.json()) as { input: AgentInput };
+  return (await response.json()) as { input: AgentLaunchInput };
 }
 
 /**
@@ -334,7 +333,7 @@ function inlineLaunch(
 
 /** Where `text` goes in the agent's input, or the refusal of an agent that takes more or other than a text. */
 function textInput(
-  input: AgentInput,
+  input: AgentLaunchInput,
   text: string,
   withStartRun: Payload,
 ): { values: Payload } | { refusal: Payload } {
@@ -348,10 +347,11 @@ function textInput(
       },
     };
   }
-  const required = otherRequiredFields(input, field);
-  if (required.length === 0) return { values: { [field]: fieldValue(input.schema, field, text) } };
+  const { open, locked } = missingRequiredFields(input, { [field]: text });
+  if (open.length === 0 && locked.length === 0) {
+    return { values: { [field]: fieldValue(input.schema, field, text) } };
+  }
   const named = (fields: string[]) => fields.map((name) => `\`${name}\``).join(", ");
-  const locked = required.filter((name) => input.locked_fields.includes(name));
   if (locked.length > 0) {
     return {
       refusal: {
@@ -363,7 +363,7 @@ function textInput(
   return {
     refusal: {
       code: "agent_requires_other_input",
-      error: `This agent requires more than a message (${named(required)}): use ${START_RUN} with the arguments in \`start_run\` and an \`input\` holding them all.`,
+      error: `This agent requires more than a message (${named(open)}): use ${START_RUN} with the arguments in \`start_run\` and an \`input\` holding them all.`,
       ...withStartRun,
     },
   };

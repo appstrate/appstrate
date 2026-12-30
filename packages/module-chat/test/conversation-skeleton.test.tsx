@@ -9,8 +9,7 @@ import { describe, expect, it } from "bun:test";
 import type * as React from "react";
 import { renderToString } from "react-dom/server";
 
-import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
-import { USER_ACTION_BAR_CLASS } from "../src/ui/touch-targets.ts";
+import { TurnFooter, UserTurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { ConversationSkeleton } from "../src/ui/conversation-skeleton.tsx";
 
 describe("ConversationSkeleton", () => {
@@ -30,7 +29,7 @@ describe("ConversationSkeleton", () => {
     );
     const empty = (row: React.ReactElement) => html.split(renderToString(row)).length - 1;
     expect(empty(<TurnFooter />)).toBe(2);
-    expect(empty(<div className={USER_ACTION_BAR_CLASS} />)).toBe(2);
+    expect(empty(<UserTurnFooter />)).toBe(2);
   });
 
   it("gives a writer the composer, its placeholder and the line under it", () => {

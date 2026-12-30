@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The end of a message reads the ones before it, locking their `run_reads` rows in key order
+ * The end of a message reads the ones it follows, locking their `run_reads` rows in key order
  * (`unreadToRead`): two messages that finish together read the same rows, and never deadlock.
  */
 
@@ -19,12 +19,12 @@ import { recordRunFinished } from "../../../src/services/state/run-reads.ts";
 const AGENT = "@read-race/agent";
 
 describeRequiresPostgres("a message that finishes", () => {
-  it("locks the read rows of the messages before it in key order", async () => {
+  it("locks the read rows of the messages it follows in key order", async () => {
     await truncateAll();
     const ctx = await createTestContext({ orgSlug: "read-race" });
     await seedPackage({ id: AGENT, orgId: ctx.orgId, type: "agent" });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
-    const message = (id: string, minute: number, conversationId?: string) =>
+    const message = (id: string, minute: number, previousRunId?: string) =>
       seedRun({
         ...scope,
         id,
@@ -32,13 +32,14 @@ describeRequiresPostgres("a message that finishes", () => {
         userId: ctx.user.id,
         status: "success",
         startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute)),
-        conversationId,
+        previousRunId,
+        exchangeId: previousRunId && high,
       });
     // The higher key is written first: a scan that is not ordered meets it first.
     const [low, high] = ["run_a", "run_b"];
     await message(high, 0);
     await message(low, 1, high);
-    await message("run_c", 2, high);
+    await message("run_c", 2, low);
     for (const runId of [high, low]) {
       await db
         .insert(runReads)

@@ -12,7 +12,13 @@ import {
   listConversationEntries,
   listTranscriptEntries,
 } from "../../../src/services/state/transcript.ts";
-import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { getTestApp } from "../../helpers/app.ts";
+import {
+  authHeaders,
+  createTestContext,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
 import { seedConversation } from "../../helpers/message-fixtures.ts";
 import { rowsRead } from "../../helpers/query-plans.ts";
@@ -78,5 +84,44 @@ describe("the reads of a conversation on an instance that holds many", () => {
       WHERE id IN ('msg_1', 'run_3', 'run_2')`);
     expect(await read()).toHaveLength(LIMIT);
     expect(await rowsRead("transcript_entries", read)).toBeLessThanOrEqual(4 * LIMIT);
+  });
+});
+
+describe("a page of the chat list, on an instance that holds many agent conversations", () => {
+  it("reads the last message of each of its rows, and no other run", async () => {
+    await truncateAll();
+    const ctx = await createTestContext();
+    const colleague = await memberContext(ctx, "admin");
+    // One row in two is a colleague's, so that a page of the person's own is not a prefix of all.
+    const person = sql`CASE WHEN n % 2 = 0 THEN ${ctx.user.id} ELSE ${colleague.user.id} END`;
+    await db.execute(sql`INSERT INTO runs
+        (id, org_id, space_id, user_id, status, run_number, started_at)
+      SELECT 'run_' || n, ${ctx.orgId}::uuid, ${ctx.defaultSpaceId}, ${person}, 'success', n,
+        now() - n * interval '1 minute'
+      FROM generate_series(1, ${ELSEWHERE}::int) n`);
+    await db.execute(sql`INSERT INTO chat_sessions
+        (id, org_id, user_id, space_id, exchange_id, head_run_id, title, updated_at)
+      SELECT 'chs_' || n, ${ctx.orgId}::uuid, ${person}, ${ctx.defaultSpaceId}, 'run_' || n,
+        'run_' || n, 'Talk ' || n, now() - n * interval '1 minute'
+      FROM generate_series(1, ${ELSEWHERE}::int) n`);
+    const LIMIT = 20;
+    const app = getTestApp();
+    let page: { data: { title: string; runId: string }[] } = { data: [] };
+    const read = async () => {
+      const path = `/api/orgs/${ctx.orgId}/chat/sessions?limit=${LIMIT}&startingAfter=chs_${ELSEWHERE / 2}`;
+      const res = await app.request(path, { headers: authHeaders(ctx) });
+      page = (await res.json()) as typeof page;
+    };
+    await read();
+    const first = ELSEWHERE / 2 + 2;
+    expect(page.data.map(({ title, runId }) => ({ title, runId }))).toEqual(
+      Array.from({ length: LIMIT }, (_, at) => first + 2 * at).map((n) => ({
+        title: `Talk ${n}`,
+        runId: `run_${n}`,
+      })),
+    );
+    expect(await rowsRead("runs", read)).toBe(LIMIT);
+    // The person's own rows, and nobody else's, give the order of the page.
+    expect(await rowsRead("chat_sessions", read)).toBeLessThanOrEqual(ELSEWHERE / 2 + LIMIT);
   });
 });

@@ -189,7 +189,6 @@ describe("createChatThread", () => {
     expect(contentOf(messages, 1)).toEqual([
       { type: "text", text: "d'abord" },
       { type: "text", text: "je cherche" },
-      { type: "data-item", data: { id: "live:k1:1" } },
     ]);
     expect(replyItems(reply(messages, 1)).at(-1)).toMatchObject({ kind: "preparing", count: 1 });
   });
@@ -246,7 +245,7 @@ describe("convertChatMessage", () => {
     expect(chatSourceOf(message)).toBe(message!);
   });
 
-  it("converts a reply to one part per item, in order: a text as its text", () => {
+  it("converts a reply to its texts, for what copies them", () => {
     const call = toolCallPart(
       "c1",
       "invoke_operation",
@@ -263,27 +262,20 @@ describe("convertChatMessage", () => {
     ]);
     const items = replyItems(reply(messages, 1));
     expect(items.map((item) => item.kind)).toEqual(["reasoning", "tool", "message"]);
-    expect(contentOf(messages, 1)).toEqual([
-      { type: "data-item", data: { id: "2:0" } },
-      { type: "data-item", data: { id: "2:1" } },
-      { type: "text", text: "fait" },
-    ]);
+    expect(contentOf(messages, 1)).toEqual([{ type: "text", text: "fait" }]);
     const tool = items[1];
     expect(tool?.kind === "tool" && tool.lookup && tool.response?.duration_ms).toBe(12);
     expect(convertChatMessage(messages[1]!).status).toEqual({ type: "complete", reason: "stop" });
   });
 
-  it("keeps a blank text's place, which assistant-ui would drop", () => {
+  it("leaves a blank text out", () => {
     const messages = threadOf([
       userEntry("1", "go"),
       assistantEntry("2", [{ type: "text", content: " \n" }]),
       assistantEntry("3", "fin"),
       turnEndEntry("4"),
     ]);
-    expect(contentOf(messages, 1)).toEqual([
-      { type: "data-item", data: { id: "2:0" } },
-      { type: "text", text: "fin" },
-    ]);
+    expect(contentOf(messages, 1)).toEqual([{ type: "text", text: "fin" }]);
   });
 
   it("builds a reply's items once per message", () => {

@@ -94,6 +94,7 @@ async function expectErased(before: string[]): Promise<void> {
   const kinds = new Set(holding(before, "erase:leaver").map((row) => row.split(" ")[0]));
   expect([...kinds].sort()).toEqual([
     "assistant_proposals",
+    "chat_sessions",
     "files",
     "package_persistence",
     "package_schedules",
@@ -282,7 +283,7 @@ describe("the conversion of the space", () => {
       .from(auditEvents)
       .where(eq(auditEvents.action, "space.converted_to_team"));
     expect(audit!.after).toMatchObject({
-      erased: { conversations: 2, runs: theirs.erasedRuns.length },
+      erased: { conversations: 3, runs: theirs.erasedRuns.length },
     });
   });
 
@@ -341,7 +342,7 @@ describe("the emptying of the space", () => {
       .from(auditEvents)
       .where(eq(auditEvents.action, "space.swept"));
     expect(audit!.after).toMatchObject({
-      erased: { conversations: 2, runs: theirs.erasedRuns.length },
+      erased: { conversations: 3, runs: theirs.erasedRuns.length },
     });
   });
 

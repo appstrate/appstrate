@@ -100,9 +100,11 @@ function PopoverAnchor({ render, ref, ...props }: useRender.ComponentProps<"div"
 }
 
 type PopoverContentProps = WithClassName<PopoverPrimitive.Popup.Props> &
-  Omit<PopoverPrimitive.Positioner.Props, "className" | "render" | "style" | "children">;
+  Omit<PopoverPrimitive.Positioner.Props, "className" | "render" | "style" | "children"> &
+  // A closed one stays drawn, hidden: what it holds can still be asked (a form's validation).
+  Pick<PopoverPrimitive.Portal.Props, "keepMounted">;
 
-function PopoverContent({ className, sideOffset = 4, ...props }: PopoverContentProps) {
+function PopoverContent({ className, sideOffset = 4, keepMounted, ...props }: PopoverContentProps) {
   const sheet = React.useContext(PopoverSheetContext);
   const anchoring = React.useContext(PopoverAnchorContext);
   if (sheet) {
@@ -110,13 +112,14 @@ function PopoverContent({ className, sideOffset = 4, ...props }: PopoverContentP
       <SheetMenuContent
         {...(withoutAnchoring(props) as React.ComponentProps<typeof SheetMenuContent>)}
         title={sheet.name}
+        keepMounted={keepMounted}
         className={cn("p-4", className)}
       />
     );
   }
   const [positioning, popup] = splitAnchoring(props);
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal keepMounted={keepMounted}>
       <PopoverPrimitive.Positioner
         sideOffset={sideOffset}
         anchor={anchoring?.anchor ?? undefined}

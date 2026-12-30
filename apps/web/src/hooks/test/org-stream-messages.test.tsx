@@ -10,7 +10,7 @@ import { installSpaStorage } from "../../test/fake-storage.ts";
 const container = installPlainDocument();
 installSpaStorage({ __APP_CONFIG__: { features: { chat: true }, trustedOrigins: [] } });
 
-const { paginatedRunsKeys, runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
+const { paginatedRunsKeys, runExchangeKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { inAcme, mountNode } = await import("../../test/mount-node.tsx");
 const { makeRun } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
@@ -44,7 +44,7 @@ it("reads the lists again once a conversation changed, and the runs whose questi
     const held: [readonly unknown[], unknown, boolean][] = [
       [list("org_1"), { data: [] }, true],
       [list("org_2"), { data: [] }, false],
-      [runConversationKeys.of("org_1", "run_1"), [], true],
+      [runExchangeKeys.of("org_1", "run_1"), [], true],
       [runKeys.detail("org_1", "spc_b", "run_1"), makeRun(), true],
     ];
     for (const [key, data] of held) queryClient.setQueryData(key, data);

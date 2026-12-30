@@ -163,6 +163,17 @@ describe("storage-deletion outbox", () => {
     expect(done!.lastError).toBeNull();
   });
 
+  it("enqueues more jobs than one statement has parameters for", async () => {
+    // Four parameters a job, and PostgreSQL's protocol counts those of a statement on 16 bits.
+    const jobs = Array.from({ length: 65_536 / 4 }, (_, n) => ({
+      bucket: "files",
+      storageKey: `${n}.txt`,
+      reason: "file_deleted",
+    }));
+    await enqueueStorageDeletion(db, jobs);
+    expect(await db.$count(storageDeletionJobs)).toBe(jobs.length);
+  });
+
   it("worker: told to stop, ends after the delete in progress and leaves the rest pending", async () => {
     await db.transaction((tx) =>
       enqueueStorageDeletion(

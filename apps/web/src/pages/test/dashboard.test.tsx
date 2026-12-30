@@ -59,7 +59,7 @@ function content(overrides: Partial<DashboardData> = {}): DashboardData {
     agents: [],
     agentById: new Map(),
     runs: [],
-    figures: { total: 0, data: [] },
+    runsTotal: 0,
     runningTotal: 0,
     schedules: [],
     agentName: (run) => run.agent_name ?? run.id,
@@ -68,8 +68,7 @@ function content(overrides: Partial<DashboardData> = {}): DashboardData {
 }
 
 const run = makeRun({ packageId: null, agent_name: "Rapporteur" });
-/** These runs as the list draws them and as the cards count them. */
-const listed = (...runs: EnrichedRun[]) => ({ runs, figures: { total: runs.length, data: runs } });
+const listed = (...runs: EnrichedRun[]) => ({ runs, runsTotal: runs.length });
 
 function makeSchedule(i: number, overrides: Partial<EnrichedSchedule> = {}): EnrichedSchedule {
   return {
@@ -208,38 +207,23 @@ describe("the dashboard", () => {
     expect(html).toContain("1 run en cours");
   });
 
-  it("counts runs on its cards where the list has one line for a conversation", () => {
-    const figures = {
-      total: 40,
-      data: (["failed", "running", "success"] as const).map((status) => ({ status })),
-    };
-    const html = asOrgMember(READER, <DashboardContent {...content({ runs: [run], figures })} />);
+  it("counts every run on its cards, and judges the ones it is handed", () => {
+    const runs = (["failed", "running", "success"] as const).map((status) =>
+      makeRun({ id: status, packageId: null, status }),
+    );
+    const html = asOrgMember(READER, <DashboardContent {...content({ runs, runsTotal: 40 })} />);
     expect(html).toMatch(/>Runs<\/span><div><p[^>]*>40<\/p><p[^>]*>1 en cours/);
     expect(html).toMatch(/Réussite des derniers runs<\/span><div><p[^>]*>50\u00a0%<\/p>/);
   });
 
   it("leaves a run that waits for an answer out of both sides of its success rate", () => {
     const rate = (...statuses: EnrichedRun["status"][]) => {
-      const figures = { total: statuses.length, data: statuses.map((status) => ({ status })) };
-      const html = asOrgMember(READER, <DashboardContent {...content({ runs: [run], figures })} />);
+      const runs = statuses.map((status) => makeRun({ id: status, packageId: null, status }));
+      const html = asOrgMember(READER, <DashboardContent {...content(listed(...runs))} />);
       return html.match(/Réussite des derniers runs<\/span><div><p[^>]*>([^<]*)<\/p>/)?.[1];
     };
     expect(rate("success", "failed", "input_required")).toBe("50\u00a0%");
     expect(rate("input_required")).toBe("—");
-  });
-
-  it("holds the two cards' place while their runs load, and leaves them out when the read failed", () => {
-    const drawn = (figures: DashboardData["figures"]) =>
-      asOrgMember(READER, <DashboardContent {...content({ runs: [run], figures })} />);
-    const loading = drawn(undefined);
-    expect(loading).toMatch(/>Runs<\/span><div><p[^>]*><span[^>]*>\u00a0<span[^>]*animate-pulse/);
-    expect(loading).toMatch(/Réussite des derniers runs<\/span><div><p[^>]*><span/);
-    const failed = drawn(null);
-    expect(failed).not.toContain("Réussite des derniers runs");
-    for (const html of [loading, failed]) {
-      expect(html).toContain("Derniers runs");
-      expect(html).toContain("Agents disponibles");
-    }
   });
 
   it("titles the page with its one h1", () => {

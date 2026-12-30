@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The runs list as roots that unfold, the way from a filter to the sub-runs it also matches, and a
- * conversation held with runs on one line, which leads to its last run;
+ * The runs list as roots that unfold, the way from a filter to the sub-runs it also matches, and one
+ * line per run of an exchange, which says the run it continues;
  * then the sub-runs on the page of the run that launched them, in its tree and in its Journal.
  */
 
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import {
@@ -16,7 +16,7 @@ import {
   userEntry,
   type TranscriptEntry,
 } from "../../helpers/chat-transcript.ts";
-import { conversationRuns, stubRunTree } from "../../helpers/run-tree.ts";
+import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
 
 /**
  * Nothing of a text is cut by the box holding it, `within` included. Tried again while the page
@@ -111,52 +111,97 @@ test("the filter on what waits for the reader is read whole, in both languages",
   }
 });
 
-test("a conversation held with runs is one line, which leads to its last run and has a filter", async ({
+const WRITER = "Assistant de rédaction des comptes rendus de réunion internes";
+/** A run and two replies: the first failed, the second launched runs of its own. */
+const REPLIED = [
+  { id: "premier", runNumber: 51 },
+  { id: "deuxieme", runNumber: 52, status: "failed" as const },
+  { id: "troisieme", runNumber: 53 },
+];
+
+/** {@link REPLIED} beside the runs of `stubRunTree`, each `shared` more. */
+async function stubReplies(
+  page: Page,
+  spaceId: string,
+  shared: { metadata?: Record<string, unknown> } = {},
+) {
+  const { runs } = await stubRunTree(page, spaceId);
+  const { sub_runs } = runs.find(({ id }) => id === "veille")!;
+  const agent = { agent_name: WRITER, packageId: "@acme/assistant", message_field: "message" };
+  runs.push(
+    ...exchangeRuns(
+      { spaceId, ...agent, ...shared },
+      REPLIED.map((run) => (run.id === "troisieme" ? { ...run, sub_runs } : run)),
+    ),
+  );
+  for (const { id } of REPLIED) {
+    await mockRunTranscript(page, id, [userEntry(1, "Résume"), assistantText(2, "Voici.")]);
+  }
+}
+
+test("a run and two replies are three lines, each of its own run, and the first opens on the three", async ({
   authedPage: page,
   browserCtx,
 }) => {
-  const agent_name = "Assistant de rédaction des comptes rendus de réunion internes";
-  const { runs } = await stubRunTree(page, browserCtx.org.defaultSpaceId);
-  const { sub_runs } = runs.find(({ id }) => id === "veille")!;
-  runs.push(
-    ...conversationRuns(
-      {
-        spaceId: browserCtx.org.defaultSpaceId,
-        agent_name,
-        packageId: "@acme/assistant",
-        message_field: "message",
-      },
-      [
-        { id: "premier", runNumber: 51 },
-        { id: "deuxieme", runNumber: 52, status: "failed" },
-        { id: "troisieme", runNumber: 53, sub_runs },
-      ],
-    ),
-  );
-  await page.goto(addressesOf(browserCtx.org).studio("runs"));
+  await stubReplies(page, browserCtx.org.defaultSpaceId);
+  const { studio } = addressesOf(browserCtx.org);
+  await page.goto(studio("runs"));
 
   const table = page.getByRole("table", { name: "Liste des runs" });
   const run = (name: string) => table.getByRole("link", { name, exact: true });
-  const line = run(`Run #53 (${agent_name}), 3 runs, 1 échec`);
-  await expect(line).toBeVisible();
-  await expect(table.getByRole("link", { name: /^Run #5/ })).toHaveCount(1);
+  const first = run(`Run #51 (${WRITER})`);
+  await expect(first).toBeVisible();
+  await expect(run(`Run #52 (${WRITER})`)).toBeVisible();
+  await expect(run(`Run #53 (${WRITER}), 3 sous-runs, 1 échec`)).toBeVisible();
+  await expect(table.getByRole("button", { name: `Sous-runs de ${WRITER} #53` })).toBeVisible();
 
-  // It opens the page of its last run; only the other roots unfold.
-  await expect(line).toHaveAttribute("href", /\/agents\/@acme\/assistant\/runs\/troisieme$/);
-  await expect(table.getByRole("button", { name: /^Sous-runs de/ })).toHaveCount(1);
+  // A click on what a reply continues opens that run, not the line's.
+  await expect(table.getByRole("link", { name: /^Poursuit/ })).toHaveCount(2);
+  await run("Poursuit le run #52").click();
+  await expect(page).toHaveURL(new RegExp(`${studio(runRest("@acme/assistant", "deuxieme"))}$`));
+  await page.goBack();
 
-  // On a phone the name leaves its room to the figures, and nothing is drawn past the line.
+  await first.click();
+  await expect(page).toHaveURL(new RegExp(`${studio(runRest("@acme/assistant", "premier"))}$`));
+  const journal = page.getByRole("main").getByRole("log");
+  await expect(journal.getByRole("article")).toHaveCount(3);
+  await expect(journal.getByRole("article", { name: "Run #51" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+});
+
+test("on a phone, a line with a mark, a pill and a badge stays on two lines", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await stubReplies(page, browserCtx.org.defaultSpaceId, {
+    metadata: { degraded_integrations: ["@acme/gmail"] },
+  });
   await page.setViewportSize({ width: 375, height: 844 });
-  await expect(line.getByText("3", { exact: true })).toBeVisible();
-  await expect(line.getByText("3 runs", { exact: true })).toBeHidden();
-  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto(addressesOf(browserCtx.org).studio("runs"));
 
-  await page.getByRole("button", { name: /^Filtres/ }).click();
-  await page.getByRole("button", { name: /^Mode/ }).click();
-  await page.getByRole("option", { name: "Tâches", exact: true }).click();
-  await expect(line).toHaveCount(0);
-  await expect(run("Run #64 (Brouillon de réponse)")).toBeVisible();
-  await expect(page).toHaveURL(/[?&]mode=task(&|$)/);
+  const table = page.getByRole("table", { name: "Liste des runs" });
+  const row = table.getByRole("row").filter({ hasText: "Poursuit" }).first();
+  const cell = row.getByRole("cell").filter({ hasText: WRITER });
+  const name = cell.getByText(WRITER, { exact: true });
+  await expect(name).toBeVisible();
+  const [line, edge] = [(await name.boundingBox())!, (await cell.boundingBox())!];
+  const mark = cell.getByRole("link", { name: /^Poursuit/ });
+  // Beside the name, on its line: the icon and the number of the mark, the figures of the pill.
+  const badge = cell.getByText("dégradé", { exact: true });
+  const pill = cell.getByText("3 sous-runs, 1 échec", { exact: true }).locator("..");
+  await expect(mark.getByText("#52", { exact: true })).toBeVisible();
+  for (const part of [mark, badge, pill]) {
+    const { x, y, width, height } = (await part.boundingBox())!;
+    expect(x + width).toBeLessThanOrEqual(edge.x + edge.width);
+    expect(Math.abs(y + height / 2 - (line.y + line.height / 2))).toBeLessThanOrEqual(2);
+  }
+  expect(line.width).toBeGreaterThan(24);
+  // As tall as a line with none of them.
+  const heightOf = async (of: Locator) => Math.round((await of.boundingBox())!.height);
+  const plain = table.getByRole("row").filter({ hasText: "Brouillon de réponse" });
+  expect(await heightOf(row)).toBe(await heightOf(plain));
 });
 
 test("the runs list keeps its names whole down to level 2, and every row on two lines inside its column", async ({

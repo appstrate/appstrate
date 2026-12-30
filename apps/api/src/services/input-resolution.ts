@@ -92,6 +92,37 @@ export function storedInputValues(
   return kept;
 }
 
+/** What an object schema says of each property alone, and what a `$ref` there may name. */
+const PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
+  "$id",
+  "$defs",
+  "definitions",
+  "type",
+  "properties",
+  "patternProperties",
+  "additionalProperties",
+]);
+
+/**
+ * Whether a launch can be valid over the stored `values`: each of those no caller can replace, on a
+ * locked field or on none `schema` declares any more, still fits it. A rule on the input as a whole is
+ * left to the launch, the caller having yet to give the rest.
+ */
+export function imposedInputFits(
+  schema: JSONSchemaObject,
+  lockedFields: readonly string[],
+  values: Record<string, unknown>,
+): boolean {
+  const imposed = Object.entries({ ...authorDefaults(schema), ...values }).filter(
+    ([field]) => lockedFields.includes(field) || !(field in (schema.properties ?? {})),
+  );
+  const alone = Object.entries(schema).filter(([keyword]) => PROPERTY_KEYWORDS.has(keyword));
+  return (
+    imposed.length === 0 ||
+    validateInput(Object.fromEntries(imposed), asJSONSchemaObject(Object.fromEntries(alone))).valid
+  );
+}
+
 /**
  * Write-time guard: a required field may not be locked with no value behind it.
  *

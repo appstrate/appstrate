@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import { takesDraft } from "../src/ui/composer-draft.ts";
 
-const DRAFT = "Crée un agent qui résume mes courriels";
+const DRAFT = { text: "Crée un agent qui résume mes courriels", files: [] };
 
 describe("takesDraft", () => {
   it("seeds the first composer of the conversation", () => {
@@ -16,9 +16,13 @@ describe("takesDraft", () => {
     expect(takesDraft(DRAFT, { seeded: true, typed: "" })).toBe(false);
   });
 
-  it("never replaces what is typed, and has nothing to seed without a draft", () => {
+  it("seeds the files of a draft that says nothing", () => {
+    const files = [new File(["x"], "mars.pdf")];
+    expect(takesDraft({ text: "", files }, { seeded: false, typed: "" })).toBe(true);
+  });
+
+  it("never replaces what is typed, and has nothing to seed with an empty draft", () => {
     expect(takesDraft(DRAFT, { seeded: false, typed: "Bonjour" })).toBe(false);
-    expect(takesDraft(undefined, { seeded: false, typed: "" })).toBe(false);
-    expect(takesDraft("", { seeded: false, typed: "" })).toBe(false);
+    expect(takesDraft({ text: "", files: [] }, { seeded: false, typed: "" })).toBe(false);
   });
 });

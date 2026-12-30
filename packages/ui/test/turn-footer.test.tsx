@@ -11,9 +11,9 @@ import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { transcriptBlocks, transcriptItems } from "../src/transcript/transcript-rows.ts";
 import { turnClock } from "../src/transcript/turn-clock.ts";
 import {
-  ACTION_BAR_CLASS,
   TurnFooter,
-  TurnModel,
+  TurnSignature,
+  UserTurnFooter,
   WorkingStatus,
 } from "../src/transcript/turn-footer.tsx";
 import { TurnLoader } from "../src/transcript/turn-loader.tsx";
@@ -43,6 +43,17 @@ describe("turnClock", () => {
   });
 });
 
+const signature = (props: Partial<React.ComponentProps<typeof TurnSignature>> = {}) => (
+  <TurnSignature
+    model="Sonnet"
+    connection={null}
+    failed={false}
+    said={() => "Hi"}
+    trace={undefined}
+    {...props}
+  />
+);
+
 describe("TurnFooter", () => {
   it("has one height, empty or not, tall enough for a 44 px button on touch", () => {
     const empty = renderToStaticMarkup(<TurnFooter />);
@@ -52,8 +63,13 @@ describe("TurnFooter", () => {
     expect(classOf(empty)).toContain("desktop-pointer:h-7");
   });
 
-  it("shows its actions on touch, on hover or focus under a mouse", () => {
-    const list = tokens(ACTION_BAR_CLASS);
+  it.each([
+    ["person's", <UserTurnFooter said={() => "Hi"} />],
+    ["agent's", signature()],
+  ])("shows the %s actions on touch, on hover or focus under a mouse", (_side, row) => {
+    const list = classOf(
+      renderToStaticMarkup(row).match(/<div class="[^"]*transition-opacity.*/)![0],
+    );
     expect(list).not.toContain("opacity-0");
     expect(list).toContain("desktop-pointer:opacity-0");
     expect(list).toContain("desktop-pointer:group-hover:opacity-100");
@@ -159,15 +175,43 @@ describe("WorkingStatus", () => {
   });
 });
 
-describe("TurnModel", () => {
-  it("names the model and its connection, and reads as its sentence", () => {
-    const html = renderToStaticMarkup(
-      <TurnModel model="Sonnet" connection="Team key" sentence="Answered by Sonnet" />,
-    );
-    expect(html).toContain('title="Answered by Sonnet"');
+describe("UserTurnFooter", () => {
+  it("has one height, with a copy or nothing to copy, its versions always in view", () => {
+    const bar = (html: string) => /<div class="([^"]*transition-opacity[^"]*)"/.exec(html)![1]!;
+    const empty = renderToStaticMarkup(<UserTurnFooter />);
+    const full = renderToStaticMarkup(<UserTurnFooter said={() => "Hi"} versions={<i>2/2</i>} />);
+    expect(bar(empty)).toBe(bar(full));
+    expect(tokens(bar(empty))).toContain("h-11");
+    expect(tokens(bar(empty))).toContain("desktop-pointer:h-7");
+    expect(empty).not.toContain("<button");
+    expect(full).toContain('aria-label="Copy"');
+    expect(full).toEndWith("</div><i>2/2</i></div>");
+  });
+});
+
+describe("TurnSignature", () => {
+  it("names the model and its connection, and reads as a sentence", () => {
+    const html = renderToStaticMarkup(signature({ connection: "Team key" }));
     expect(html).toContain('<span aria-hidden="true">Sonnet · Team key</span>');
-    expect(announced(html)).toEqual(["Answered by Sonnet"]);
-    const alone = renderToStaticMarkup(<TurnModel model="Sonnet" sentence="s" />);
+    expect(announced(html)).toEqual(["model.answeredBy · model.servedBy"]);
+    expect(html).toContain('title="model.answeredBy · model.servedBy"');
+    const alone = renderToStaticMarkup(signature());
     expect(alone).toContain('<span aria-hidden="true">Sonnet</span>');
+    expect(announced(alone)).toEqual(["model.answeredBy"]);
+  });
+
+  it("says a failed turn failed with its model", () => {
+    expect(announced(renderToStaticMarkup(signature({ failed: true })))).toEqual([
+      "model.failedWith",
+    ]);
+  });
+
+  it("has no copy when nothing was said, and no Trace where it does not open", () => {
+    const html = renderToStaticMarkup(signature({ model: null, said: undefined }));
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<span");
+    expect(renderToStaticMarkup(signature({ trace: { current: true } }))).toContain(
+      'aria-current="true"',
+    );
   });
 });

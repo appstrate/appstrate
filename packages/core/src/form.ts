@@ -21,6 +21,8 @@
 
 import { isFileField, isMultipleFileField } from "@appstrate/afps-shared/file-field";
 import type { JSONSchema7, JSONSchema7Type, JSONSchema7TypeName } from "json-schema";
+import { normalizeMime } from "./mime.ts";
+import { extensionForMime } from "./naming.ts";
 export type { JSONSchema7, JSONSchema7Type, JSONSchema7TypeName };
 
 /** A JSON Schema object with typed properties — the root of input/output schemas. */
@@ -96,11 +98,26 @@ export interface FileFieldLimits {
   maxFiles?: number;
 }
 
-/** The limits a file field declares: its schema's, and its `file_constraints`. */
+/**
+ * What the media type a file node declares accepts: nothing said when it takes any file. Its
+ * extension comes too, since a browser gives some files no type, or another one.
+ */
+function mediaTypeAccept(node: unknown): string | undefined {
+  const { contentMediaType } = node as { contentMediaType?: unknown };
+  const type = typeof contentMediaType === "string" ? normalizeMime(contentMediaType) : "";
+  // AFPS §5.2: how a field that takes any file type is declared.
+  if (!type || type === "application/octet-stream") return undefined;
+  const extension = extensionForMime(type);
+  return extension ? `${type},.${extension}` : type;
+}
+
+/** The limits a file field declares: its `file_constraints`, and its schema's. */
 export function fileFieldLimits(prop: JSONSchema7, constraint?: FileConstraint): FileFieldLimits {
+  const multiple = isMultipleFileField(prop);
+  const accept = constraint?.accept || mediaTypeAccept(multiple ? [prop.items].flat()[0] : prop);
   return {
-    ...(isMultipleFileField(prop) ? { multiple: true } : {}),
-    ...(constraint?.accept ? { accept: constraint.accept } : {}),
+    ...(multiple ? { multiple } : {}),
+    ...(accept ? { accept } : {}),
     ...(constraint?.max_size != null ? { maxSize: constraint.max_size } : {}), // canonical-casing-exempt: the file widget's own option name, never written to a manifest
     ...(prop.maxItems != null ? { maxFiles: prop.maxItems } : {}),
   };

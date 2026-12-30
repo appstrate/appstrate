@@ -271,7 +271,7 @@ describe("the turns a message continues", () => {
     const first = await seedMessage(ctx, AGENT, conversation);
     const answered = await seedMessage(ctx, "@messages/second", conversation, {
       previousRunId: first.id,
-      conversationId: first.id,
+      exchangeId: first.id,
       spaceId: other.id,
       versionRef: "draft",
       // The answer to a question it asked, no word of its author.
@@ -286,7 +286,7 @@ describe("the turns a message continues", () => {
     });
     const woken = await seedMessage(ctx, AGENT, conversation, {
       previousRunId: answered.id,
-      conversationId: first.id,
+      exchangeId: first.id,
       entries: [{ kind: "step", type: "reprompt", level: "info", data: { message: "Run ended" } }],
     });
     expect(await turnsRead(conversation)).toEqual([first.id, answered.id, woken.id]);
@@ -303,12 +303,12 @@ describe("the turns a message continues", () => {
     const silent = await seedMessage(ctx, AGENT, conversation, { entries: [] });
     const wordless = await seedMessage(ctx, AGENT, conversation, {
       previousRunId: silent.id,
-      conversationId: silent.id,
+      exchangeId: silent.id,
       entries: [said("assistant", "Hello")],
     });
     const next = await seedMessage(ctx, AGENT, conversation, {
       previousRunId: wordless.id,
-      conversationId: silent.id,
+      exchangeId: silent.id,
     });
     expect(await turnsRead(conversation)).toEqual([wordless.id, next.id]);
   });

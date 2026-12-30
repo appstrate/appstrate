@@ -343,15 +343,12 @@
         "@assistant-ui/core": "^0.3.43",
         "@assistant-ui/react": "^0.15.44",
         "@assistant-ui/react-lexical": "^0.2.25",
-        "@assistant-ui/react-markdown": "^0.14.29",
         "@lexical/history": "^0.54.0",
         "@lexical/plain-text": "^0.54.0",
         "@lexical/react": "^0.54.0",
         "@lexical/utils": "^0.54.0",
         "drizzle-orm": "^0.45.4",
         "lexical": "^0.54.0",
-        "react-markdown": "^10.1.0",
-        "remark-gfm": "^4.0.1",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -559,8 +556,6 @@
     "@assistant-ui/react": ["@assistant-ui/react@0.15.44", "", { "dependencies": { "@assistant-ui/core": "^0.3.43", "@assistant-ui/store": "^0.3.26", "@assistant-ui/tap": "^0.9.29", "assistant-cloud": "^0.3.3", "assistant-stream": "^0.3.63", "radix-ui": "^1.8.4", "react-textarea-autosize": "^8.5.9", "safe-content-frame": "^0.0.34", "zod": "^4.6.7", "zustand": "^5.1.0" }, "peerDependencies": { "@types/react": "*", "@types/react-dom": "*", "react": "^18 || ^19", "react-dom": "^18 || ^19" }, "optionalPeers": ["@types/react", "@types/react-dom"] }, "sha512-vbEenldRI+ZWdl+PtD51mxB0/f04laA4vs5GoVvdBmjSrmt1sNTfM074a2nWiMn0x9yOVTLQfvtiLQkgsQmTHg=="],
 
     "@assistant-ui/react-lexical": ["@assistant-ui/react-lexical@0.2.25", "", { "peerDependencies": { "@assistant-ui/core": "^0.3.38", "@assistant-ui/react": "^0.15.36", "@assistant-ui/store": "^0.3.25", "@lexical/history": ">=0.51.0", "@lexical/plain-text": ">=0.51.0", "@lexical/react": ">=0.51.0", "@lexical/utils": ">=0.51.0", "@types/react": "*", "lexical": ">=0.51.0", "react": "^18 || ^19", "react-dom": "^18 || ^19" }, "optionalPeers": ["@types/react"] }, "sha512-7QghkjgVPoH4/FVgwd9jTMf4OOIBFlVgOnZllXPKWzQxOoNkquB04qw/SCwoR03hOX8X0GKNFMdPahWseZzRrQ=="],
-
-    "@assistant-ui/react-markdown": ["@assistant-ui/react-markdown@0.14.29", "", { "dependencies": { "@radix-ui/react-primitive": "^2.2.3", "@types/hast": "^3.0.5", "classnames": "^2.5.1", "micromark-util-html-tag-name": "^2.0.1", "react-markdown": "^10.1.0" }, "peerDependencies": { "@assistant-ui/react": "^0.15.0", "@types/react": "*", "react": "^18 || ^19" }, "optionalPeers": ["@types/react"] }, "sha512-O9BphxFlMcQN6S2692HA66e6fjBdkEKxM4XLLXUtg+78YPRj/E532v51IJaVCfHPPI6eKCEQiqzcrzytaj3lUw=="],
 
     "@assistant-ui/store": ["@assistant-ui/store@0.3.26", "", { "peerDependencies": { "@assistant-ui/tap": "^0.9.28", "@types/react": "*", "react": "^18 || ^19" }, "optionalPeers": ["@types/react", "react"] }, "sha512-4wkdkBcHzkdxL8cltYTvqMrxSTRS9ZhU+pdfGdBYxSEfveydW+rzABw+TQLqJdTXphQpBszl7+8qSynPj948Ag=="],
 
@@ -1611,8 +1606,6 @@
     "character-reference-invalid": ["character-reference-invalid@2.0.1", "", {}, "sha512-iBZ4F4wRbyORVsu0jPV7gXkOsGYjGHPmAyv+HiHG8gi5PtC9KI2j1+v8/tlibRvjoWX027ypmG/n0HtO5t7unw=="],
 
     "class-variance-authority": ["class-variance-authority@0.7.1", "", { "dependencies": { "clsx": "^2.1.1" } }, "sha512-Ka+9Trutv7G8M6WT6SeiRWz792K5qEqIGEGzXKhAE6xOWAY6pPH8U+9IY3oCMv6kqTmLsv7Xh/2w2RigkePMsg=="],
-
-    "classnames": ["classnames@2.5.1", "", {}, "sha512-saHYOzhIQs6wy2sVxTM6bUDsQO4F50V9RQ22qBpEdCW+I+/Wmke2HOl6lS6dTpdxVhb88/I6+Hs+438c3lfUow=="],
 
     "cli-cursor": ["cli-cursor@5.0.0", "", { "dependencies": { "restore-cursor": "^5.0.0" } }, "sha512-aCj4O5wKyszjMmDT4tZj93kxyydN/K5zPWSCe6/0AV/AA1pqe5ZBIw0a2ZfPQV7lL5/yb5HsUreJ6UFAF1tEQw=="],
 

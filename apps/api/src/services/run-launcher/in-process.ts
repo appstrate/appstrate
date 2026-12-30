@@ -648,7 +648,7 @@ export async function runAgentInProcess(input: InProcessRunInput): Promise<InPro
       task: taskParts,
       ...attached,
       agentPrompt,
-      sessionId: piSessionId(orgId, input.continuation?.conversationId ?? runId),
+      sessionId: piSessionId(orgId, input.continuation?.exchangeId ?? runId),
       ...(workspace ? { workspace: { port: workspace, readToolName } } : { noWorkspace: true }),
       fileUploader: publisher.uploader,
       ...(launchesRuns ? { childRuns: children } : {}),

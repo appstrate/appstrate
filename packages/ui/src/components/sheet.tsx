@@ -49,7 +49,10 @@ const sheetVariants = cva(
 );
 
 interface SheetContentProps
-  extends WithClassName<SheetPrimitive.Popup.Props>, VariantProps<typeof sheetVariants> {
+  extends
+    WithClassName<SheetPrimitive.Popup.Props>,
+    VariantProps<typeof sheetVariants>,
+    Pick<SheetPrimitive.Portal.Props, "keepMounted"> {
   /** Off when the content draws its own close control in its header. */
   showCloseButton?: boolean;
   /** In place at once: it was open before it was drawn. */
@@ -62,12 +65,13 @@ function SheetContent({
   children,
   showCloseButton = true,
   still = false,
+  keepMounted,
   ...props
 }: SheetContentProps) {
   const labels = useUiLabels();
   const motion = still && "data-open:animate-none";
   return (
-    <SheetPortal>
+    <SheetPortal keepMounted={keepMounted}>
       <SheetOverlay className={cn(motion)} />
       <SheetPrimitive.Popup className={cn(sheetVariants({ side }), motion, className)} {...props}>
         {children}

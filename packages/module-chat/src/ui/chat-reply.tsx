@@ -3,8 +3,7 @@
 /**
  * An assistant reply, drawn by the shared transcript renderer (`TranscriptBlocks`) over its items
  * (`replyItems`), inside assistant-ui's message: the same lines, activities and nested runs as a
- * run's Journal, by the same rule. What the chat adds goes through the renderer's slots:
- * a text renders through assistant-ui's part at its index (streamed markdown, copy); a call's line
+ * run's Journal, by the same rule. What the chat adds goes through the renderer's slots: a call's line
  * opens it in the context panel and says its space; a call keeps its card in view (connect,
  * created package, skill read); a question to the person is its card (`OwnQuestionCard`); a run is
  * followed live (`ChatRunBlock`), under it its agent's answer when the platform shows it as it is, or
@@ -16,7 +15,7 @@
  */
 
 import * as React from "react";
-import { MessagePrimitive, useAuiState } from "@assistant-ui/react";
+import { useAuiState } from "@assistant-ui/react";
 import { InfoIcon } from "lucide-react";
 import {
   NestedRunHostContext,
@@ -24,23 +23,19 @@ import {
   type RunFacts,
 } from "@appstrate/ui/transcript/nested-run-host";
 import type { RunTranscriptPageReader } from "@appstrate/ui/transcript/run-transcript";
+import { ModelText } from "@appstrate/ui/transcript/model-text";
 import type { TranscriptSlots } from "@appstrate/ui/transcript/transcript-blocks";
 import { TranscriptBlocks } from "@appstrate/ui/transcript/transcript-view";
 import { ToolCallLine, type ToolCallLineProps } from "@appstrate/ui/transcript/tool-call-line";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
-import {
-  transcriptBlocks,
-  type TranscriptBlock,
-  type TranscriptItem,
-} from "@appstrate/ui/transcript/rows";
+import { transcriptBlocks, writtenText, type TranscriptBlock } from "@appstrate/ui/transcript/rows";
 import { SubjectStack as SharedSubjectStack } from "@appstrate/ui/transcript/subject-glyph";
 import { TurnLoader } from "@appstrate/ui/transcript/turn-loader";
 import { chatSourceOf, replyItems, turnEndOf } from "./chat-thread.ts";
 import { turnStartOf } from "./turn-status.ts";
 import { readTranscriptPage } from "./chat-route.ts";
-import { MarkdownText, WholeMarkdownText } from "./markdown-text.tsx";
 import { useChatHost, useChatTransport, type ChatTransport } from "./runtime-context.ts";
-import { orgSpaceFromHeaders, requestInSpace, shownRunOf } from "./run-events.ts";
+import { orgSpaceFromHeaders, requestInSpace } from "./run-events.ts";
 import {
   forgetRevealedToolCalls,
   REVEAL_RING_CLASS,
@@ -125,6 +120,14 @@ function callItemIdsOf(block: TranscriptBlock): string[] {
     : [];
 }
 
+const SLOTS: TranscriptSlots = {
+  text: (item) => <ModelText text={writtenText(item)} />,
+  toolLine: (props) => <ChatToolLine {...props} />,
+  breakout: (item) => <CallBreakout item={item} />,
+  question: (item) => <OwnQuestionCard item={item} />,
+  run: (props) => <ChatRunBlock {...props} />,
+};
+
 export function ChatReply() {
   const { t } = useChatHost();
   const source = useAuiState((s) => chatSourceOf(s.message));
@@ -132,10 +135,6 @@ export function ChatReply() {
   const items = React.useMemo(() => (reply ? replyItems(reply) : []), [reply]);
   const blocks = React.useMemo(() => transcriptBlocks(items), [items]);
   const running = reply?.running ?? false;
-  const contentIndex = React.useMemo(
-    () => new Map(items.map((item, index) => [item.id, index])),
-    [items],
-  );
 
   const [readerOpen, setReaderOpen] = React.useState<Record<string, boolean>>({});
   const { opened } = useRevealedToolCalls();
@@ -158,30 +157,6 @@ export function ChatReply() {
     [blocks],
   );
 
-  const slots = React.useMemo((): TranscriptSlots => {
-    const textOf = (item: TranscriptItem, Text: () => React.ReactNode) => {
-      const index = contentIndex.get(item.id);
-      return index === undefined ? null : (
-        <MessagePrimitive.PartByIndex index={index} components={{ Text }} />
-      );
-    };
-    return {
-      text: (item) => textOf(item, MarkdownText),
-      toolLine: (props) => <ChatToolLine {...props} />,
-      breakout: (item) => <CallBreakout item={item} />,
-      question: (item) => <OwnQuestionCard item={item} />,
-      run: (props) => (
-        <ChatRunBlock
-          props={props}
-          answer={
-            shownRunOf(props.item.response?.response).answer !== null
-              ? textOf(props.item, WholeMarkdownText)
-              : null
-          }
-        />
-      ),
-    };
-  }, [contentIndex]);
   const calls = React.useMemo(
     () => items.flatMap((item) => (item.kind === "tool" ? (runCallOf(item) ?? []) : [])),
     [items],
@@ -203,7 +178,7 @@ export function ChatReply() {
         running={running}
         loader={<TurnLoader startedAt={startedAt} />}
         agentGlyph={KnownAgentGlyph}
-        slots={slots}
+        slots={SLOTS}
       />
       {runNotice ? <RunNoticeBlock notice={runNotice} /> : null}
       {proposalNotice ? <ProposalNoticeBlock notice={proposalNotice} /> : null}

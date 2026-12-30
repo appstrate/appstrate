@@ -1,9 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { and, eq, inArray, isNull, count, or, sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  count,
+  min,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db } from "@appstrate/db/client";
-import { notifications, runs, runReads, organizationMembers, packages } from "@appstrate/db/schema";
+import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import {
+  chatSessions,
+  notifications,
+  runs,
+  runReads,
+  organizationMembers,
+  packages,
+} from "@appstrate/db/schema";
 import { scopedWhere, type DbOrTx, type Tx } from "../../lib/db-helpers.ts";
 import { logger } from "../../lib/logger.ts";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -14,8 +33,8 @@ import { actorMatch, type Actor } from "../../lib/actor.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import type { SpaceGrant } from "../../lib/permissions.ts";
 import { ORG_ROLES_WITH_FULL_ACCESS } from "@appstrate/core/permissions";
-import { runsOfConversation } from "../../lib/run-conversation.ts";
 import { runReadCondition } from "../../lib/run-visibility.ts";
+import { onPath, pathTo } from "../chat-messages/path.ts";
 import { askingColumns, type ExpectedAnswerer } from "../run-answer.ts";
 import { notifyRunAsked, notifyRunFinished } from "./notifications.ts";
 
@@ -33,26 +52,9 @@ function recipientFilter(actor: Actor): SQL {
   return actorMatch(actor, { typeCol: runReads.recipientType, idCol: runReads.recipientId });
 }
 
-/**
- * Whether a `run_reads` row is of a run that comes before `runId` in its conversation, in the order
- * of the run lists. Only a run that continues another has any: the opener is the earliest.
- */
-function earlierMessages(runId: string): SQL {
-  const message = alias(runs, "message");
-  return inArray(
-    runReads.runId,
-    db
-      .select({ id: runs.id })
-      .from(message)
-      .innerJoin(runs, runsOfConversation(message.conversationId))
-      .where(
-        and(
-          eq(message.id, runId),
-          sql`(${runs.startedAt}, ${runs.id}) < (${message.startedAt}, ${message.id})`,
-        ),
-      ),
-  );
-}
+/** Whether a `run_reads` row is of the run `runId` or of one it follows: nothing of another branch. */
+const onBranchOf = (orgId: string, runId: string): SQL =>
+  onPath(runReads.runId, pathTo(orgId, runId));
 
 /**
  * Who a run is for — the recipients of its read state and of every notification
@@ -173,8 +175,8 @@ export async function resolveRunRecipients(
  * A run that ended on a question (`questions`) tells the one person it waits for
  * (`awaits`), an ephemeral run's too: nothing goes on without them.
  *
- * The messages before it are read all the same: whoever continued them has seen them, in the chat
- * too. Not for a child, which its parent continued.
+ * The messages it follows are read all the same: whoever continued them has seen them, in the chat
+ * too. Not those of another branch, and not for a child, which its parent continued.
  *
  * Best-effort: it runs in a transaction of its own (a savepoint inside the
  * caller's), and a failure is logged, never thrown — it costs a missing unread
@@ -202,7 +204,8 @@ async function writeRunFinished(
   const target = await resolveRunRecipients(scope, runId, executor);
   if (!target || target.recipients.length === 0) return;
   if (target.run.childOfRun) return;
-  const [held, reads] = unreadToRead(executor, scope, target.recipients, earlierMessages(runId));
+  const followed = and(onBranchOf(scope.orgId, runId), ne(runReads.runId, runId));
+  const [held, reads] = unreadToRead(executor, scope, target.recipients, followed);
   await executor.with(held, reads).select({ count: count() }).from(reads);
   const { awaits } = target.run;
   // The person the run acts for, then: its one recipient.
@@ -282,12 +285,13 @@ function unreadToRead(executor: DbOrTx, scope: SpaceScope, actors: readonly Acto
 }
 
 /**
- * With `runId`, that run, the messages before it, and the notice of that run alone. Without, every
+ * With `runId`, that run, the messages it follows, and the notice of that run alone. Without, every
  * run, and the notices of those this statement sees, read already or not: a run that fails meanwhile
- * takes over its agent's unread notice, which then stays unread with it.
+ * takes over its agent's unread notice, which then stays unread with it. The reader's chat list is
+ * told when the last message of an agent conversation of theirs is read.
  */
 async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string): Promise<number> {
-  const which = runId ? or(eq(runReads.runId, runId), earlierMessages(runId)) : undefined;
+  const which = runId ? onBranchOf(scope.orgId, runId) : undefined;
   const [held, reads] = unreadToRead(db, scope, [actor], which);
   const notices = db.$with("read_notices").as(
     db
@@ -316,7 +320,23 @@ async function acknowledgeRuns(scope: SpaceScope, actor: Actor, runId?: string):
         }),
       ),
   );
-  const [row] = await db.with(held, reads, notices).select({ count: count() }).from(reads);
+  const [row] = await db
+    .with(held, reads, notices)
+    .select({ count: count(), conversationId: min(chatSessions.id) })
+    .from(reads)
+    .leftJoin(
+      chatSessions,
+      and(
+        eq(chatSessions.headRunId, reads.runId),
+        eq(chatSessions.orgId, scope.orgId),
+        eq(chatSessions.userId, actor.id),
+        isNotNull(chatSessions.exchangeId),
+      ),
+    );
+  // One signal, whatever the number read from: any of them has the whole list read again.
+  if (row!.conversationId !== null) {
+    notifySessionUpdate(row!.conversationId, scope.orgId, actor.id);
+  }
   return row!.count;
 }
 

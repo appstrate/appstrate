@@ -16,8 +16,7 @@
  * for the assistant's.
  *
  * A reply is drawn by the shared transcript renderer, off its items ({@link replyItems}); its
- * assistant-ui content holds one part per item, in the same order, so a text item, or an agent's
- * answer shown as it is, renders through assistant-ui's part at the same index (markdown, copy).
+ * assistant-ui content holds its texts alone, for what copies them.
  */
 
 import {
@@ -38,6 +37,7 @@ import type { LiveTranscriptMessage } from "@appstrate/ui/transcript/state";
 import {
   agentAnswerText,
   transcriptItems,
+  writtenText,
   type StepEntry,
   type TranscriptItem,
   type UserPart,
@@ -521,18 +521,8 @@ export function replyItems(message: AssistantThreadMessage): readonly Transcript
 function itemText(item: TranscriptItem): string | null {
   if (item.kind === "tool") return shownRunOf(item.response?.response).answer;
   if (item.kind !== "message") return null;
-  const text = item.parts.map((part) => (part.type === "text" ? part.content : "")).join("");
+  const text = writtenText(item);
   return text.trim() ? text : null;
-}
-
-/**
- * One assistant-ui part per item: a text's for a text (what renders it and what copy reads), a
- * placeholder for the rest, and for a blank text, which assistant-ui would drop and so shift
- * every index after it.
- */
-function itemPart(item: TranscriptItem): LikePart {
-  const text = itemText(item);
-  return text === null ? { type: "data-item", data: { id: item.id } } : { type: "text", text };
 }
 
 /** Whether agents alone speak in the reply behind `message`: the model wrote no text beside what they say or ask. */
@@ -547,8 +537,12 @@ export function agentsAloneAnswer(message: unknown): boolean {
   return said.length > 0 && said.every((item) => item.kind === "tool");
 }
 
+/** What a copy of the reply reads: its texts. The items draw it (`chat-reply.tsx`). */
 function assistantContent(message: AssistantThreadMessage): LikePart[] {
-  return replyItems(message).map(itemPart);
+  return replyItems(message).flatMap((item) => {
+    const text = itemText(item);
+    return text === null ? [] : [{ type: "text", text }];
+  });
 }
 
 function assistantStatus(message: AssistantThreadMessage): ThreadMessageLike["status"] {

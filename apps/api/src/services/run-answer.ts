@@ -97,7 +97,7 @@ export async function mayAnswer(
       ? await executor
           .select({
             id: runs.id,
-            exchange: sql<string>`coalesce(${runs.conversationId}, ${runs.id})`,
+            exchange: sql<string>`coalesce(${runs.exchangeId}, ${runs.id})`,
             messageSessionId: runs.messageSessionId,
           })
           .from(runs)

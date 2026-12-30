@@ -45,20 +45,13 @@
  */
 
 import { db } from "@appstrate/db/client";
-import { prefixedId } from "@appstrate/db/ids";
-import {
-  files,
-  uploads,
-  runs,
-  packages,
-  packageVersions,
-  storageDeletionJobs,
-} from "@appstrate/db/schema";
+import { files, uploads, runs, packages, packageVersions } from "@appstrate/db/schema";
 import type { StorageObject } from "@appstrate/core/storage";
 import { FILES_BUCKET } from "./files.ts";
 import { UPLOAD_BUCKET } from "./uploads.ts";
 import { RUN_WORKSPACE_BUCKET } from "./run-workspace-manifest.ts";
 import { AGENT_PACKAGES_BUCKET, versionZipKey } from "./package-storage-keys.ts";
+import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import {
   PACKAGE_ITEMS_BUCKET,
   packageItemKey,
@@ -246,25 +239,21 @@ export async function diffBucket(
 /**
  * Enqueue a deletion job per orphan. Deliberately goes through the outbox table
  * rather than deleting: the platform worker owns the single idempotent delete
- * path and the row is the audit trail. `onConflictDoNothing` de-dupes against
- * an already-pending job for the same object (partial unique index on
- * `(bucket, storage_key) WHERE completed_at IS NULL`), so re-running the script
- * is safe.
+ * path and the row is the audit trail. An object already queued is not queued
+ * twice ({@link enqueueStorageDeletion}), so re-running the script is safe.
  */
 export async function enqueueOrphanDeletions(
   orphans: { bucket: string; key: string }[],
 ): Promise<number> {
-  if (orphans.length === 0) return 0;
-  await db
-    .insert(storageDeletionJobs)
-    .values(
+  await db.transaction((tx) =>
+    enqueueStorageDeletion(
+      tx,
       orphans.map((o) => ({
-        id: prefixedId("sdj"),
         bucket: o.bucket,
         storageKey: o.key,
         reason: ORPHAN_RECONCILIATION_REASON,
       })),
-    )
-    .onConflictDoNothing();
+    ),
+  );
   return orphans.length;
 }

@@ -147,7 +147,7 @@ The tool takes no argument. It answers from what the platform recorded, never fr
     "id": "chs_...",
     "url": "https://your-instance/o/<org id>/s/all/chat/chs_..."
   },
-  "conversation_id": "run_0194...",
+  "exchange_id": "run_0194...",
   "schedule": null
 }
 ```
@@ -155,7 +155,7 @@ The tool takes no argument. It answers from what the platform recorded, never fr
 - **`launched_by`** is the first that applies of `run` (another run launched it), `schedule`, `chat`, `api_key` and `direct`. `direct` says that nothing else is recorded (the dashboard, the CLI, an external MCP client), not that a person is waiting.
 - **`person`** is the member or [end-user](/features/end-users) the run acts for, whatever connections it uses. Under a schedule, it is [its actor](/features/scheduling#who-a-schedule-runs-as), who is probably not present. `language` is a member's account setting (`fr` or `en`): the language the person writes in wins. `role` is the member's role in the organization, `null` once they have left it.
 - **`chat_session`** is the thread a person sees in the chat. It is `null` when no chat launched the run or the runs above it, or when the conversation was deleted.
-- **`conversation_id`** is the chain of runs that [continue each other](/features/continuing-runs): the id of the run that opened it, which is this run's own id on a first turn. It is never `null`.
+- **`exchange_id`** is the chain of runs that [continue each other](/features/continuing-runs): the id of the run that opened it, which is this run's own id on a first turn. It is never `null`.
 - **`schedule`** is the `id` and `name` of the [schedule](/features/scheduling) that launched the run, `name` being `null` when it has none. It is `null` when none launched the run or the runs above it, or when it was deleted.
 - **`run.url`** is `null` when the agent was deleted.
 

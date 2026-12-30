@@ -50,6 +50,7 @@ import {
 import {
   orphanScanBuckets,
   diffBucket,
+  enqueueOrphanDeletions,
   runWorkspaceOwner,
   type OrphanScanBucket,
 } from "../../../src/services/storage-orphans.ts";
@@ -337,6 +338,16 @@ describe("package storage: deletion outbox + orphan reconciliation", () => {
       { cutoffMs: Date.now() },
     );
     expect(diff.orphans.map((o) => o.key)).toEqual(["@mine/notime/1.0.0.afps"]);
+  });
+
+  it("queues an orphan once, however many times the script runs", async () => {
+    const orphans = [{ bucket: AGENT_PACKAGES_BUCKET, key: versionZipKey("@x/gone", "1.0.0") }];
+    expect(await enqueueOrphanDeletions(orphans)).toBe(1);
+    expect(await enqueueOrphanDeletions(orphans)).toBe(1);
+    const jobs = await db
+      .select({ storageKey: storageDeletionJobs.storageKey, reason: storageDeletionJobs.reason })
+      .from(storageDeletionJobs);
+    expect(jobs).toEqual([{ storageKey: orphans[0]!.key, reason: "orphan_reconciliation" }]);
   });
 
   it("maps run-workspace objects back to their run and never orphans an unparseable key", async () => {

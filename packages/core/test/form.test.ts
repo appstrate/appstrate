@@ -3,6 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   asJSONSchemaObject,
+  fileFieldLimits,
   fileMatchesAccept,
   fileRefusal,
   getOrderedKeys,
@@ -244,6 +245,26 @@ describe("mapAfpsToRjsf", () => {
       "ui:widget": "file",
       "ui:options": { multiple: true, accept: "image/*", maxFiles: 3 },
     });
+  });
+
+  const file = (contentMediaType: string): JSONSchema7 => ({
+    type: "string",
+    format: "uri",
+    contentMediaType,
+  });
+  it.each<[string, JSONSchema7, string | undefined, string | undefined]>([
+    ["its media type and extension", file("application/pdf"), undefined, "application/pdf,.pdf"],
+    ["those of a list's items", { type: "array", items: file("text/csv") }, "", "text/csv,.csv"],
+    // Windows names it `application/x-zip-compressed`.
+    ["an archive", file("application/zip"), undefined, "application/zip,.zip"],
+    ["a type of no known extension", file("audio/mpeg"), undefined, "audio/mpeg"],
+    ["a family of types", file("image/*"), undefined, "image/*"],
+    ["a type less its parameters", file("Text/CSV; charset=utf-8"), undefined, "text/csv,.csv"],
+    ["the author's `accept` alone", file("application/pdf"), ".docx", ".docx"],
+    ["anything, for the type of any file", file("application/octet-stream"), undefined, undefined],
+    ["anything, when it names no type", file(""), undefined, undefined],
+  ])("a file field accepts %s", (_, prop, accept, expected) => {
+    expect(fileFieldLimits(prop, { accept }).accept).toBe(expected);
   });
 
   it("maps property_order to ui:order with wildcard", () => {

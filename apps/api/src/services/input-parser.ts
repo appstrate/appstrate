@@ -17,7 +17,7 @@
  *    agent with a small file input in a single call — no createUpload + signed
  *    PUT round-trips.
  *
- * Alternatively the body may carry `rerun_from: <run_id>` instead of `input`.
+ * The body may also carry `rerun_from: <run_id>`: that run's input is used when `input` is absent.
  * Staged uploads are rewritten to durable `appfile://` URIs in persisted run
  * input, so replay resolves the same files without an upload-retention
  * dependency.
@@ -68,7 +68,7 @@ import {
   strippedDataUri,
   strippedDataUriName,
 } from "@appstrate/core/file-uri";
-import { getActor, type Actor } from "../lib/actor.ts";
+import { actorOwns, getActor, type Actor } from "../lib/actor.ts";
 import { requestFileAccess } from "../lib/file-access.ts";
 import { callerPermissions } from "../lib/permissions.ts";
 import { continuesRun } from "../lib/run-visibility.ts";
@@ -85,6 +85,8 @@ import { getEnv } from "@appstrate/env";
 
 export interface ParsedInput {
   input?: Record<string, unknown>;
+  /** The fields of `input` the person gave (`runs.authored_fields`); `null` = not recorded. */
+  authoredFields: string[] | null;
   /** The files placed for the run: those of its input, then those it is given back. */
   uploadedFiles?: FileReference[];
   /**
@@ -369,6 +371,8 @@ export interface ReplayedRun {
   runId: string;
   /** `undefined`: it took none, the answer it opened on being all it was given. */
   input: Record<string, unknown> | undefined;
+  /** The fields of `input` its record says the caller gave. */
+  authoredFields: readonly string[];
   /** How it answered the run it continued, when that one asked. */
   answer: QuestionOutcome | undefined;
   /** `runId` is null once that run is deleted. */
@@ -376,10 +380,11 @@ export interface ReplayedRun {
 }
 
 /**
- * Resolve `rerun_from` (mutually exclusive with `input`) to the prior run's persisted `input`
- * snapshot, to replay verbatim. Consumed staged uploads are persisted as durable `appfile://` URIs,
- * so a cancelled (or completed) run can be re-triggered with the same files and different overrides
- * (`modelId`, `?version`) in one call, no re-upload and no dependency on upload retention.
+ * Resolve `rerun_from` to the prior run's persisted `input` snapshot, replayed verbatim unless the
+ * request sends an input in its place. Consumed staged uploads are persisted as durable
+ * `appfile://` URIs, so a cancelled (or completed) run can be re-triggered with the same files and
+ * different overrides (`modelId`, `?version`) in one call, no re-upload and no dependency on upload
+ * retention.
  *
  * The new run is given what the prior one was, so the caller must be one who may continue that run
  * (`continuesRun`); any other, another space's included, is answered as for a missing run. The run
@@ -390,23 +395,17 @@ export interface ReplayedRun {
  */
 export async function resolveReplayedRun(
   c: Context<AppEnv>,
-  body: { input?: unknown; rerun_from?: string | undefined },
+  rerunFrom: string | undefined,
   agentPackageId: string,
 ): Promise<ReplayedRun | undefined> {
-  const { rerun_from: rerunFrom } = body;
   if (rerunFrom === undefined) return undefined;
-  if (body.input !== undefined) {
-    throw invalidRequest(
-      "`input` and `rerun_from` are mutually exclusive — the prior run's input is replayed verbatim",
-      "rerun_from",
-    );
-  }
   if (rerunFrom.length === 0) {
     throw invalidRequest("`rerun_from` must be a run id", "rerun_from");
   }
   const scope = { orgId: c.get("orgId"), spaceId: c.get("spaceId") };
+  const actor = getActor(c);
   const prior = await getRun(scope, rerunFrom);
-  if (!prior || !continuesRun(callerPermissions(c), getActor(c), prior)) {
+  if (!prior || !continuesRun(callerPermissions(c), actor, prior)) {
     throw notFound("Run not found");
   }
   if (prior.packageId !== agentPackageId) {
@@ -432,8 +431,9 @@ export async function resolveReplayedRun(
   return {
     runId: rerunFrom,
     input: answeredAlone ? undefined : ((input as Record<string, unknown> | null) ?? {}),
+    authoredFields: (actorOwns(actor, prior) && prior.authoredFields) || [],
     answer,
-    continued: prior.conversationId === null ? null : { runId: prior.previousRunId },
+    continued: prior.exchangeId === null ? null : { runId: prior.previousRunId },
   };
 }
 
@@ -473,8 +473,10 @@ export interface RunInputOptions {
    * `locked_input_field`.
    */
   lockedFields?: readonly string[];
-  /** The input of the run being replayed ({@link resolveReplayedRun}), in place of the body's. */
-  replayed?: Record<string, unknown>;
+  /** The run being replayed ({@link resolveReplayedRun}): its input, unless the body has one. */
+  replayed?: Pick<ReplayedRun, "input" | "authoredFields"> | undefined;
+  /** The person launches it from the dashboard: which fields are theirs is recorded. */
+  fromDashboard?: boolean;
   /** The conversation the run joins: it is given its files back. */
   continuation?: RunContinuation | undefined;
 }
@@ -506,30 +508,38 @@ export async function resolveRunInput(
 ): Promise<ParsedInput> {
   const { orgId, spaceId, actor } = caller;
   const isRerun = opts?.replayed !== undefined;
+  const resolve = (values: Record<string, unknown>) =>
+    resolveEffectiveInput({
+      schema: inputSchema,
+      editorDefaults: opts?.editorDefaults,
+      lockedFields: opts?.lockedFields,
+      overlay: { origin: "input", values },
+    });
   // A replay carries the prior run's RESOLVED input, which includes whatever
   // the locked fields resolved to back then. The caller sent a run id, not
   // values, so those keys are dropped rather than refused — they resolve
   // again from the current editor value just below.
-  let input = opts?.replayed
-    ? withoutLockedFields(opts.replayed, opts.lockedFields)
-    : (body.input ?? {});
-  // Server-synthesized fields last: they are platform-owned reserved names the
-  // caller cannot legitimately hold (the route 400s on a collision before we
-  // get here), and a fresh object keeps the request body untouched.
-  if (opts?.injectedInput && Object.keys(opts.injectedInput).length > 0) {
-    input = { ...input, ...opts.injectedInput };
-  }
+  const replayed = withoutLockedFields(opts?.replayed?.input ?? {}, opts?.lockedFields);
+  const given = body.input ?? replayed;
+  // A field is the person's when they gave it another value than the one it had without them: the
+  // replayed run's, whose record then holds, else the default in force.
+  const untouched = resolve(replayed);
+  const authoredFields = opts?.fromDashboard
+    ? Object.keys(given).filter(
+        (field) =>
+          !Bun.deepEquals(given[field], untouched[field]) ||
+          opts.replayed?.authoredFields.includes(field),
+      )
+    : null;
 
   // Collapse the resolution layers BEFORE any file ref is collected, so an
   // author or editor default that names a file travels the same ACL /
   // cap / streaming path as a caller-supplied one, and the AJV pass below
   // validates what the run will actually execute with.
-  input = resolveEffectiveInput({
-    schema: inputSchema,
-    editorDefaults: opts?.editorDefaults,
-    lockedFields: opts?.lockedFields,
-    overlay: { origin: "input", values: input },
-  });
+  // Server-synthesized fields last: they are platform-owned reserved names the
+  // caller cannot legitimately hold (the route 400s on a collision before we
+  // get here), and a fresh object keeps the request body untouched.
+  const input = resolve({ ...given, ...opts?.injectedInput });
   let uploadedFiles: FileReference[] = [];
   let pendingFiles: PendingUploadMaterialization[] = [];
   let consumedFiles: { id: string; spaceId: string }[] = [];
@@ -894,6 +904,7 @@ export async function resolveRunInput(
 
   return {
     input: normalizedInput,
+    authoredFields,
     uploadedFiles: uploadedFiles.length > 0 ? uploadedFiles : undefined,
     pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
     consumedFiles: consumedFiles.length > 0 ? consumedFiles : undefined,

@@ -487,6 +487,14 @@ const INDEX_SPACE_IDS = {
     "The spaces of the index where the package is ACTIVE (spc_ prefix): the request's space on a single-space index; on a list spanning spaces, those among the spaces it reads, the package's home first when it is one of them, then in the order of `GET /api/spaces`.",
 };
 
+/** `message_space_ids` of an agent (`AgentListItem`, `AgentDetail`). */
+const MESSAGE_SPACE_IDS = {
+  type: "array",
+  items: { type: "string", pattern: SPACE_ID_RE.source },
+  description:
+    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
+};
+
 /** An agent's required integrations not active in the space (`AgentListItem`, `GET /api/me/context`). */
 export const INACTIVE_REQUIRED_INTEGRATIONS = {
   type: "array",
@@ -1485,6 +1493,7 @@ export const schemas = {
       id: { type: "string" },
       home_space_id: PACKAGE_HOME_PROPERTIES.home_space_id,
       space_ids: INDEX_SPACE_IDS,
+      message_space_ids: MESSAGE_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
       message_field: AGENT_MESSAGE_FIELD,
       display_name: { type: "string" },
@@ -1833,6 +1842,7 @@ export const schemas = {
         description:
           "The spaces the caller reaches where the agent is ACTIVE (spc_ prefix), as the agent's row of `GET /api/orgs/{orgId}/agents` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted.",
       },
+      message_space_ids: MESSAGE_SPACE_IDS,
     },
   },
   AgentVersion: {
@@ -1999,9 +2009,10 @@ export const schemas = {
     // create handlers all route through `mapEnrichedRun` (services/state/runs.ts),
     // so the enriched join fields (`user_name`, `connections_used`, …) are as
     // guaranteed as the base columns. Only `inline_manifest`, `inline_prompt`,
-    // `final_message` (added by `getRunFull`), `can_reply`, `can_message` and `question` are detail-only and stay optional. Keeping this
-    // list exhaustive lets the SPA consume the generated `Run` type with no
-    // cast and lets verify-openapi step 7 guard it against `EnrichedRun` drift.
+    // `final_message` (added by `getRunFull`), `can_reply`, `can_message`,
+    // `agent_conversation_id` and `question` are detail-only and stay optional. Keeping this list
+    // exhaustive lets the SPA consume the generated `Run` type with no cast and lets verify-openapi
+    // step 7 guard it against `EnrichedRun` drift.
     required: [
       "id",
       "packageId",
@@ -2047,7 +2058,7 @@ export const schemas = {
       "origin_tool_call_id",
       "root_run_id",
       "previous_response_id",
-      "conversation_id",
+      "exchange_id",
       "message_session_id",
       "message_field",
       "of_assistant",
@@ -2069,7 +2080,6 @@ export const schemas = {
       "answered",
       "answered_by_run_id",
       "sub_runs",
-      "conversation",
     ],
     properties: {
       id: { type: "string" },
@@ -2094,7 +2104,7 @@ export const schemas = {
         type: ["object", "null"],
         additionalProperties: true,
         description:
-          "The run's resolved input. On a registered agent's run it is `null` for a caller without `agents:read`, since it can hold values an editor set or locked; an inline run's input is always served. The run and a replay use the full input either way.",
+          "The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. A field they left at its default, or at the value of a run they replayed and had not given there, is not one they gave. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way.",
       },
       client_tools: {
         type: ["array", "null"],
@@ -2336,7 +2346,12 @@ export const schemas = {
       can_message: {
         type: "boolean",
         description:
-          "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a text alone: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and a value for `message_field` only. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here or needs a value besides the message (a file is never required), and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.",
+          "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and the text in `message_field`. The agent may require other fields that have no value yet, which that launch gives too: they are read from its `input`, as for any launch. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.",
+      },
+      agent_conversation_id: {
+        type: ["string", "null"],
+        description:
+          "Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A first message that continues no run is one of them; a run a conversation started from is not. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space.",
       },
       question: {
         type: ["object", "null"],
@@ -2462,12 +2477,12 @@ export const schemas = {
       previous_response_id: {
         type: ["string", "null"],
         description:
-          "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set.",
+          "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `exchange_id` is then still set.",
       },
-      conversation_id: {
+      exchange_id: {
         type: ["string", "null"],
         description:
-          "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens.",
+          "The exchange this run is in, the runs that continue each other: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the exchange it opens.",
       },
       message_session_id: {
         type: ["string", "null"],
@@ -2520,37 +2535,6 @@ export const schemas = {
         properties: {
           ...RUN_SUMS_PROPERTIES,
           total: { ...RUN_SUMS_PROPERTIES.total, minimum: 1 },
-        },
-      },
-      conversation: {
-        type: ["object", "null"],
-        description:
-          "The run conversation this run is a message of, added up over its runs the caller may read, whatever the list is filtered on. Null for a run in none: its agent names no message field, it is no chat message (`message_session_id`), it continues no run, and no run the caller may read continues it. Chat messages are added up only where `include_messages` lists them.",
-        required: ["total", "active", "failed", "unread", "cost", "cost_pricing_status"],
-        properties: {
-          total: {
-            ...RUN_SUMS_PROPERTIES.total,
-            minimum: 1,
-            description: "How many messages: the runs of the conversation, without their sub-runs.",
-          },
-          active: { ...RUN_SUMS_PROPERTIES.active, description: "The messages not terminal yet." },
-          failed: {
-            ...RUN_SUMS_PROPERTIES.failed,
-            description: "The messages that ended `failed` or `timeout`.",
-          },
-          unread: {
-            type: "boolean",
-            description: "Whether the caller has not read one of the messages.",
-          },
-          cost: {
-            ...RUN_SUMS_PROPERTIES.cost,
-            description:
-              "What the messages and every run below them cost, in USD, each run counted once. Null when none has a cost.",
-          },
-          cost_pricing_status: {
-            ...RUN_SUMS_PROPERTIES.cost_pricing_status,
-            description: "The worst `cost_pricing_status` among the runs `cost` adds up.",
-          },
         },
       },
       connections_used: {
@@ -4299,6 +4283,7 @@ const {
   final_message: _finalMessage,
   can_reply: _canReply,
   can_message: _canMessage,
+  agent_conversation_id: _agentConversationId,
   question: _question,
   ...runListRowProperties
 } = schemas.Run.properties;

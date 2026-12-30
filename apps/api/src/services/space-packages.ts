@@ -626,6 +626,25 @@ export async function spacesActiveForAll(
   return new Set(rows.map((row) => row.spaceId));
 }
 
+/** Per space of `spaceIds`, those of `packageIds` of one `type` active in it. */
+export async function activePackagesBySpace(
+  orgId: string,
+  packageIds: readonly string[],
+  spaceIds: readonly string[],
+  type: PackageType,
+): Promise<Map<string, Set<string>>> {
+  const active = new Map(spaceIds.map((id) => [id, new Set<string>()]));
+  if (!packageIds.length || !spaceIds.length) return active;
+  const query = db
+    .select({ id: packages.id, spaceIds: activeSpaceIds() })
+    .from(packages)
+    .$dynamic();
+  const only = inArray(packages.id, [...packageIds]);
+  for (const row of await activeInSpaces(query, orgId, spaceIds, type, [], only))
+    for (const spaceId of row.spaceIds) active.get(spaceId)!.add(row.id);
+  return active;
+}
+
 /**
  * The spaces of {@link activeInSpaces} where a package is active: its home first
  * when it is one of them, then in the order of a space listing

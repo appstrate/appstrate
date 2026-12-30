@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
-import { continuing, makeConversation, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
+import { continuing, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { RunRow } from "../run-row.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -42,18 +42,18 @@ describe("RunRow — where it leads", () => {
       spanning: false,
       queryClient: memberSpaceClient([testSpace("spc_a", ["agents:read", "runs:read"])]),
     });
-  const hrefs = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, to]) => to);
-  const DOT = "bg-destructive";
-
-  it("opens the run, whose status its link still tells", () => {
-    const html = drawn({ sub_runs: makeSubRuns() });
-    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
-    expect(html).toContain("1 sous-run<");
-    // In the link and over its cover: its word shows on hover, a click on it opens the run.
-    const link = html.match(/<a [^>]*>[\s\S]*?<\/a>/)![0];
-    expect(link).toMatch(
-      /<span class="relative z-10[^"]*">.*<span class="sr-only">succès<\/span>/s,
+  /** The links a reader meets: the one that covers the row is hidden. */
+  const hrefs = (html: string) =>
+    [...html.matchAll(/<a [^>]*>/g)].flatMap(([link]) =>
+      link.includes("aria-hidden") ? [] : link.match(/href="([^"]*)"/)![1],
     );
+  const DOT = "bg-destructive";
+  const PAGE = "/o/acme/s/spc_a/agents/@acme/reporter/runs/";
+
+  it("opens the run", () => {
+    const html = drawn({ sub_runs: makeSubRuns() });
+    expect(hrefs(html)).toEqual([`${PAGE}run_1`]);
+    expect(html).toContain("1 sous-run<");
   });
 
   it("shows its status as the icon alone", () => {
@@ -61,26 +61,15 @@ describe("RunRow — where it leads", () => {
     expect(words).toEqual(['<span class="sr-only">échoué</span>']);
   });
 
-  it("of an agent made to be talked to, counts its runs and no sub-run", () => {
-    const over = {
-      ...continuing(),
-      message_field: "message",
-      sub_runs: makeSubRuns(),
-    };
-    const html = drawn({ ...over, conversation: makeConversation({ total: 3 }) });
-    expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
-    expect(html).toContain("3 runs<");
-    expect(html).not.toContain("sous-run");
-    const alone = drawn({ ...over, conversation: makeConversation({ total: 1 }) });
-    expect(hrefs(alone)).toEqual(hrefs(html));
-    expect(alone).not.toContain("1 run<");
+  it("of a reply, counts the runs below it, and leads to the run it continues too", () => {
+    const html = drawn({ ...continuing(), message_field: "message", sub_runs: makeSubRuns() });
+    expect(hrefs(html)).toEqual([`${PAGE}run_1`, `${PAGE}run_0`]);
+    expect(html).toContain("1 sous-run<");
   });
 
-  it("is unread as long as one of the messages is", () => {
-    const conversation = (unread: boolean) => makeConversation({ unread });
-    expect(drawn({ unread: false, conversation: conversation(true) })).toContain(DOT);
-    expect(drawn({ unread: true, conversation: null })).toContain(DOT);
-    expect(drawn({ unread: false, conversation: conversation(false) })).not.toContain(DOT);
+  it("is unread when its run is", () => {
+    expect(drawn({ unread: true })).toContain(DOT);
+    expect(drawn({ unread: false })).not.toContain(DOT);
   });
 });
 

@@ -19,14 +19,20 @@ import {
   ChatConversationMenu,
   ChatPage,
   ChatTransportProvider,
+  ConversationNotFound,
   SelectConversationProvider,
   type AttachTarget,
+  type NewMessage,
   type OpenFile,
   type OpenThreadItem,
   type ReplyTrace,
 } from "@appstrate/module-chat/ui";
 import { bindChatPreferencesUser } from "@appstrate/module-chat/preferences";
-import { useActiveSessionRead } from "@appstrate/module-chat/unread";
+import {
+  spacesOfConversation,
+  useActiveSessionRead,
+  type AgentConversationRow,
+} from "@appstrate/module-chat/unread";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useAuth } from "../../hooks/use-auth";
 import { useInAppLinks } from "../../hooks/use-in-app-links";
@@ -35,9 +41,10 @@ import { useFileImageSrc } from "../../hooks/use-files";
 import { useReachableSpaceLink } from "../../hooks/use-can-reach";
 import { useChatPath, useOrgPath, useStudioPath, useStudioSpace } from "../../hooks/use-scope";
 import { useReachablePackageLink } from "../../hooks/use-sheet-opens";
-import { ALL_SPACES, runRest } from "../../lib/addresses";
+import { ALL_SPACES, chatAgentRest, runRest, startAgentOf, startRunOf } from "../../lib/addresses";
 import { useRowSpaceGrants } from "../../hooks/use-permissions";
 import { NotFoundPage } from "../../components/route-gate";
+import { RenameModal } from "../../components/rename-modal";
 import { ResourceErrorState } from "../../components/page-states";
 import { ChatConversationSkeleton } from "../../components/loading-skeletons";
 import { formatBytes } from "../../lib/format-bytes";
@@ -55,12 +62,17 @@ import {
 import { useConversationContextViews } from "./use-conversation-tabs";
 import { ConversationContextToggle, ConversationSidebar } from "./conversation-sidebar";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
+import { AgentConversation } from "./agent-conversation";
+import { AgentConversationStart, AgentConversationWith } from "./agent-conversation-start";
 import { ChatTitleCrumb } from "./chat-title-crumb";
 import { RunningAgentsBand } from "./running-agents-band";
 import { ProposalCard } from "./proposal-card";
 import { renderSpaces } from "./render-spaces";
+import { useAgentConversations, useConversationAgentName } from "./use-agent-conversations";
 import { useConversationScope } from "./use-conversation-scope";
 import { useReplyFiles } from "./use-conversation-lists";
+import { useNewConversation } from "./use-new-conversation";
+import { useRecipientChoice } from "./use-recipient-choice";
 import {
   useChatActingSpaceIds,
   useChatCan,
@@ -93,18 +105,15 @@ export function ChatModulePage() {
   const navigate = useNavigate();
   const followLink = useInAppLinks();
   const chat = useChatPath();
+  const studio = useStudioPath();
   // Context starts closed on every viewport. Selecting a context tab or opening
   // something of the thread expands it through the reducer's single action path.
   const [sidebarState, dispatchSidebar] = useReducer(
     conversationSidebarReducer,
     INITIAL_CONVERSATION_SIDEBAR_STATE,
   );
-  // `location.key` is unique per history entry. The chat mints a fresh
-  // conversation id whenever it changes (a new-chat navigation: "+", the nav
-  // link, or deleting the active one), so a brand-new conversation is created
-  // lazily on its first message (ChatGPT-style) without ever resurfacing the
-  // previous one on a bare `…/chat`.
   const location = useLocation();
+  const here = location.pathname + location.search;
   // A conversation picked in the shell's list arrives as a URL change only (the
   // list lives in the layout, above this page): reset the panel the same way
   // the page's own selection does.
@@ -136,18 +145,51 @@ export function ChatModulePage() {
   // the answers speaks the same language too — labels and aria-labels alike.
   const transport = useChatTransport();
   const translate = useChatTranslate();
-  const { t, i18n } = useTranslation("common");
+  // A conversation with an agent draws its runs' words: one still to load would suspend the page.
+  const { t, i18n } = useTranslation(["common", "agents", "settings"]);
   // A conversation outside the address's scope is not found, unless it left it while open: it then
   // follows to « Tous les espaces » (`useConversationScope`).
   const space = useStudioSpace();
-  const { session: conversation, error: conversationError } = useActiveSessionRead(
+  const { session, error: conversationError } = useActiveSessionRead(
     transport,
     conversationId ?? "",
     !!conversationId,
   );
+  // What a conversation with an agent is about to start from, a run or the agent alone: nothing is
+  // stored of it yet.
+  const startRun = conversationId ? null : startRunOf(location.search);
+  const startAgent =
+    conversationId || startRun || !space ? null : startAgentOf(location.search, space);
+  const startKey = startRun ?? (startAgent && `${startAgent.packageId} ${startAgent.spaceId}`);
+  const { assistantId, started, start, firstMessageOf, carried, writeTo } =
+    useNewConversation(startKey);
+  // The one with an agent last on screen, until it is read: just stored, or out of the loaded list
+  // and to be read by itself.
+  const [held, setHeld] = useState<AgentConversationRow | null>(null);
+  if (session?.object === "agent_conversation" && session !== held) setHeld(session);
+  // Read as the new conversation ends: nothing keeps it after.
+  const left = Object.values(started).find((one) => one.conversation.id === conversationId);
+  if (left?.first === "stored" && !session && left.conversation !== held) {
+    setHeld(left.conversation);
+  }
+  const starting = startKey ? started[startKey] : undefined;
+  const conversation =
+    session === undefined
+      ? (starting?.conversation ??
+        (conversationId && held?.id === conversationId ? held : undefined))
+      : session;
+  // Its first message accepted, or failed and stored all the same, as the list alone then says: its
+  // own address takes the place of the one it started at.
+  const failedId = starting?.first === "failed" ? starting.conversation.id : "";
+  const listed = useActiveSessionRead(transport, failedId, false).session;
+  const storedId = starting?.first === "stored" ? starting.conversation.id : listed?.id;
+  useEffect(() => {
+    if (storedId) navigate(chat(storedId), { replace: true });
+  }, [storedId, navigate, chat]);
+  const withAssistant = conversation?.object === "chat_session" ? conversation : null;
   // The agents it launched outlive its turns: what says they go stands on the composer. Memoised,
   // as the thread is (`ChatPageProps.composerBand`).
-  const activeRuns = conversation?.active_runs ?? 0;
+  const activeRuns = withAssistant?.active_runs ?? 0;
   const runningAgents = useMemo(
     () =>
       conversationId && activeRuns > 0 ? (
@@ -160,10 +202,11 @@ export function ChatModulePage() {
       ) : null,
     [conversationId, activeRuns],
   );
-  // Until its spaces are read, a conversation opened cold in a space waits above the thread.
+  // Until it is read, a conversation opened cold waits above the thread: its spaces say whether it is
+  // in scope, and its kind what to draw.
   const { outcome: scopeOutcome, markStarted } = useConversationScope(
     conversationId,
-    conversation === null ? null : conversation?.space_ids,
+    conversation && spacesOfConversation(conversation),
     space,
   );
   useEffect(() => {
@@ -180,6 +223,27 @@ export function ChatModulePage() {
     },
     [navigate, chat, markStarted],
   );
+  const chooseRecipient = (
+    agent: { packageId: string; spaceId: string } | null,
+    message: NewMessage,
+  ) => {
+    const to =
+      agent && space ? studio(chatAgentRest(agent.packageId, agent.spaceId, space)) : chat();
+    if (to === here) return;
+    dispatchSidebar({ type: "conversation-change" });
+    writeTo(to, message);
+  };
+  const { lineFor, step: recipientStep } = useRecipientChoice({
+    enabled: !conversationId && !startRun,
+    arrived: carried !== null,
+    onChoose: chooseRecipient,
+  });
+  const newMessage = useMemo<NewMessage>(
+    () => carried ?? { text: readChatDraft(location.state) ?? "", files: [] },
+    [carried, location.state],
+  );
+  const agentConversations = useAgentConversations();
+  const agentName = useConversationAgentName();
   // What the chat may do is judged over the spaces it acts in, not the working one.
   const can = useChatCan();
   // A call's grant is judged in the space the call acted in.
@@ -248,7 +312,6 @@ export function ChatModulePage() {
   // The addresses the chat asks for: a run or a package opens in the space its call named, the
   // organization's pages in this organization. The chat itself names none (`ChatHost`).
   const reachableLink = useReachableSpaceLink();
-  const studio = useStudioPath();
   const orgHref = useOrgPath();
   const assistantPath = studio("assistant");
   const assistantSettings = useMemo(
@@ -276,7 +339,7 @@ export function ChatModulePage() {
       </>
     );
   }
-  // Until the conversation's spaces are read, its trail and the panel a row opened it with stand.
+  // Until the conversation is read, its trail and the panel a row opened it with stand.
   const pending = scopeOutcome === "pending";
   // The chat's tools (run agents, inspect runs, search…) are served by the
   // `mcp` module, which is a hard peer requirement of `chat` (enforced at
@@ -286,6 +349,77 @@ export function ChatModulePage() {
   // the thread scrolls internally and the composer stays pinned at the bottom.
   // The open conversation's « … » and the context panel's button sit in the shell's header, and the
   // panel beside the page, portaled there for the page's lifetime.
+  if (conversation?.object === "agent_conversation") {
+    return (
+      <ChatTransportProvider value={transport ?? null}>
+        <SelectConversationProvider value={onConversationChange}>
+          <div className="contents" onClick={followLink}>
+            <ChatTitleCrumb
+              conversationId={null}
+              transport={transport}
+              name={
+                starting || conversation.runId === null
+                  ? agentName(conversation.agent)
+                  : agentConversations.nameOf(conversation)
+              }
+            />
+            <AgentConversation
+              key={conversation.id}
+              conversation={conversation}
+              draft={carried}
+              recipient={
+                startAgent
+                  ? lineFor({
+                      packageId: startAgent.packageId,
+                      name: agentName(conversation.agent),
+                      icon: conversation.agent.icon,
+                      color: conversation.agent.color,
+                      spaceId: conversation.spaceId,
+                    })
+                  : undefined
+              }
+              first={starting && firstMessageOf(conversation.id)}
+            />
+            {recipientStep}
+          </div>
+        </SelectConversationProvider>
+      </ChatTransportProvider>
+    );
+  }
+  const notFound = (words?: { title: string; hint: string }) => (
+    <>
+      <ChatTitleCrumb conversationId={null} transport={transport} />
+      <ConversationNotFound
+        t={translate}
+        {...words}
+        canWrite={can("chat:write")}
+        onNew={carried ? () => chooseRecipient(null, carried) : onConversationChange}
+      />
+    </>
+  );
+  if (startRun) {
+    return (
+      <AgentConversationStart
+        key={startRun}
+        runId={startRun}
+        onStart={start}
+        unknown={notFound()}
+      />
+    );
+  }
+  if (startAgent) {
+    return (
+      <AgentConversationWith
+        key={startKey}
+        {...startAgent}
+        onStart={start}
+        unavailable={notFound({
+          title: translate("agentConversation.unavailable.title"),
+          hint: translate("agentConversation.unavailable.hint"),
+        })}
+      />
+    );
+  }
   return (
     <ChatTransportProvider value={transport ?? null}>
       <SelectConversationProvider value={onConversationChange}>
@@ -293,13 +427,17 @@ export function ChatModulePage() {
           <ChatTitleCrumb conversationId={conversationId ?? null} transport={transport} />
           {!pending && (
             <ShellHeaderActions>
-              <ChatConversationMenu
-                activeId={conversationId ?? null}
-                t={translate}
-                can={can}
-                renderSpaces={renderSpaces}
-                contextViews={contextViews}
-              />
+              {withAssistant && (
+                <ChatConversationMenu
+                  session={withAssistant}
+                  t={translate}
+                  can={can}
+                  renderSpaces={renderSpaces}
+                  contextViews={contextViews}
+                  agentConversations={agentConversations}
+                  RenameModal={RenameModal}
+                />
+              )}
               <ConversationContextToggle
                 open={sidebarState.open}
                 activeRuns={activeRuns}
@@ -310,7 +448,7 @@ export function ChatModulePage() {
           <ConversationSidebar
             conversationId={conversationId ?? null}
             title={
-              conversation ? (conversation.title ?? translate("threads.new")) : t("products.chat")
+              withAssistant ? (withAssistant.title ?? translate("threads.new")) : t("products.chat")
             }
             state={sidebarState}
             dispatch={dispatchSidebar}
@@ -321,8 +459,9 @@ export function ChatModulePage() {
             <ChatPage
               transport={transport}
               conversationId={conversationId ?? null}
-              newChatKey={location.key}
-              initialDraft={readChatDraft(location.state)}
+              newConversationId={assistantId}
+              initialDraft={newMessage}
+              recipient={lineFor(null)}
               onConversationChange={onConversationChange}
               composerBand={runningAgents}
               onOpenFile={presentFile}
@@ -354,6 +493,7 @@ export function ChatModulePage() {
               useSpaceLabelOf={useSpaceLabelOf}
             />
           )}
+          {recipientStep}
         </div>
       </SelectConversationProvider>
     </ChatTransportProvider>

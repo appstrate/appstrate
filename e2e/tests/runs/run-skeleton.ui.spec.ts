@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../../fixtures/browser.fixture.ts";
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import { assistantText, mockRunTranscript, userEntry } from "../../helpers/chat-transcript.ts";
-import { conversationRuns, stubRunTree } from "../../helpers/run-tree.ts";
+import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
 import { createAgent } from "../../helpers/seed.ts";
 
 /** As long as the platform's own, which the Overview writes on two lines; `stubRunTree` takes letters. */
@@ -21,14 +21,13 @@ const boxes = (page: Page) =>
       return [x, y, width, height].map(Math.round).join(" ");
     };
     const main = document.querySelector("main")!;
-    const part =
-      main.querySelector("article") ?? main.querySelector("[role=status] [class*=max-w] > div");
+    const message = main.querySelector("article > div, [role=status] [class*=max-w] > div");
     const panel = document.getElementById("run-panel");
     const content = panel?.querySelector("[role=tabpanel]");
     return {
       header: box(main.querySelector("header")),
       toggle: box(document.querySelector("#run-panel-toggle")),
-      message: box(part?.children[0]),
+      message: box(message),
       panel: box(panel),
       tabs: [...(panel?.querySelectorAll("[role=tab]") ?? [])].map(box),
       content: box(content),
@@ -119,7 +118,7 @@ for (const { width, hash, closed = false } of [
 
     // Not before: a list of the sidebar that held the run would have the page drawn from its row.
     runs.push(
-      ...conversationRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
+      ...exchangeRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
     );
     answer();
     await expect(page.locator("main article")).toBeAttached();
@@ -150,7 +149,7 @@ for (const { width, act, kept } of [
     const packageId = `@${browserCtx.org.orgSlug}/assistant`;
     const shared = { spaceId, agent_name: "Assistant", packageId, message_field: "message" };
     runs.push(
-      ...conversationRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
+      ...exchangeRuns(shared, [{ id: RUN_ID, runNumber: 51, input: { message: "Résume" } }]),
     );
     await mockRunTranscript(page, RUN_ID, [userEntry(1, "Résume"), assistantText(2, "Voici.")]);
     let load = () => {};

@@ -10,6 +10,17 @@ export function isDashboardSession(c: Context<AppEnv>): boolean {
   return c.get("authMethod") === "session" && !isInternalDispatch(c.req.raw.headers);
 }
 
+/** Refuses every credential but {@link isDashboardSession}'s. */
+export function assertDashboardSession(c: Context<AppEnv>): void {
+  if (isDashboardSession(c)) return;
+  throw new ApiError({
+    status: 403,
+    code: "dashboard_session_required",
+    title: "Dashboard Session Required",
+    detail: "This is done from the dashboard, signed in as a person.",
+  });
+}
+
 /**
  * Refuses every credential but the dashboard's own cookie session, used by the dashboard itself.
  * What a space lets its agents run, or which organization an account joins, is decided by a
@@ -19,13 +30,6 @@ export function isDashboardSession(c: Context<AppEnv>): boolean {
  * refused too (the routes are also kept out of the MCP catalog).
  */
 export const requireDashboardSession: MiddlewareHandler<AppEnv> = async (c, next) => {
-  if (!isDashboardSession(c)) {
-    throw new ApiError({
-      status: 403,
-      code: "dashboard_session_required",
-      title: "Dashboard Session Required",
-      detail: "This is done from the dashboard, signed in as a person.",
-    });
-  }
+  assertDashboardSession(c);
   return next();
 };
