@@ -190,9 +190,9 @@ the page is its own or not: what the platform wrote to the agent and its routine
 of each run, never here.
 
 - **One list read gives the order, the statuses, the durations, the costs and what is unread**
-  (`exchange_id=<id>`, `useExchange`). It is made again whenever a run of the conversation, or of the tree of one of its messages, moves
-  (`handleSSEMessage`), so it never asks for an input or a result. What was asked and the transcript are
-  read run by run, one screen ahead of the reader.
+  (`exchange_id=<id>`, `useExchange`). It is made again whenever a run of the exchange, or of the tree
+  of one of its runs, moves (`handleSSEMessage`), so it never asks for an input or a result. What was
+  asked and the transcript are read run by run, one screen ahead of the reader.
 - **The page opens once, after that read**: where it opens depends on whether another run follows, so a
   finished run that others may follow waits for it as one that continues another does, and opens on its
   run when it fails. It is also what says that a run above the one shown is unread, which opening this

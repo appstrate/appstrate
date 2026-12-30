@@ -937,10 +937,10 @@ picks a model uses this component.
     alone and « Inline » leaves its room to the name; in a table under 32rem the tile does too. A
     name of some twenty characters is whole down to level 2.
   - **One line is one run**, in every list, a reply included: its status, its duration, its unread dot
-    and, in a table, its cost with its sub-runs (`totalRunCost`). It opens that run's page, or the chat for a message
-    of it (`useRunLineLink`: a list's line goes through it, a link that names one run keeps
-    `useRunPageLink`). A schedule's history unfolds as « Racines » does; the dashboard's rows
-    (`RunRow`) are roots and unfold nothing.
+    and, in a table, its cost with its sub-runs (`totalRunCost`). It opens that run's page, or the
+    chat for a message of it (`useRunLineLink`: a list's line goes through it, a link that names one
+    run keeps `useRunPageLink`). A schedule's history unfolds as « Racines » does; the dashboard's
+    rows (`RunRow`) are roots and unfold nothing.
   - A run that continues another says so at the end of the name's line (`PreviousRunMark`): « Poursuit
     le run #12 », a link of its own to that run, or plain text where no page opens. Under 28rem it is
     its icon and the number, the words then being its name and its tooltip; a deleted run has an icon

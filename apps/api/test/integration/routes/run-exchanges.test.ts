@@ -133,42 +133,6 @@ describe("run exchanges", () => {
     });
   });
 
-  it("refuses `fold`, `in_conversation`, `conversation_id` and the field `conversation`, on every list and the summary", async () => {
-    const { paths } = await everyList();
-    const summary = `${orgRuns()}/summary`;
-    for (const [path, query, param] of [
-      ...[...paths, summary].flatMap((path) =>
-        [
-          ["fold=conversation", "fold"],
-          ["fold=", "fold"],
-          ["in_conversation=true", "in_conversation"],
-          ["in_conversation=", "in_conversation"],
-          ["conversation_id=run_x", "conversation_id"],
-          ["conversation_id=", "conversation_id"],
-        ].map(([query, param]) => [path, query, param]),
-      ),
-      ...paths.flatMap((path) =>
-        ["conversation", "conversation_id"].map((field) => [path, `fields=id,${field}`, "fields"]),
-      ),
-    ]) {
-      const res = await app.request(`${path}?${query}`, { headers: authHeaders(owner) });
-      expect({ path, query, status: res.status }).toEqual({ path, query, status: 400 });
-      expect(await res.json()).toMatchObject({ code: "invalid_request", param });
-    }
-  });
-
-  it("says nothing of a run's whole exchange on its row or its detail", async () => {
-    const opener = await seed();
-    await reply(opener);
-    const [row] = (await list(owner, `/api/runs?id=${opener}`)).data;
-    const res = await app.request(`/api/runs/${opener}`, { headers: authHeaders(owner) });
-    for (const run of [row, await res.json()]) {
-      expect(run).toMatchObject({ id: opener });
-      expect(run).not.toHaveProperty("conversation");
-      expect(run).not.toHaveProperty("conversation_id");
-    }
-  });
-
   describe("exchange_id", () => {
     it("keeps the opener and all that continue it", async () => {
       const { scheduleId, paths } = await everyList();

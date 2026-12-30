@@ -168,13 +168,6 @@ describe("the runs page", () => {
     expect(html).toContain("Les afficher");
   });
 
-  it("shows the whole list on an address that names a filter it does not have", async () => {
-    for (const mode of ["conversation", "task"]) {
-      expect(show(<RunsPage />, `?mode=${mode}`)).toEqual(show(<RunsPage />));
-    }
-    expect((await filtersOf(<RunsPage />)).filter((name) => name.startsWith("Mode"))).toEqual([]);
-  });
-
   it("lists the runs of every space in « Tous les espaces », the team's alone on demand", async () => {
     const across = (search: string) => show(<RunsPage />, search, undefined, { spanning: true });
     const { html, asked } = across("");

@@ -2271,8 +2271,7 @@ async function listRunsWithFilter(
     .orderBy(desc(runs.startedAt), desc(runs.id))
     .limit(limit + 1);
   // `total` counts the whole filtered list (not the part after the cursor); it
-  // and the page are independent reads, issued concurrently. Both are
-  // tenant-indexed; neither is a seq scan.
+  // and the page are independent reads, issued concurrently.
   const [countRows, rows] = await Promise.all([
     db
       .select({ count: count() })

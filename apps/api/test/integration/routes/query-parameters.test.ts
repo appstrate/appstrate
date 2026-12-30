@@ -9,14 +9,25 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, createTestContext, type TestContext } from "../../helpers/auth.ts";
 import { truncateAll } from "../../helpers/db.ts";
-import { seedPackage, seedRun } from "../../helpers/seed.ts";
+import { seedPackage, seedRun, seedSchedule } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 
+interface Seeded {
+  agentId: string;
+  runId: string;
+  scheduleId: string;
+}
+
 /** `[path, a query it answers 200 to]`. */
-const LISTS: Array<(ctx: TestContext, runId: string) => [string, string]> = [
-  (_, runId) => [`/api/runs/${runId}/transcript`, "limit=5&after=0&tool_call_id=call_1"],
-  (_, runId) => [`/api/runs/${runId}/progress`, ""],
+const LISTS: Array<(ctx: TestContext, seeded: Seeded) => [string, string]> = [
+  () => ["/api/runs", "limit=5&exchange_id=run_1"],
+  (ctx) => [`/api/orgs/${ctx.orgId}/runs`, "limit=5&exchange_id=run_1"],
+  (ctx) => [`/api/orgs/${ctx.orgId}/runs/summary`, "exchange_id=run_1"],
+  (_, { agentId }) => [`/api/agents/${agentId}/runs`, "limit=5&exchange_id=run_1"],
+  (_, { scheduleId }) => [`/api/schedules/${scheduleId}/runs`, "limit=5&exchange_id=run_1"],
+  (_, { runId }) => [`/api/runs/${runId}/transcript`, "limit=5&after=0&tool_call_id=call_1"],
+  (_, { runId }) => [`/api/runs/${runId}/progress`, ""],
   () => ["/api/files", "limit=5"],
   (ctx) => [`/api/orgs/${ctx.orgId}/files`, "limit=5"],
   () => ["/api/integrations/calls", "limit=5"],
@@ -32,7 +43,7 @@ const realFetch = globalThis.fetch;
 
 describe("an unknown query parameter", () => {
   let ctx: TestContext;
-  let runId: string;
+  let seeded: Seeded;
 
   beforeEach(async () => {
     await truncateAll();
@@ -44,7 +55,13 @@ describe("an unknown query parameter", () => {
       spaceId: ctx.defaultSpaceId,
       status: "success",
     });
-    runId = run.id;
+    const schedule = await seedSchedule({
+      packageId: agent.id,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+    });
+    seeded = { agentId: agent.id, runId: run.id, scheduleId: schedule.id };
     // The OpenRouter search reads its catalog live.
     globalThis.fetch = (async () => Response.json({ data: [] })) as unknown as typeof fetch;
   });
@@ -55,7 +72,7 @@ describe("an unknown query parameter", () => {
 
   it("is refused by name on every list, which still answers its own", async () => {
     for (const list of LISTS) {
-      const [path, query] = list(ctx, runId);
+      const [path, query] = list(ctx, seeded);
       const answered = await app.request(`${path}?${query}`, { headers: authHeaders(ctx) });
       expect([path, answered.status]).toEqual([path, 200]);
 
