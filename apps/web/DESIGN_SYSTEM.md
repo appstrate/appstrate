@@ -213,8 +213,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   there (its accessible name counts each).
   - Then the trail (the last segment alone on a phone, or once a docked panel leaves the header
     under 576 px, after the tile of a run's agent, whose own parent leaves under 896 px for its name
-    to be read; where it lacks room, the parents are cut first, never below 32 px), the page's
-    controls and, from `md` up, the notification bell.
+    to be read, and which leaves itself under 384 px for the run's number; where it lacks room, the
+    parents are cut first, never below 32 px), the page's controls and, from `md` up, the notification
+    bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
     44 px on touch.

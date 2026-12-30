@@ -310,6 +310,7 @@ test("a reply on the page of a run stores nothing in the chat", async ({
     for (const { width, whole, inWords } of [
       { width: 1280, whole: [name, number, status], inWords: false },
       { width: 390, whole: [number], inWords: false },
+      { width: 360, whole: [number], inWords: false },
       { width: 1440, whole: [name, number, status], inWords: true },
     ]) {
       await page.setViewportSize({ width, height: 900 });
