@@ -56,12 +56,19 @@ function runBlock(
   };
   const call = runCallOf(item)!;
   return (
-    <ChatRunBlock props={{ item, call, open: false, aroundRunning, onOpenChange: () => {} }} />
+    <ChatRunBlock
+      item={item}
+      call={call}
+      open={false}
+      aroundRunning={aroundRunning}
+      onOpenChange={() => {}}
+    />
   );
 }
 
 function conversation(id: string, title: string, unread: boolean): SessionSummary {
   return {
+    object: "chat_session",
     id,
     title,
     unread,
@@ -111,6 +118,8 @@ function renderConversationList(qc: QueryClient, can: (permission: string) => bo
             t={(key) => key}
             can={can}
             renderSpaces={() => null}
+            agentConversations={{ nameOf: ({ id }) => id, runLink: () => null }}
+            RenameModal={() => null}
           />
         </ChatTransportProvider>
       </SidebarProvider>,

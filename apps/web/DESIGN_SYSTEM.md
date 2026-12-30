@@ -212,8 +212,10 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   invitation waiting in the switcher and, below `md`, that of the notification bell the drawer holds
   there (its accessible name counts each).
   - Then the trail (the last segment alone on a phone, or once a docked panel leaves the header
-    under 576 px, after the tile of a run's agent; where it lacks room, the parents are cut first,
-    never below 32 px), the page's controls and, from `md` up, the notification bell.
+    under 576 px, after the tile of a run's agent, whose own parent leaves under 896 px for its name
+    to be read, and which leaves itself under 384 px for the run's number; where it lacks room, the
+    parents are cut first, never below 32 px), the page's controls and, from `md` up, the notification
+    bell.
   - Below `md` the bell leaves the header for the drawer so the page's title keeps the room; the
     header never writes the organization's or the space's name either, the drawer does. Controls are
     44 px on touch.
@@ -407,7 +409,8 @@ leads back to the sheet.
     filled button (Activer) is `<HeaderActionButton primary>`; a deed's icon takes its colour from
     its own `className` (`text-primary`, `text-destructive`). Where the header has no
     room for words, a control is its icon alone (`TOOLBAR_PHONE_ICON`, `TOOLBAR_PHONE_LABEL`), its
-    label still its accessible name.
+    label still its accessible name. A run's way to the chat, beside its deeds, gives its words up
+    first (`TOOLBAR_YIELDING_ICON`), under 672 px: its number and status stay read whole.
   - `DetailBarSkeleton` holds the same places: a tile, the title when a cached row names it, a block
     per pill (`badges`) and per control (`actions`).
 - `PageHeading` with `variant="collection"` titles a level-one page: a list, the dashboard, a
@@ -884,7 +887,9 @@ picks a model uses this component.
      always in reach. A scroll is better than a lost control, and a « … » menu is not the place for
      a dropdown: a control that is the setting (role, share, default) stays in its own column.
   2. **A row is a link.** The cover link stretches over the row; the named link lives in the name
-     cell.
+     cell, around its whole content. A name cell with a link of its own draws the row's itself
+     (`drawsLink`): `CellIdentity` takes it as `link`, and the other one as `aside`, beside it at the
+     end of the name's line, never inside it.
   3. **Columns resize.** Drag the right edge of a head; a double-click gives the column back its
      declared width. The width is kept per table (its `tableId`) in `localStorage`, never goes under
      the declared one, and the table works without it (`stores/column-widths-store.ts`). Fixed-size
@@ -931,17 +936,17 @@ picks a model uses this component.
     is cut, whole on hover, its duration never. On a line under 20rem the pills keep their figures
     alone and « Inline » leaves its room to the name; in a table under 32rem the tile does too. A
     name of some twenty characters is whole down to level 2.
-  - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`;
-    `everyRun` for a read that counts runs and draws none). The line shows the message the API
-    chose, and says of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`)
-    and, from two runs on, their number (`ExchangePill`: « 2 runs »). From the first run on it
-    unfolds nothing and does not count its sub-runs (`isConversationLine`). It opens that run's
-    page, or the chat for a message of it (`useRunLineLink`: a list's line goes through it, a link
-    that names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
-    filter than « Type » (agent, inline).
-  - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
-    an `ExchangePill`; both share their drawing (`RunCountPill`). An inline run has a name and no
-    number.
+  - **One line is one run**, in every list, a reply included: its status, its duration, its unread dot
+    and, in a table, its cost with its sub-runs (`totalRunCost`). It opens that run's page, or the
+    chat for a message of it (`useRunLineLink`: a list's line goes through it, a link that names one
+    run keeps `useRunPageLink`). A schedule's history unfolds as « Racines » does; the dashboard's
+    rows (`RunRow`) are roots and unfold nothing.
+  - A run that continues another says so at the end of the name's line (`PreviousRunMark`): « Poursuit
+    le run #12 », a link of its own to that run, or plain text where no page opens. Under 28rem it is
+    its icon and the number, the words then being its name and its tooltip; a deleted run has an icon
+    of its own. An unfolded sub-run carries it too, a message to the assistant never.
+  - `SubRunsPill` says how many runs are below one, how many failed or still go. An inline run has a
+    name and no number.
     Déclencheur names what launched it, the parent run first (linked), then who, and a dash when
     nothing is recorded; a sub-run unfolded under its parent leaves it blank.
   - `RunLine` is the one line that ties a run to another page.
@@ -951,28 +956,29 @@ picks a model uses this component.
   - A link from there to another run's page opens on the tab the panel shows, on none while it is
     closed: `useRunPageLink` does it, for every link.
 - **A run's Journal** (`run-thread/run-journal.tsx`) is the thread of its exchange over the box to
-  go on with it, on the page itself, in no card and under no toolbar: it alone as it opens, then
-  « Afficher les 2 runs précédents » at the top and « Afficher le run suivant » at the bottom draw one
-  side each, for good: what was drawn stays while the reader moves along the exchange. It is drawn
-  as the chat's exchange and never as a second one: the thread's column (`ThreadColumn`), one
-  `ThreadPart` per run, 32px apart. What one shows of a thread, the other shows, but for the list of
-  « The Journal and the chat », in the chat's section. **Every run is drawn alike**: the selected
-  one, once others are drawn, lies on a pale `primary` tint that takes no room, so that going from
-  one to the other moves nothing; in the light theme the greys and the blue of what lies on it are
-  darker there, for 4.5:1 (`SELECTED_CLASS`). What only one of them would show goes to its Trace.
-  - A part opens on its run's line (`ThreadLine`), at one height: « Run #42 », status, duration. The
-    name of another run is the link that selects it. A run alone in its exchange has no line: the page's header and panel
-    say all it would. One whose exchange holds others has it from the start, drawn alone or not
-    (`conversation.total`), so that nothing comes over it once they are read or shown.
-  - Under it the person's side, `UserTurn`: files, then `UserBubble`. It holds what a person gave and
+  go on with it, on the page itself, in no card and under no toolbar: the whole branch the selected run
+  is on, from its first run to its last. It is drawn as the chat's exchange and never as a second one:
+  the thread's column (`ThreadColumn`), one `ThreadPart` per run, spaced by its two sides alone
+  (`UserTurn`, `AgentTurn`). What one shows of a thread, the other shows, but for the list of « The
+  Journal and the chat », in the chat's section. **Every run is drawn alike**, the selected one and
+  one alone in its exchange included, so that nothing moves from one to the other, nor when another
+  comes. What only one of them would show goes to its Trace.
+  - Which run a part is stands at the right end of the row under its reply, as soon as the exchange is
+    read: its duration once it ended, the status as its icon (`RunStatusMark`), then « Run #42 ». The
+    number is at the edge in every state, so it stays in place as the run ends, and the numbers line
+    up from one run to the next. The name of another
+    run is the link that selects it; the selected one's is in `text-primary` and leads nowhere. On a
+    phone the model is cut first, never the number, and in a row under 320 px « Trace » is its icon
+    alone, here as in the chat. The part's own accessible name is « Run #42 ».
+  - A part opens on the person's side, `UserTurn`: files, then `UserBubble`, then its row
+    (`UserTurnFooter`), with « Copier » when they wrote something. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
     inline run's prompt, or the answer to the question the run above asked (`GivenAnswer`), each
     question muted over what was answered, and who gave it. The input of an agent that names no such
     field is not there: its Trace has it, and the run opens on the agent's side. The run of a chat
     message has no input: what was said is read off its transcript and drawn as the chat draws it
     (`SentMessage`), with nothing on that side when the platform opened the message. A message past its
-    retention is said in words in its place; one the reader's role does not show, once, on the first
-    part.
+    retention is said in words in its place; so are words the reader's role does not show.
   - Then the work, folded, and the answer (`RunWork`), on the column's edge without an icon as in the
     chat, the files, and a failure as an `Alert` where the answer would be, said once. The files come
     once the transcript is read, or could not be, for it not to push them down.
@@ -988,7 +994,7 @@ picks a model uses this component.
     keeps its card in view (`call-cards.tsx`): the package it created, the skill it read, the memory it
     wrote, one line each and nothing to act on.
   - The row under the reply (`TurnFooter`) is always there, at one height, with the model, « Copier »
-    and « Trace » (`TraceButton`) once the run ended, as in the chat: a run alone in its exchange and
+    and « Trace » (`TurnSignature`) once the run ended, as in the chat: a run alone in its exchange and
     one that said nothing have « Trace » too. That of another run selects it. The loader and its clock follow the chat's rule (§ « The
     thread »); until the run's loop opens, that row says « Démarrage… », but for the run of a chat message,
     which starts nothing.
@@ -1005,27 +1011,44 @@ picks a model uses this component.
     that fails reads the run again. « Aller au plus récent » leads back to the card from higher in
     the thread; the questions of the reader's assistant are answered in the chat, by « Répondre » in
     the header.
-  - A gap is said on a rule across the column (`ThreadRule`), above the line of the run that follows
-    it.
+  - A gap is said on a rule across the column (`ThreadRule`), above the run that follows it.
   - The switch « 1 / 2 » (`VersionSwitch` of `packages/ui`, the chat's own) stands under the
-    person's side, a message or an answer, and opens the version chosen itself. It replaces the
-    address, so Back leaves the page; the switch stays where it was on screen, with the focus.
+    person's side, in its row and always in view, for a message or an answer, and opens the version
+    chosen itself. It replaces the address, so Back leaves the page; the switch stays where it was on screen, with the focus.
   - The thread opens on the card of the question its run waits on (its title at the top when it is
-    taller than the view), else at its end when its run goes on, else at the head of its run, or at the
-    top when that run is the first drawn, and where it is when that run's line is already on screen; the
-    reader's own scroll takes over (`createThreadScroll`, the one controller of its scroll). Runs drawn on one side
-    move nothing in view: the line of the run under the button keeps its place, or takes the button's
-    when it is new, room being made under a thread that ends too early for it. The focus of a link that goes away once followed lands on the run opened, on its
-    question first. Until a part comes near the screen its run's line is drawn over the skeletons of its
-    two sides.
+    taller than the view), else at its end, as in the chat. When other runs follow its run, it opens on
+    that run, whose top stands under the top of the screen, with nothing of the row above it, or as high
+    as the end of the thread allows (the thread at its very top for its first run); and where it is when
+    that top is already on screen. `ThreadSkeleton` stands there while the runs of its exchange are read,
+    those it continues and, once it is over, those that may follow it: nothing is drawn before where it
+    opens is known, and it opens once. A first run in progress waits for nothing. The reader's own scroll takes over (`createThreadScroll`,
+    the one controller of its scroll). Until a part comes near the screen its two sides are
+    skeletons, and its row already says which run it is; the runs read above, of any height, move
+    nothing in view. The focus
+    of a link that goes away once followed lands on the run opened, on its question first.
   - While sub-runs of the exchange's last run go, a band at the foot (`running-sub-runs.tsx` over
     `RunningBand`) says how many, the title's own number for that run, on the message box or alone where
     there is none. The thread always keeps the room for it at its end (`ThreadColumn`) and the band lies
     over it: it comes and goes without moving a line.
   - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
-    with an exchange of theirs, whichever of its runs the page is of: the message follows the last one,
-    which a note names while it is not drawn. The note has its row, said or not. A question that waits
-    takes the message as its answer. The page then moves to the new run: what is drawn stays.
+    with an exchange of theirs, whichever of its runs the page is of: the message follows the last one.
+    Its note has its row, said or not. A question that waits takes the message as its answer; one
+    answered by a run that is not in the thread has the note link to that run. The page
+    then moves to the new run: what is drawn stays.
+    - It takes what the agent's input declares at that run's version (`messageFields`): `＋` names the
+      file fields, « Paramètres » holds the others in the launch form's own fields, and a required one
+      without a value stands in the box, a file apart: the agent still has the files of the earlier
+      messages, and the launch takes the message without one. An agent that asks for its message alone
+      has neither button.
+    - Its last row is as tall with its buttons as without: they come once the agent is read.
+    - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings. It is
+      written for one run: once the thread ends on another that neither the reader chose nor this page
+      launched, the note says so, the button names that run and Enter sends nothing.
+    - While the agent's fields cannot be read, nothing leaves and the draft stays: the error stands under
+      the box, with « Réessayer » (`RetryAlert`).
+    - Under it, in a shared space, « Visible par les membres autorisés de l'espace X »
+      (`SpaceReadersNote`), whose icon stands in the header too from 896 px (`SpaceReadersIcon`): those
+      whose role reads everyone's runs there may read what is written. Nothing in a personal space.
   - A table or a code block wider than the column scrolls in its own box.
 - **A run's Trace** (`run-detail/run-trace.tsx`), the last tab of the panel, is all that one run
   recorded, for who looks into it: the same lines, one per entry and never grouped, what the
@@ -1584,6 +1607,14 @@ holds the schedules alone. Which lists show the assistant: `docs/architecture/AS
 The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it cannot import from
 `apps/web`.
 
+The list holds the conversations with the assistant and those with agents, in one order. An agent's row
+has the agent's icon before its name, then the space's tile and its state, on one line. One with no name
+goes by the agent's and its last run's number. Both kinds have the same « … » menu
+(`ConversationActionsMenu`, `thread-list.tsx`): an agent's opens « Ouvrir dans Runs » in place of the
+context panel's views, and says « Retirer du chat » in place of « Supprimer », since its runs stay in
+Runs. Only the assistant's conversations count in the badge of **Chat**: a run left unread is counted by
+**Runs**.
+
 ### The Journal and the chat
 
 What one shows of a thread, the other shows, but for this list:
@@ -1591,10 +1622,12 @@ What one shows of a thread, the other shows, but for this list:
 | Difference                                                                                | Where          | Why                                                                                               |
 | ----------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------- |
 | « sous-run » / « sous-agent »                                                             | Journal / chat | Each page's own word                                                                              |
-| The line « Run #58, status, duration », in an exchange of several runs                    | Journal        | A thread there is made of runs                                                                    |
+| « Run #58 », after its duration and status, at the right end of the row under a reply     | Journal        | A thread there is made of runs                                                                    |
+| The thread opened on a run others follow, the number of the page's in `text-primary`      | Journal        | Its address is that of one run, the chat's that of the conversation                               |
 | An agent's answer in a frame                                                              | Chat           | In a run, the parent agent reads it, not the person                                               |
 | The line saying what the conversation waits for, under the last reply                     | Chat           | A run does not end before its sub-runs                                                            |
 | The cards that take the conversation up again: a connection to make, a settings proposal  | Chat           | A run holds no connect link (`RUN_TREES.md`) and proposes no settings; nothing there would resume |
+| `＋` names the agent's file fields, « Paramètres » its other fields                       | Journal        | A run takes the input its agent declares; the chat's files go to the reader's space               |
 | « Épingler » on a skill read                                                              | Chat           | A skill is pinned to a conversation                                                               |
 | The tint of the action whose page is open                                                 | Journal        | The page beside it holds several runs; the chat's panel leads back with « Voir dans le fil »      |
 | The way to the Trace: « Trace » under a reply, the panel's tab                            | Chat / Journal | The chat's Trace holds every reply, a run's its own                                               |
@@ -1602,13 +1635,66 @@ What one shows of a thread, the other shows, but for this list:
 | In the Trace, the system instructions                                                     | Journal        | A message's run records none                                                                      |
 | « Supprimer » on a memory written                                                         | Chat           | The memory is the person's own; a run's is its agent's, managed on the agent's page               |
 
+A conversation with an agent is one thread in two places: the chat page draws it
+(`modules/chat/agent-conversation.tsx`) with the run page's own thread, box and panel, so none of the
+« Chat » lines above holds for it. The place alone changes this:
+
+|                               | In the chat                                              | On the run page                                                            |
+| ----------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                   |
+| Sidebar                       | The list of conversations                                | The Studio's                                                               |
+| Opens on                      | Its end                                                  | Its end, or the run of the address when others follow it                   |
+| Ends on                       | Its last message                                         | The last run under the address's, whoever sent it                          |
+| Versions                      | None: it is one branch                                   | « 1 / 2 »                                                                  |
+| Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                               |
+| « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                                 |
+| « Relancer »                  | Under the last message, if its run never started: no box | In the header, once the run ended                                          |
+| The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le Chat » on a message of it, else « Discuter dans le Chat » |
+
+« Discuter dans le Chat », on a run's page, leads to `chat?run=<id>` (`agent-conversation-start.tsx`): the
+same page, on the branch that ends on that run, titled by the agent's name, with nothing in its « … » but
+its space. Nothing is stored before its first message is accepted; the conversation's own address then
+takes the place of that one, and nothing on screen is drawn again.
+
+« Relancer » in the chat (`message-rerun.tsx`) sends the same message again at one click, with no form: to
+reword it, the reader goes through « Ouvrir dans Runs ». Refused, it is disabled with the reason, in the
+words of the run's page (`useRerun`).
+
+**A new conversation has a recipient**, on the line « À : » at the head of its box (`recipient-line.tsx`):
+« Mon assistant », or an agent with its icon. It opens a searched list, the assistant first, then the
+agents by name; in « Tous les espaces » each has the tiles of its spaces, and the line names the space of
+the agent chosen. With no agent to offer, there is no line; when the agents could not be read, it stays, and
+the list says so with « Réessayer » (`RetryAlert`).
+
+- Choosing one changes the address (`chat?agent=<id>`, with `&space=<id>` in « Tous les espaces »), which a
+  reload keeps. An agent offered in several spaces asks for one first (`useMessageSpace`, §9), in the words
+  « Discuter avec “…” dans quel espace ? »; the step closed without an answer changes nothing.
+- The text and the files go along, the fields of the agent left do not. What was named with `/` becomes its
+  plain name. A file stays in the box, said not to be sent, until it has a field that takes it.
+- Before the first message, the agent's icon, name and description stand over the box, laid out as the
+  assistant's greeting (`AgentWelcomeFrame`), and the readers' line under it. The box asks for the
+  required files too, since no message gave them before. It has no `/`, tools nor model.
+- An agent its reader cannot write to there is said not to be available, with « Nouvelle conversation » in
+  place of the box: the page never falls back on the assistant.
+- The line goes once the first message is accepted: a conversation keeps its agent.
+
+The « Actions » menu of an agent's page has « Discuter dans le Chat » too (`use-agent-actions.tsx`), after
+« Lancer avec options… »: the address a choice in the line gives, the space asked in the same step.
+It is absent where the agent cannot be written to. « Lancer » stays the page's one button.
+
+In the chat, the box takes the focus as the assistant's does, once, when a conversation opens or starts.
+The thread goes to its end for what its reader sends; a run that comes from elsewhere moves nothing.
+
 ### The thread
 
 A reply is drawn by the run Journal's own renderer (`ChatReply`, `chat-reply.tsx`, over
 `transcriptBlocks` and `blockRenderer` of `@appstrate/ui/transcript`): one rule for activities,
-steps and runs in the chat and the Journal, the chat filling only its slots (its texts through
-assistant-ui's markdown, its call lines opening the context panel, its breakouts, its runs). What
-the assistant does between two texts is ONE line (`ActivityGroup`,
+steps and runs in the chat and the Journal, the chat filling only its slots (its call lines opening
+the context panel, its breakouts, its runs). What the model writes is drawn by one component,
+`ModelText` (`@appstrate/ui/transcript/model-text`), in the app's `Markdown`: what is there at first
+at once, what comes after typed a few characters a frame, whole under reduced motion. It opens the
+files its host lists (`TranscriptFilesContext`): the conversation's in the chat, the run's own in the
+Journal. What the assistant does between two texts is ONE line (`ActivityGroup`,
 `@appstrate/ui/transcript/activity-group`, drawn with the primitives of `activity-line.tsx`): its
 reasoning and its tool calls are a group from the first step on, folded from one call on, so a
 second call changes nothing but the label.
@@ -1647,16 +1733,19 @@ as it counts or leaves. The clock is the turn's, not the step's: an entry carrie
 Under a reply stands ONE row (`TurnFooter`, `@appstrate/ui/transcript/turn-footer`), at one height
 from the reply's first frame to its last. While the turn runs it holds `WorkingStatus`, the turn's
 only status region: the loader when it stands there, else nothing to see; assistive tech hears the
-step in progress there, wherever the loader is. Settled, the row holds the model that answered,
-« Copier » and « Trace » (`TraceButton`), which opens the panel's Trace on that reply and is tinted
-while it is open there (`useReplyTrace`). So the end of a turn moves nothing.
+step in progress there, wherever the loader is. Settled, the row holds `TurnSignature`: the model that
+answered, « Copier » when the reply says something, and « Trace », which opens the panel's Trace on that
+reply and is tinted while it is open there (`useReplyTrace`). So the end of a turn moves nothing. Under
+the person's message stands `UserTurnFooter`: « Copier », « Modifier » and « Réessayer », then the
+versions. The run Journal draws both rows with the same components, without « Modifier » nor
+« Réessayer », and waits with the same `ExchangeSkeleton` (`@appstrate/ui/transcript/turn-skeleton`).
 
 When the assistant goes on by itself, on ended agents or on the answer to a change it proposed, the
 two replies read as one. The row of the first stays, at its height, and says why (« Reprise ·
 Rédacteur · succès », « Reprise · Réponse à la modification ») in place of the model: the
 last reply signs for all, unless another model answered it. While the conversation waits for its
 agents, « L’assistant reprendra quand l’agent aura terminé. » stands where the row to come will. A
-run's Journal has no such line: each run there has its own line and signs for itself.
+run's Journal has no such line: each run there says which it is and signs for itself.
 
 Opened, a group without a call is the text of each of its reasonings (`ReasoningText`) under its
 line, with no second line repeating the label; from its first call on it is a rail of steps of the
@@ -1830,7 +1919,10 @@ The run page's (`run-detail/run-panel.tsx`) has three tabs, named by the address
 left it, on the Overview at first; on a phone it starts closed. An address that names a tab opens it
 without changing that choice, and once it has slid out the address names none. Its pages are a line
 of the Trace and a file; the address of a line opens its page, unless the link asks for the
-line alone (`RunPageState`). A line takes the place of the one shown: the band stays, with the focus.
+line alone (`RunPageState`). The usage of the Overview says what the run cost, then with its sub-runs,
+then « Coût de la conversation »: every run of the thread shown with its sub-runs, whichever is
+selected, once the thread holds two (`spendOfTurns`). The chat's panel of an agent conversation says
+the same. A line takes the place of the one shown: the band stays, with the focus.
 `RunPanelFrame` is its frame, the skeleton's too: the panel is drawn from the first frame when it
 will be open, with the blocks of the tab it opens on.
 

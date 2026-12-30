@@ -1,52 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
-import type { EnrichedRun } from "@appstrate/shared-types";
-import { useExchange, type MessageRun } from "../../hooks/use-run-conversation";
-import { conversationThread, type ConversationTurn } from "../../lib/conversation-thread";
+import type { Exchange, MessageRun } from "../../hooks/use-run-exchange";
+import { branchTo, conversationThread, type ConversationTurn } from "../../lib/conversation-thread";
 import { useDrawnEnd, useHeldEnd } from "./thread-drafts";
 
+/** What is drawn of an exchange until it is known: its run alone. What it continues may be missing. */
+const alone = ({ runs: [run] }: Exchange): ConversationTurn<MessageRun>[] => [
+  { message: run!, gap: null, choices: [run!] },
+];
+
 /**
- * The branch `run` is on in its exchange, from the first run to the last (`turns`), and what of it is
- * drawn (`start` to `end`): `run` alone as the page opens, then all there is between the runs shown.
- * `moved`: what is written would go after another run than the one it was written for.
+ * The branch of `exchange` its run `on` is on, from the first run to the `last`. `moved`: what is
+ * written would go after another run than the one it was written for.
  */
-export function useThread(run: EnrichedRun) {
-  const exchange = useExchange(run);
-  const held = useHeldEnd(exchange.runs);
+export function useThread(exchange: Exchange, on: string) {
+  const { runs, known } = exchange;
+  const branchOf = (id: string) => conversationThread(runs, id);
+  const held = useHeldEnd(runs);
   const has = (branch: ConversationTurn<MessageRun>[], id: string) =>
     branch.some(({ message }) => message.id === id);
-  // What it continues is missing from a list that was read, never for want of one.
-  let turns: ConversationTurn<MessageRun>[] = [{ message: run, gap: null, choices: [run] }];
-  if (exchange.known) {
-    turns = conversationThread(exchange.runs, held ?? run.id);
+  let turns = alone(exchange);
+  if (known) {
+    turns = branchOf(held ?? on);
     // The reader went to another branch.
-    if (!has(turns, run.id)) turns = conversationThread(exchange.runs, run.id);
+    if (!has(turns, on)) turns = branchOf(on);
   }
+  const last = turns[turns.length - 1]!.message;
   const moved = useDrawnEnd(
-    exchange.known ? turns[turns.length - 1]!.message.id : null,
-    (end) => has(turns, end),
-    (end) =>
-      exchange.runs.some(({ id }) => id === end) &&
-      !has(conversationThread(exchange.runs, end), run.id),
+    known ? last.id : null,
+    (end) => runs.some(({ id }) => id === end) && !has(branchOf(end), on),
   );
-
-  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set([run.id]));
-  const shown = seen.has(run.id) ? seen : new Set([...seen, run.id]);
-  if (shown !== seen) setSeen(shown);
-  const isShown = turns.map(({ message }) => shown.has(message.id));
-
-  return {
-    ...exchange,
-    turns,
-    moved,
-    /** Its exchange holds no other run: nothing to tell it from. Its own read says so, before theirs. */
-    single: turns.length === 1 && (run.conversation?.total ?? 1) === 1,
-    start: isShown.indexOf(true),
-    end: isShown.lastIndexOf(true) + 1,
-    show: (more: readonly ConversationTurn<MessageRun>[]) =>
-      setSeen(new Set([...shown, ...more.map(({ message }) => message.id)])),
-  };
+  return { ...exchange, turns, last, moved };
 }
 
 export type Thread = ReturnType<typeof useThread>;
+
+/** The branch of `exchange` that ends on its run `last`, and it alone: what a conversation of the chat is. */
+export function useBranch(exchange: Exchange, last: MessageRun): Thread {
+  const { runs, known } = exchange;
+  const turns = known ? branchTo(runs, last.id) : alone(exchange);
+  return { ...exchange, turns, last, moved: useDrawnEnd(known ? last.id : null, () => false) };
+}

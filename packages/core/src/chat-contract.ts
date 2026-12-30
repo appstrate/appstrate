@@ -68,6 +68,22 @@ export interface ChatConversationState {
   pins: Readonly<Record<string, { status: string; chars?: number | null }>>;
 }
 
+/** What the last message of an agent conversation says of it. */
+export interface AgentConversationState {
+  runNumber: number | null;
+  /** That run is not over. */
+  generating: boolean;
+  /** Its person has not read that run. */
+  unread: boolean;
+  /** `packageId` is null once the agent is deleted; `display_name` is then the name it had. */
+  agent: {
+    packageId: string | null;
+    display_name: string | null;
+    icon: string | null;
+    color: string | null;
+  };
+}
+
 /**
  * What a conversation's turn needs in a space to act in it: the turn is the caller's to
  * run (`chat:write`), the conversation stays openable once the space is touched (`chat:read`), and the

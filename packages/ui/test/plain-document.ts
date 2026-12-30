@@ -18,6 +18,9 @@ class PlainNode {
   parentNode: PlainNode | null = null;
   scrollHeight = 0;
   scrollWidth = 0;
+  /** A field's text, and its caret, which stays at the start until it is moved. */
+  value = "";
+  selectionStart = 0;
   constructor(
     readonly ownerDocument: PlainDocument,
     readonly nodeType: number,
@@ -44,6 +47,15 @@ class PlainNode {
   set textContent(text: string) {
     this.childNodes.length = 0;
     if (text) this.appendChild(this.ownerDocument.createTextNode(text));
+  }
+  get defaultValue() {
+    return this.value;
+  }
+  set defaultValue(text: string) {
+    this.value = text;
+  }
+  setSelectionRange(start: number) {
+    this.selectionStart = start;
   }
   setAttribute(name: string, value: string) {
     this.attributes.set(name, String(value));
@@ -83,6 +95,16 @@ class PlainNode {
   scrollIntoView = noop;
   focus = noop;
   getAnimations = () => [];
+  getBoundingClientRect = () => ({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  });
   closest = () => null;
   querySelector = () => null;
   querySelectorAll = () => [];
@@ -91,8 +113,9 @@ class PlainNode {
 
 class PlainDocument {
   readonly nodeType = 9;
-  readonly activeElement = null;
   readonly body = new PlainNode(this, 1, "BODY");
+  /** As a browser says when nothing is focused. */
+  readonly activeElement = this.body;
   readonly documentElement = this.body;
   addEventListener = noop;
   removeEventListener = noop;
@@ -100,14 +123,16 @@ class PlainDocument {
   querySelector = () => null;
   createElement = (name: string) => new PlainNode(this, 1, name.toUpperCase());
   createElementNS = (_: string, name: string) => new PlainNode(this, 1, name);
+  /** Nothing is laid out. */
+  elementFromPoint = (): object | null => null;
   createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));
 }
 
 export type Drawn = HTMLElement &
   Record<string, unknown> & { attributes: ReadonlyMap<string, string> };
 
-/** No layout: no size ever changes. */
-class SilentResizeObserver {
+/** No layout: no size ever changes, and nothing drawn moves another. */
+class SilentObserver {
   observe = noop;
   unobserve = noop;
   disconnect = noop;
@@ -162,8 +187,9 @@ export function installPlainDocument(): () => HTMLElement {
     const { window } = globalThis as { window?: object };
     const installed = {
       ...browser,
-      window: { ...window, ...browser },
-      ResizeObserver: SilentResizeObserver,
+      window: { matchMedia: () => ({ matches: false }), ...window, ...browser },
+      ResizeObserver: SilentObserver,
+      MutationObserver: SilentObserver,
       CSS: { escape: (text: string) => text },
       IS_REACT_ACT_ENVIRONMENT: true,
       // `getAnimations` answers the application's own reads: Base UI's wait for more of a browser.

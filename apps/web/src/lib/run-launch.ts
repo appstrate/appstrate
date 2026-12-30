@@ -18,10 +18,12 @@ export type ConnectionPicks = Record<string, string[]>;
 
 export interface RunLaunch {
   input?: Record<string, unknown>;
-  /** Replay a prior run's persisted input instead of supplying `input`. */
+  /** Replay a prior run, under its persisted input when `input` is absent. */
   rerun_from?: string;
   /** The finished run this one continues. Never beside `rerun_from`, which continues the same run by itself. */
   previous_response_id?: string;
+  /** The conversation of the chat this run is a message of. */
+  agent_conversation_id?: string;
   /** Forwarded as `?version=`; omitted = the API's published-when-exists default. `"draft"` needs `home_writable` (`defaultRunVersion`). */
   version?: string;
   /** Per-integration connection sets chosen for THIS run only (the launch override). */
@@ -38,6 +40,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
     input,
     rerun_from,
     previous_response_id,
+    agent_conversation_id,
     version,
     connectionOverrides,
     modelId,
@@ -57,6 +60,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       ...(input !== undefined ? { input: input as Record<string, never> } : {}),
       ...(rerun_from !== undefined ? { rerun_from } : {}),
       ...(previous_response_id !== undefined ? { previous_response_id } : {}),
+      ...(agent_conversation_id !== undefined ? { agent_conversation_id } : {}),
       ...(connectionOverrides !== undefined ? { connection_overrides: connectionOverrides } : {}),
       ...(modelId !== undefined ? { modelId } : {}),
       ...(generation !== undefined ? { generation } : {}),
@@ -126,18 +130,15 @@ export const gaveAnswer = (run: Pick<EnrichedRun, "previous_run">): boolean =>
   run.previous_run?.status === "input_required";
 
 /**
- * « Relancer »: the definition `run` executed, as far as this caller may replay it, after the run it
- * continued. `input`: what the reader reviewed; `null` when they may not, and the server replays the
- * run's own.
+ * « Relancer »: the definition `run` executed, as far as this caller may replay it. `input`: what the
+ * reader reviewed; left out when they may not, and the server replays the run's own.
  */
 export function replayLaunch(
-  run: Pick<EnrichedRun, "id" | "version_ref" | "previous_response_id">,
+  run: Pick<EnrichedRun, "id" | "version_ref">,
   homeWritable: boolean | undefined,
-  input: Record<string, unknown> | null,
+  input?: Record<string, unknown>,
 ): RunLaunch {
-  const version = replayVersion(run.version_ref, homeWritable);
-  if (!input) return { rerun_from: run.id, version };
-  return { input, version, previous_response_id: run.previous_response_id ?? undefined };
+  return { rerun_from: run.id, input, version: replayVersion(run.version_ref, homeWritable) };
 }
 
 export interface LaunchRefusal {

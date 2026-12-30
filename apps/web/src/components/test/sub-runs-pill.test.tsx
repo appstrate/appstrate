@@ -33,9 +33,7 @@ describe("SubRunsPill", () => {
   });
 
   it("keeps the figures alone in a narrow container beside a name", () => {
-    const html = render(
-      <SubRunsPill subRuns={makeSubRuns({ total: 5, failed: 1 })} beside="short" />,
-    );
+    const html = render(<SubRunsPill subRuns={makeSubRuns({ total: 5, failed: 1 })} compact />);
     expect(html).toContain('<span class="@xs:hidden"> · 1</span>');
     expect(html).toContain('<span class="hidden @xs:inline"> · 1 échec</span>');
     expect(html).toContain('<span class="sr-only">5 sous-runs, 1 échec</span>');

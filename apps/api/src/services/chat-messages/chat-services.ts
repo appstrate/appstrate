@@ -15,6 +15,7 @@ import { turnUsesDrafts } from "@appstrate/shared-types/chat/turn-permissions";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { logger } from "../../lib/logger.ts";
 import type { AppEnv } from "../../types/index.ts";
+import { agentConversationStates } from "../agent-conversations.ts";
 import { connectAppstrateMcp } from "../run-loop/tool-sources/appstrate-client.ts";
 import { listServedEntries, NOTHING_WITHHELD } from "../state/transcript.ts";
 import { authorOfRequest } from "./author.ts";
@@ -114,6 +115,7 @@ export const chatMessageServices: PlatformServices["chatMessages"] = {
   },
   showVersion: (orgId, sessionId, choice) => showVersion({ orgId, sessionId }, choice),
   states: conversationStates,
+  agentConversationStates,
   judgeModelChoice,
   replyOrigin: (c, orgId, runId) => replyOrigin(c as Context<AppEnv>, orgId, runId),
   runStatusChanged: async ({ orgId, runId, status, messageSessionId }) => {

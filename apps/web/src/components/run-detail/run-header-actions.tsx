@@ -3,13 +3,18 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { MessageSquare, Play, Reply, Square } from "lucide-react";
-import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
+import {
+  TOOLBAR_PHONE_ICON,
+  TOOLBAR_PHONE_LABEL,
+  TOOLBAR_YIELDING_ICON,
+  TOOLBAR_YIELDING_LABEL,
+} from "../../lib/toolbar-button";
 import { DisabledReasonTooltip } from "../disabled-reason-tooltip";
 import { HeaderActionButton } from "../header-action-button";
 
 /** A run's deeds in its page's header: each its icon alone where the header has no room for words. */
 export function RunHeaderActions({
-  conversationHref,
+  toChat,
   onReply,
   replyPending,
   canRerun,
@@ -20,8 +25,8 @@ export function RunHeaderActions({
   onRerun,
   onCancel,
 }: {
-  /** The chat the run is a message of; absent for any other run. */
-  conversationHref?: string;
+  /** The way to the conversation the run is a message of, or to the one it may start. */
+  toChat?: { href: string; label: string } | undefined;
   /** Continues the run in a conversation; absent where the reader may not. */
   onReply: (() => void) | undefined;
   replyPending: boolean;
@@ -38,14 +43,14 @@ export function RunHeaderActions({
 
   return (
     <>
-      {conversationHref && (
+      {toChat && (
         <HeaderActionButton
-          className={TOOLBAR_PHONE_ICON}
-          title={t("run.openConversation")}
-          render={<Link to={conversationHref} />}
+          className={TOOLBAR_YIELDING_ICON}
+          title={toChat.label}
+          render={<Link to={toChat.href} />}
         >
           <MessageSquare />
-          <span className={TOOLBAR_PHONE_LABEL}>{t("run.openConversation")}</span>
+          <span className={TOOLBAR_YIELDING_LABEL}>{toChat.label}</span>
         </HeaderActionButton>
       )}
       {onReply && (

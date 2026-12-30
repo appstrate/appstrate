@@ -4,7 +4,7 @@
 /**
  * 0078 — a chat message is a run (#2863): every stored turn of every conversation becomes one
  * finished run of its author's personal assistant, which is created when they have none. Run after
- * drizzle `0151` and scripts `0074` and `0076`, the platform STOPPED, `pg_dump` first: the former
+ * drizzle `0155` and scripts `0074` and `0076`, the platform STOPPED, `pg_dump` first: the former
  * release does not read a converted conversation, so going back means restoring that dump.
  *
  *   set -a && . ./.env && set +a && \
@@ -96,7 +96,7 @@ interface Conversation {
   skillStatus: Record<string, ChatSkillStatusEntry>;
   /** Set when messages were already converted: the rest of the conversation continues them. */
   headRunId: string | null;
-  headConversationId: string | null;
+  headExchangeId: string | null;
 }
 
 interface StoredTurn {
@@ -157,7 +157,7 @@ function readers(toRows: ToRows, turnsNotRuns: SQL, conversionAwaited: SQL) {
           p.id AS "assistantId", p.draft_manifest ->> 'display_name' AS "assistantName",
           s.active_stream_id AS "activeTurn", s.turn_choices AS choices,
           s.skill_status AS "skillStatus", s.head_run_id AS "headRunId",
-          head.conversation_id AS "headConversationId"
+          head.exchange_id AS "headExchangeId"
         FROM chat_sessions s
         LEFT JOIN spaces sp ON sp.org_id = s.org_id AND sp.owner_user_id = s.user_id
         LEFT JOIN packages p ON p.id = sp.assistant_package_id
@@ -400,9 +400,9 @@ export async function runConversationsToRuns(options: {
   out(await describeDatabaseTarget());
   const { migrated } = await one<{ migrated: boolean }>(
     sql`SELECT EXISTS (SELECT 1 FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'runs' AND column_name = 'message_session_id') AS migrated`,
+      WHERE table_schema = 'public' AND table_name = 'runs' AND column_name = 'exchange_id') AS migrated`,
   );
-  if (!migrated) throw new Error("migration 0151 is not applied: run the migrations first");
+  if (!migrated) throw new Error("migration 0155 is not applied: run the migrations first");
   for (const entry of PENDING_DATA_SCRIPTS.filter((entry) => EARLIER.includes(entry.script))) {
     const pending = await entry.pending(db);
     if (pending > 0) throw new Error(`run ${entry.script} first: it has ${pending} rows to fix`);
@@ -585,7 +585,7 @@ export async function runConversationsToRuns(options: {
       ...(Object.keys(pins).length > 0 && { pins }),
     };
     let previousRunId = conversation.headRunId;
-    let conversationId = previousRunId && (conversation.headConversationId ?? previousRunId);
+    let exchangeId = previousRunId && (conversation.headExchangeId ?? previousRunId);
     const values = plan.turns.map((turn): typeof runs.$inferInsert => {
       const runId = runIds.get(turn.turnId)!;
       const startedAt = new Date(turn.startedAt);
@@ -603,7 +603,7 @@ export async function runConversationsToRuns(options: {
         ofAssistant: true,
         messageSessionId: id,
         previousRunId,
-        conversationId,
+        exchangeId,
         status: turn.status,
         startedAt,
         completedAt,
@@ -632,7 +632,7 @@ export async function runConversationsToRuns(options: {
         }),
       };
       previousRunId = runId;
-      conversationId ??= runId;
+      exchangeId ??= runId;
       return row;
     });
     for (let at = 0; at < values.length; at += INSERT_ROWS) {

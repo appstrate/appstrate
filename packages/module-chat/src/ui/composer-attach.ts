@@ -13,7 +13,7 @@
 
 import { useComposerAddAttachment } from "@assistant-ui/core/react";
 import { useAui } from "@assistant-ui/react";
-import { attachUnavailableKey } from "./attachment-adapter.ts";
+import { attachUnavailableKey, isTooLarge } from "./attachment-adapter.ts";
 import { useChatHost } from "./runtime-context.ts";
 
 export interface ComposerAttach {
@@ -36,7 +36,11 @@ export function useComposerAttach(): ComposerAttach {
   const add = disabled
     ? null
     : (files: File[]) => {
-        for (const file of files) void addAttachment(file).catch(() => {});
+        // Those it refuses last: a file taken after one clears what is said of it.
+        const refusedLast = [...files].sort(
+          (a, b) => Number(isTooLarge(a)) - Number(isTooLarge(b)),
+        );
+        for (const file of refusedLast) void addAttachment(file).catch(() => {});
       };
   const pick =
     add && !unavailable

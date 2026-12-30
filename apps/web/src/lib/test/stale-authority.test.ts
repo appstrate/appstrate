@@ -35,8 +35,8 @@ const SIGNED_IN = { id: "usr_1", email: "olivia@test.com", emailVerified: true }
 describe("noteStaleAuthority", () => {
   let sessionRefusals: number;
   let now: Mock<typeof Date.now>;
-  // Each test starts a full window after the previous one's last re-read.
-  let clock = 1_000_000;
+  // Each test starts a full window after the last re-read, another file's included.
+  let clock = Date.now();
 
   beforeEach(() => {
     clock += 10 * AUTHORITY_REREAD_INTERVAL_MS;

@@ -17,7 +17,7 @@ import { runs } from "@appstrate/db/schema";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor } from "../lib/actor.ts";
 import { connectOfferPolicyFromRequest } from "../lib/connect-offer-policy.ts";
-import { internalError, invalidRequest } from "../lib/errors.ts";
+import { ApiError, internalError, invalidRequest } from "../lib/errors.ts";
 import { dispatchOrigin } from "../lib/internal-dispatch.ts";
 import { presentOrUndefined } from "../lib/launch-schemas.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
@@ -31,13 +31,17 @@ import { issuingRun } from "../lib/run-bearer.ts";
 import { continuesRun, type runVisibilityFilter } from "../lib/run-visibility.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { getSpaceScope } from "../lib/scope.ts";
+import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { askedVersion, continuedManifest, optionsInForce, type AskedRun } from "./asked-run.ts";
+import { assertSendsInChat, type ConversationMove } from "./agent-conversations.ts";
+import { assistantOwner } from "./assistant/lock.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
 import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
+import { readSettingLevels } from "./package-settings.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
 import { assertAwaits, type AnswerDoor } from "./run-answer.ts";
 import {
@@ -53,6 +57,7 @@ import {
   type LaunchOptions,
   type RunDefinition,
 } from "./run-launch.ts";
+import { agentTakesMessage } from "./run-message.ts";
 import type { ParentScope } from "./run-tree.ts";
 import { apartScope } from "./run-tree-launch.ts";
 import { getRunFull } from "./state/runs.ts";
@@ -106,6 +111,7 @@ interface AgentRunLaunch {
   body: RunRequestBody & {
     rerun_from?: string | undefined;
     previous_response_id?: string | undefined;
+    agent_conversation_id?: string | undefined;
   };
   /** The input, for a route that writes it from what the launched version takes; none for results alone. */
   inputFor?: (agent: LoadedPackage) => Record<string, unknown> | undefined;
@@ -145,6 +151,36 @@ async function requestedContinuation(
   });
 }
 
+/**
+ * The conversation of the caller the launch of `agent`, at the version it runs, is a message of. It
+ * goes only to a run that takes the next message: a launch that names it is refused, any other leaves
+ * it where it is.
+ */
+async function requestedConversation(
+  c: Context<AppEnv>,
+  agent: LoadedPackage,
+  { agent_conversation_id: id, previous_response_id, rerun_from }: AgentRunLaunch["body"],
+): Promise<ConversationMove | undefined> {
+  const lastRunId = rerun_from ?? previous_response_id;
+  if (!isDashboardSession(c) || (id ?? lastRunId) === undefined) return undefined;
+  const [owner, settings] = await Promise.all([
+    assistantOwner(agent.id),
+    readSettingLevels(getSpaceScope(c), agent.id),
+  ]);
+  if (owner !== null || !agentTakesMessage(agent.manifest, settings)) {
+    if (id === undefined) return undefined;
+    throw new ApiError({
+      status: 400,
+      code: "agent_takes_no_message",
+      title: "Agent Takes No Message",
+      detail: `Agent '${agent.id}' takes no message in this space at the version launched`,
+      param: "agent_conversation_id",
+    });
+  }
+  if (id !== undefined) return { id, lastRunId, opens: rerun_from === undefined };
+  return lastRunId === undefined ? undefined : { lastRunId };
+}
+
 /** Launch a saved agent for the request's caller; resolves to the created run and its warnings. */
 export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch) {
   const { agent, version, body, inputFor, launchedBy, application, answer } = launch;
@@ -169,15 +205,20 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
 
   // Same-agent gate for `rerun_from` — replaying another agent's run
   // input is rejected with 409 `rerun_agent_mismatch`.
-  const replayed = await resolveReplayedRun(c, { ...body, input }, agent.id);
+  const replayed = await resolveReplayedRun(c, body.rerun_from, agent.id);
   const previousRunId = body.previous_response_id ?? replayed?.continued?.runId;
   // Replayed without the context it answered, a turn would mean something else.
   if (previousRunId === null) throw previousContextUnavailable(body.rerun_from!);
   const continuation = await requestedContinuation(c, previousRunId, {
     saved: { agent, overrideVersionLabel },
-    again: replayed && eq(runs.id, replayed.runId),
+    // It answers a question again as that run did: under another input, it would be a second answer.
+    again: replayed && input === undefined ? eq(runs.id, replayed.runId) : undefined,
     resends: application !== undefined,
   });
+  // After the run continued, so that one the caller may not continue stays a missing one.
+  if (body.agent_conversation_id !== undefined) {
+    await assertSendsInChat(c, body.previous_response_id);
+  }
   const opening = application
     ? await openingResults(getSpaceScope(c), continuation, application.results)
     : { entries: [] };
@@ -206,15 +247,21 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     connectOffers: connectOfferPolicyFromRequest(c),
     launchSpaces: launchSpacesLookup(c, ["agents:run"], { version, dependencyOverrides }),
   });
+  // Once the agent is judged ready, so that what is wrong with it is said first; before the input is.
+  const conversation = application
+    ? undefined
+    : await requestedConversation(c, effectiveAgent, body);
   const from = requestLaunchedFrom(c);
   // An application is not the person at their screen, whatever it authenticates with.
   const launchedFrom: LaunchedFrom =
     application && !from.byLoop ? { byLoop: false, ceiling: null } : from;
   return launchForRequest(c, launchedFrom, definition, {
     input,
-    replayed: replayed?.input,
+    replayed,
     continuation,
     answer: answer ?? opening.answer ?? replayed?.answer,
+    fromDashboard: !application && isDashboardSession(c),
+    conversation,
     launchedBy,
     // Empty for one that only answers calls: it is the application's to send again all the same.
     clientTools:
@@ -301,17 +348,29 @@ export async function launchAnswer(
   {
     reply,
     connectionOverrides,
-  }: { reply: QuestionReply; connectionOverrides?: ConnectionOverrides },
+    agentConversationId,
+  }: {
+    reply: QuestionReply;
+    connectionOverrides?: ConnectionOverrides;
+    agentConversationId?: string;
+  },
 ) {
   await assertAwaits(db, c.get("orgId"), asked, continuesAs(c));
   const body = { connection_overrides: connectionOverrides, previous_response_id: asked.id };
-  return agent
-    ? launchAgentRun(c, { agent, version: askedVersion(asked), body, answer: reply })
-    : launchInlineRun(
-        c,
-        { ...body, manifest: continuedManifest(asked.manifest), prompt: asked.prompt },
-        reply,
-      );
+  if (agent) {
+    return launchAgentRun(c, {
+      agent,
+      version: askedVersion(asked),
+      body: { ...body, agent_conversation_id: agentConversationId },
+      answer: reply,
+    });
+  }
+  if (agentConversationId !== undefined) await assertSendsInChat(c, asked.id);
+  return launchInlineRun(
+    c,
+    { ...body, manifest: continuedManifest(asked.manifest), prompt: asked.prompt },
+    reply,
+  );
 }
 
 /** The options of `body`, one that carries no information (`{}`, `null`) being absent. */

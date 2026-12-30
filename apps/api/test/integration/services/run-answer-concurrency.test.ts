@@ -7,9 +7,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { chatSessions, notifications, packages, runs } from "@appstrate/db/schema";
-import { toRows } from "@appstrate/db/client";
 import type { ApiError } from "../../../src/lib/errors.ts";
 import type { Actor } from "../../../src/lib/actor.ts";
 import type { SpaceScope } from "../../../src/lib/scope.ts";
@@ -30,7 +29,7 @@ import { createTestContext, memberContext, type TestContext } from "../../helper
 import { PERIOD, seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { messageClaim, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
-import { heldTransactions, quiet, waitsOn } from "../../helpers/pg-locks.ts";
+import { heldTransactions, quiet, waiting, waitsOn } from "../../helpers/pg-locks.ts";
 import { seedAgent, seedEndUser, seedOrgModelProviderKey, seedSpace } from "../../helpers/seed.ts";
 import { describeRequiresPostgres } from "../../helpers/tier.ts";
 
@@ -88,22 +87,6 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
 
   const lockRun = (id: string) => (tx: Pick<typeof db, "select">) =>
     tx.select({ id: runs.id }).from(runs).where(eq(runs.id, id)).for("update");
-  /**
-   * Resolves once `n` transactions wait for a lock, whoever holds it. Of this database: the other test
-   * processes have theirs on the same server.
-   */
-  async function waiting(n: number) {
-    for (let left = 500; left > 0; left -= 1) {
-      const [row] = toRows<{ n: number }>(
-        await db.execute(sql`
-          SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'`),
-      );
-      if (row!.n >= n) return;
-      await Bun.sleep(10);
-    }
-    throw new Error(`${n} transactions never waited`);
-  }
   /** Starts `writers` while the run is held, so that each found it waiting; how each one ended. */
   async function atOnce(...writers: (() => Promise<unknown>)[]): Promise<string[]> {
     const held = await holding(lockRun(asked));

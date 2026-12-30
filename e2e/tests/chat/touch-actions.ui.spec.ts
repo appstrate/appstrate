@@ -64,7 +64,7 @@ test.describe("chat actions on a touchscreen", () => {
     const name = rename.getByRole("textbox", { name: "Nom", exact: true });
     await expect(name).toBeFocused();
     await name.fill("Budget validé");
-    await rename.getByRole("button", { name: "Renommer", exact: true }).tap();
+    await rename.getByRole("button", { name: "Enregistrer", exact: true }).tap();
     const renamed = page.getByRole("button", { name: "Actions de « Budget validé »" });
     await expect(renamed).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath("landscape.png"), animations: "disabled" });

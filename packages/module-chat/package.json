@@ -10,6 +10,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./ui": "./src/ui/index.tsx",
+    "./composer-focus": "./src/ui/composer-focus.ts",
     "./conversation-skeleton": "./src/ui/conversation-skeleton.tsx",
     "./unread": "./src/ui/use-sessions.ts",
     "./chat-commands": "./src/ui/use-chat-commands.ts",
@@ -36,15 +37,12 @@
     "@assistant-ui/core": "^0.3.43",
     "@assistant-ui/react": "^0.15.44",
     "@assistant-ui/react-lexical": "^0.2.25",
-    "@assistant-ui/react-markdown": "^0.14.29",
     "@lexical/history": "^0.54.0",
     "@lexical/plain-text": "^0.54.0",
     "@lexical/react": "^0.54.0",
     "@lexical/utils": "^0.54.0",
     "drizzle-orm": "^0.45.4",
     "lexical": "^0.54.0",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
     "zod": "^4.6.7"
   },
   "peerDependencies": {

@@ -61,6 +61,21 @@ describe("spaceSwitchTarget", () => {
     expect(spaceSwitchTarget(at("/o/acme/s/spc_1/chat"), "all")).toBe("/o/acme/s/all/chat");
   });
 
+  it("leaves the run a conversation was about to start from, which is of one space", () => {
+    const start = at("/o/acme/s/spc_1/chat", "?run=run_1");
+    expect(spaceSwitchTarget(start, "spc_2")).toBe("/o/acme/s/spc_2/chat");
+    expect(spaceSwitchTarget(start, "all")).toBe("/o/acme/s/all/chat?run=run_1");
+  });
+
+  it("keeps the agent a conversation was about to start with where its space still is", () => {
+    const inSpace = at("/o/acme/s/spc_1/chat", "?agent=%40acme%2Fcontrats");
+    const across = at("/o/acme/s/all/chat", "?agent=%40acme%2Fcontrats&space=spc_1");
+    expect(spaceSwitchTarget(inSpace, "all")).toBe(across.pathname + across.search);
+    expect(spaceSwitchTarget(across, "spc_1")).toBe(inSpace.pathname + inSpace.search);
+    expect(spaceSwitchTarget(inSpace, "spc_2")).toBe("/o/acme/s/spc_2/chat");
+    expect(spaceSwitchTarget(across, "spc_2")).toBe("/o/acme/s/spc_2/chat");
+  });
+
   it("keeps My assistant open: it is the same from every space", () => {
     const from = { pathname: "/o/acme/s/spc_1/assistant", search: "", hash: "" };
     expect(spaceSwitchTarget(from, "spc_2")).toBe("/o/acme/s/spc_2/assistant");
@@ -120,12 +135,13 @@ describe("chatScopeOutcome", () => {
     expect(outcome(["spc_b"], "spc_a", true)).toBe("toAll");
   });
 
-  it("waits for the spaces of one opened cold in a space", () => {
+  it("waits for one opened cold, whose kind is unknown wherever it is", () => {
     expect(outcome(undefined, "spc_a", false)).toBe("pending");
+    expect(outcome(undefined, "all", false)).toBe("pending");
   });
 
-  it("does not wait under « Tous les espaces », nor for one the page started or showed here", () => {
-    expect(outcome(undefined, "all", false)).toBe("show");
+  it("does not wait for one the page started or showed here", () => {
+    expect(outcome(undefined, "all", true)).toBe("show");
     expect(outcome(undefined, "spc_a", true)).toBe("show");
   });
 

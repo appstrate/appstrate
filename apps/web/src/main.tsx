@@ -13,6 +13,7 @@ import {
 } from "@appstrate/ui/transcript/transcript-markdown";
 import { appRoutes } from "./routes/session";
 import { TranslatedUiLabels } from "./components/translated-ui-labels";
+import { markdownChunk } from "./components/markdown-chunk";
 import { markdownIn } from "./components/transcript-markdown";
 import { queryClient } from "./lib/query-client";
 import { startAuthBootstrap } from "./hooks/use-auth";
@@ -46,15 +47,16 @@ window.addEventListener("vite:preloadError", (event) => {
 startAuthBootstrap();
 if (sessionExpected()) primeSpaceList(primeOrgList());
 
-// Warm the lazy chat chunk (assistant-ui, react-markdown) in parallel with the
+// Warm the lazy chunks of the chat (assistant-ui, react-markdown) in parallel with the
 // fetches above. Gated on the same flag as the route in `routes/work.tsx`; the config is injected
 // synchronously by the server.
 if (window.__APP_CONFIG__?.features?.chat) {
   warmChunk(() => import("./modules/chat/chat-page"));
+  warmChunk(markdownChunk.load);
 }
 
-// What the model wrote, wherever the app draws a transcript (a run's Journal, the chat and the runs
-// nested in either), in the chat answer's prose.
+// What the model wrote, wherever the app draws a transcript: a run's Journal, the chat and the runs
+// nested in either.
 const transcriptMarkdown = markdownIn(TRANSCRIPT_PROSE_CLASS);
 
 // Wait for the language's namespaces so the UI never flashes raw keys; render anyway on failure.

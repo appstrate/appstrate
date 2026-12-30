@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
+import { SESSION_ID_PATTERN } from "@appstrate/shared-types/chat/session-id";
 import {
   agentNotActiveContent,
   connectionConflictContent,
@@ -184,8 +185,7 @@ const runFilterQueryParameters = [
   spaceIdFilterParameter("runs", "the page is empty (`total: 0`). Composes with `space_kind`"),
   packageIdFilterParameter("runs", "page"),
   { $ref: "#/components/parameters/RunSearch" },
-  { $ref: "#/components/parameters/RunInConversation" },
-  { $ref: "#/components/parameters/RunConversationId" },
+  { $ref: "#/components/parameters/RunExchangeId" },
   { $ref: "#/components/parameters/RunAwaitingAnswer" },
   {
     name: "unread",
@@ -211,7 +211,6 @@ const runListQueryParameters = [
     description:
       'Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it.',
   },
-  { $ref: "#/components/parameters/RunFold" },
   { $ref: "#/components/parameters/RunFields" },
 ];
 
@@ -305,7 +304,7 @@ const runReadResponses = {
           origin_tool_call_id: null,
           root_run_id: null,
           previous_response_id: null,
-          conversation_id: null,
+          exchange_id: null,
           message_session_id: null,
           message_field: null,
           of_assistant: false,
@@ -326,7 +325,6 @@ const runReadResponses = {
           answered: false,
           answered_by_run_id: null,
           sub_runs: null,
-          conversation: null,
         },
       },
     },
@@ -367,7 +365,7 @@ const canonicalRunsPaths = {
         "- an `appfile://file_xxx` reference to an existing file;\n" +
         "- a data URI `data:<mime>;name=<filename>;base64,<payload>` of at most 4 MiB decoded (`name` is optional), the single-call way for JSON-only clients such as MCP.\n\n" +
         "Inline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.\n\n" +
-        "**Replay or continue.** `rerun_from` replays a previous run's input instead of `input`. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n" +
+        "**Replay or continue.** `rerun_from` replays a previous run, under its stored input unless `input` is sent. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n" +
         "**Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.\n\n" +
         "**Bad artifacts refuse the launch.** The bundle is assembled from stored artifacts first, and no run is created on `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid`, `422 bundle_signature_invalid` or `500 bundle_integrity_mismatch`.",
       parameters: [
@@ -410,18 +408,18 @@ const canonicalRunsPaths = {
                 rerun_from: {
                   type: "string",
                   description:
-                    "Id of a run whose stored `input` to replay. Cannot be sent with `input` or `previous_response_id` (`400`).\n\n" +
+                    "Id of a run to replay, under its stored `input`, or under the `input` sent beside it, used whole in its place. Cannot be sent with `previous_response_id` (`400`).\n\n" +
                     "`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\n" +
                     "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
                     "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
                     "A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.\n\n" +
-                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again.",
+                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; `input` is then refused (`409 run_already_answered`), since it would be another answer.",
                 },
                 previous_response_id: {
                   type: "string",
                   minLength: 1,
                   description:
-                    "Id of a finished run of this agent to continue, whatever its status: the new run joins its conversation (`conversation_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
+                    "Id of a finished run of this agent to continue, whatever its status: the new run joins its exchange (`exchange_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
                     KEPT_FROM_ASKING +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n" +
@@ -431,6 +429,19 @@ const canonicalRunsPaths = {
                     "- `409 previous_run_version_mismatch`: this launch resolves to another version than the run's `version_ref`; the message says how to ask for it;\n" +
                     "- `409 previous_run_context_unavailable`: that run, or one it continues, was deleted, has no stored transcript, ran outside the platform or is one the caller may not continue.\n\n" +
                     "The files of earlier turns are given back to the run when the caller may read them. One that cannot be is left out and does not fail the launch.",
+                },
+                agent_conversation_id: {
+                  type: "string",
+                  pattern: SESSION_ID_PATTERN.source,
+                  description:
+                    "This run is a message of that agent conversation, in the caller's chat. The run it goes after is the one of `previous_response_id`, or of `rerun_from`; a first message goes after none.\n" +
+                    "- No conversation has the id, which the caller mints: it is opened on this run, or `404` with `rerun_from`.\n" +
+                    "- A conversation of the caller with an agent, in this space, that ends on the run it goes after: it moves to this run.\n" +
+                    "- Any other of theirs in this space: `409 chat_head_moved`.\n" +
+                    "- Any other conversation: `404`.\n\n" +
+                    "Nothing is launched on a refusal, so the same request sent twice launches one run. Without the field no conversation is opened: one of the caller's that ends on the run continued or replayed moves to the new run, only when the agent still takes a message.\n\n" +
+                    "Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat, and `runs:read`.\n\n" +
+                    "`400 agent_takes_no_message` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant; an agent that is not ready to run is refused for that first, and the input is judged after. `400 invalid_request` when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.",
                 },
                 modelId: {
                   type: "string",
@@ -527,7 +538,7 @@ const canonicalRunsPaths = {
                 origin_tool_call_id: null,
                 root_run_id: null,
                 previous_response_id: null,
-                conversation_id: null,
+                exchange_id: null,
                 message_session_id: null,
                 message_field: null,
                 of_assistant: false,
@@ -548,7 +559,6 @@ const canonicalRunsPaths = {
                 answered: false,
                 answered_by_run_id: null,
                 sub_runs: null,
-                conversation: null,
                 warnings: [],
               },
             },
@@ -558,7 +568,8 @@ const canonicalRunsPaths = {
           description:
             "The launch is refused as written:\n" +
             "- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n" +
-            "- `invalid_request`: `rerun_from` sent with `input` or `previous_response_id`, a malformed file reference, or a dependency override that is neither `draft` nor a version spec;\n" +
+            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;\n" +
+            "- `agent_takes_no_message`: see `agent_conversation_id`;\n" +
             "- `locked_input_field`: the input sets a locked field;\n" +
             "- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n" +
             "- `model_not_configured`, `model_credential_missing`;\n" +
@@ -583,11 +594,11 @@ const canonicalRunsPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it).",
+            "Insufficient permissions — including `draft_not_writable` when `version=draft`, or a `dependency_overrides` entry spelled `draft`, names a package the caller cannot WRITE (the message names it), and `dashboard_session_required` for an `agent_conversation_id` sent by any other credential.",
         },
         "404": {
           description:
-            "`agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).\n\nAlso answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id` is not found.",
+            "`agent_not_found`: the agent is not available in this space. `agent_not_active_in_space`: it is, but switched off; switch it on with `POST /api/spaces/{id}/packages`, or launch it in one of the problem's `active_in_spaces` (reads of the agent still answer `200`, with `active: false`).\n\nAlso answered when nothing is published (`no_published_version`), when `version` matches none, and when `modelId`, a referenced file, or the run named by `rerun_from` or `previous_response_id`, or the conversation of `agent_conversation_id`, is not found.",
           headers: REQUEST_ID_ONLY_HEADERS,
           content: agentNotActiveContent,
         },
@@ -599,6 +610,7 @@ const canonicalRunsPaths = {
             "- `assistant_not_launchable_here`, `assistant_has_no_version`: a personal assistant is launched by its owner, never by a run or a conversation, and has no version to name;\n" +
             "- `rerun_agent_mismatch`, `rerun_inline_input_unavailable`, `run_has_client_tools`: see `rerun_from`;\n" +
             "- `previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_version_mismatch`, `previous_run_context_unavailable`, `run_already_answered`: see `previous_response_id`;\n" +
+            "- `chat_head_moved`: see `agent_conversation_id`;\n" +
             "- `missing_integration_connection`: a declared integration blocks the launch, one `errors[]` item each; a `must_choose_connection` item carries `candidate_connections`. What does not block is a `warnings[]` item of the `201`;\n" +
             "- `model_credential_required`: no connection of the model's configuration serves the caller;\n" +
             "- `sandbox_backend_missing`: the run would carry an integration that runs locally (`@appstrate/sandbox` among them) and this instance has no sandbox backend. A non-required integration the run starts without needs none.",
@@ -664,7 +676,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs for an agent",
       description:
-        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `in_conversation`, `conversation_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; `fold=conversation` lists one row per conversation; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
+        "The runs of one agent in the selected space that the caller may see, newest first. Filter with `status`, `q` (text or run number), `previous_response_id`, `exchange_id` or `awaiting_answer`; add the messages of your own chat conversations with `include_messages`; page with `startingAfter` (20 per page by default). Any other query parameter is a `400`.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -686,10 +698,8 @@ const canonicalRunsPaths = {
         },
         { $ref: "#/components/parameters/RunStatusFilter" },
         { $ref: "#/components/parameters/RunSearch" },
-        { $ref: "#/components/parameters/RunInConversation" },
-        { $ref: "#/components/parameters/RunConversationId" },
+        { $ref: "#/components/parameters/RunExchangeId" },
         { $ref: "#/components/parameters/RunAwaitingAnswer" },
-        { $ref: "#/components/parameters/RunFold" },
         { $ref: "#/components/parameters/RunFields" },
       ],
       responses: {
@@ -840,7 +850,7 @@ const canonicalRunsPaths = {
                   type: "string",
                   minLength: 1,
                   description:
-                    "Id of a finished inline run to continue, whatever its status: the new run joins its conversation (`conversation_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
+                    "Id of a finished inline run to continue, whatever its status: the new run joins its exchange (`exchange_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
                     KEPT_FROM_ASKING +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n" +
@@ -943,7 +953,7 @@ const canonicalRunsPaths = {
                 origin_tool_call_id: null,
                 root_run_id: null,
                 previous_response_id: null,
-                conversation_id: null,
+                exchange_id: null,
                 message_session_id: null,
                 message_field: null,
                 of_assistant: false,
@@ -964,7 +974,6 @@ const canonicalRunsPaths = {
                 answered: false,
                 answered_by_run_id: null,
                 sub_runs: null,
-                conversation: null,
                 inline_manifest: {
                   $schema: "https://schemas.afps.dev/v0/agent.schema.json",
                   name: "@inline/summarize-attached-file",
@@ -1212,7 +1221,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "List runs across the organization's spaces",
       description:
-        "Read-only list of the runs of every space of the organization where the caller reads runs, in one page ordered by start time. Each space contributes what its own role grants there: every run where the caller holds `runs:read-all`, the caller's own runs where they hold `runs:read` only, nothing elsewhere.\n\nEach row carries its `spaceId`; map it to a name with `GET /api/spaces`. `input` follows the row's space: it is `null` on a registered agent's run where the caller lacks `agents:read`. Takes the filters of `GET /api/runs`; any other query parameter is rejected with `400`. A caller who reads runs in no space gets an empty page.\n\n" +
+        "Read-only list of the runs of every space of the organization where the caller reads runs, in one page ordered by start time. Each space contributes what its own role grants there: every run where the caller holds `runs:read-all`, the caller's own runs where they hold `runs:read` only, nothing elsewhere.\n\nEach row carries its `spaceId`; map it to a name with `GET /api/spaces`. `input` follows the row's space: on a registered agent's run, a caller who lacks `agents:read` there receives at most the fields they gave themselves. Takes the filters of `GET /api/runs`; any other query parameter is rejected with `400`. A caller who reads runs in no space gets an empty page.\n\n" +
         ORG_READ_REACH,
       parameters: [{ $ref: "#/components/parameters/OrgIdPath" }, ...runListQueryParameters],
       responses: {
@@ -1306,7 +1315,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Mark a run read",
       description:
-        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the earlier runs of its conversation (`conversation_id`), and the failure notice (`run_failed`) it is the latest run of. The notice of an earlier run stays unread, as do its question while it waits (`run_input_required`), a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
+        "Marks one run read for the caller (read state is per recipient; the dashboard calls it when a finished run is opened), the runs it follows (its `previous_response_id`, then that run's, and so on), and the failure notice (`run_failed`) it is the latest run of. The notice of a run it follows stays unread, as do its question while it waits (`run_input_required`), a notice that counts a later failure and a message its agent sent (`agent_message`), read with `PUT /api/notifications/{id}/read`. Idempotent: a missing run or one the caller holds no read state for is a no-op, always 204.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -1353,7 +1362,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Get a run in any space of the organization",
       description:
-        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: any run with `runs:read-all` there, the caller's own with `runs:read` only. `input` is `null` on a registered agent's run where they lack `agents:read`.\n\nThe run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there.\n\n" +
+        "One run, in whichever space of the organization holds it — `GET /api/runs/{id}` without naming the space, with the same body, the same `?wait` long-poll and the same rule, judged in the run's own space: any run with `runs:read-all` there, the caller's own with `runs:read` only. On a registered agent's run where they lack `agents:read`, `input` holds at most the fields they gave themselves.\n\nThe run carries its `spaceId`; every act on it (cancel, transcript, read state) goes to its single-space route in that space. 404, the same as for an unknown id, for a run in a space the caller does not reach or may not read there.\n\n" +
         ORG_READ_REACH,
       parameters: [
         { $ref: "#/components/parameters/OrgIdPath" },
@@ -1373,7 +1382,7 @@ const canonicalRunsPaths = {
         '**Paging.** Pass `after=<id>` (the last entry id you hold) to read what follows. When more follows, `hasMore` is `true` and a `Link: rel="next"` header points at the next page. Ids increase along a transcript but are not consecutive. The same entries stream live on `GET /api/realtime/transcript?runId=`.\n\n' +
         '**Cuts.** What the assistant wrote is served whole. A tool call\'s `arguments` and `response` are cut at 2 KiB: a longer string, and the longest texts of a longer response, end in `…(truncated, N bytes)`; any other value becomes `{ __truncated: true, reason: "size", bytes, limit, preview }`. Other texts are cut at 64 KiB. A caller given the `system` and `user` messages reads one call whole with `tool_call_id`.\n\n' +
         "**Withheld messages.** The `system` and `user` messages hold the agent's prompt, the task and its input.\n" +
-        "- Without `agents:read` in the run's space they are not served for a registered agent's run, as `input` is `null`. An inline run keeps them.\n" +
+        "- Without `agents:read` in the run's space they are not served for a registered agent's run, not even the fields of `input` the caller gave. An inline run keeps them.\n" +
         "- On a system agent's run nobody is served them, although `input` still is to a reader of agent content.\n" +
         "- A caller not served the `user` message gets no `compaction` steps either, since their summary restates the task.\n\n" +
         "Rate limit: 120 per minute.",
@@ -1647,6 +1656,12 @@ const canonicalRunsPaths = {
                   const: true,
                   description: "The run goes on without an answer.",
                 },
+                agent_conversation_id: {
+                  type: "string",
+                  pattern: SESSION_ID_PATTERN.source,
+                  description:
+                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent takes no message any more, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them.",
+                },
                 connection_overrides: {
                   ...runConnectionOverrides,
                   description:
@@ -1701,7 +1716,7 @@ const canonicalRunsPaths = {
         "403": {
           $ref: "#/components/responses/Forbidden",
           description:
-            "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space` included.",
+            "`run_answer_not_yours`: the caller reads the run, and it waits for somebody else. Otherwise an insufficient permission: `draft_not_writable`, `inline_run_not_allowed_in_space`, `dashboard_session_required` for `agent_conversation_id` included.",
         },
         "404": {
           description:
@@ -1804,7 +1819,7 @@ const canonicalRunsPaths = {
                 origin_tool_call_id: null,
                 root_run_id: null,
                 previous_response_id: null,
-                conversation_id: null,
+                exchange_id: null,
                 message_session_id: null,
                 message_field: null,
                 of_assistant: false,
@@ -1825,7 +1840,6 @@ const canonicalRunsPaths = {
                 answered: false,
                 answered_by_run_id: null,
                 sub_runs: null,
-                conversation: null,
               },
             },
           },

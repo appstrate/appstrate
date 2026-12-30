@@ -34,7 +34,6 @@ describe("RunList", () => {
       .build(queryClient, {
         queryKey: paginatedRunsKeys.list(null, null, {
           endpoint: "/runs",
-          fold: "conversation",
           limit: 25,
         }),
       })

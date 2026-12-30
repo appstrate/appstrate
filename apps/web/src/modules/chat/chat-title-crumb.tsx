@@ -11,7 +11,8 @@
  * it touched are not part of the trail: the conversation's « … » names them.
  *
  * While sessions load a skeleton slot reserves the space; an unknown (deleted) conversation
- * publishes "Chat" alone rather than a made-up name.
+ * publishes "Chat" alone rather than a made-up name. A conversation with an agent is named by its
+ * page (`name`), which may show it before it is stored.
  */
 
 import { useIsFetching } from "@tanstack/react-query";
@@ -26,9 +27,12 @@ import { chatTrailEntries } from "./chat-crumb-title";
 export function ChatTitleCrumb({
   conversationId,
   transport,
+  name,
 }: {
   conversationId: string | null;
   transport?: ChatTransport;
+  /** `null` while it is not known. */
+  name?: string | null;
 }) {
   const { t } = useTranslation(["chat", "common"]);
   const { isLoading } = useSessions(transport);
@@ -42,12 +46,13 @@ export function ChatTitleCrumb({
         { params: { path: { id: conversationId } } },
       ],
     }) > 0;
-  const title = row ? (row.title ?? t("threads.new")) : null;
-  const loading = conversationId !== null && !row && (isLoading || reading);
+  const title = name ?? (row ? (row.title ?? t("threads.new")) : null);
+  const loading =
+    title === null && (name === null || (conversationId !== null && (isLoading || reading)));
 
   useBreadcrumb(chatTrailEntries(t("common:products.chat"), title, loading));
 
-  if (title === null && loading) {
+  if (loading) {
     return (
       <ShellTrailContent>
         <Skeleton className="h-4 w-40" />

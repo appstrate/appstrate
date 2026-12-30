@@ -3,8 +3,8 @@
 /** The `ChatHost` and `ConversationScope` seams, faked for a render, and a row of the list. */
 
 import type { ConversationScope } from "../src/ui/conversation-scope.ts";
-import type { ChatHost } from "../src/ui/runtime-context.ts";
-import type { SessionSummary } from "../src/ui/sessions.ts";
+import type { AgentConversations, ChatHost } from "../src/ui/runtime-context.ts";
+import type { AgentConversationRow, SessionSummary } from "../src/ui/sessions.ts";
 
 /** A host granting everything, acting nowhere, keys echoed: `overrides` set what a test reads. */
 export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
@@ -60,6 +60,7 @@ export function conversationScope(overrides: Partial<ConversationScope> = {}): C
 /** An idle, read conversation of `spc_a`, untitled: `overrides` set what a test reads. */
 export function sessionRow(overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {
+    object: "chat_session",
     id: "chs_1",
     title: null,
     generating: false,
@@ -74,3 +75,28 @@ export function sessionRow(overrides: Partial<SessionSummary> = {}): SessionSumm
     ...overrides,
   };
 }
+
+/** A conversation with an agent, in `spc_a`: `overrides` set what a test reads. */
+export function agentConversationRow(
+  overrides: Partial<AgentConversationRow> = {},
+): AgentConversationRow {
+  return {
+    object: "agent_conversation",
+    id: "chs_9",
+    title: "Contrat Dupont",
+    agent: { packageId: "@acme/reporter", display_name: "Reporter", icon: null, color: null },
+    spaceId: "spc_a",
+    runId: "run_3",
+    runNumber: 3,
+    generating: false,
+    unread: false,
+    updatedAt: "",
+    ...overrides,
+  };
+}
+
+/** What the host says of conversations with agents, whose runs open nowhere here. */
+export const agentConversations: AgentConversations = {
+  nameOf: ({ title, runNumber }) => title ?? `run ${runNumber}`,
+  runLink: () => null,
+};

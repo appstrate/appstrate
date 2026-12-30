@@ -12,7 +12,7 @@ import type { PanelNav } from "../side-panel/panel-page";
 import { createPanelWidth } from "../side-panel/panel-width";
 import { SidePanel } from "../side-panel/side-panel";
 import { SidePanelToggle } from "../side-panel/side-panel-toggle";
-import { useRunTabs, type RunPanel } from "./use-run-panel";
+import { useRunTabs, type RunPanelView } from "./use-run-panel";
 
 const RUN_PANEL_ID = "run-panel";
 
@@ -24,7 +24,7 @@ const pageKey = (page: RunPanelPage) => (page.kind === "file" ? `file:${page.fil
 const isLine = (page: RunPanelPage) => page.kind === "line";
 
 /** The header's button for the closed panel. */
-export function RunPanelToggle({ panel }: { panel: RunPanel }) {
+export function RunPanelToggle({ panel }: { panel: RunPanelView }) {
   const { t } = useTranslation("agents");
   return (
     <SidePanelToggle
@@ -82,7 +82,7 @@ export function RunPanelFrame({
   renderPage,
   children,
 }: {
-  panel: RunPanel;
+  panel: RunPanelView;
   /** The run drawn: another one starts afresh. */
   runId?: string;
   /** A `RunPanelSubject`, for the enlarged panel that covers the header. */

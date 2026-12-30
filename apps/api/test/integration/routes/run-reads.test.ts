@@ -1065,13 +1065,18 @@ describe("Run read state (per-recipient)", () => {
 
   describe("the messages of a conversation", () => {
     let minute: number;
+    /** The exchange of each run, by its id. */
+    let exchanges: Map<string, string>;
     beforeEach(async () => {
       await seedAgent({ id: "@notiforg/talker", orgId: ctx.orgId });
       minute = 0;
+      exchanges = new Map();
     });
 
-    /** A run of the owner's that finished a minute after the one before, told as it is live. */
-    async function finished(row: Partial<Parameters<typeof seedRun>[0]> = {}): Promise<string> {
+    type Row = Partial<Parameters<typeof seedRun>[0]>;
+    /** A run of the owner's, a minute after the one before, in the conversation it continues. */
+    async function started({ previousRunId, ...row }: Row = {}): Promise<string> {
+      const exchangeId = previousRunId && exchanges.get(previousRunId);
       const run = await seedRun({
         packageId: "@notiforg/talker",
         orgId: ctx.orgId,
@@ -1079,10 +1084,19 @@ describe("Run read state (per-recipient)", () => {
         status: "success",
         userId: ctx.user.id,
         startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute++)),
+        previousRunId,
+        exchangeId,
         ...row,
       });
-      await recordRunFinished(scope(), run.id);
+      exchanges.set(run.id, exchangeId ?? run.id);
       return run.id;
+    }
+
+    /** One that finished, told as it is live. */
+    async function finished(row: Row = {}): Promise<string> {
+      const id = await started(row);
+      await recordRunFinished(scope(), id);
+      return id;
     }
 
     async function inChat(): Promise<{ originChatSessionId: string }> {
@@ -1094,34 +1108,29 @@ describe("Run read state (per-recipient)", () => {
     it("reads the earlier ones when a later one finishes, and no other run", async () => {
       const alone = await finished();
       const opener = await finished();
-      const second = await finished({ conversationId: opener });
+      const second = await finished({ previousRunId: opener });
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([second, alone]);
-      const third = await finished({ conversationId: opener });
+      const third = await finished({ previousRunId: second });
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([third, alone]);
     });
 
-    it("leaves a later message unread when an earlier one finishes after it", async () => {
+    it("leaves unread the messages of another branch, whichever finishes or is opened first", async () => {
       const opener = await finished();
-      const long = await seedRun({
-        packageId: "@notiforg/talker",
-        orgId: ctx.orgId,
-        spaceId: ctx.defaultSpaceId,
-        userId: ctx.user.id,
-        conversationId: opener,
-        startedAt: new Date(Date.UTC(2026, 11, 1, 10, minute++)),
-      });
-      const branch = await finished({ conversationId: opener });
-      await recordRunFinished(scope(), long.id);
-      expect(await unreadRunIds(authHeaders(ctx))).toEqual([branch, long.id]);
-      // Opening the latest message reads both.
-      expect(await markRead(authHeaders(ctx), branch)).toBe(204);
+      const long = await started({ previousRunId: opener });
+      const branch = await finished({ previousRunId: opener });
+      const next = await finished({ previousRunId: branch });
+      await recordRunFinished(scope(), long);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([next, long]);
+      expect(await markRead(authHeaders(ctx), next)).toBe(204);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([long]);
+      expect(await markRead(authHeaders(ctx), long)).toBe(204);
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([]);
     });
 
     it("reads with a message those before it, and none after", async () => {
       const opener = await finished();
-      const second = await finished({ conversationId: opener });
-      const third = await finished({ conversationId: opener });
+      const second = await finished({ previousRunId: opener });
+      const third = await finished({ previousRunId: second });
       await db.update(runReads).set({ readAt: null });
       expect(await markRead(authHeaders(ctx), second)).toBe(204);
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([third]);
@@ -1129,7 +1138,7 @@ describe("Run read state (per-recipient)", () => {
 
     it("keeps the failure notice of an earlier message, however that one was read", async () => {
       const failed = await finished({ status: "failed" });
-      const second = await finished({ conversationId: failed });
+      const second = await finished({ previousRunId: failed });
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([second]);
       expect(await bellCount(authHeaders(ctx))).toBe(1);
       expect(await markRead(authHeaders(ctx), second)).toBe(204);
@@ -1142,7 +1151,7 @@ describe("Run read state (per-recipient)", () => {
       const admin = await createTestUser();
       await addOrgMember(ctx.orgId, admin.id, "admin");
       const failed = await finished({ status: "failed", userId: null });
-      await finished({ conversationId: failed, userId: null });
+      await finished({ previousRunId: failed, userId: null });
       expect(await bellCount(authHeaders(ctx))).toBe(1);
       const res = await readAll(authHeaders(ctx));
       // The runs it read: the failed one was read before.
@@ -1153,7 +1162,7 @@ describe("Run read state (per-recipient)", () => {
 
     it("reads the earlier ones when the chat continues it, though that run records nothing", async () => {
       const opener = await finished();
-      const fromChat = await finished({ conversationId: opener, ...(await inChat()) });
+      const fromChat = await finished({ previousRunId: opener, ...(await inChat()) });
       expect(await rowsOf(fromChat)).toHaveLength(0);
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([]);
     });
@@ -1161,7 +1170,7 @@ describe("Run read state (per-recipient)", () => {
     it("leaves them when a run's child continues it: nobody but its parent is told", async () => {
       const lead = await finished();
       const opener = await finished();
-      await finished({ conversationId: opener, rootRunId: lead, originRunId: lead });
+      await finished({ previousRunId: opener, rootRunId: lead, originRunId: lead });
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([opener, lead]);
     });
 
@@ -1169,24 +1178,41 @@ describe("Run read state (per-recipient)", () => {
       const admin = await createTestUser();
       await addOrgMember(ctx.orgId, admin.id, "admin");
       const opener = await finished({ userId: null });
-      const second = await finished({ userId: null, conversationId: opener });
+      const second = await finished({ userId: null, previousRunId: opener });
       for (const headers of [authHeaders(ctx), headersFor(admin)]) {
         expect(await unreadRunIds(headers)).toEqual([second]);
       }
-      const third = await finished({ userId: admin.id, conversationId: opener });
+      const third = await finished({ userId: admin.id, previousRunId: second });
       expect(await unreadRunIds(headersFor(admin))).toEqual([third]);
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([second]);
       expect(await markRead(headersFor(admin), third)).toBe(204);
       expect(await unreadRunIds(authHeaders(ctx))).toEqual([second]);
     });
 
-    it("counts an agent's conversation once in its `unread_count`", async () => {
+    it("counts one in an exchange followed in order, and one for each branch left unread", async () => {
       await seedSpacePackage(ctx.defaultSpaceId, "@notiforg/talker");
+      /** The badge of the space and of the organization, which list what they count, and the agent's. */
+      const counts = async () => {
+        const headers = authHeaders(ctx);
+        const lists = [];
+        for (const path of ["/api/runs", `/api/orgs/${ctx.orgId}/runs`]) {
+          const unread = await app.request(`${path}?unread=true`, { headers });
+          const { data, total } = (await unread.json()) as { data: unknown[]; total: number };
+          expect(data).toHaveLength(total);
+          lists.push(total);
+        }
+        const agents = await app.request("/api/agents", { headers });
+        const { data } = (await agents.json()) as { data: { id: string; unread_count: number }[] };
+        return [...lists, data.find(({ id }) => id === "@notiforg/talker")!.unread_count];
+      };
       const opener = await finished();
-      await finished({ conversationId: opener });
-      const res = await app.request("/api/agents", { headers: authHeaders(ctx) });
-      const { data } = (await res.json()) as { data: { id: string; unread_count: number }[] };
-      expect(data.find((agent) => agent.id === "@notiforg/talker")!.unread_count).toBe(1);
+      const left = await finished({ previousRunId: opener });
+      expect(await counts()).toEqual([1, 1, 1]);
+      const right = await finished({ previousRunId: opener });
+      expect(await counts()).toEqual([2, 2, 2]);
+      expect(await markRead(authHeaders(ctx), right)).toBe(204);
+      expect(await counts()).toEqual([1, 1, 1]);
+      expect(await unreadRunIds(authHeaders(ctx))).toEqual([left]);
     });
   });
 

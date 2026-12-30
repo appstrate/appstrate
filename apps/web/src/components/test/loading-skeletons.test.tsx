@@ -3,6 +3,7 @@
 import { describe, it, expect } from "bun:test";
 import i18n, { i18nReady } from "../../i18n.ts";
 import {
+  AgentWelcomeSkeleton,
   ChatConversationSkeleton,
   ChatPanelSkeleton,
   DashboardBodySkeleton,
@@ -25,6 +26,8 @@ import { render } from "../../test/render.tsx";
 import { ConversationSkeleton } from "@appstrate/module-chat/conversation-skeleton";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { QueryClient } from "@tanstack/react-query";
+import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
+import { agentsKeys } from "../../lib/query-keys.ts";
 import { renderAtAddress } from "../../test/render-at-address.ts";
 import { installThemeEnv } from "../../test/theme-env.ts";
 import { CATALOGUE_KINDS } from "../../lib/catalogue-link.ts";
@@ -64,6 +67,14 @@ describe("loading skeletons", () => {
     expect(drawn[0]).not.toContain("overflow-y-auto");
   });
 
+  it("wait for a new conversation in the shape of who it is with", () => {
+    const at = (path: string) => render(<WorkScopeSkeleton />, { initialEntries: [path] });
+    const tile = "size-10 rounded-[10px]";
+    expect(at("/o/acme/s/spc_1/chat?agent=%40acme%2Fcontrats")).toContain(tile);
+    expect(at("/o/acme/s/all/chat?agent=%40acme%2Fcontrats&space=spc_1")).toContain(tile);
+    expect(at("/o/acme/s/spc_1/chat")).not.toContain(tile);
+  });
+
   it("announce one status and hide their blocks from assistive technology", () => {
     for (const node of [
       <TextSkeleton />,
@@ -73,6 +84,7 @@ describe("loading skeletons", () => {
       <DashboardBodySkeleton />,
       <ChatPanelSkeleton />,
       <ChatConversationSkeleton />,
+      <AgentWelcomeSkeleton spaceId="spc_1" />,
       <SettingsTableSkeleton />,
     ]) {
       const html = render(node);
@@ -228,6 +240,30 @@ describe("loading skeletons", () => {
     const html = render(<ChatPanelSkeleton />);
     expect(html).toContain("h-[46px]");
     expect(html).not.toContain("h-[30px]");
+  });
+
+  it("holds the line of whom a new conversation is for, where there may be an agent to choose", () => {
+    const writes = ["chat:read", "chat:write", "mcp:read"];
+    const writer = [...writes, "agents:read", "agents:run", "runs:read"];
+    const LINE = "desktop-pointer:h-8 flex h-11";
+    const drawn = (permissions: string[], agents?: object[]) => {
+      const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
+      if (agents) queryClient.setQueryData(agentsKeys.list("org_1", "spc_a"), agents);
+      return renderInSpace(<ChatPanelSkeleton />, {
+        queryClient,
+        spanning: false,
+        rest: "chat",
+        readSpace: false,
+      });
+    };
+    const reporter = { id: "@acme/reporter", display_name: "Bilan", is_assistant: false };
+    expect(drawn(writer)).toContain(LINE);
+    expect(drawn(writer, [{ ...reporter, message_space_ids: ["spc_a"] }])).toContain(LINE);
+    expect(drawn(writer, [{ ...reporter, message_space_ids: [] }])).not.toContain(LINE);
+    for (const missing of ["agents:run", "runs:read"]) {
+      expect(drawn(writer.filter((one) => one !== missing))).not.toContain(LINE);
+    }
+    expect(render(<AgentWelcomeSkeleton spaceId="spc_1" />)).toContain(LINE);
   });
 
   it("uses the module's exact conversation wait for the route fallback", () => {

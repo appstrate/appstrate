@@ -76,12 +76,18 @@ function fakeServer(initial: Row | null) {
             : row.pins.map((p) => p.id))
         ).map((id) => row.pins.find((pin) => pin.id === id) ?? { id, status: null, chars: null }),
       };
-      return Response.json({ id: ID, title: null, ...server.row });
+      return Response.json({ object: "chat_session", id: ID, title: null, ...server.row });
     }
     server.reads += 1;
     if (server.holdReads) await new Promise<void>((resolve) => server.waitingReads.push(resolve));
     if (!server.row) throw new Problem(404);
-    return Response.json({ id: ID, title: server.title, messages: [], ...server.row });
+    return Response.json({
+      object: "chat_session",
+      id: ID,
+      title: server.title,
+      messages: [],
+      ...server.row,
+    });
   });
   return { server, transport };
 }

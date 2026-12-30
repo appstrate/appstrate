@@ -300,9 +300,22 @@ export async function readPackageSettingLayers(
   scope: SpaceScope,
   packageId: string,
   executor: DbOrTx = db,
-): Promise<{ space: SpacePackageSettings | null; organization: OrgPackageSettings | null }> {
-  const [row] = await executor
+): Promise<SettingLayers> {
+  const layers = await packageSettingLayers(scope.orgId, [packageId], [scope.spaceId], executor);
+  return layers(packageId, scope.spaceId);
+}
+
+/** {@link readPackageSettingLayers} of each of `packageIds` in each of `spaceIds`, in one query. */
+async function packageSettingLayers(
+  orgId: string,
+  packageIds: readonly string[],
+  spaceIds: readonly string[],
+  executor: DbOrTx = db,
+): Promise<(packageId: string, spaceId: string) => SettingLayers> {
+  const rows = await executor
     .select({
+      packageId: packages.id,
+      spaceId: spaces.id,
       space: {
         packageId: spacePackages.packageId,
         inputSettings: spacePackages.inputSettings,
@@ -323,22 +336,26 @@ export async function readPackageSettingLayers(
       },
     })
     .from(packages)
-    .leftJoin(spacePackages, placementRowJoin(packages.id, scope.spaceId))
-    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, scope.orgId))
-    .where(and(eq(packages.id, packageId), orgOrSystemFilter(scope.orgId)))
-    .limit(1);
-  const space = row?.space?.packageId ? row.space : null;
-  const organization = row?.organization?.packageId ? row.organization : null;
-  return {
-    space: space && {
-      modelId: space.modelId,
-      generationConfig: space.generationConfig,
-      runSize: space.runSize,
-      blockUserConnections: space.blockUserConnections === true,
-      refuseBroaderConnections: space.refuseBroaderConnections === true,
-      ...readInputSettings(space.inputSettings),
-    },
-    organization: organization && orgLayerOf(organization),
+    .innerJoin(spaces, and(eq(spaces.orgId, orgId), inArray(spaces.id, [...spaceIds])))
+    .leftJoin(spacePackages, placementRowJoin(packages.id, spaces.id))
+    .leftJoin(orgPackageSettings, orgSettingsJoin(packages.id, orgId))
+    .where(and(inArray(packages.id, [...packageIds]), orgOrSystemFilter(orgId)));
+  const rowOf = new Map(rows.map((row) => [`${row.packageId} ${row.spaceId}`, row]));
+  return (packageId, spaceId) => {
+    const { space, organization } = rowOf.get(`${packageId} ${spaceId}`) ?? {};
+    return {
+      space: space?.packageId
+        ? {
+            modelId: space.modelId,
+            generationConfig: space.generationConfig,
+            runSize: space.runSize,
+            blockUserConnections: space.blockUserConnections === true,
+            refuseBroaderConnections: space.refuseBroaderConnections === true,
+            ...readInputSettings(space.inputSettings),
+          }
+        : null,
+      organization: organization?.packageId ? orgLayerOf(organization) : null,
+    };
   };
 }
 
@@ -361,7 +378,12 @@ export function orgLayerOf(row: {
   };
 }
 
-type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
+type SettingLayers = {
+  space: SpacePackageSettings | null;
+  organization: OrgPackageSettings | null;
+};
+
+export type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
 /** Both levels at their defaults: what a package nobody configured runs with. */
 export function emptySettingLevels(): SettingLevels {
@@ -373,9 +395,22 @@ export async function readSettingLevels(
   scope: SpaceScope,
   packageId: string,
 ): Promise<SettingLevels> {
-  const { space, organization } = await readPackageSettingLayers(scope, packageId);
+  const levels = await settingLevelsIn(scope.orgId, [packageId], [scope.spaceId]);
+  return levels(packageId, scope.spaceId);
+}
+
+/** {@link readSettingLevels} of each of `packageIds` in each of `spaceIds`, in one query. */
+export async function settingLevelsIn(
+  orgId: string,
+  packageIds: readonly string[],
+  spaceIds: readonly string[],
+): Promise<(packageId: string, spaceId: string) => SettingLevels> {
+  const layers = await packageSettingLayers(orgId, packageIds, spaceIds);
   const empty = emptySettingLevels();
-  return { space: space ?? empty.space, organization: organization ?? empty.organization };
+  return (packageId, spaceId) => {
+    const { space, organization } = layers(packageId, spaceId);
+    return { space: space ?? empty.space, organization: organization ?? empty.organization };
+  };
 }
 
 /** The settings a package runs with in the space; another organization's package yields defaults. */

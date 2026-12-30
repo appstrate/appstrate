@@ -2,11 +2,14 @@
 
 import { focusVersionStep, type VersionStep } from "@appstrate/ui/transcript/version-step";
 
-/** How far from the end still counts as at the end, in px. */
+/** How far from the end a reader who comes down to it is at the end, in px. */
 const AT_END_SLACK = 40;
 
-/** What a reader scrolls with: the wheel, a finger, a key, the bar. */
-const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+/** How long after a scroll the next one is of the same move, in ms. */
+const SAME_MOVE = 150;
+
+/** What stays free over a run the thread opens on, in px: what `AgentTurn` leaves under the row above it. */
+const OVER_RUN = 8;
 
 /**
  * Where the reader stands: at the end, or with an element at a height of what they see. Until it is
@@ -14,22 +17,33 @@ const GESTURES = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
  * (`onScreen`): the header above may grow over it.
  */
 type Stand =
-  "end" | { find: () => Element | null; at: number | "center"; onScreen?: number; or?: "end" };
+  | "end"
+  | {
+      find: () => Element | null;
+      at: number | "center";
+      onScreen?: number;
+      or?: "end";
+    };
 
-/** What of the thread a run holds: its part, its line, the switch between its versions, the card of the question it asked. */
+/** What of the thread a run holds: its part, the switch between its versions, the card of the question it asked. */
 export const threadPartId = (runId: string) => `part-${runId}`;
-export const threadLineId = (runId: string) => `line-${runId}`;
 export const threadVersionsId = (runId: string) => `versions-${runId}`;
 export const threadQuestionId = (runId: string) => `question-${runId}`;
 
 const byId = (id: string) => () => document.getElementById(id);
+const PARTS = `[id^="${threadPartId("")}"]`;
 
-/** What a run opens on: its end, the head of its part, the card of the question it waits on, or its first line. */
-export type ThreadStart = "end" | "head" | "question" | "top";
+/**
+ * What a run opens on: its end, the head of its part, the card of the question it waits on, or the first
+ * line of the thread. `run`: its part under the top of the screen, or as near it as the thread's end
+ * allows, and all that is above when it is the first one.
+ */
+export type ThreadStart = "end" | "head" | "question" | "top" | "run";
 
 /**
  * Scrolls a thread, and nothing else does: it keeps the reader where they stand while what is above
- * loads, unfolds or is measured, and at the end while they stay there. A gesture of theirs moves them.
+ * loads, unfolds or is measured, and at the end while they stay there. Whatever else scrolls it is them:
+ * the wheel, find in page, a screen reader.
  */
 export function createThreadScroll() {
   let scroller: HTMLElement | null = null;
@@ -45,21 +59,31 @@ export function createThreadScroll() {
   let named = false;
   /** The last scroll offset written or seen. */
   let last = 0;
-  /** How far the thread could be scrolled when it was last put in its place. */
-  let reach = 0;
+  /**
+   * Where on the screen something of the thread was at that offset, then each element around it: it goes
+   * away as its text is formatted or its run read, and what held it stays.
+   */
+  let marks: { el: Element; at: number }[] = [];
+  /** How wide the thread was when last put in its place. */
+  let width = 0;
+  /** How long it was before the reader came down, and when they last did: « End » glides to that end. */
+  let length = 0;
+  let down = -Infinity;
   /** What is held keeps its height even where the thread ends too early for it: the room is made. */
   let roomy = false;
-  /** The reader has had a hand on the thread since it was given its place. */
-  let touched = false;
   /** What the listeners were last told. */
   let told = { following: true, away: false };
   const listeners = new Set<() => void>();
 
-  const top = (el: Element) =>
-    el.getBoundingClientRect().top - scroller!.getBoundingClientRect().top;
-  /** The reader left the end, and the question the run waits on is not in view either. */
+  const onScreen = (el: Element) => el.getBoundingClientRect().top;
+  const top = (el: Element) => onScreen(el) - onScreen(scroller!);
+  const columnOf = () => (scroller?.firstElementChild ?? null) as HTMLElement | null;
+  /** The reader left the end, and neither it nor the question the run waits on is in view. */
   const isAway = () => {
     if (!scroller || stand === "end" || stand.or === "end") return false;
+    const column = columnOf();
+    const end = column ? top(column) + column.getBoundingClientRect().height : 0;
+    if (end - scroller.clientHeight < AT_END_SLACK) return false;
     const question = opened?.start === "question" && byId(threadQuestionId(opened.runId))();
     return !question || top(question) >= scroller.clientHeight;
   };
@@ -76,15 +100,15 @@ export function createThreadScroll() {
   };
   /** Has the thread end `height` down at the earliest; its column keeps its size, which is watched. */
   const makeRoom = (height: number) => {
-    const column = scroller?.firstElementChild as HTMLElement | null | undefined;
+    const column = columnOf();
     if (!column) return;
     const room = height - column.getBoundingClientRect().height;
     column.style.marginBottom = room > 0 ? `${room}px` : "";
   };
-  /** {@link take}, until the reader has a hand on the thread again. */
+  /** {@link take}, wherever the thread was scrolled to until now. */
   const place = (next: Stand, room = false) => {
     take(next);
-    touched = false;
+    if (scroller) last = scroller.scrollTop;
     roomy = room;
     if (!room) makeRoom(0);
   };
@@ -98,7 +122,17 @@ export function createThreadScroll() {
       case "question":
         return { find: byId(threadQuestionId(runId)), at: 0, or: "end" };
       case "top":
-        return { find: () => scroller?.firstElementChild ?? null, at: 0 };
+        return { find: columnOf, at: 0 };
+      case "run":
+        return {
+          find: () => {
+            const part = byId(threadPartId(runId))();
+            const first = part && scroller?.querySelector(PARTS) === part;
+            // Its top has nothing over it: the thread stops at its very top.
+            return first ? columnOf() : part;
+          },
+          at: OVER_RUN,
+        };
     }
   };
 
@@ -109,10 +143,10 @@ export function createThreadScroll() {
     return at >= 0 && at + el.getBoundingClientRect().height <= scroller.clientHeight ? at : null;
   };
 
-  /** The line of run `runId` is on screen: the reader has the run before them. */
+  /** The top of run `runId` is on screen: the reader has the run before them. */
   const inView = (runId: string) => {
-    const line = byId(threadLineId(runId))();
-    return !!line && top(line) >= 0 && top(line) < scroller!.clientHeight;
+    const part = byId(threadPartId(runId))();
+    return !!part && top(part) >= 0 && top(part) < scroller!.clientHeight;
   };
 
   /**
@@ -129,50 +163,104 @@ export function createThreadScroll() {
     }
   };
 
+  const mark = (from: Element | null) => {
+    marks = [];
+    for (let el = from; el && el !== scroller; el = el.parentElement) {
+      marks.push({ el, at: onScreen(el) });
+    }
+  };
+  /** How far what is above has pushed what is marked. */
+  const pushed = () => {
+    const left = marks.find(({ el }) => el.isConnected);
+    return left ? onScreen(left.el) - left.at : 0;
+  };
+
+  /** On `el`, where it is now. */
+  const holdElement = (el: Element) => {
+    take({ find: () => el, at: top(el), onScreen: onScreen(el) });
+    mark(el);
+  };
+  const whatIsRead = () => {
+    const { left, top: edge, width } = scroller!.getBoundingClientRect();
+    let el = document.elementFromPoint(left + width / 2, edge + 1);
+    // Between two runs: the next one, which moves with what is above it.
+    if (el && el === columnOf()) el = [...el.children].find((each) => top(each) >= 0) ?? el;
+    return el && el !== scroller && scroller!.contains(el) ? el : null;
+  };
+  const holdWhatIsRead = () => {
+    const el = whatIsRead();
+    if (el) holdElement(el);
+  };
+
   const settle = () => {
     if (!scroller) return;
+    if (stand !== "end" && stand.onScreen !== undefined && !stand.find()?.isConnected) {
+      scroller.scrollTop += pushed();
+      holdWhatIsRead();
+    }
     const el = stand === "end" ? null : stand.find();
     if (stand !== "end" && el?.isConnected) {
       if (stand.onScreen !== undefined) {
-        stand.at = stand.onScreen - scroller.getBoundingClientRect().top;
+        stand.at = stand.onScreen - onScreen(scroller);
       }
       const at =
         stand.at === "center"
           ? Math.max(0, (scroller.clientHeight - el.getBoundingClientRect().height) / 2)
           : stand.at;
-      if (roomy) makeRoom(top(el) + scroller.scrollTop - at + scroller.clientHeight);
+      const from = top(el) + scroller.scrollTop - at;
+      if (roomy) makeRoom(from > 0 ? from + scroller.clientHeight : 0);
       const by = top(el) - at;
       if (Math.abs(by) >= 1) scroller.scrollTop += by;
       if (named) takeFocus(el, true);
       named = false;
     } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
     last = scroller.scrollTop;
-    reach = scroller.scrollHeight - scroller.clientHeight;
+    mark(el?.isConnected ? el : whatIsRead());
+    width = scroller.clientWidth;
+    if (performance.now() - down > SAME_MOVE) length = scroller.scrollHeight;
     tell();
   };
 
-  /** On `el`, where it is now. */
-  const holdElement = (el: Element) =>
-    take({ find: () => el, at: top(el), onScreen: el.getBoundingClientRect().top });
-  const holdWhatIsRead = () => {
-    const { left, top: edge, width } = scroller!.getBoundingClientRect();
-    const el = document.elementFromPoint(left + width / 2, edge + 1);
-    if (el && el !== scroller && scroller!.contains(el)) holdElement(el);
-  };
-
-  const onScroll = () => {
-    const { scrollTop, scrollHeight, clientHeight } = scroller!;
-    if (Math.abs(scrollTop - last) <= 1) return;
-    // The browser pulls the offset back under a content that is shorter for a moment.
-    if (!touched && scrollHeight - clientHeight !== reach) return settle();
+  /** The reader stands where they scrolled to since the thread was last put in its place. */
+  const look = () => {
+    const { scrollTop, scrollHeight, clientHeight, clientWidth } = scroller!;
+    // Its lines wrap anew: the browser may have moved it on the way, by no height that is left to read.
+    if (clientWidth !== width) return;
+    const by = scrollTop - last;
+    const moved = Math.abs(by) >= 1;
+    if (!moved) return;
+    const below = scrollHeight - clientHeight - scrollTop;
+    // The browser moves it too: back to the end of what became shorter, and nowhere else. What is drawn
+    // has its height at once (`WindowedBlocks`), or that end would be further down by now.
+    const pulledBack = by < 0 && below < 1;
     last = scrollTop;
-    if (scrollHeight - scrollTop - clientHeight < AT_END_SLACK) {
-      take("end");
-      touched = false;
-    } else holdWhatIsRead();
+    for (const each of marks) each.at -= by;
+    down = by > 0 ? performance.now() : -Infinity;
+    if (pulledBack) return;
+    // The end they came down to, whatever was written on the way. The room made under a thread is not
+    // its end: what comes there takes it.
+    const above = Math.min(length, scrollHeight) - clientHeight - scrollTop;
+    if (by > 0 && !columnOf()?.style.marginBottom && above < AT_END_SLACK) return take("end");
+    // What was drawn above since then moved them too, and they did not ask for it.
+    const push = pushed();
+    if (Math.abs(push) >= 1) last = scroller!.scrollTop += push;
+    holdWhatIsRead();
   };
-  const onGesture = () => {
-    touched = true;
+  const onScroll = (event: Event) => {
+    look();
+    if (event.target === scroller) return;
+    // A block of the thread that scrolls by itself moves what it shows, not the reader.
+    if (stand !== "end" && stand.onScreen !== undefined) holdWhatIsRead();
+    else mark(whatIsRead());
+  };
+  /** What is drawn between the key and the first move it makes is not where it leads. */
+  const onKey = () => {
+    down = performance.now();
+  };
+  /** Drawn anew, maybe before the scroll that precedes it is told. */
+  const onDrawn = () => {
+    look();
+    settle();
   };
   /** What the reader unfolds stays under their pointer, and away from the end the line they press. */
   const onClick = (event: Event) => {
@@ -184,33 +272,42 @@ export function createThreadScroll() {
     attach(element: HTMLElement) {
       if (element !== attached) opened = null;
       scroller = attached = element;
-      element.addEventListener("scroll", onScroll, { passive: true });
+      last = element.scrollTop;
+      width = element.clientWidth;
+      // Before the rows hear of it, which are drawn at once and move what is under the top.
+      element.addEventListener("scroll", onScroll, { passive: true, capture: true });
       element.addEventListener("click", onClick);
-      for (const name of GESTURES) element.addEventListener(name, onGesture, { passive: true });
-      const observer = new ResizeObserver(settle);
+      element.addEventListener("keydown", onKey);
+      const observer = new ResizeObserver(onDrawn);
       observer.observe(element);
       for (const child of element.children) observer.observe(child);
+      // Before what is drawn is shown, and where the column keeps its size.
+      const redrawn = new MutationObserver(onDrawn);
+      redrawn.observe(element, { childList: true, subtree: true });
       return () => {
         observer.disconnect();
-        element.removeEventListener("scroll", onScroll);
+        redrawn.disconnect();
+        element.removeEventListener("scroll", onScroll, { capture: true });
         element.removeEventListener("click", onClick);
-        for (const name of GESTURES) element.removeEventListener(name, onGesture);
+        element.removeEventListener("keydown", onKey);
         scroller = null;
       };
     },
     /**
      * Stands on the line a link names (`itemId`), where it is when they have it in view, else at the
-     * `start` of the run opened, when it is another the reader did not pick in the thread: its head
-     * only when it is out of view. A run followed to its end is followed to the question it stops on.
+     * `start` of the run opened, when it is another the reader did not pick in the thread: under
+     * the top of the screen only when its own top is out of view. A run followed to its end is followed to
+     * the question it stops on. `follows`: the run opened is the one the thread ends on, and one that
+     * comes after it moves nothing.
      */
-    open(runId: string, itemId: string | null, start: ThreadStart) {
+    open(runId: string, itemId: string | null, start: ThreadStart, follows = false) {
+      look();
       const before = opened;
       opened = { runId, itemId, start };
       const another = before?.runId !== runId;
       const version = another && asked?.in() ? asked : null;
       const stops = start === "question" && before?.start !== "question" && stand === "end";
-      const seen =
-        !!before && (picked === runId || ((start === "head" || start === "top") && inView(runId)));
+      const seen = !!before && (follows || picked === runId || (start === "run" && inView(runId)));
       if (itemId !== null) {
         if (another || before?.itemId !== itemId) {
           const selector = `[data-item-id="${CSS.escape(itemId)}"]`;
@@ -226,7 +323,9 @@ export function createThreadScroll() {
             named = true;
           }
         }
-      } else if (another ? !version && !seen : stops) place(standOf(start, runId));
+      } else if (another ? !version && !seen : stops) {
+        place(standOf(start, runId));
+      }
       settle();
       if (version) focusVersionStep(version.in(), version.step);
       else if (before && another) {
@@ -243,21 +342,6 @@ export function createThreadScroll() {
     toQuestion(runId: string) {
       place(standOf("question", runId));
       settle();
-    },
-    /**
-     * Has `draw` put runs on a side of the thread, what is in view staying where it is: `runId` is the
-     * run under the button pressed, whose line keeps its place, or takes the button's when it is new.
-     */
-    extend(runId: string, draw: () => void) {
-      const find = byId(threadLineId(runId));
-      const line = find();
-      const at = line && top(line);
-      draw();
-      const drawn = find();
-      if (drawn) place({ find, at: at ?? top(drawn) }, true);
-      settle();
-      // The button went away with the focus.
-      byId(threadPartId(runId))()?.focus({ preventScroll: true });
     },
     /** Before run `to` takes the place of run `from`: its switch will stand where the other's is, the focus on `step`. */
     hold(from: string, to: string, step: VersionStep) {

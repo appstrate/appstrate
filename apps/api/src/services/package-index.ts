@@ -26,6 +26,7 @@ import {
   visibleHomeSpaceId,
   type PackageAccessSpace,
 } from "../lib/package-access.ts";
+import { agentMessageSpaces } from "./agent-message-spaces.ts";
 import { isPublished, listActivePackages } from "./space-packages.ts";
 import {
   inactiveAmong,
@@ -49,14 +50,18 @@ import { CONFIG_BY_TYPE } from "./package-items/config.ts";
  * caller's `packageAccessSpaces`) is awaited alongside the index's own reads.
  * `singleSpaceId`: the one space a single-space index lists, whose activations
  * name each row's `inactive_required_integrations`. `except`: an agent left out.
+ * `writesMessages`: the caller may open conversations, so each row names its `message_space_ids`.
  */
 export async function listAgentIndex(
   orgId: string,
   grants: readonly SpaceGrant[],
   actor: Actor,
   reach: Promise<PackageAccessSpace[]>,
-  singleSpaceId?: string,
-  except?: string | null,
+  {
+    singleSpaceId,
+    except,
+    writesMessages,
+  }: { singleSpaceId?: string; except: string | null; writesMessages: boolean },
 ) {
   const permissions = new Map(grants.map((g) => [g.spaceId, g.permissions]));
   const [listed, runningCounts, unreadCounts, accessible] = await Promise.all([
@@ -70,12 +75,13 @@ export async function listAgentIndex(
   // the ones its run uses.
   const used = await usedIntegrations(await selectorlessLaunchManifests(rows), orgId);
   // Single-space index only: an organization row spans spaces, each with its own activations.
-  const [inactive, identities] = await Promise.all([
+  const [inactive, identities, messageSpaces] = await Promise.all([
     singleSpaceId ? inactiveAmong(used, singleSpaceId) : null,
     readIntegrationIdentities(
       orgId,
       used.flatMap((reqs) => reqs.map((req) => req.integrationId)),
     ),
+    writesMessages ? agentMessageSpaces(orgId, rows, accessible) : null,
   ]);
 
   return rows.map((row, i) => {
@@ -88,6 +94,7 @@ export async function listAgentIndex(
     return {
       id: row.id,
       space_ids: row.spaceIds,
+      ...(messageSpaces ? { message_space_ids: messageSpaces.get(row.id) ?? [] } : {}),
       home_space_id: visibleHomeSpaceId(row, accessible),
       ...appearance,
       message_field: readAgentMessageField(manifest),

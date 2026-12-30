@@ -11,7 +11,7 @@
 import { describe, it, expect } from "bun:test";
 import type { operations } from "../../../apps/web/src/api/schema.d.ts";
 import { chatSendSchema } from "../src/routes.ts";
-import { mintSessionId } from "../src/session-id.ts";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 
 const SESSION_ID = mintSessionId();
 

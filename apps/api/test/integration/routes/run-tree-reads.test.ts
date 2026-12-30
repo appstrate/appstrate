@@ -537,6 +537,20 @@ describe("run tree reads", () => {
       });
       expect(below(page, ids.root)).toEqual({ ...BELOW_ROOT, cost: 0.625, tool_call_count: null });
     });
+
+    it("cost a page one read, and none when the fields leave them out", async () => {
+      const reads = async (query: string) => {
+        const statements = spyOn(db, "execute");
+        try {
+          await list(owner, `/api/runs?${query}`);
+          return statements.mock.calls.length;
+        } finally {
+          statements.mockRestore();
+        }
+      };
+      const none = await reads("fields=status");
+      expect(await reads("fields=status,sub_runs")).toBe(none + 1);
+    });
   });
 
   describe("origin_run", () => {
@@ -662,7 +676,7 @@ describe("run tree reads", () => {
     const continuing = (previousRunId: string, row: Partial<typeof runs.$inferInsert> = {}) =>
       db
         .update(runs)
-        .set({ previousRunId, conversationId: previousRunId, ...row })
+        .set({ previousRunId, exchangeId: previousRunId, ...row })
         .where(eq(runs.id, ids.alone));
 
     it("names the run a run continues, on every read, beside the one that launched it", async () => {
@@ -723,7 +737,7 @@ describe("run tree reads", () => {
       await db.delete(runs).where(eq(runs.id, ids.viaMcp));
       const row = rowOf(await list(owner, "/api/runs"), ids.alone);
       expect(previousOf(row)).toEqual([null, null]);
-      expect(row.conversation_id).toBe(ids.viaMcp);
+      expect(row.exchange_id).toBe(ids.viaMcp);
     });
 
     it("costs a page no read more than `origin_run`, however many rows continue one", async () => {

@@ -38,7 +38,7 @@ import {
 } from "@appstrate/ui/components/table";
 import { collectionVerdict, type CollectionState } from "./collection";
 import { ErrorState } from "./page-states";
-import { CellPlaceholder } from "./table-cells";
+import { CellPlaceholder, type RowLink } from "./table-cells";
 import { identityColumnIndex } from "../lib/column-visibility";
 import { useColumnWidths } from "../stores/column-widths-store";
 import { handOver, plainPress } from "@appstrate/ui/row-click";
@@ -70,7 +70,8 @@ export interface DataColumn<T> {
   resizable?: false;
   /** Numbers, durations and dates read against the right edge. */
   align?: "end";
-  cell: (row: T) => ReactNode;
+  /** `link`: the row's, for the column that draws it (`drawsLink`). */
+  cell: (row: T, link?: RowLink) => ReactNode;
   /**
    * Drawn before the cell's content, outside the row's link and above its cover: a control of the
    * row itself (the button that unfolds it) and its indentation. Null draws the plain cell.
@@ -86,6 +87,8 @@ export interface DataColumn<T> {
   control?: boolean;
   /** Names the row though a read column precedes it (a run's status before the run). */
   identity?: true;
+  /** Its `cell` draws the row's link, beside a link of its own; else the link wraps the whole content. */
+  drawsLink?: true;
   /**
    * What the cell draws while the rows load: `cell`'s shape (its icon, its lines),
    * so a loaded row stands where its placeholder did. One muted line when unset.
@@ -497,7 +500,10 @@ export function DataTable<T>({
                 const interactive = Boolean(href || action);
                 const open = () =>
                   action ? action(row) : href && navigate(href, { state: rowState?.(row) });
-                const onLinkClick = action && plainPress(open);
+                const link: RowLink | undefined = href
+                  ? { to: href, state: rowState?.(row), onClick: action && plainPress(open) }
+                  : undefined;
+                const namedLink = link && { ...link, "aria-label": rowLabel?.(row) };
                 return (
                   <Fragment key={rowKey(row)}>
                     <TableRow
@@ -520,7 +526,7 @@ export function DataTable<T>({
                               column.align === "end" && "justify-end",
                             )}
                           >
-                            {column.cell(row)}
+                            {column.cell(row, i === linkColumn ? namedLink : undefined)}
                           </div>
                         );
                         return (
@@ -530,11 +536,9 @@ export function DataTable<T>({
                             style={hold && holdStyle(hold)}
                             className={cn(cellClass(column), "py-2", heldClass(hold, interactive))}
                           >
-                            {i === coverColumn && href && (
+                            {i === coverColumn && link && (
                               <Link
-                                to={href}
-                                state={rowState?.(row)}
-                                onClick={onLinkClick}
+                                {...link}
                                 tabIndex={-1}
                                 aria-hidden
                                 className="absolute inset-0"
@@ -549,14 +553,8 @@ export function DataTable<T>({
                               />
                             )}
                             <WithLead lead={column.lead?.(row)}>
-                              {i === linkColumn && href ? (
-                                <Link
-                                  to={href}
-                                  state={rowState?.(row)}
-                                  onClick={onLinkClick}
-                                  aria-label={rowLabel?.(row)}
-                                  className="relative block min-w-0"
-                                >
+                              {i === linkColumn && namedLink && !column.drawsLink ? (
+                                <Link {...namedLink} className="relative block min-w-0">
                                   {content}
                                 </Link>
                               ) : (

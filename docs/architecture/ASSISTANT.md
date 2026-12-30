@@ -122,8 +122,8 @@ acts for the owner or is refused.
   (`RESPONSES_API.md`): a client of that format talks to it unmodified, as its owner, and gets the
   instructions, the memory and the integrations of its own list, as on a schedule. A schedule and a
   launch give their request in `message` too, which its runs return as their `message_field`. It is
-  talked to in the chat: whatever its manifest names, `of_assistant` keeps those runs out of the
-  run conversations (`in_conversation`). Such a run can ask with `ask_user` too, and ends on its
+  talked to in the chat: whatever its manifest names, a run with `of_assistant` takes no message on its
+  page (`takesMessages`, `lib/run-exchange.ts`). Such a run can ask with `ask_user` too, and ends on its
   question.
 
 ## Memory
@@ -202,7 +202,7 @@ are their author's alone, and the author is no longer a member.
 
 | What                                                                                                     | Found by                                                                                 | Departure                                                         | Return                               | Conversion                                                  | Emptying                                                    |
 | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------- | ----------------------------------------------------------- |
-| Conversations, whatever space they were opened in, with their transcript and touched spaces              | `chat_sessions`: `org_id`, `user_id`                                                     | kept, none resumes                                                | found again                          | erased                                                      | erased                                                      |
+| Conversations, with agents too, in whatever space, with their transcript and touched spaces              | `chat_sessions`: `org_id`, `user_id`                                                     | kept, none resumes                                                | found again                          | erased                                                      | erased                                                      |
 | Messages, with their transcript and proposals                                                            | `runs.message_session_id` names one of those conversations                               | the one in progress is cancelled                                  | found again                          | erased                                                      | erased                                                      |
 | Runs of their assistant that are no message (scheduled, launched by hand), an earlier assistant's too    | `runs.of_assistant`, `user_id`                                                           | those in progress are cancelled                                   | found again                          | erased                                                      | erased                                                      |
 | Every inline run of the personal space, whatever launched it, with its transcript and its shadow package | `@inline/` agent, `space_id`                                                             | those in progress are cancelled                                   | found again                          | erased: it may quote a conversation, even one deleted since | erased                                                      |
@@ -245,7 +245,9 @@ reference. A writer skips the steps it does not need and takes none out of order
    update", since that mode also stops the foreign key of every row being inserted for the
    organization, and with it a transaction that already holds a message.
 4. `runs` rows of the messages, in id order.
-5. `chat_sessions` rows, in id order.
+5. `chat_sessions` rows, in id order; the agent conversations deleted together, in any order: whoever
+   else locks several holds 1. One that a launch opens is inserted after its run, with files already
+   held: no other writer can hold it yet.
 6. `runs` rows that are no message, in id order: those a conversation launched, or the one that asked
    and that a run answers.
 7. The rest: the transcript's advisory lock, files, proposals, the space's row, and the notice of the
@@ -259,9 +261,11 @@ reference. A writer skips the steps it does not need and takes none out of order
 | Telling the end of runs with no message (`postOwedNotices`)         | 5, 6, the advisory lock                                                                                                                                                                                      |
 | Taking a message back (`releaseMessage`), deleting its conversation | 3, 4, 5, 6, files                                                                                                                                                                                            |
 | Converting or emptying a personal space                             | 1, 2, the organization's governance key (conversion), 3, 4 and 5 (`lockConversationsOf`), then the rest                                                                                                      |
-| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), 5 "for key share" and 6 "no key update" (its conversation and the run that asked, when it answers one), its notice, files                            |
+| Launching a run (`createRun`)                                       | 1, 2 "for key share", 4 (the message that launches it), 5 (the agent conversation it moves; its launcher's, "for key share"), 6 "no key update" (the run that asked), its notice, files                      |
 | Abandoning a question (`abandonRun`)                                | 6 "no key update", its notice                                                                                                                                                                                |
-| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 6, files; never a message                                                                                                                                                                           |
+| Deleting an agent's runs (`deletePackageRuns`)                      | 1, 2, 3, 5 (the agent conversations of those runs), 6, files; never a message                                                                                                                                |
+| Deleting a space (`deleteSpace`)                                    | 1, 3, the space's placements and row, 5 (its agent conversations, then those with the assistant, detached), files                                                                                            |
+| An agent conversation's last message ends, or it is renamed         | 5, alone: the end of the run is committed before (`recordLastMessageEnd`)                                                                                                                                    |
 | Storing or deleting a file                                          | 3, files                                                                                                                                                                                                     |
 | Storing a proposal (`createProposal`)                               | 3 and 4 (the message that proposes), both "for key share", by its insert                                                                                                                                     |
 | Accepting a proposal                                                | 2 "for key share" (the assistant and the integrations it switches on, in id order), the proposal, then what the ordinary services take, the activations last                                                 |

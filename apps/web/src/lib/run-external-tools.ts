@@ -3,8 +3,8 @@
 import type { EnrichedRun } from "@appstrate/shared-types";
 
 /**
- * The API answers `input: null` for a saved agent's run, given one or not, to a reader without
- * `agents:read`.
+ * The reader may not be shown the whole input: without `agents:read`, the API serves of a saved
+ * agent's run what they gave it themselves, or `null`, never saying whether there is more.
  */
 export function runInputWithheld(run: EnrichedRun, canReadAgent: boolean): boolean {
   return !run.package_ephemeral && !canReadAgent;
@@ -12,7 +12,7 @@ export function runInputWithheld(run: EnrichedRun, canReadAgent: boolean): boole
 
 /**
  * The run was launched on results of its external tools and nothing else. Never said to who may not
- * read its input: it may have been given one.
+ * read all of its input: it may have been given one.
  */
 export function launchedOnResultsAlone(run: EnrichedRun, canReadAgent: boolean): boolean {
   return run.client_tools !== null && !run.input && !runInputWithheld(run, canReadAgent);

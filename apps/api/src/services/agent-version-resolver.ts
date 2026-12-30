@@ -112,17 +112,22 @@ interface ResolvedRunAgent {
 }
 
 /** Stored snapshots predate mandatory presentation metadata. Read their execution
- * fields with the AFPS schema while preserving extensions and immutable archive bytes. */
+ * fields with the AFPS schema while preserving extensions and immutable archive bytes.
+ * `null`: no launch can run it. */
+export function parseVersionAgentManifest(packageId: string, raw: unknown): AgentManifest | null {
+  if (!isPlainObject(raw)) return null;
+  const parsed = agentManifestSchema.safeParse({
+    display_name: packageId,
+    schema_version: AFPS_SCHEMA_VERSION,
+    ...raw,
+  });
+  return parsed.success ? parsed.data : null;
+}
+
 function readVersionAgentManifest(packageId: string, version: string, raw: unknown): AgentManifest {
-  if (isPlainObject(raw)) {
-    const parsed = agentManifestSchema.safeParse({
-      display_name: packageId,
-      schema_version: AFPS_SCHEMA_VERSION,
-      ...raw,
-    });
-    if (parsed.success) return parsed.data;
-  }
-  throw versionArtifactUnavailable(packageId, version, "agent manifest");
+  const manifest = parseVersionAgentManifest(packageId, raw);
+  if (!manifest) throw versionArtifactUnavailable(packageId, version, "agent manifest");
+  return manifest;
 }
 
 /**

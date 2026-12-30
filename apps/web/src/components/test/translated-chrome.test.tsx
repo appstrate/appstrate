@@ -26,7 +26,24 @@ function ValidationMessage({ keyword, params }: { keyword: string; params: objec
   return <p>{message ?? "(Ajv's own message)"}</p>;
 }
 
+/** Prints what the form says of the files a field takes, and of one it refuses. */
+function FileFormats({ accept }: { accept: string }) {
+  const { formats, extError } = useSchemaFormLabels();
+  return <p>{`${formats(accept)} | ${extError("a.png", accept)}`}</p>;
+}
+
 describe("SchemaForm in French", () => {
+  it.each([
+    ["application/pdf,.pdf", ".pdf"],
+    [".pdf,image/*", ".pdf, image/*"],
+    ["text/*,.txt", "text/*, .txt"],
+    ["application/pdf", "application/pdf"],
+  ])("names the formats of %s as %s", (accept, read) => {
+    const html = render(<FileFormats accept={accept} />);
+    expect(html).toContain(`Formats : ${read} |`);
+    expect(html).toContain(`(accepté: ${read})`);
+  });
+
   it("translates a failed keyword with its Ajv params", () => {
     expect(render(<ValidationMessage keyword="type" params={{ type: "number" }} />)).toContain(
       "La valeur n'a pas le type attendu.",

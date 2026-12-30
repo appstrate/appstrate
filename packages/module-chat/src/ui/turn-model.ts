@@ -22,9 +22,9 @@ export function turnConnectionLabel(message: unknown): string | null {
   return turnEndOf(message)?.connectionLabel ?? null;
 }
 
-/** The sentence the badge reads out: a failed turn names its model but answered nothing. */
-export function turnModelSentenceKey(message: unknown): "model.answeredBy" | "model.failedWith" {
-  return turnFailed(turnEndOf(message)) ? "model.failedWith" : "model.answeredBy";
+/** A failed turn names its model, which answered nothing. */
+export function turnModelFailed(message: unknown): boolean {
+  return turnFailed(turnEndOf(message));
 }
 
 /**

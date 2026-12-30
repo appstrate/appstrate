@@ -12,7 +12,6 @@ import {
   ThreadPrimitive,
   MessagePrimitive,
   ComposerPrimitive,
-  ActionBarPrimitive,
   AuiIf,
   useAui,
   useAuiState,
@@ -20,8 +19,6 @@ import {
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
-  CheckIcon,
-  CopyIcon,
   ListPlusIcon,
   PencilIcon,
   RepeatIcon,
@@ -45,16 +42,16 @@ import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text"
 import {
   AgentTurn,
   AgentTurnBody,
+  COMPOSER_FRAME_CLASS,
   THREAD_WIDTH_CLASS,
   UserBubble,
   UserTurn,
   UserTurnFiles,
 } from "@appstrate/ui/transcript/turn";
 import {
-  ACTION_BAR_CLASS,
-  TraceButton,
   TurnFooter,
-  TurnModel,
+  TurnSignature,
+  UserTurnFooter,
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
 import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
@@ -64,7 +61,13 @@ import {
   stagedImagePreviewUrl,
   subscribeResolvedUploads,
 } from "./upload.ts";
-import { actsIn, useChatHost, useChatTransport, useReplyTrace } from "./runtime-context.ts";
+import {
+  actsIn,
+  useChatHost,
+  useChatTransport,
+  useReplyTrace,
+  type RecipientSlot,
+} from "./runtime-context.ts";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
@@ -73,16 +76,17 @@ import { ConversationContextProvider, useConversationContext } from "./use-conve
 import {
   signsForBoth,
   turnConnectionLabel,
+  turnModelFailed,
   turnModelLabel,
-  turnModelSentenceKey,
 } from "./turn-model.ts";
 import { turnStartOf } from "./turn-status.ts";
 import { FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
-import { takesDraft } from "./composer-draft.ts";
-import { COMPOSER_BUTTON_CLASS, USER_ACTION_BAR_CLASS } from "./touch-targets.ts";
+import { takesDraft, type NewMessage } from "./composer-draft.ts";
+import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
   COMPOSER_FIELD_CLASS,
+  COMPOSER_HEAD_CLASS,
   COMPOSER_PLACEHOLDER_CLASS,
   COMPOSER_ROW_CLASS,
   COMPOSER_SEND_CLASS,
@@ -112,6 +116,7 @@ import {
   turnEndOf,
   type AssistantThreadMessage,
 } from "./chat-thread.ts";
+import { useComposerAttach } from "./composer-attach.ts";
 import { ComposerAttachments } from "./composer-attachments.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -125,7 +130,7 @@ import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { PlaceProvider, turnAnchor, useThreadPlace } from "./version-place.ts";
 import { DirectiveText } from "./directive-chip.tsx";
 import { namesSeveralAgents } from "./directive-send.ts";
-import { readableDirectives } from "@appstrate/shared-types/chat/directives";
+import { plainDirectives, readableDirectives } from "@appstrate/shared-types/chat/directives";
 import { ComposerEditor } from "./composer-input.tsx";
 import { CommandPopover, CommandTriggers } from "./composer-popover.tsx";
 import {
@@ -139,6 +144,7 @@ export function Thread({
   composerBand,
   activeRuns = 0,
   initialDraft,
+  recipient,
   messageQueue,
 }: {
   /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
@@ -148,7 +154,8 @@ export function Thread({
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
   activeRuns?: number;
   /** See `ChatPageProps`. */
-  initialDraft?: string;
+  initialDraft?: NewMessage;
+  recipient?: RecipientSlot;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
   messageQueue: MessageQueue;
 }) {
@@ -186,7 +193,11 @@ export function Thread({
             {/* Empty: composer centered mid-screen for a strong first impression.
           Non-empty: classic scrollable transcript with a sticky footer. */}
             <AuiIf condition={(s) => s.thread.isEmpty}>
-              <ThreadWelcome composerTools={composerTools} queue={messageQueue} />
+              <ThreadWelcome
+                composerTools={composerTools}
+                recipient={recipient}
+                queue={messageQueue}
+              />
             </AuiIf>
 
             <AuiIf condition={(s) => !s.thread.isEmpty}>
@@ -266,30 +277,49 @@ function InitialComposerDraft({
   draft,
   seededRef,
 }: {
-  draft: string;
+  draft: NewMessage;
   seededRef: React.RefObject<boolean>;
 }) {
   const aui = useAui();
+  const { attachTarget } = useChatHost();
+  const { add } = useComposerAttach();
   const empty = useAuiState((s) => s.composer.isEditing && !s.composer.text);
-  React.useEffect(() => {
-    if (
-      !empty ||
-      !takesDraft(draft, { seeded: seededRef.current, typed: aui.composer.getState().text })
-    )
+  // Its files would be refused until it is known where they go.
+  const waits =
+    draft.files.length > 0 &&
+    "unavailable" in attachTarget &&
+    attachTarget.unavailable === "loading";
+  const seed = React.useEffectEvent(() => {
+    if (!takesDraft(draft, { seeded: seededRef.current, typed: aui.composer.getState().text }))
       return;
     seededRef.current = true;
-    aui.composer.setText(draft, { origin: "user" });
-  }, [aui, draft, empty, seededRef]);
+    aui.composer.setText(draft.text, { origin: "user" });
+    add?.([...draft.files]);
+  });
+  React.useEffect(() => {
+    if (empty && !waits) seed();
+  }, [draft, empty, waits]);
   return null;
 }
 
 function ThreadWelcome({
   composerTools,
+  recipient,
   queue,
 }: {
   composerTools?: React.ReactNode;
+  recipient: RecipientSlot | undefined;
   queue: MessageQueue;
 }) {
+  const aui = useAui();
+  /** What is written, for a box that knows no `/`. */
+  const take = (): NewMessage => {
+    const { text, attachments } = aui.composer.getState();
+    return {
+      text: plainDirectives(text),
+      files: attachments.flatMap(({ file }) => file ?? []),
+    };
+  };
   const { t, firstName: name, actingSpaceIds } = useChatHost();
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
@@ -327,7 +357,7 @@ function ThreadWelcome({
             </p>
           )}
         </div>
-        <Composer tools={composerTools} queue={queue} />
+        <Composer head={recipient?.({ take })} tools={composerTools} queue={queue} />
       </div>
     </div>
   );
@@ -574,7 +604,16 @@ function ComposerPlaceholder({
   );
 }
 
-function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQueue }) {
+function Composer({
+  head,
+  tools,
+  queue,
+}: {
+  /** Over all it holds. */
+  head?: React.ReactNode;
+  tools?: React.ReactNode;
+  queue: MessageQueue;
+}) {
   const { t, modelLabel } = useChatHost();
   const can = useConversationTurnCan();
   const composer = unstable_useComposerInput();
@@ -629,7 +668,7 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
   }
   return (
     <ComposerPrimitive.Root
-      className="group/composer bg-card relative flex w-full flex-col gap-1 rounded-xl border px-3 py-2 shadow-sm"
+      className={cn(COMPOSER_FRAME_CLASS, "group/composer relative gap-1")}
       onSubmit={(e) => {
         if (blocked) e.preventDefault();
       }}
@@ -637,6 +676,7 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
       <DraftSkillsProvider value={draftSkills}>
         <ComposerPanelProvider>
           <CommandTriggers>
+            <div className={COMPOSER_HEAD_CLASS}>{head}</div>
             <QueuedMessages
               queue={queue}
               running={running}
@@ -724,6 +764,15 @@ function Composer({ tools, queue }: { tools?: React.ReactNode; queue: MessageQue
 
 // ─── User message ────────────────────────────────────────────────────────────
 
+/** What a copy of the message holds, read at the click; `undefined` while it says nothing. */
+function useCopyText(): (() => string) | undefined {
+  const aui = useAui();
+  const speaks = useAuiState(({ message }) =>
+    message.content.some((part) => part.type === "text" && part.text !== ""),
+  );
+  return speaks ? () => aui.message().getCopyText() : undefined;
+}
+
 /** Module-level: assistant-ui memoizes each part on these members' identity. */
 const USER_PART_COMPONENTS = {
   // The user's text, with the skills and agents it names as chips.
@@ -749,6 +798,7 @@ export function UserMessage() {
   const edit = useMessageEdit(refused);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
   const { resend } = useConversationPath();
+  const copyText = useCopyText();
 
   if (resume) {
     return (
@@ -777,11 +827,6 @@ export function UserMessage() {
     );
   }
 
-  const copy = hasBubble && (
-    <ActionBarPrimitive.Root>
-      <CopyMessageButton />
-    </ActionBarPrimitive.Root>
-  );
   return (
     <MessagePrimitive.Root asChild>
       <UserTurn {...turnAnchor(turnId)}>
@@ -807,13 +852,13 @@ export function UserMessage() {
         )}
         {/* Always there on touch, on hover under a mouse. */}
         {turnId === null ? (
-          <div className={USER_ACTION_BAR_CLASS}>{copy}</div>
+          <UserTurnFooter said={copyText} />
         ) : (
           <OwnMessageActions
             turnId={turnId}
             // The agent has it as soon as it is given: what it went on from is read, never changed.
             final={!closed || !!given?.agent}
-            copy={copy}
+            said={copyText}
             editLabel={t(given ? "question.change" : "version.edit")}
             editRef={editButton.attach}
             onEdit={edit.open}
@@ -829,20 +874,6 @@ export function UserMessage() {
 
 // ─── Assistant message (markdown + tools, copy only) ─────────────────────────
 // Going back is offered on the person's own messages and answers, never on a reply.
-
-/** The model that signs the reply, shown without hover, so a mid-conversation switch is visible. */
-function ReplyModel() {
-  const { t } = useChatHost();
-  // A plain string selector — never a derived object. See `turn-error-state.ts`.
-  const label = useAuiState((s) => turnModelLabel(s.message));
-  const sentenceKey = useAuiState((s) => turnModelSentenceKey(s.message));
-  const connection = useAuiState((s) => turnConnectionLabel(s.message));
-  if (label === null) return null;
-  const sentence =
-    t(sentenceKey, { model: label }) +
-    (connection === null ? "" : ` · ${t("model.servedBy", { connection })}`);
-  return <TurnModel model={label} connection={connection} sentence={sentence} />;
-}
 
 function ReplyStatus({ reply }: { reply: AssistantThreadMessage }) {
   const startedAt = useAuiState((s) => turnStartOf(s.thread.messages, s.message.index));
@@ -877,6 +908,11 @@ function ReplyFooter() {
   const signedBelow = useAuiState((s) =>
     signsForBoth(s.message, s.thread.messages[s.message.index + 1]),
   );
+  // Plain string selectors, never a derived object. See `turn-error-state.ts`.
+  const model = useAuiState((s) => turnModelLabel(s.message));
+  const connection = useAuiState((s) => turnConnectionLabel(s.message));
+  const failed = useAuiState((s) => turnModelFailed(s.message));
+  const copyText = useCopyText();
   const trace = useReplyTrace();
   return (
     <TurnFooter>
@@ -885,16 +921,17 @@ function ReplyFooter() {
       ) : (
         <>
           {resumed && <ResumeLine step={resumed} />}
-          {resumed && signedBelow ? null : <ReplyModel />}
-          <ActionBarPrimitive.Root className={ACTION_BAR_CLASS}>
-            <CopyMessageButton />
-            {trace && source?.role === "assistant" && !source.refused && (
-              <TraceButton
-                current={trace.shown === source.id}
-                onClick={() => trace.open(source.id)}
-              />
-            )}
-          </ActionBarPrimitive.Root>
+          <TurnSignature
+            model={resumed && signedBelow ? null : model}
+            connection={connection}
+            failed={failed}
+            said={copyText}
+            trace={
+              trace && source?.role === "assistant" && !source.refused
+                ? { current: trace.shown === source.id, onClick: () => trace.open(source.id) }
+                : undefined
+            }
+          />
         </>
       )}
     </TurnFooter>
@@ -912,24 +949,5 @@ function AssistantMessage() {
         <ReplyFooter />
       </AgentTurn>
     </MessagePrimitive.Root>
-  );
-}
-
-// ─── Shared bits ─────────────────────────────────────────────────────────────
-
-/** The message's copy button, a check once copied. Inside an `ActionBarPrimitive.Root`. */
-function CopyMessageButton() {
-  const { t } = useChatHost();
-  return (
-    <ActionBarPrimitive.Copy asChild>
-      <IconButton label={t("common:btn.copy")}>
-        <MessagePrimitive.If copied>
-          <CheckIcon />
-        </MessagePrimitive.If>
-        <MessagePrimitive.If copied={false}>
-          <CopyIcon />
-        </MessagePrimitive.If>
-      </IconButton>
-    </ActionBarPrimitive.Copy>
   );
 }

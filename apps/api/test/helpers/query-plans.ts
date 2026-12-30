@@ -26,19 +26,27 @@ export const sessionOf = (database: object) =>
   (database as { _: { session: PgSession } })._.session;
 
 /**
- * The statements `run` prepares on the root client, in order. Not those of the process's periodic
- * jobs, which come at any moment.
+ * What the root client's session and those of its transactions inherit. A spy goes here: one on a
+ * session would hide this from it, even once restored.
+ */
+export const everySession: PgSession = Object.getPrototypeOf(sessionOf(db));
+
+/**
+ * The statements `run` prepares, in order, in its transactions too. Not those of the process's
+ * periodic jobs, which come at any moment.
  */
 export async function statementsOf(
   run: () => Promise<unknown>,
 ): Promise<{ sql: string; params: unknown[] }[]> {
-  const session = sessionOf(db);
-  const prepare = session.prepareQuery.bind(session);
+  const prepare = everySession.prepareQuery;
   const within = new AsyncLocalStorage<true>();
   const statements: Parameters<typeof prepare>[0][] = [];
-  const prepared = spyOn(session, "prepareQuery").mockImplementation((...given) => {
+  const prepared = spyOn(everySession, "prepareQuery").mockImplementation(function (
+    this: PgSession,
+    ...given
+  ) {
     if (within.getStore()) statements.push(given[0]);
-    return prepare(...given);
+    return prepare.apply(this, given) as never;
   });
   try {
     await within.run(true, run);
@@ -49,7 +57,7 @@ export async function statementsOf(
 }
 
 /**
- * The rows of `table` read by the SELECTs `run` executes on the root client, run once more each.
+ * The rows of `table` read by the SELECTs `run` executes, run once more each.
  * Without sequential scans, which a table of a test's size earns whatever the query: one no index
  * serves still walks it whole, by its primary key.
  */

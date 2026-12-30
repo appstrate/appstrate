@@ -658,7 +658,7 @@ leaves the rows and stays in T once.
   records none (skills are procedures, not data), and neither does a space the message's platform part
   details (`CHAT.md`).
 - **Visibility.** A conversation is listed and opened only while the caller reaches every space of T
-  with `chat:read`.
+  with `chat:read`. One with an agent asks for more ([CHAT.md](CHAT.md#the-list-holds-two-kinds)).
 - **Lists.** `GET …/sessions` lists visible conversations; `?spaceId=X` keeps those where X ∈ T or T is
   empty (a space the caller cannot read chats in is a 400; cursor and `?q=` apply within). Each DTO
   carries `spaceId`, `restricted` and `space_ids` (T: origin first, then by touch time).

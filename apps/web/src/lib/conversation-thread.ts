@@ -3,7 +3,7 @@
 import { branchEnd } from "@appstrate/core/run-branch";
 import type { EnrichedRun } from "@appstrate/shared-types";
 
-type MessageRow = Pick<EnrichedRun, "id" | "previous_response_id" | "conversation_id">;
+type MessageRow = Pick<EnrichedRun, "id" | "previous_response_id" | "exchange_id">;
 
 export interface ConversationTurn<T> {
   message: T;
@@ -41,8 +41,8 @@ function place<T extends MessageRow>(messages: readonly T[]) {
         if (!aboveUnreadable.has(previousId)) aboveUnreadable.set(previousId, latest);
         parent = aboveUnreadable.get(previousId)!;
       }
-    } else if (message.conversation_id !== null) {
-      // The message it continued was deleted: its conversation alone still says there was one.
+    } else if (message.exchange_id !== null) {
+      // The message it continued was deleted: its exchange alone still says there was one.
       gap = "deleted";
       parent = latest;
     }
@@ -55,20 +55,15 @@ function place<T extends MessageRow>(messages: readonly T[]) {
 }
 
 /**
- * The branch the message `target` is on, oldest first: what led to it, it, and what follows it, down
- * to the last message under it ({@link branchEnd}). `messages`: all those of its conversation the
- * reader may read, newest first, as the run lists order them.
+ * The branch that ends on the message `end`, oldest first. `messages`: all those of its exchange
+ * the reader may read, newest first, as the run lists order them.
  */
-export function conversationThread<T extends MessageRow>(
+export function branchTo<T extends MessageRow>(
   messages: readonly T[],
-  target: string,
+  end: string,
 ): ConversationTurn<T>[] {
   const { placed, roots } = place(messages);
-  const listed = [...placed.values()].map(({ message, parent }) => ({
-    id: message.id,
-    parentId: parent?.message.id ?? null,
-  }));
-  let at = placed.get(branchEnd(listed, target)) ?? null;
+  let at = placed.get(end) ?? null;
   const thread: ConversationTurn<T>[] = [];
   for (; at; at = at.parent) {
     const { message, gap, parent } = at;
@@ -76,4 +71,35 @@ export function conversationThread<T extends MessageRow>(
     thread.unshift({ message, gap, choices });
   }
   return thread;
+}
+
+/**
+ * Whether a message of `thread` above `id` is unread, those above another of `shown` left to that one.
+ * Reading `id` reads none past a deleted one, which nothing leads through any more.
+ */
+export function unreadAbove(
+  thread: readonly ConversationTurn<Pick<EnrichedRun, "id" | "unread">>[],
+  id: string,
+  shown: ReadonlySet<string>,
+): boolean {
+  let at = thread.findIndex(({ message }) => message.id === id);
+  while (at > 0 && thread[at]!.gap !== "deleted") {
+    at -= 1;
+    const { message } = thread[at]!;
+    if (shown.has(message.id)) return false;
+    if (message.unread) return true;
+  }
+  return false;
+}
+
+/** The branch the message `target` is on, down to the last message under it ({@link branchEnd}). */
+export function conversationThread<T extends MessageRow>(
+  messages: readonly T[],
+  target: string,
+): ConversationTurn<T>[] {
+  const listed = [...place(messages).placed.values()].map(({ message, parent }) => ({
+    id: message.id,
+    parentId: parent?.message.id ?? null,
+  }));
+  return branchTo(messages, branchEnd(listed, target));
 }

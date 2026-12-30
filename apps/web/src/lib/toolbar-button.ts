@@ -23,6 +23,10 @@ export const TOOLBAR_PRIMARY = TOOLBAR_SIZE;
 export const TOOLBAR_PHONE_ICON = "max-sm:size-8 max-sm:p-0 @max-xl/bar:size-8 @max-xl/bar:p-0";
 /** Its label: visually hidden there, still its accessible name. */
 export const TOOLBAR_PHONE_LABEL = "max-sm:sr-only @max-xl/bar:sr-only";
+/** A way out of the page, beside its own deed: its words go first, for the title to be read. */
+export const TOOLBAR_YIELDING_ICON =
+  "max-sm:size-8 max-sm:p-0 @max-2xl/bar:size-8 @max-2xl/bar:p-0";
+export const TOOLBAR_YIELDING_LABEL = "max-sm:sr-only @max-2xl/bar:sr-only";
 /** What has no place beside its one icon (a trigger's chevron). */
 export const TOOLBAR_PHONE_HIDDEN = "max-sm:hidden @max-xl/bar:hidden";
 

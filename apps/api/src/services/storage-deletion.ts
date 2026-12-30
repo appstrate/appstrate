@@ -33,6 +33,7 @@ import { logger } from "../lib/logger.ts";
 import type { PeriodicJob } from "../lib/periodic-job.ts";
 import { listResponse } from "@appstrate/core/list-query";
 import { olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
+import { chunks } from "../lib/sql-lists.ts";
 import type { ListEnvelope } from "@appstrate/shared-types";
 import {
   RUN_WORKSPACE_BUCKET,
@@ -115,25 +116,27 @@ function dbClockDeadline(ms: number) {
  * point of the outbox. `onConflictDoNothing` de-dupes against the partial
  * unique `(bucket, storage_key) WHERE completed_at IS NULL`: re-enqueuing an
  * object already queued for deletion is a no-op, so retried deletes / fast-path
- * + cascade double-enqueues can't pile up duplicate pending rows.
+ * + cascade double-enqueues can't pile up duplicate pending rows. Takes any
+ * number of jobs: a cascade hands over one per run and per file it deletes.
  */
 export async function enqueueStorageDeletion(
   tx: DbOrTx,
   input: StorageDeletionJobInput | StorageDeletionJobInput[],
 ): Promise<void> {
   const jobs = Array.isArray(input) ? input : [input];
-  if (jobs.length === 0) return;
-  await tx
-    .insert(storageDeletionJobs)
-    .values(
-      jobs.map((j) => ({
-        id: prefixedId("sdj"),
-        bucket: j.bucket,
-        storageKey: j.storageKey,
-        reason: j.reason,
-      })),
-    )
-    .onConflictDoNothing();
+  for (const some of chunks(jobs)) {
+    await tx
+      .insert(storageDeletionJobs)
+      .values(
+        some.map((j) => ({
+          id: prefixedId("sdj"),
+          bucket: j.bucket,
+          storageKey: j.storageKey,
+          reason: j.reason,
+        })),
+      )
+      .onConflictDoNothing();
+  }
 }
 
 /** Injectable dependencies for {@link processStorageDeletionJobs} (DI, no module mocks). */

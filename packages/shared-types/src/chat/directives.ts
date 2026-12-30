@@ -119,15 +119,18 @@ export function directivesOf(text: string) {
   );
 }
 
+const withDirectivesAs = (text: string, say: (directive: Directive) => string): string =>
+  directiveSegments(text)
+    .map((segment) => (segment.kind === "text" ? segment.text : say(segment)))
+    .join("");
+
 /** `text` as read by a person or the model: directives become `/label` (agents dropped with `omitAgent`). */
 export function readableDirectives(text: string, { omitAgent = false } = {}): string {
-  return directiveSegments(text)
-    .map((segment) =>
-      segment.kind === "text"
-        ? segment.text
-        : omitAgent && segment.type === AGENT_DIRECTIVE
-          ? ""
-          : `/${segment.label}`,
-    )
-    .join("");
+  return withDirectivesAs(text, ({ type, label }) =>
+    omitAgent && type === AGENT_DIRECTIVE ? "" : `/${label}`,
+  );
 }
+
+/** `text` for a reader who has no `/`: directives become the plain names of what they name. */
+export const plainDirectives = (text: string): string =>
+  withDirectivesAs(text, ({ label }) => label);

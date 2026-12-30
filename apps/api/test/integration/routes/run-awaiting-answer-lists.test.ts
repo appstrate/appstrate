@@ -2,7 +2,7 @@
 
 /**
  * `awaiting_answer=me` on every run list and on their summary: the runs that wait for the caller,
- * folded and counted as any other filter. Which runs those are, over the whole truth table:
+ * listed and counted as any other filter. Which runs those are, over the whole truth table:
  * `services/awaiting-answer.test.ts`.
  */
 
@@ -80,7 +80,7 @@ describe("awaiting_answer=me", () => {
       })
     ).id;
   const reply = (opener: string, row: Row = {}) =>
-    ask({ conversationId: opener, previousRunId: opener, ...row });
+    ask({ exchangeId: opener, previousRunId: opener, ...row });
 
   async function get<T = Page>(path: string, headers = authHeaders(member)): Promise<T> {
     const response = await app.request(path, { headers });
@@ -118,7 +118,7 @@ describe("awaiting_answer=me", () => {
     const waiting = await ask();
     const done = await ask({ status: "success" });
     expect(idsOf(await get(`/api/runs?${FILTER}&status=success`))).toEqual([]);
-    expect(idsOf(await get(`/api/runs?${FILTER}&conversation_id=${waiting}`))).toEqual([waiting]);
+    expect(idsOf(await get(`/api/runs?${FILTER}&exchange_id=${waiting}`))).toEqual([waiting]);
     for (const path of lists) {
       expect(idsOf(await get(`${path}?awaiting_answer=`))).toEqual([done, waiting]);
     }
@@ -134,17 +134,16 @@ describe("awaiting_answer=me", () => {
     }
   });
 
-  it("folds: one row per conversation, its latest run that waits", async () => {
+  it("keeps each run of an exchange that waits", async () => {
     const opener = await ask({ status: "success" });
-    await reply(opener);
-    const branch = await reply(opener);
+    const left = await reply(opener);
+    const right = await reply(opener);
     await reply(opener, { status: "success" });
-    const alone = await ask();
     for (const path of lists) {
-      const page = await get(`${path}?${FILTER}&fold=conversation`);
+      const page = await get(`${path}?${FILTER}`);
       expect({ path, ids: idsOf(page), total: page.total }).toEqual({
         path,
-        ids: [alone, branch],
+        ids: [right, left],
         total: 2,
       });
     }

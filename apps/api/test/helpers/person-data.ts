@@ -184,7 +184,7 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
     composed,
     await inline(erase, { originRunId: scheduled.id }),
     await inline(erase, { originRunId: composed.id, rootRunId: composed.id }),
-    await inline(erase, { previousRunId: composed.id, conversationId: composed.id }),
+    await inline(erase, { previousRunId: composed.id, exchangeId: composed.id }),
     await inline(erase, {}),
   ];
   await appendTranscriptEntries({ orgId }, { runId: composed.id }, [said("assistant", erase)]);
@@ -210,6 +210,18 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
   ];
   const inSpace = kept[0]!;
   const inTeamSpace = kept[1]!;
+
+  // A conversation with a team's agent.
+  const withAgent = `chs_agent_${person}`;
+  await db.insert(chatSessions).values({
+    id: withAgent,
+    orgId,
+    userId,
+    spaceId: teamId,
+    exchangeId: inTeamSpace.id,
+    headRunId: inTeamSpace.id,
+    title: erase,
+  });
 
   const erased = [message, other, scheduled, ofDeleted, ...inlines, left];
   const erasedFiles = [
@@ -260,7 +272,7 @@ export async function seedPersonData(ctx: TestContext, person: string): Promise<
   return {
     spaceId: scope.spaceId,
     assistantId,
-    conversations,
+    conversations: [...conversations, withAgent],
     erasedRuns: erased.map((run) => run.id),
     keptRuns: kept.map((run) => run.id),
     erasedFiles,

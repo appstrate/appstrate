@@ -154,7 +154,7 @@ Tools are not listed in the prompt. The model discovers them through MCP, each t
 
 ### Input
 
-`input.schema` describes what a run takes. A field can be a file (`format: "uri"` with a `contentMediaType`), in which case the caller passes an `upload://` or `appfile://` reference or an inline data URI (see [Files](/features/files)).
+`input.schema` describes what a run takes. A field can be a file (`format: "uri"` with a `contentMediaType`), in which case the caller passes an `upload://` or `appfile://` reference or an inline data URI (see [Files](/features/files)). The web app takes the files of that media type only, or those `input.file_constraints` accepts when the agent sets an `accept` there; `application/octet-stream` takes any file (Preview).
 
 Values resolve in this order, last one wins:
 
@@ -173,7 +173,7 @@ curl -X PUT https://your-instance/api/agents/@acme/support-triage/input-settings
 
 `PUT` replaces the whole input settings of the agent in that space: both members are required. Stored values are validated against the schema with `required` ignored, so a required field can stay empty and be asked at launch. Locking a required field that has no value, in that space or as the author's `default`, is refused (`locked_required_field_empty`); the organization's value does not count.
 
-Without `agents:read`, run responses return `input: null` for registered agents, so editor-imposed values stay private.
+Without `agents:read`, run responses do not show the values set by the author, the space, the organization or a schedule. On a run they launched from the dashboard, people still read the fields they filled in themselves; otherwise `input` is `null`.
 
 #### An agent people talk to
 
@@ -185,8 +185,9 @@ An agent people talk to answers one message per run (Preview). Declare no `outpu
 - The agent wears a **Conversation** badge in the agent lists, its page gives **Conversation agent** as its type, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
 - **Run** asks for the message, on several lines when its field is a plain text, then opens the run.
 - In the **Journal** of its runs, [each message stands above its answer](/features/continuing-runs#read-a-conversation) and, when the message field takes a text, a box sends the next one.
+- When the message field takes a text, people write to it directly in [a conversation of their chat](/using-appstrate/chat#conversations-with-agents): they pick it on the **To:** line of a new conversation, or click **Discuss in the chat**, in the **Actions** menu of its page or on the page of one of its runs.
 
-The badge and the filter follow the saved agent, without publishing. An agent that names no message field can be talked to all the same: the assistant fills in its inputs, and an application follows [where the text goes](/api/responses-api#where-the-text-goes).
+The badge and the filter follow the saved agent, without publishing. The **To:** line follows the version **Run** launches: publish the agent for people who cannot edit it to find it there (Preview). An agent that names no message field can be talked to all the same: the assistant fills in its inputs, and an application follows [where the text goes](/api/responses-api#where-the-text-goes).
 
 One input field name has a meaning by convention (Preview): **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
 

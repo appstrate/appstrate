@@ -13,15 +13,26 @@
 
 import { describe, expect, it, beforeEach, beforeAll } from "bun:test";
 import { getTestApp } from "../../helpers/app.ts";
-import { truncateAll } from "../../helpers/db.ts";
-import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
+import { db, truncateAll } from "../../helpers/db.ts";
+import {
+  createTestContext,
+  authHeaders,
+  memberContext,
+  type TestContext,
+} from "../../helpers/auth.ts";
+import { seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { seedRun } from "../../helpers/seed.ts";
 import { emitEvent } from "../../../src/lib/modules/module-loader.ts";
 import { collectSSEEvents } from "../../helpers/sse.ts";
 import { initRealtime } from "../../../src/services/realtime.ts";
 import { notifySessionUpdate } from "@appstrate/db/conversation-signal";
+import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
+import { chatSessions, runReads } from "@appstrate/db/schema";
 import { chatOf, useChatScript } from "../../helpers/chat.ts";
 import { seedScriptedModel } from "../../helpers/scripted-model.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 
 const app = getTestApp();
 
@@ -161,6 +172,114 @@ describe("chat_session_update SSE fan-out", () => {
       await chat.ended(session.id);
     });
     expect(await ended).toContain("collected 1/2");
+  });
+
+  it("signals a conversation with an agent at each change of its row, to its person alone", async () => {
+    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+    script(() => "Done.");
+    const agent = await seedServedAgent(ctx, "agent");
+    const reader = await memberContext(ctx, "admin");
+    const recipient = (runId: string, who: TestContext) => ({
+      runId,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      recipientType: "user" as const,
+      recipientId: who.user.id,
+    });
+    const messageField = "message";
+    const talk = async (who = ctx) => {
+      const opener = await seedTurn(ctx, agent, { messageField });
+      const last = await seedTurn(ctx, agent, { messageField, previous: opener });
+      const [row] = await db
+        .insert(chatSessions)
+        .values({
+          id: mintSessionId(),
+          orgId: ctx.orgId,
+          userId: who.user.id,
+          spaceId: ctx.defaultSpaceId,
+          exchangeId: opener.id,
+          headRunId: last.id,
+        })
+        .returning();
+      await db.insert(runReads).values([recipient(opener.id, ctx), recipient(last.id, ctx)]);
+      return { id: row!.id, last };
+    };
+    const [one, two, three] = [await talk(), await talk(), await talk()];
+    const theirs = await talk(reader);
+    const alone = await seedTurn(ctx, agent);
+    await db
+      .insert(runReads)
+      .values([
+        recipient(alone.id, ctx),
+        recipient(one.last.id, reader),
+        recipient(two.last.id, reader),
+      ]);
+
+    const call = async (method: string, path: string, body?: object, who = ctx) => {
+      const res = await app.request(path, {
+        method,
+        headers: { ...authHeaders(who), "Content-Type": "application/json" },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+    };
+    /** The conversations the page of `who` is told of by `act`: those before a last signal. */
+    const told = async (act: () => Promise<unknown>, who = ctx) => {
+      const res = await openStream(who);
+      await wait();
+      await act();
+      await wait();
+      notifySessionUpdate("chs_last", ctx.orgId, who.user.id);
+      const idOf = ({ data }: { data: string }) =>
+        (JSON.parse(data) as { sessionId: string }).sessionId;
+      const events = await collectSSEEvents(res.body!, Infinity, {
+        timeoutMs: 3000,
+        ignoreEvents: ["ping", "run_update"],
+        until: (event) => idOf(event) === "chs_last",
+      });
+      return events.map(idOf).slice(0, -1).toSorted();
+    };
+    const read = (run: { id: string }, who = ctx) =>
+      call("PUT", `/api/runs/${run.id}/read`, undefined, who);
+
+    expect(await told(() => read(one.last, reader))).toEqual([]);
+    expect(await told(() => read(two.last, reader), reader)).toEqual([]);
+    // Two runs read at once, the last and the one before it: one signal.
+    expect(await told(() => read(one.last))).toEqual([one.id]);
+    expect(await told(() => read(one.last))).toEqual([]);
+    expect(await told(() => read(alone))).toEqual([]);
+    // Two conversations read from at once: one signal, naming either.
+    const all = await told(() => call("PUT", "/api/runs/read-all"));
+    expect(all).toHaveLength(1);
+    expect([two.id, three.id]).toContain(all[0]!);
+    const sessions = `/api/orgs/${ctx.orgId}/chat/sessions`;
+    const rename = () => call("PATCH", `${sessions}/${one.id}`, { title: "Invoices" });
+    expect(await told(rename)).toEqual([one.id]);
+    // A reply, then the end of its run.
+    const replied = await told(async () => {
+      const body = { input: { message: "Go on" }, previous_response_id: one.last.id };
+      await call("POST", `/api/agents/${agent}/run`, body);
+      await waitForRunPipelineSettled();
+    });
+    expect(replied).toEqual([one.id, one.id]);
+    // Opened by its first message, then taken out of the chat.
+    const four = mintSessionId();
+    const opened = await told(async () => {
+      const body = { input: { message: "Hello" }, previous_response_id: one.last.id };
+      await call("POST", `/api/agents/${agent}/run`, { ...body, agent_conversation_id: four });
+      await waitForRunPipelineSettled();
+    });
+    expect(opened).toEqual([four, four]);
+    expect(await told(() => call("DELETE", `${sessions}/${four}`))).toEqual([four]);
+    // Several deleted at once: one signal for each person, naming any of theirs.
+    let toReader: string[] = [];
+    const deleted = await told(async () => {
+      const remove = () => call("DELETE", `/api/agents/${agent}/runs`);
+      toReader = await told(remove, reader);
+    });
+    expect(toReader).toEqual([theirs.id]);
+    expect(deleted).toHaveLength(1);
+    expect([one.id, two.id, three.id]).toContain(deleted[0]!);
   });
 
   it("never delivers another user's session frame (exact-owner gate)", async () => {
