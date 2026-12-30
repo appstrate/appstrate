@@ -40,7 +40,6 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   answered: false,
   answered_by_run_id: null,
   sub_runs: null,
-  conversation: null,
   unread: false,
   user_name: "Camille R.",
   file_counts: { input: 0, output: 0 },
@@ -57,33 +56,43 @@ const summary = (total: number, failed: number, cost: number): RunRow["sub_runs"
 });
 
 /**
- * The runs of one conversation, `messages` told oldest first, a minute apart: newest first, as the
- * API lists them, to push on the runs of `stubRunTree`. `previous_response_id` is the message before
- * unless told; a null one, past the first, continued a run that was deleted.
+ * The runs of one exchange, told oldest first, a minute apart: newest first, as the API lists them, to
+ * push on the runs of `stubRunTree`. `previous_response_id` is the run before unless told; a null
+ * one, past the first, continued a run that was deleted.
  */
-export function conversationRuns(
+export function exchangeRuns(
   shared: Partial<RunRow> & { spaceId: string },
-  messages: (Partial<RunRow> & { id: string })[],
+  told: (Partial<RunRow> & { id: string })[],
 ) {
-  const rows = messages.map((message, index) => ({
-    ...row(message.id, {
+  const rows = told.map((run, index) => ({
+    ...row(run.id, {
       started_at: new Date(Date.UTC(2026, 9, 16, 11, index)).toISOString(),
-      exchange_id: index === 0 ? null : messages[0]!.id,
-      previous_response_id: messages[index - 1]?.id ?? null,
+      exchange_id: index === 0 ? null : told[0]!.id,
+      previous_response_id: told[index - 1]?.id ?? null,
       ...shared,
-      ...message,
+      ...run,
     }),
     spaceId: shared.spaceId,
   }));
-  const conversation = {
-    total: rows.length,
-    active: rows.filter(({ status }) => status === "running").length,
-    failed: rows.filter(({ status }) => status === "failed").length,
-    unread: false,
-    cost: rows.reduce((sum, { cost }) => sum + cost!, 0),
-    cost_pricing_status: "priced" as const,
+  return rows.map((run) => ({ ...run, previous_run: named(rows, run) })).reverse();
+}
+
+/** What a run says of the one of `rows` it continues. */
+function named(
+  rows: (RunRow & { spaceId: string })[],
+  { previous_response_id }: RunRow,
+): RunRow["previous_run"] {
+  const previous = rows.find(({ id }) => id === previous_response_id);
+  if (!previous) return null;
+  return {
+    id: previous.id,
+    runNumber: previous.runNumber!,
+    status: previous.status!,
+    spaceId: previous.spaceId,
+    packageId: previous.packageId!,
+    agent_name: previous.agent_name!,
+    package_ephemeral: previous.package_ephemeral!,
   };
-  return rows.map((run) => ({ ...run, conversation })).reverse();
 }
 
 const exchangeKey = (run: RunRow) => run.exchange_id ?? run.id;
@@ -149,23 +158,15 @@ export async function stubRunTree(
     const statuses = query.getAll("status").flatMap((value) => value.split(","));
     const search = query.get("q")?.toLowerCase() ?? "";
     const exchange = query.get("exchange_id");
-    const inConversation = query.get("in_conversation");
-    const kept = runs.filter(
+    return runs.filter(
       (run) =>
         (!root || run.root_run_id === root) &&
         (!previous || run.previous_response_id === previous) &&
         (!exchange || exchangeKey(run) === exchange) &&
-        (!inConversation || (inConversation === "true") === (run.conversation !== null)) &&
         (!level || (level === "root") === (run.root_run_id === null)) &&
         (statuses.length === 0 || statuses.includes(run.status!)) &&
         run.agent_name!.toLowerCase().includes(search),
     );
-    if (query.get("fold") !== "conversation") return kept;
-    const isLatest = (run: RunRow) =>
-      !kept.some(
-        (other) => exchangeKey(other) === exchangeKey(run) && other.started_at! > run.started_at!,
-      );
-    return kept.filter(isLatest);
   };
   await page.route(/\/api\/(?:orgs\/[^/]+\/)?runs(?:\?|$)/, async (route) => {
     const query = new URL(route.request().url()).searchParams;

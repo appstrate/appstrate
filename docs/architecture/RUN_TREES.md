@@ -77,9 +77,10 @@ A run whose loop the platform hosts launches child runs with the `start_run` too
 own runs, an inline run on another inline run. It is another relation than the tree's: a turn may
 continue a run of any tree, or of none.
 
-- The edge is `runs.previous_run_id`; `runs.conversation_id` is the id of the run that opened the
-  conversation, set on every run that continues one and kept when the previous run is deleted: a
-  run with a `conversation_id` and no `previous_run_id` has lost part of its context.
+- The edge is `runs.previous_run_id`, served as `previous_response_id`; `runs.conversation_id`, served
+  as `exchange_id`, is the id of the run that opened the exchange, set on every run that continues one
+  and kept when the previous run is deleted: a run with a `conversation_id` and no `previous_run_id`
+  has lost part of its context.
 - One function judges it for every door, `resolveRunContinuation` (`services/run-continuation.ts`):
   the two launch routes, which the MCP `start_run` and the chat go through
   (`services/request-run-launch.ts`), the validation of an inline launch, and a child launch.
@@ -124,40 +125,32 @@ continue a run of any tree, or of none.
   `question.answer` of the run that asked, another version of a chat message, a chat question answered
   already and the loop's history all go through it.
 
-### A conversation in the run lists
+### An exchange in the run lists
 
-The key of a run's conversation is `coalesce(conversation_id, id)`. The opener is the earliest run of
-its conversation, so a later one always carries `conversation_id`. The conditions are in
-`lib/run-conversation.ts`, and mean nothing to a chat session (`chat_session_id`).
+The id of an exchange is that of the run that opened it: `coalesce(conversation_id, id)` in SQL. On the
+wire, a run names it in `exchange_id`, `null` on the opener. The opener is the earliest run of its
+exchange, so a later one always names it. This is about runs, never about a chat session
+(`chat_session_id`).
 
-- **A message** is a run whose version named a message field (`runs.message_field`), that continues
-  another, or that a run the caller may read continues (`inConversation`).
-  `in_conversation=true|false` splits any list in two on it; `conversation_id=<key>` keeps one
-  conversation. Both also filter the summary.
-- **`fold=conversation`** keeps a run when no later run of its conversation passes the same filter
-  (`latestOfConversation`): an anti-join, so a page walks the list's index and stops at its limit,
-  with one probe of `idx_runs_conversation_started` per row. The filter holds the caller's reach: a
-  later run they may not read hides nothing. The cursor bounds the row alone, never the later runs it
-  is compared with, or a conversation shown on one page would come back on the next. `total` counts
-  the distinct keys the filter keeps, one per row of the fold: over a whole list, the anti-join is
-  quadratic in the longest conversation.
-- **`conversation`** on a row adds up the messages the caller may read, whatever the list keeps:
-  `total`, `active`, `failed`, `unread`. `cost` and `cost_pricing_status` also cover the runs below
-  them, each once: a sub-run can be a later message too. One query per page (`readConversations`,
-  `services/state/run-conversations.ts`), from the keys of its rows, over the trees `sub_runs` reads
-  (`subRunsOf`); none when `?fields=` leaves it out.
-- **Read state.** A message reads the ones it follows, its ancestors by `previous_run_id`, and none of
+- **A row is a run.** No list groups the runs of an exchange, and `total` counts runs.
+  `exchange_id=<id>` keeps the runs of one, on any branch, in every list and in the summary
+  (`runsOfExchange`, `lib/run-exchange.ts`). It filters what the caller may read, as any other.
+- **What an exchange adds up to** is the summary with `exchange_id`: how many runs, how many go or
+  failed, and what they cost. The runs below them are left out, since they are of no exchange unless
+  they continue a run themselves: `sub_runs` of each listed run has theirs.
+- **Read state.** A run reads the ones it follows, its ancestors by `previous_run_id`, and none of
   another branch (`onBranchOf`, `services/state/run-reads.ts`): when it finishes, for its own
   recipients, and when its reader opens it. A run launched by a chat session does so though it records
   no read state of its own; a child run does not, as its parent alone is told its end. No failure notice
-  is acknowledged that way. A branch stays unread until one of its own runs is opened or it goes on:
-  `conversation.unread` says so on the folded row, though its latest run is read. A deletion takes the
+  is acknowledged that way. A branch stays unread until one of its own runs is opened or it goes on: the
+  Runs badge, which counts unread runs, counts one for an exchange followed in order and one for each
+  branch that has an unread answer. A deletion takes the
   edge with it: what comes before the deleted run is no longer read with what follows.
 
 ### Agent conversations
 
 A person takes a run to their chat to go on with it there: an agent conversation, a row of
-`chat_sessions` whose `exchange_id` is the key above. It follows one branch, by its last message
+`chat_sessions` whose `exchange_id` is the id above. It follows one branch, by its last message
 (`head_run_id`), as a conversation with the assistant follows its own. It holds a name, a space (that of
 its runs) and nothing else (the CHECK `chat_sessions_agent_holds_nothing`): the rest is read from the
 runs. An exchange holds as many as its people opened. `apps/api/src/services/agent-conversations.ts`
@@ -196,10 +189,15 @@ stays while the reader moves along the conversation (`RunThread`), and a run is 
 the page is its own or not: what the platform wrote to the agent and its routine steps are in the Trace
 of each run, never here.
 
-- **One list read gives the order, the statuses and the durations** (`conversation_id=<key>`). It is made
-  again whenever a run of the conversation, or of the tree of one of its messages, moves
+- **One list read gives the order, the statuses, the durations, the costs and what is unread**
+  (`exchange_id=<id>`, `useExchange`). It is made again whenever a run of the conversation, or of the tree of one of its messages, moves
   (`handleSSEMessage`), so it never asks for an input or a result. What was asked and the transcript are
   read run by run, one screen ahead of the reader.
+- **The page opens once, after that read**: where it opens depends on whether another run follows, so a
+  finished run that others may follow waits for it as one that continues another does, and opens on its
+  run when it fails. It is also what says that a run above the one shown is unread, which opening this
+  one then reads, and what the thread cost (`useThreadSpend`): each of its runs with those below it,
+  never another branch's.
 - **A transcript is read once for as long as the reader moves along the conversation**
   (`createTranscriptHolder`, `packages/ui/src/transcript/use-transcript.ts`): the Overview, the
   Journal and the Trace share it, and going to the next run, to another branch or to any run by its link reads what
@@ -229,7 +227,7 @@ of each run, never here.
   (`missingRequiredFields`, `@appstrate/core/input-resolution`). Neither what a launch answers nor a row of
   a list carries it. The run just launched is given the answer of the one it continues, until it is read
   (`useOpenNextRun`). Under a row, the box holds its place, out of use, when the row makes it likely.
-- **The opener is never looked up**: it may be deleted, or not the reader's. The key is only a filter.
+- **The opener is never looked up**: it may be deleted, or not the reader's. Its id is only a filter.
 - **What is missing is said off a list that was read.** When it cannot be read, the run is drawn alone
   under the failure, and nothing is said of the one it continues.
 - **A message of the chat has its run alone there**, and a link to the chat, which is where its

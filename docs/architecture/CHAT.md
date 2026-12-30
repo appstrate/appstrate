@@ -48,7 +48,7 @@ A conversation is not a run, though each of its messages is one. The two share t
 
 - **One read of one table**: the order, the cursor, the title search and the space filter are the same for both. An agent conversation touches one space, that of its runs, so it is listed there and under every space.
 - **One rule of access** (`sessionVisible`), and one more for an agent conversation: it shows its runs, so its person must also read runs in that space (`canReadRuns`). Without that right it is in no list, search or cursor, and its id is unknown (`visibleTo`, `packages/module-chat/src/routes.ts`).
-- **What an agent conversation shows is read from its last message**, for the rows of the page, in one query (`agentConversationStates` of `PlatformServices.chatMessages`, `services/state/run-conversations.ts`): its agent, and whether that run is going or unread.
+- **What an agent conversation shows is read from its last message**, for the rows of the page, in one query (`agentConversationStates` of `PlatformServices.chatMessages`, `services/agent-conversations.ts`): its agent, and whether that run is going or unread.
 - **Its unread mark is that run's own.** The Runs badge already counts it: a count of unread conversations is one of those with the assistant.
 - **What tells the list**: `chat_session_update`, for its person alone, when it is opened, moved, renamed or deleted, and when its last message ends or is read. Marking every run read sends one, naming any of the conversations read: the list is read again whole.
 
