@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Integration tests for `resolveRunInput`'s streamed file consume — the
+ * Integration tests for the files of a launch (`resolveRequest`) — the
  * glue that pipes each staged upload straight from the uploads bucket into the
  * run workspace (no full buffer in API memory), writes the files manifest,
  * and rolls the workspace back when a file fails validation.
  *
- * Drives `resolveRunInput` directly with a minimal fake Hono context so the
+ * Drives `resolveRequest` directly with a minimal fake Hono context so the
  * run-trigger pipeline (Docker, LLM) is not involved. Real Postgres + FS
  * storage.
  */
@@ -24,11 +24,9 @@ import {
   type TestContext,
 } from "../../helpers/auth.ts";
 import { seedPackage, seedSpace, seedSpaceMember, seedSpaceRole } from "../../helpers/seed.ts";
-import {
-  requestInputCaller,
-  resolveReplayedRun,
-  resolveRunInput,
-} from "../../../src/services/input-parser.ts";
+import { resolveReplayedRun } from "../../../src/services/replayed-run.ts";
+import { requestInputCaller, resolveRequestFiles } from "../../../src/services/request-files.ts";
+import { resolveRequest } from "../../../src/services/request-resolution.ts";
 import { createFileFromUpload, createFileFromStream } from "../../../src/services/files.ts";
 import { _resetCacheForTesting } from "@appstrate/env";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
@@ -141,7 +139,7 @@ async function seedRun(
   });
 }
 
-/** What the launch does with `rerun_from`: resolve the run, then parse its input as a fresh one. */
+/** What the launch does with `rerun_from`: resolve the run, then its input as a fresh one. */
 async function parseReplay(
   c: Context<AppEnv>,
   rerunFrom: string,
@@ -150,10 +148,12 @@ async function parseReplay(
   agentPackageId = AGENT,
 ) {
   const replayed = await resolveReplayedRun(c, rerunFrom, agentPackageId);
-  return resolveRunInput(requestInputCaller(c), {}, runId, schema, { replayed });
+  return resolveRequest(requestInputCaller(c), { input: undefined, replayed }, runId, {
+    inputSchema: schema,
+  });
 }
 
-describe("resolveRunInput — streamed file consume", () => {
+describe("resolveRequest — streamed file consume", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -166,11 +166,11 @@ describe("resolveRunInput — streamed file consume", () => {
     await seedUpload(ctx, { id, bytes: PDF_BYTES });
 
     const runId = `run_${crypto.randomUUID()}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
       { input: { doc: `upload://${id}` } },
       runId,
-      fileSchema,
+      { inputSchema: fileSchema },
     );
 
     // Metadata surfaced, no buffer.
@@ -211,11 +211,11 @@ describe("resolveRunInput — streamed file consume", () => {
 
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
-        fileSchema,
+        { inputSchema: fileSchema },
       ),
     ).rejects.toMatchObject({ status: 400 });
 
@@ -241,11 +241,11 @@ describe("resolveRunInput — streamed file consume", () => {
 
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
-        fileSchema,
+        { inputSchema: fileSchema },
       ),
     ).rejects.toMatchObject({ status: 400 });
 
@@ -272,11 +272,11 @@ describe("resolveRunInput — streamed file consume", () => {
     const runId = `run_${crypto.randomUUID()}`;
     let thrown: unknown;
     try {
-      await resolveRunInput(
+      await resolveRequest(
         requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
         { input: { doc: `upload://${id}` } },
         runId,
-        fileSchema,
+        { inputSchema: fileSchema },
       );
     } catch (e) {
       thrown = e;
@@ -288,9 +288,102 @@ describe("resolveRunInput — streamed file consume", () => {
     expect(await downloadRunFileStream(runId, "file.pdf")).toBeNull();
     expect(await readRunFilesManifest(runId)).toBeNull();
   });
+
+  it("rolls the workspace back when the files of the conversation cannot be read", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-stream-continued" });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const previous = `run_${crypto.randomUUID()}`;
+    await seedRun(scope, { id: previous, input: null, userId: ctx.user.id });
+    await createFileFromStream(scope, previous, { userId: ctx.user.id, endUserId: null }, null, {
+      name: "out.pdf",
+      mime: "application/pdf",
+      body: new Blob([PDF_BYTES]).stream(),
+    });
+    await seedUpload(ctx, { id: "upl_stream_continued_1", bytes: PDF_BYTES });
+
+    const runId = `run_${crypto.randomUUID()}`;
+    await expect(
+      resolveRequestFiles(
+        {
+          ...requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
+          resolveFiles: () => Promise.reject(new Error("unreadable")),
+        },
+        runId,
+        [{ fieldName: "doc", uri: "upload://upl_stream_continued_1", kind: "upload" }],
+        {
+          isReplay: false,
+          continuation: {
+            exchangeId: previous,
+            turns: [
+              {
+                runId: previous,
+                status: "success",
+                abandoned: false,
+                modelId: null,
+                modelCredentialId: null,
+                fileValues: [],
+              },
+            ],
+          },
+        },
+      ),
+    ).rejects.toThrow("unreadable");
+
+    await processStorageDeletionJobs();
+    expect(await downloadRunFileStream(runId, "file.pdf")).toBeNull();
+  });
+
+  describe("a request whose parameters are refused", () => {
+    const inputSchema: JSONSchemaObject = {
+      ...fileSchema,
+      properties: { ...fileSchema.properties, pages: { type: "integer" } },
+    };
+    const PARAMETERS_REFUSED = {
+      status: 400,
+      code: "validation_failed",
+      fieldErrors: [{ field: "input.pages", code: "invalid_input" }],
+    };
+
+    it("consumes no upload and streams nothing", async () => {
+      const ctx = await createTestContext({ orgSlug: "org-refused-params" });
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+      const id = "upl_refused_params_1";
+      await seedUpload(ctx, { id, bytes: PDF_BYTES });
+
+      const runId = `run_${crypto.randomUUID()}`;
+      await expect(
+        resolveRequest(
+          requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
+          { input: { doc: `upload://${id}`, pages: "many" } },
+          runId,
+          { inputSchema },
+        ),
+      ).rejects.toMatchObject(PARAMETERS_REFUSED);
+
+      const [row] = await db.select().from(uploads).where(eq(uploads.id, id)).limit(1);
+      expect(row?.consumedAt).toBeNull();
+      expect(await downloadRunFileStream(runId, "file.pdf")).toBeNull();
+    });
+
+    it("is told of them first when its file is wrong too", async () => {
+      const ctx = await createTestContext({ orgSlug: "org-refused-both" });
+      const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+
+      for (const doc of ["appfile://file_00000000-0000-0000-0000-000000000000", "not-a-file"]) {
+        await expect(
+          resolveRequest(
+            requestInputCaller(fakeCtx({ ...scope, user: ctx.user, permissions: READS_FILES })),
+            { input: { doc, pages: "many" } },
+            `run_${crypto.randomUUID()}`,
+            { inputSchema },
+          ),
+        ).rejects.toMatchObject(PARAMETERS_REFUSED);
+      }
+    });
+  });
 });
 
-describe("resolveRunInput — appfile:// cross-actor ACL (S2)", () => {
+describe("resolveRequest — appfile:// cross-actor ACL (S2)", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -328,13 +421,40 @@ describe("resolveRunInput — appfile:// cross-actor ACL (S2)", () => {
     // ACL already answers not-found, and the creator-only gate would too.
     const newRunId = `run_${crypto.randomUUID()}`;
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(
           fakeCtx({ ...scope, user: { id: memberB.id }, permissions: READS_FILES }),
         ),
         { input: { doc: `appfile://${docA.id}` } },
         newRunId,
-        fileSchema,
+        { inputSchema: fileSchema },
+      ),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("a caller who reads every run cannot deliver another's user_upload either (404)", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-s2-reads-all" });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const memberB = await createTestUser({ email: "b3@s2.test" });
+    await addOrgMember(ctx.orgId, memberB.id, "member");
+    const runId = `run_${crypto.randomUUID()}`;
+    await seedRunningRun(scope, runId, ctx.user.id);
+    await seedUpload(ctx, { id: "upl_s2_all", bytes: PDF_BYTES });
+    const docA = await createFileFromUpload(
+      scope,
+      { type: "user", id: ctx.user.id },
+      "upl_s2_all",
+      { runId },
+    );
+
+    await expect(
+      resolveRequest(
+        requestInputCaller(
+          fakeCtx({ ...scope, user: { id: memberB.id }, permissions: READS_EVERY_RUN }),
+        ),
+        { input: { doc: `appfile://${docA.id}` } },
+        `run_${crypto.randomUUID()}`,
+        { inputSchema: fileSchema },
       ),
     ).rejects.toMatchObject({ status: 404 });
   });
@@ -353,13 +473,13 @@ describe("resolveRunInput — appfile:// cross-actor ACL (S2)", () => {
     );
 
     const newRunId = `run_${crypto.randomUUID()}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       requestInputCaller(
         fakeCtx({ ...scope, user: { id: ctx.user.id }, permissions: READS_FILES }),
       ),
       { input: { doc: `appfile://${docA.id}` } },
       newRunId,
-      fileSchema,
+      { inputSchema: fileSchema },
     );
     expect(result.uploadedFiles).toHaveLength(1);
   });
@@ -381,7 +501,7 @@ describe("resolveRunInput — appfile:// cross-actor ACL (S2)", () => {
     );
 
     const newRunId = `run_${crypto.randomUUID()}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       // The output hangs off A's run: B chains it by reading that run, which is
       // `runs:read-all`. The output itself is freely chainable from there (D6).
       requestInputCaller(
@@ -389,13 +509,13 @@ describe("resolveRunInput — appfile:// cross-actor ACL (S2)", () => {
       ),
       { input: { doc: `appfile://${agentDoc.id}` } },
       newRunId,
-      fileSchema,
+      { inputSchema: fileSchema },
     );
     expect(result.uploadedFiles).toHaveLength(1);
   });
 });
 
-describe("resolveRunInput — rerun_from (#634)", () => {
+describe("resolveRequest — rerun_from (#634)", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -458,13 +578,13 @@ describe("resolveRunInput — rerun_from (#634)", () => {
 
     // A new run references it by appfile:// — resolved into the new workspace.
     const newRunId = `run_${crypto.randomUUID()}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       requestInputCaller(
         fakeCtx({ ...scope, user: { id: ctx.user.id }, permissions: READS_FILES }),
       ),
       { input: { doc: `appfile://${doc.id}` } },
       newRunId,
-      fileSchema,
+      { inputSchema: fileSchema },
     );
     expect(result.uploadedFiles).toHaveLength(1);
     expect(result.pendingFiles).toBeUndefined(); // appfile:// is not re-materialized
@@ -477,7 +597,7 @@ describe("resolveRunInput — rerun_from (#634)", () => {
     // Cross-org: another org's run cannot resolve the file → 404.
     const other = await createTestContext({ orgSlug: "org-docref-other" });
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(
           fakeCtx({
             orgId: other.orgId,
@@ -488,13 +608,13 @@ describe("resolveRunInput — rerun_from (#634)", () => {
         ),
         { input: { doc: `appfile://${doc.id}` } },
         `run_${crypto.randomUUID()}`,
-        fileSchema,
+        { inputSchema: fileSchema },
       ),
     ).rejects.toMatchObject({ status: 404 });
 
     // Cross-space: same org, foreign space id → 404.
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(
           fakeCtx({
             orgId: ctx.orgId,
@@ -505,7 +625,7 @@ describe("resolveRunInput — rerun_from (#634)", () => {
         ),
         { input: { doc: `appfile://${doc.id}` } },
         `run_${crypto.randomUUID()}`,
-        fileSchema,
+        { inputSchema: fileSchema },
       ),
     ).rejects.toMatchObject({ status: 404 });
   });
@@ -516,18 +636,18 @@ describe("resolveRunInput — rerun_from (#634)", () => {
     const id = "upl_docquota_1";
     await seedUpload(ctx, { id, bytes: PDF_BYTES });
 
-    // Quota below the upload's declared size → the input-parser pre-flight
+    // Quota below the upload's declared size → the pre-flight
     // rejects with 403 before any streaming (and, in the route, before createRun).
     const prev = process.env.ORG_STORAGE_QUOTA_BYTES;
     process.env.ORG_STORAGE_QUOTA_BYTES = String(PDF_BYTES.length - 1);
     _resetCacheForTesting();
     try {
       await expect(
-        resolveRunInput(
+        resolveRequest(
           requestInputCaller(fakeCtx({ ...scope, user: { id: ctx.user.id } })),
           { input: { doc: `upload://${id}` } },
           `run_${crypto.randomUUID()}`,
-          fileSchema,
+          { inputSchema: fileSchema },
         ),
       ).rejects.toMatchObject({ status: 403, code: "storage_limit_exceeded" });
       // The upload was never consumed (rejected pre-stream) and no file exists.
@@ -653,11 +773,11 @@ describe("resolveRunInput — rerun_from (#634)", () => {
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
 
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(fakeCtx(scope)),
         { input: { doc: "data:application/pdf;name=report.pdf;base64," } },
         `run_${crypto.randomUUID()}`,
-        fileSchema,
+        { inputSchema: fileSchema },
       ),
     ).rejects.toMatchObject({ status: 400 });
   });
@@ -736,7 +856,7 @@ describe("resolveRunInput — rerun_from (#634)", () => {
   });
 });
 
-describe("resolveRunInput — colliding file names (workspace-name hardening)", () => {
+describe("resolveRequest — colliding file names (workspace-name hardening)", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -782,11 +902,11 @@ describe("resolveRunInput — colliding file names (workspace-name hardening)", 
     const inlineUri = `data:application/pdf;name=report.pdf;base64,${PDF_BYTES.toString("base64")}`;
 
     const runId = `run_${crypto.randomUUID()}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       requestInputCaller(fakeCtx({ ...scope, user: { id: actor.id }, permissions: READS_FILES })),
       { input: { docs: [`upload://${uploadId}`, `appfile://${doc.id}`, inlineUri] } },
       runId,
-      arrayFileSchema,
+      { inputSchema: arrayFileSchema },
     );
 
     // All three files surfaced, all keeping their human display name.

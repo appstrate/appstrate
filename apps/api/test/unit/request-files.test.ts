@@ -2,7 +2,7 @@
 
 /**
  * Unit tests for the pure file-reference collector + inline data: URI parser
- * used by the run-request input parser. Covers the dispatch logic between
+ * of a launch. Covers the dispatch logic between
  * single-file and array-of-files fields, the upload:// vs data: kind tagging,
  * the error shapes emitted when the client submits the wrong type, and the
  * RFC 2397 decode rules (base64-only, per-file cap, name parameter).
@@ -10,11 +10,11 @@
 
 import { describe, it, expect } from "bun:test";
 import {
-  collectFileRefs,
   parseDataUri,
   assertDocsWithinCap,
   MAX_INLINE_FILE_BYTES,
-} from "../../src/services/input-parser.ts";
+} from "../../src/services/request-files.ts";
+import { collectFileRefs } from "../../src/services/request-resolution.ts";
 import { ApiError } from "../../src/lib/errors.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
 

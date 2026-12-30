@@ -14,7 +14,7 @@ import {
   injectContextFiles,
   normalizeContextFileUris,
 } from "../../src/services/inline-run.ts";
-import { collectMountedFileIds } from "../../src/services/input-parser.ts";
+import { collectMountedFileIds } from "../../src/services/request-resolution.ts";
 import { ApiError } from "../../src/lib/errors.ts";
 import { isFileField, asJSONSchemaObject, type JSONSchemaObject } from "@appstrate/core/form";
 import type { AgentManifest } from "../../src/types/index.ts";

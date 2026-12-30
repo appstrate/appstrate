@@ -657,7 +657,7 @@ async function acquireRunNumberLock(tx: DbTx, scope: SpaceScope, packageId: stri
  * The order is not cosmetic: `createRun` locks its input `files` rows, and
  * `deletePackageRuns` / `deleteOrganization` lock `files` while holding this
  * key. An agent output published by run A can be fed to run B as
- * `appfile://…` (see `services/input-parser.ts`), so both parties really do
+ * `appfile://…` (see `services/request-files.ts`), so both parties really do
  * meet on the same file row — `createRun` acquiring the key AFTER its file
  * lock was an ABBA cycle Postgres resolves with `40P01` and a 500 on one side.
  *

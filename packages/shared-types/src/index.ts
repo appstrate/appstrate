@@ -1689,7 +1689,7 @@ export interface ResolvedRunConfig {
   run_size: RunSize;
   /**
    * `space_packages.input_settings` — layer 2 of the input resolution
-   * (`apps/api/src/services/input-resolution.ts`), on the wire under the same
+   * (`@appstrate/core/input-resolution`), on the wire under the same
    * `{ values, locked_fields }` pair `PUT /api/agents/{scope}/{name}/input-settings`
    * reads and writes.
    */

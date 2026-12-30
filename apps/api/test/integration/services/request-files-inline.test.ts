@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Integration tests for `resolveRunInput`'s inline `data:` URI path — the
+ * Integration tests for the inline `data:` URI files of a launch (`resolveRequest`) — the
  * single-call alternative to the createUpload + signed PUT + runAgent dance
  * for JSON-only clients (MCP `invoke_operation`). Inline files are decoded
  * in-request, MIME-checked with the same magic-byte policy as staged uploads,
  * written to the run workspace, and payload-stripped from the persisted input.
  *
- * Real Postgres + FS storage, same harness as input-parser-stream.test.ts.
+ * Real Postgres + FS storage, same harness as request-files-stream.test.ts.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";
@@ -16,10 +16,13 @@ import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
 import { db } from "@appstrate/db/client";
 import { uploads } from "@appstrate/db/schema";
-import { requestInputCaller, resolveRunInput } from "../../../src/services/input-parser.ts";
+import { requestInputCaller } from "../../../src/services/request-files.ts";
+import { resolveRequest } from "../../../src/services/request-resolution.ts";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
+import { withEnv } from "../../helpers/env.ts";
 import { readRunFilesManifest } from "../../helpers/files.ts";
 import { uploadFile as storagePut } from "@appstrate/db/storage";
+import { getEnv } from "@appstrate/env";
 import { ApiError } from "../../../src/lib/errors.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
 
@@ -82,7 +85,7 @@ async function readDoc(runId: string, name: string): Promise<Uint8Array | null> 
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-describe("resolveRunInput — inline data: URIs", () => {
+describe("resolveRequest — inline data: URIs", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -93,11 +96,11 @@ describe("resolveRunInput — inline data: URIs", () => {
     const runId = `run_${crypto.randomUUID()}`;
 
     const uri = `data:text/plain;base64,${TEXT_BYTES.toString("base64")}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       requestInputCaller(fakeCtx(scope)),
       { input: { doc: uri } },
       runId,
-      singleTextSchema,
+      { inputSchema: singleTextSchema },
     );
 
     // Unnamed text/plain → named after the field with a .txt extension.
@@ -128,11 +131,11 @@ describe("resolveRunInput — inline data: URIs", () => {
     const runId = `run_${crypto.randomUUID()}`;
 
     const uri = `data:application/pdf;name=invoice.pdf;base64,${PDF_BYTES.toString("base64")}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       requestInputCaller(fakeCtx(scope)),
       { input: { doc: uri } },
       runId,
-      singlePdfSchema,
+      { inputSchema: singlePdfSchema },
     );
 
     expect(result.uploadedFiles).toEqual([
@@ -158,12 +161,9 @@ describe("resolveRunInput — inline data: URIs", () => {
     const uri = `data:application/pdf;base64,${TEXT_BYTES.toString("base64")}`;
     let thrown: unknown;
     try {
-      await resolveRunInput(
-        requestInputCaller(fakeCtx(scope)),
-        { input: { doc: uri } },
-        runId,
-        singlePdfSchema,
-      );
+      await resolveRequest(requestInputCaller(fakeCtx(scope)), { input: { doc: uri } }, runId, {
+        inputSchema: singlePdfSchema,
+      });
     } catch (e) {
       thrown = e;
     }
@@ -173,6 +173,37 @@ describe("resolveRunInput — inline data: URIs", () => {
 
     // Nothing materialized.
     expect(await readRunFilesManifest(runId)).toBeNull();
+  });
+
+  it("refuses more files than a run may carry, however small", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-inline-count" });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const uri = `data:text/plain;base64,${TEXT_BYTES.toString("base64")}`;
+
+    await expect(
+      resolveRequest(
+        requestInputCaller(fakeCtx(scope)),
+        { input: { docs: Array(getEnv().RUN_MAX_FILES + 1).fill(uri) } },
+        `run_${crypto.randomUUID()}`,
+        { inputSchema: arrayFileSchema },
+      ),
+    ).rejects.toMatchObject({ code: "file_count_exceeded" });
+  });
+
+  it("refuses files that together weigh more than those of a run may, and writes none", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-inline-bytes" });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const runId = `run_${crypto.randomUUID()}`;
+    const uri = `data:application/pdf;name=a.pdf;base64,${PDF_BYTES.toString("base64")}`;
+
+    await withEnv({ WORKSPACE_MAX_FILES_BYTES: String(2 * PDF_BYTES.length - 1) }, () =>
+      expect(
+        resolveRequest(requestInputCaller(fakeCtx(scope)), { input: { docs: [uri, uri] } }, runId, {
+          inputSchema: arrayFileSchema,
+        }),
+      ).rejects.toMatchObject({ code: "payload_too_large" }),
+    );
+    expect(await readDoc(runId, "a.pdf")).toBeNull();
   });
 
   it("mixes staged uploads and inline files in one array field", async () => {
@@ -197,11 +228,11 @@ describe("resolveRunInput — inline data: URIs", () => {
     });
 
     const inlineUri = `data:application/pdf;base64,${PDF_BYTES.toString("base64")}`;
-    const result = await resolveRunInput(
+    const result = await resolveRequest(
       requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
       { input: { docs: [`upload://${uploadId}`, inlineUri] } },
       runId,
-      arrayFileSchema,
+      { inputSchema: arrayFileSchema },
     );
 
     expect(result.uploadedFiles).toEqual([

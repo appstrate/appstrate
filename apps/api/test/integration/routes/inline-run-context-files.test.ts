@@ -12,7 +12,7 @@
  * AFTER the context files have been declared, ACL-checked and streamed.
  *
  * The mount itself (bytes in the workspace, ACL, `file_links`) is asserted
- * end-to-end in `test/integration/services/input-parser-context-files.test.ts`.
+ * end-to-end in `test/integration/services/request-files-context-files.test.ts`.
  */
 
 import { describe, it, expect, beforeEach } from "bun:test";

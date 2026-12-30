@@ -59,7 +59,7 @@ import {
 } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import type { IntegrationManifestCache } from "../services/integration-service.ts";
-import { collectFileRefs } from "../services/input-parser.ts";
+import { collectFileRefs, resolveParameters } from "../services/request-resolution.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
@@ -73,9 +73,7 @@ import {
 import { createRun } from "../services/run-creation.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { resolveRegistryAgent } from "../services/registry-run-resolver.ts";
-import { validateInput } from "../services/schema.ts";
 import { getPackageSettingsInForce } from "../services/package-settings.ts";
-import { resolveEffectiveInput } from "../services/input-resolution.ts";
 import { resolveRunPreflight } from "../services/run-pipeline.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import {
@@ -355,17 +353,13 @@ export function createRunsRemoteRouter() {
         // resolves through the same four layers as a platform run: author
         // defaults < editor defaults < caller input, with locked fields
         // refused (400 `locked_input_field`). There is no schedule layer here.
-        const {
-          values: storedValues,
-          locked: lockedFields,
-          modelIds,
-        } = await getPackageSettingsInForce({ orgId, spaceId }, agentForRun.id);
-        inheritedModelIds = modelIds;
-        const inputSchema = agentForRun.manifest.input?.schema;
-        effectiveInput = resolveEffectiveInput({
-          ...(inputSchema ? { schema: asJSONSchemaObject(inputSchema) } : {}),
-          editorDefaults: storedValues,
-          lockedFields,
+        const settings = await getPackageSettingsInForce({ orgId, spaceId }, agentForRun.id);
+        inheritedModelIds = settings.modelIds;
+        // The manifest is server-authored (came from our own catalog), so
+        // structural validation is unnecessary — only the AJV schema check.
+        const parameters = resolveParameters({
+          inputSchema: agentForRun.manifest.input?.schema,
+          settings,
           overlay: {
             origin: "input",
             values:
@@ -374,22 +368,16 @@ export function createRunsRemoteRouter() {
                 : undefined,
           },
         });
-
-        // Validate the resolved input against the manifest schema. The
-        // manifest is server-authored (came from our own catalog), so
-        // structural validation is unnecessary — only the AJV schema check.
-        if (inputSchema) {
-          const iv = validateInput(effectiveInput, asJSONSchemaObject(inputSchema));
-          if (!iv.valid) {
-            const first = iv.errors[0]!;
-            throw new ApiError({
-              status: 400,
-              code: "invalid_input",
-              title: "Invalid Input",
-              detail: first.field ? `${first.field}: ${first.message}` : first.message,
-            });
-          }
+        if (parameters.errors) {
+          const first = parameters.errors[0]!;
+          throw new ApiError({
+            status: 400,
+            code: "invalid_input",
+            title: "Invalid Input",
+            detail: first.field ? `${first.field}: ${first.message}` : first.message,
+          });
         }
+        effectiveInput = parameters.input;
 
         manifestCache = new Map();
         warnings = await resolveRunPreflight({

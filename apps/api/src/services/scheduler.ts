@@ -27,7 +27,7 @@ import { assertScheduleAgentActive } from "./space-packages.ts";
 import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 import { getPackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
-import { resolveAndValidateScheduleInput } from "./input-resolution.ts";
+import { resolveParameters } from "./request-resolution.ts";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
@@ -611,26 +611,16 @@ export async function triggerScheduledRun(
       return row;
     }
 
-    // Resolve this fire's input through the same layers as a request run —
-    // author defaults < editor defaults < the schedule's frozen values — and
-    // validate the result, because both the layers and the schema can drift
-    // after the schedule was written (a field locked since, a tightened
-    // schema).
-    //
-    // The pair comes from `resolveAndValidateScheduleInput`, which documents
-    // itself as existing for exactly three call sites — create, update and this
-    // one — and names the drift that writing it out per site produced. This
-    // site had re-inlined it anyway. What stays HERE is the only part that is
-    // the scheduler's own: the failure CHANNEL. A cron fire has no caller to
-    // answer, so a refusal becomes `failSchedule` + a visible failed run rather
-    // than a throw into the worker.
+    // Judged again at each fire: the layers and the schema can drift after the
+    // schedule was written (a field locked since, a tightened schema). A cron
+    // fire has no caller to answer, so a refusal becomes `failSchedule` + a
+    // visible failed run rather than a throw into the worker.
     let resolvedInput: Record<string, unknown>;
     try {
-      const resolution = resolveAndValidateScheduleInput({
+      const resolution = resolveParameters({
         inputSchema: agent.manifest.input?.schema,
-        editorDefaults: packageSettings.values,
-        lockedFields: packageSettings.locked,
-        input,
+        settings: packageSettings,
+        overlay: { origin: "schedule input", values: input },
       });
       if (resolution.errors) {
         logger.warn("Scheduled input validation failed, skipping run", {
@@ -643,7 +633,7 @@ export async function triggerScheduledRun(
         );
         return row;
       }
-      resolvedInput = resolution.resolved;
+      resolvedInput = resolution.input;
     } catch (err) {
       // `locked_input_field` — the one refusal resolution itself raises.
       if (err instanceof ApiError) {

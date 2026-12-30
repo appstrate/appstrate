@@ -15,7 +15,7 @@ import { holdsHomeAuthority, type PackageAccessSpace } from "../lib/package-acce
 import { orgOrSystemFilter } from "../lib/package-helpers.ts";
 import { latestTagJoin, parseVersionAgentManifest } from "./agent-version-resolver.ts";
 import { ofAssistantSql } from "./assistant/lock.ts";
-import { imposedInputFits } from "./input-resolution.ts";
+import { imposedInputFits } from "./input-settings.ts";
 import {
   declaredIntegrations,
   refusedWhateverConnected,

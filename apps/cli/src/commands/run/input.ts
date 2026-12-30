@@ -99,14 +99,13 @@ export function resolveLocalInput(
  * Gate a resolved input against the bundle's declared `input.schema`,
  * BEFORE launching PiRunner.
  *
- * The platform runs this same gate on every launch path — `parseRunInput`
- * (`apps/api/src/services/input-parser.ts`), the scheduler and the inline-run
- * preflight all follow `resolveEffectiveInput` with `validateInput`. A local
- * run reaches none of them, so without this call `appstrate run --local`
- * succeeds on an input the dashboard would have rejected: a required field
- * answered nowhere, a string where the schema declares a number, a value
- * outside a declared `enum`. The model then receives the field rendered as
- * an empty string with no error anywhere.
+ * The platform runs this same gate on every launch path: `resolveParameters`
+ * (`apps/api/src/services/request-resolution.ts`) follows `resolveEffectiveInput`
+ * with `validateInput`. A local run never reaches it, so without this call
+ * `appstrate run --local` succeeds on an input the dashboard would have
+ * rejected: a required field answered nowhere, a string where the schema
+ * declares a number, a value outside a declared `enum`. The model then receives
+ * the field rendered as an empty string with no error anywhere.
  *
  * Both sides go through `validateAgainstSchema` (`@appstrate/core/schema-validation`,
  * which the server's `validateInput` wraps), so the same `(input, schema)`

@@ -39,10 +39,8 @@ import {
   type ValidationFieldError,
 } from "../lib/errors.ts";
 import { parsePathMessage } from "../lib/field-errors.ts";
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import { logger } from "../lib/logger.ts";
-import { validateInput } from "./schema.ts";
-import { resolveEffectiveInput } from "./input-resolution.ts";
+import { inputFieldErrors, resolveParameters } from "./request-resolution.ts";
 import { validateInlineManifest } from "./inline-manifest-validation.ts";
 import { validateAgentIntegrationSelections } from "./integration-scope-validation.ts";
 import type { IntegrationManifestCache } from "./integration-service.ts";
@@ -227,29 +225,18 @@ export async function runInlinePreflight(params: {
   // stays `null` so the runner records "no input" rather than an empty map.
   let effectiveInput = callerInput;
 
-  if (manifest) {
-    const inputSchema = manifest.input?.schema;
-    if (inputSchema) {
-      const schema = asJSONSchemaObject(inputSchema);
-      // Resolve ONCE and validate that same value: validating the resolved
-      // input while returning the raw one is how a required field satisfied
-      // only by an author `default` passes the gate and reaches the runner
-      // absent.
-      effectiveInput = resolveEffectiveInput({
-        schema,
-        overlay: { origin: "input", values: callerInput ?? undefined },
-      });
-      const iv = validateInput(effectiveInput, schema);
-      if (!iv.valid) {
-        const entries: ValidationFieldError[] = iv.errors.map((e) => ({
-          field: e.field ? `input.${e.field}` : "input",
-          code: "invalid_input",
-          title: "Invalid Input",
-          message: e.message,
-        }));
-        if (mode === "fail-fast") throw validationFailed(entries);
-        push(entries);
-      }
+  const inputSchema = manifest?.input?.schema;
+  if (inputSchema) {
+    const parameters = resolveParameters({
+      inputSchema,
+      overlay: { origin: "input", values: callerInput ?? undefined },
+    });
+    if (parameters.errors) {
+      const entries = inputFieldErrors(parameters.errors);
+      if (mode === "fail-fast") throw validationFailed(entries);
+      push(entries);
+    } else {
+      effectiveInput = parameters.input;
     }
   }
 

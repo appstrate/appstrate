@@ -45,7 +45,7 @@ import { findLiveApiKey } from "./api-keys.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import { askedVersion, continuedManifest, optionsInForce, readAskedRun } from "./asked-run.ts";
-import type { RunInputCaller } from "./input-parser.ts";
+import type { RunInputCaller } from "./request-files.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
 import { assertAwaits } from "./run-answer.ts";
 import {

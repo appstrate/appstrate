@@ -39,7 +39,6 @@ import { callerOrgRole } from "../lib/view-as.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
 import { auditDiff, type ContextAuditInput } from "./audit.ts";
 import { getEndUser } from "./end-users.ts";
-import { resolveAndValidateScheduleInput } from "./input-resolution.ts";
 import {
   assertExplicitModelExists,
   requireBoundModel,
@@ -49,6 +48,7 @@ import {
 import { getOrgMember } from "./organizations.ts";
 import { getPackage } from "./package-catalog.ts";
 import { getPackageSettingsInForce, type PackageSettingsInForce } from "./package-settings.ts";
+import { inputFieldErrors, resolveParameters } from "./request-resolution.ts";
 import {
   assertScheduleConnectionsChosen,
   withScheduleFallback,
@@ -58,18 +58,6 @@ import {
   sameSet,
 } from "./schedule-connections.ts";
 import { assertScheduleActorValid, type NewSchedule, type SchedulePatch } from "./scheduler.ts";
-
-/** The one 400 of a stored input that does not satisfy the agent's schema, on create and update. */
-function scheduleInputInvalid(errors: { field: string; message: string }[]): ApiError {
-  return validationFailed(
-    errors.map((e) => ({
-      field: e.field ? `input.${e.field}` : "input",
-      code: "invalid_input",
-      title: "Invalid Input",
-      message: e.message,
-    })),
-  );
-}
 
 /**
  * Refuses a cron/timezone pair no fire can come of. An unknown zone is silent all the way down:
@@ -143,13 +131,12 @@ function assertScheduleTargetValid(args: {
 
   // The editor's stored values sit under the schedule's own, so a required field they answer is not
   // demanded again; a schedule value naming a locked field is refused (400 `locked_input_field`).
-  const resolution = resolveAndValidateScheduleInput({
+  const { errors } = resolveParameters({
     inputSchema,
-    editorDefaults: args.packageSettings.values,
-    lockedFields: args.packageSettings.locked,
-    input: args.input,
+    settings: args.packageSettings,
+    overlay: { origin: "schedule input", values: args.input },
   });
-  if (resolution.errors) throw scheduleInputInvalid(resolution.errors);
+  if (errors) throw validationFailed(inputFieldErrors(errors));
 }
 
 /** The agent definition a schedule on `packageId` fires: `versionOverride` resolved as each tick does. */

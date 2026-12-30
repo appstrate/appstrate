@@ -41,10 +41,9 @@ import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-s
 import { assertDbCount, expectDbViolation } from "../../helpers/assertions.ts";
 import { packages, packageVersions, runs, schedules, spacePackages } from "@appstrate/db/schema";
 import { addMemory, upsertPinned } from "../../../src/services/state/package-persistence.ts";
-import { resolveEffectiveInput } from "../../../src/services/input-resolution.ts";
+import { resolveParameters } from "../../../src/services/request-resolution.ts";
 import { type ScheduleWriteSnapshot } from "../../../src/services/scheduler.ts";
 import { updateJudgedSchedule } from "../../helpers/schedule-fixtures.ts";
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -1129,22 +1128,21 @@ describe("Agents API", () => {
       expect(res.status).toBe(200);
 
       // Replay the exact predicate the BullMQ worker evaluates at fire time
-      // (`triggerScheduledRun` → `resolveEffectiveInput`): stored settings
+      // (`triggerScheduledRun` → `resolveParameters`): stored settings
       // plus the schedule's frozen values. Before the fix this threw
       // `locked_input_field` on every tick, forever.
       const stored = await getPackageSettingsInForce(spaceScope(), agentId);
       const row = await readScheduleRow(schedule.id);
-      const effective = resolveEffectiveInput({
-        schema: asJSONSchemaObject({
+      const effective = resolveParameters({
+        inputSchema: {
           type: "object",
           properties: { folder: { type: "string" }, label: { type: "string" } },
-        }),
-        editorDefaults: stored.values,
-        lockedFields: stored.locked,
+        },
+        settings: stored,
         overlay: { origin: "schedule input", values: row.input as Record<string, unknown> },
       });
       // The locked field resolves from the CURRENT editor value.
-      expect(effective).toEqual({ folder: "archive" });
+      expect(effective).toEqual({ input: { folder: "archive" }, authoredFields: [] });
 
       // The schedule is also still enabled and still frozen-input-free, so the
       // next tick has nothing left to trip over.

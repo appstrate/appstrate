@@ -18,7 +18,7 @@ import {
   scopeFromActor,
   type PersistenceScope,
 } from "../services/state/package-persistence.ts";
-import { assertLockedFieldsSatisfiable, storedInputValues } from "../services/input-resolution.ts";
+import { assertLockedFieldsSatisfiable, storedInputValues } from "../services/input-settings.ts";
 import { dropLockedFieldsFromSchedules } from "../services/scheduler.ts";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";

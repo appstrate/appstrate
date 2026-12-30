@@ -63,7 +63,7 @@ import {
   shouldEnforceSniffedMime,
 } from "./mime-policy.ts";
 
-// Re-exported so existing importers (input-parser, tests) keep a single import
+// Re-exported so existing importers (request-files, tests) keep a single import
 // site while the policy itself lives in `mime-policy.ts` (the one module shared
 // by uploads AND agent-output ingestion). Do not re-implement here.
 export { normalizeMime, isTextShapedMime, sniffedMimeMatchesDeclared };

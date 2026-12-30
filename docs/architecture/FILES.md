@@ -22,7 +22,7 @@ Key facts:
 
 ## URI scheme
 
-`appfile://file_<uuid>` — opaque, **stable for the file's lifetime, never re-minted** (D6). This is the claim-check the whole platform passes around: the input-parser resolves it, chat messages store only it (never the ephemeral `upload://`), and MCP exposes it as a `resource_link`. `parseFileUri` validates the `file_` + ≥8-char id shape (`FILE_ID_RE`) before any DB hit.
+`appfile://file_<uuid>` — opaque, **stable for the file's lifetime, never re-minted** (D6). This is the claim-check the whole platform passes around: a launch resolves it (`request-files.ts`), chat messages store only it (never the ephemeral `upload://`), and MCP exposes it as a `resource_link`. `parseFileUri` validates the `file_` + ≥8-char id shape (`FILE_ID_RE`) before any DB hit.
 
 **Why `appfile://` and not `file://`.** `file://` is already taken: it means the local filesystem, and MCP uses it for local resources. An opaque platform id under that scheme is ambiguous to the model and to every MCP client — one handed `file://file_x` has every reason to try opening it on disk. The platform claims its own scheme instead.
 
@@ -62,7 +62,7 @@ No per-file grants. `resolveFileAcrossSpaces` derives access at check time:
 
 **Cross-actor references honour `capabilities.download` (a `user_upload` is creator-only content).** Because a run is org-wide-visible to members, container resolution alone would let member B reference member A's private upload. So both surfaces that hand a file to a _different_ actor's context gate on it, not just container ACL:
 
-- **`appfile://` run input** (`input-parser`): resolved in the file's own space by `resolveFilesAcrossSpaces` (one batch for every ref), under `requestFileAccess`: the request's own set when the file lives in the run's space, else the set its credential reaches there. `files:read` is required in both cases.
+- **`appfile://` run input** (`request-files.ts`): resolved in the file's own space by `resolveFilesAcrossSpaces` (one batch for every ref), under `requestFileAccess`: the request's own set when the file lives in the run's space, else the set its credential reaches there. `files:read` is required in both cases.
 
   A credential bound to one space — an API key, an end-user, a token whose audience is a space, a request on the space-pinned MCP endpoint (which pins its credential, dispatches included) — reaches no other, with no branch of its own; a session, an MCP instance token and a dashboard OAuth delegate with an organization audience reach every space they hold a role in, and a credential bound to a set of spaces (a message's bearer) reaches the one space the request entered, so its `start_run` launched in B refuses a team file of A as missing, and `POST /api/runs/inline` and `invoke_operation runInline` answer alike.
 
@@ -132,7 +132,7 @@ Because the delete branch decrements the counter and durably queues the object p
 
 ### Between two turns
 
-A run that continues another (`previous_response_id`, `RUN_TREES.md` "Continuing a run") is given back the files of every turn of its conversation: those a turn was given as input and those its own run published, not what its child runs published. `giveBackFiles` (`services/conversation-files.ts`), called by `resolveRunInput` for every door, decides it at launch:
+A run that continues another (`previous_response_id`, `RUN_TREES.md` "Continuing a run") is given back the files of every turn of its conversation: those a turn was given as input and those its own run published, not what its child runs published. `giveBackFiles` (`services/conversation-files.ts`), called by `resolveRequestFiles` for every door, decides it at launch:
 
 - **What a turn had is read from rows and links, never from text.** An input counts when the turn contains it (its upload) or is linked to it; an `appfile://` a message merely writes is not a file of the turn. A link that the turn's input does not name is a file it was itself given back: its origin is an earlier turn of the same chain.
 - **Access is judged for the caller of the new turn**, by the function its own `appfile://` inputs go through (`RunInputCaller.resolveFiles`, then `capabilities.download`), so continuing a run gives access to nothing more. The whole chain is read each time: a file refused to the caller of turn 2 can be given to the caller of turn 3.

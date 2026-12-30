@@ -116,7 +116,7 @@ continue a run of any tree, or of none.
   door continues such a run without (`RESPONSES_API.md`, "Client tools").
 
 - **A run that ended on a question** (`input_required`) opens the run that continues it on the
-  question's response, after the results above: `launchRun` writes it for every door, as answered by
+  question's response, after the results above: `resolveRequest` writes it for every door, as answered by
   the message of the new run (`in_message`) unless the launch brings the reply. Results that do not
   hold the reply leave the question without an answer, and are refused alone (400 on `input`).
 - **What a run opened on is read by one module** (`services/run-opening.ts`), off its transcript, the
@@ -334,9 +334,11 @@ Like the chat's skills it is in no session and on no transcript.
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through
 HTTP. Every door, REST or `start_run`, judges its own rights, then takes two steps of
 `services/run-launch.ts`: what the run executes, judged ready (`savedAgentDefinition` for a saved
-agent, `inlineDefinition` for an inline run), then `launchRun`, which reads the input, creates the
-run and records it. A launch refused as not ready has read no input file. A schedule's fire
-(`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own.
+agent, `inlineDefinition` for an inline run), then `launchRun`, which resolves the request
+(`resolveRequest`, `services/request-resolution.ts`), creates the run and records it. A launch refused
+as not ready, or on its parameters, has read no input file. A schedule's fire
+(`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own,
+and judge their parameters by the same function (`resolveParameters`).
 
 The actor, payer and API key are the parent's, and the space too unless the call names another; the
 actor's permissions in the space are re-read (`actorPermissions`): they must hold
@@ -377,7 +379,7 @@ doors' schema; then the services' own checks. It takes the tool call's signal an
 before the run is created: a parent stopped mid-launch creates no child.
 
 The files an `input` names, and the `context_files` of an inline child, are resolved for the
-parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.ts`), under
+parent's actor by the run endpoints' own code (`resolveRequestFiles`, `request-files.ts`), under
 those permissions; a file the parent run itself received or published, or one a run below it
 published, needs no `files:read`, and a file of another space is accepted only when the parent
 received it.

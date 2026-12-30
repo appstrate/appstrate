@@ -38,11 +38,12 @@ import { assertSendsInChat, type ConversationMove } from "./agent-conversations.
 import { assistantOwner } from "./assistant/lock.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
-import { requestInputCaller, resolveReplayedRun } from "./input-parser.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
 import { readSettingLevels } from "./package-settings.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
+import { resolveReplayedRun } from "./replayed-run.ts";
+import { requestInputCaller } from "./request-files.ts";
 import { assertAwaits, type AnswerDoor } from "./run-answer.ts";
 import {
   previousContextUnavailable,

@@ -2,12 +2,12 @@
 
 /**
  * Integration tests for the reserved context-files field END TO END through
- * `resolveRunInput` — the proof that declaring the field is ALL the work:
+ * `resolveRequest` — the proof that declaring the field is ALL the work:
  * from there the URIs travel the ordinary file-ref path (container ACL, byte +
  * count caps, streaming into `files/`, `file_links` consumption).
  *
- * Drives the parser directly with a minimal fake Hono context (same harness as
- * `input-parser-stream.test.ts`) so no run pipeline, Docker or LLM is involved.
+ * Drives it directly with a minimal fake Hono context (same harness as
+ * `request-files-stream.test.ts`) so no run pipeline, Docker or LLM is involved.
  * Real Postgres + FS storage.
  */
 
@@ -17,11 +17,11 @@ import { db } from "@appstrate/db/client";
 import { runs } from "@appstrate/db/schema";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext } from "../../helpers/auth.ts";
-import { requestInputCaller, resolveRunInput } from "../../../src/services/input-parser.ts";
+import { requestInputCaller } from "../../../src/services/request-files.ts";
+import { resolveRequest } from "../../../src/services/request-resolution.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
 import { CONTEXT_FILES_FIELD, injectContextFiles } from "../../../src/services/inline-run.ts";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { AgentManifest } from "../../../src/types/index.ts";
 
@@ -92,7 +92,7 @@ async function seedRunFile(
   return row.id;
 }
 
-describe("resolveRunInput — reserved context-files field", () => {
+describe("resolveRequest — reserved context-files field", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -118,12 +118,11 @@ describe("resolveRunInput — reserved context-files field", () => {
       fileUri(mdId),
     ]);
     const runId = `run_${crypto.randomUUID()}`;
-    const parsed = await resolveRunInput(
+    const parsed = await resolveRequest(
       requestInputCaller(fakeCtx(scope, ctx.user.id)),
-      {},
+      { input: undefined },
       runId,
-      asJSONSchemaObject(manifest.input!.schema),
-      { injectedInput: inputPatch },
+      { inputSchema: manifest.input!.schema, injected: inputPatch },
     );
 
     // Announced: the file metadata the prompt builder renders as
@@ -177,12 +176,11 @@ describe("resolveRunInput — reserved context-files field", () => {
       ids.map((id) => fileUri(id)),
     );
     const runId = `run_${crypto.randomUUID()}`;
-    const parsed = await resolveRunInput(
+    const parsed = await resolveRequest(
       requestInputCaller(fakeCtx(scope, ctx.user.id)),
-      {},
+      { input: undefined },
       runId,
-      asJSONSchemaObject(manifest.input!.schema),
-      { injectedInput: inputPatch },
+      { inputSchema: manifest.input!.schema, injected: inputPatch },
     );
 
     expect(parsed.uploadedFiles).toHaveLength(COUNT);
@@ -216,14 +214,13 @@ describe("resolveRunInput — reserved context-files field", () => {
     const { manifest, inputPatch } = injectContextFiles(inlineManifest(), [fileUri(foreignId)]);
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(
           fakeCtx({ orgId: other.orgId, spaceId: other.defaultSpaceId }, other.user.id),
         ),
-        {},
+        { input: undefined },
         runId,
-        asJSONSchemaObject(manifest.input!.schema),
-        { injectedInput: inputPatch },
+        { inputSchema: manifest.input!.schema, injected: inputPatch },
       ),
     ).rejects.toMatchObject({ status: 404 });
 
@@ -237,12 +234,11 @@ describe("resolveRunInput — reserved context-files field", () => {
       "appfile://file_00000000-0000-0000-0000-000000000000",
     ]);
     await expect(
-      resolveRunInput(
+      resolveRequest(
         requestInputCaller(fakeCtx({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, ctx.user.id)),
-        {},
+        { input: undefined },
         `run_${crypto.randomUUID()}`,
-        asJSONSchemaObject(manifest.input!.schema),
-        { injectedInput: inputPatch },
+        { inputSchema: manifest.input!.schema, injected: inputPatch },
       ),
     ).rejects.toMatchObject({ status: 404 });
   });

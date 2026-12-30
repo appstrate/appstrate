@@ -209,7 +209,7 @@ their own run they are served those and nothing else (`readableInput`, `services
 NULL, hence `input: null`, for every other caller: an API key, an MCP client, the CLI, an application,
 a chat message, a schedule, a parent run.
 
-One rule says which fields are theirs (`resolveRunInput`, `services/input-parser.ts`): those given
+One rule says which fields are theirs (`resolveParameters`, `services/request-resolution.ts`): those given
 another value than the one the field had without them. A launch form sends every value it shows, so
 the request alone does not tell. That value is the one of the run they replay (`rerun_from`), else
 the default in force: the author's, the space's or the organization's. A field left as the replayed

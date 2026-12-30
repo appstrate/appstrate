@@ -222,7 +222,7 @@ export function toWellFormedName(name: string): string {
  *
  * ONE table because the same question is asked on both sides of the run
  * boundary: the platform names an unnamed inline `data:` input
- * (`services/input-parser.ts`), and the runtime names a spilled MCP resource
+ * (`services/request-files.ts`), and the runtime names a spilled MCP resource
  * in the run's workspace (`runner-pi/.../resource-spill.ts`). Two lists would let
  * the same payload land as `report.yaml` on one side and `report.bin` on the other.
  */
@@ -258,7 +258,7 @@ const MIME_EXTENSIONS: ReadonlyMap<string, string> = new Map([
  * `+yaml`) and the `text/*` family resolve to their base format — the same
  * suffix convention `mime-policy.ts` uses to decide a MIME is text-shaped.
  *
- * Callers decide what "unknown" means for them: the input parser falls back to
+ * Callers decide what "unknown" means for them: the platform falls back to
  * the MIME subtype (then `bin`) because a file on disk must have SOME name,
  * while the resource spiller simply leaves the basename extensionless.
  *

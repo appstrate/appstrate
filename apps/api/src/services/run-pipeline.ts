@@ -107,7 +107,7 @@ export interface RunPipelineParams {
    */
   payerUserId: string | null;
   input?: Record<string, unknown> | null;
-  /** See `ParsedInput.authoredFields`. */
+  /** See `ResolvedRequest.authoredFields`. */
   authoredFields?: string[] | null;
   files?: FileReference[];
   /**
@@ -671,7 +671,7 @@ export async function prepareAndExecuteRun(
   const createMs = Date.now() - createStart;
 
   // Materialize the run's staged uploads into durable `files` rows now the
-  // run row exists (deferred from the input-parser by the `files.run_id`
+  // run row exists (deferred from `request-files.ts` by the `files.run_id`
   // FK). NOT best-effort: the persisted run input references these file
   // ids, so a materialization failure would leave a broken run. The batch is
   // rolled back, the run failed here, and the error rethrown for the caller.
@@ -700,8 +700,8 @@ export async function prepareAndExecuteRun(
         throw err;
       }
     } else {
-      // Invariant: an actor-less run should never carry pending uploads (the
-      // input-parser only stages them for a real actor). Unreachable today, but
+      // Invariant: an actor-less run should never carry pending uploads
+      // (`request-files.ts` only stages them for a real actor). Unreachable today, but
       // silently skipping would strand the persisted `appfile://` references —
       // log loudly if it ever regresses.
       logger.warn("pending files dropped: run has no actor to attribute them to", {

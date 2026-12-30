@@ -172,9 +172,8 @@ describe("resolveLocalInput — stored input layer (remote package)", () => {
 /**
  * The gate that pairs with the resolver.
  *
- * The platform validates on every launch path (`parseRunInput`, the
- * scheduler, the inline-run preflight all follow `resolveEffectiveInput`
- * with `validateInput`). A local run reaches none of them, so the CLI has to
+ * The platform validates on every launch path (`resolveParameters` follows
+ * `resolveEffectiveInput` with `validateInput`). A local run never reaches it, so the CLI has to
  * run the same check itself or `appstrate run --local` succeeds on an input
  * the dashboard would reject — nothing downstream enforces `required`, the
  * runtime only prints the word next to the field in the platform prompt.

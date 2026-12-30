@@ -3,7 +3,7 @@
 /** Inline runs (`POST /api/runs/inline`): the files their prompt and `context_files` may name. */
 
 import type { AgentManifest } from "../types/index.ts";
-import { collectMountedFileIds } from "./input-parser.ts";
+import { collectMountedFileIds } from "./request-resolution.ts";
 import { fileUri, extractFileIdsFromText, isFileUri, parseFileUri } from "@appstrate/core/file-uri";
 import type { JSONSchemaObject } from "@appstrate/core/form";
 import { invalidRequest, validationFailed } from "../lib/errors.ts";
@@ -30,7 +30,7 @@ import { invalidRequest, validationFailed } from "../lib/errors.ts";
  * A URI in a plain string field counts as uncovered because it never mounts. A run that continues
  * another also mounts the files of its earlier turns: `givenBack`.
  *
- * `appfile://` only, by design: this runs AFTER `resolveRunInput`, which has
+ * `appfile://` only, by design: this runs AFTER `resolveRequest`, which has
  * already rewritten any `upload://` input to a fresh `appfile://` id the model
  * never saw — so a symmetric `upload://` prompt-vs-input comparison would
  * false-positive on a correctly-declared upload field. There is also no
@@ -165,8 +165,8 @@ interface ContextFilesInjection {
   /** Manifest with the reserved field declared. Unchanged when there is nothing to mount. */
   manifest: AgentManifest;
   /**
-   * Input patch to merge into the request input (`resolveRunInput`'s
-   * `injectedInput`). `undefined` when there is nothing to mount.
+   * Input patch to merge into the request input (`ParameterLayers.injected`).
+   * `undefined` when there is nothing to mount.
    */
   inputPatch: Record<string, unknown> | undefined;
 }

@@ -1297,12 +1297,12 @@ describe("POST /api/runs/remote — kind: registry", () => {
 
   // ─── Locked input fields on the remote registry launch ───
   //
-  // `POST /api/runs/remote` is a FIFTH launch surface, and it re-implements
-  // the locked-field rule itself (`routes/runs-remote.ts` passes
-  // `lockedFields` into `resolveEffectiveInput`). Nothing else in this suite
-  // touches locks — delete the `lockedFields` argument and the file still
-  // compiles, every other case here still passes, and a CLI or GitHub-Action
-  // runner silently overrides a field an admin pinned for the space.
+  // `POST /api/runs/remote` does not go through `launchRun`: it passes the
+  // settings in force into `resolveParameters` itself (`routes/runs-remote.ts`).
+  // Nothing else in this suite touches locks — delete the `settings` argument
+  // and the file still compiles, every other case here still passes, and a CLI
+  // or GitHub-Action runner silently overrides a field an admin pinned for the
+  // space.
   describe("locked input fields", () => {
     const LOCKED_VERSION = "4.0.0";
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a launch does with a file it is given, whether its own input names the file
- * (`input-parser.ts`) or an earlier turn of its conversation does (`conversation-files.ts`): the
+ * What a launch does with a file it is given, whether its own request names the file
+ * (`request-files.ts`) or an earlier turn of its conversation does (`conversation-files.ts`): the
  * copy into the run's workspace storage, the audit of its use.
  */
 
-import type { ParsedInput } from "./input-parser.ts";
+import type { RequestFiles } from "./request-files.ts";
 import { streamFileContent, type FileRow } from "./files.ts";
 import { streamRunFile } from "./run-workspace-storage.ts";
 import type { FileReference } from "./run-launcher/types.ts";
@@ -38,7 +38,7 @@ export async function copyFileToRun(
 /** One `file.consumed` per file the run was given, `givenBack` telling an earlier turn's. */
 export function filesConsumedEvents(
   runId: string,
-  { consumedFiles = [], givenBackFiles = [] }: ParsedInput,
+  { consumedFiles = [], givenBackFiles = [] }: RequestFiles,
 ) {
   const event = (file: { id: string; spaceId: string }, givenBack: boolean) => ({
     action: "file.consumed",

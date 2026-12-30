@@ -224,7 +224,7 @@ export async function decrementOrgFileBytes(
 type FileContainer = { runId: string } | { chatSessionId: string };
 
 /**
- * A staged upload that the input-parser has already rewritten to
+ * A staged upload that the launch (`request-files.ts`) already records as
  * `appfile://<fileId>` in the persisted run input, to be materialized into
  * a durable `files` row once the run row exists (`files.run_id` FK).
  */
@@ -1106,7 +1106,7 @@ function assertWithinFileCap(size: number, cap: number): void {
  * Synchronous file-quota gate on DECLARED sizes — the per-file cap (413)
  * per size and the org byte quota (403) against the running
  * `files_bytes_used`. Shared by `createFileFromUpload` (single size,
- * before it streams) and the input-parser pre-flight (the run's whole upload
+ * before it streams) and `request-files.ts` (the run's whole upload
  * set, before the run launches), so the quota math lives in one place. The
  * authoritative exact-byte re-check stays inside `createFileFromUpload`'s
  * locked transaction — this is the fast, pre-write reject.
@@ -1129,13 +1129,13 @@ export async function assertWithinFileLimits(orgId: string, sizes: number[]): Pr
 }
 
 /**
- * Materialize the uploads the input-parser deferred, now that the run row
+ * Materialize the uploads `request-files.ts` deferred, now that the run row
  * exists. Runs after `createRun` inside `prepareAndExecuteRun`. Each is anchored
  * to the run with the pre-minted file id the persisted input already
  * references (`appfile://<fileId>`).
  *
- * The common rejections (over-quota, over-cap) are pre-flighted in the
- * input-parser before `createRun`, so a failure here is a rare I/O error. It
+ * The common rejections (over-quota, over-cap) are pre-flighted there
+ * before `createRun`, so a failure here is a rare I/O error. It
  * must NOT be swallowed: the persisted run input references these file ids,
  * so a half-materialized run is a broken state. On any error we roll back the
  * files already created for this run and rethrow: the caller ends the run.
