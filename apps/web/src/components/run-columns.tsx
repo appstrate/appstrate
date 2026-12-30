@@ -17,12 +17,11 @@ import type { NamedRun } from "../hooks/use-run-agent-name";
 import type { RunAgentIdentity } from "../hooks/use-run-agent-identity";
 import type { TreeRun } from "../hooks/use-run-tree";
 import type { RunUnfolding } from "../hooks/use-unfolded-runs";
-import { isLineUnread, runRowKey } from "../lib/run-conversation";
 import { runReference } from "../lib/run-title";
 import { shownRunStatus } from "../lib/shown-run-status";
 import type { DataColumn } from "./data-table";
 import { RUN_ROW_MEDIA, RunIdentity } from "./run-identity";
-import { lineCost } from "./run-cost";
+import { totalRunCost } from "./run-cost";
 import { SpendReadout } from "./run-total-cost";
 import { RunStatusMark } from "./status-badge";
 import { RunTrigger } from "./run-trigger";
@@ -68,13 +67,12 @@ export function useRunColumns({
   const { t } = useTranslation(["agents"]);
   const spaceColumn = useSpaceColumn<RunTableRow["run"]>(spanning);
 
-  const unfoldOf = (row: RunTableRow, { holds, isUnfolded, toggle }: RunUnfolding) => {
-    if (row.kind === "line" ? !holds(row.run) : !row.run.sub_runs) return undefined;
-    const key = runRowKey(row);
+  const unfoldOf = ({ run }: RunTableRow, { holds, isUnfolded, toggle }: RunUnfolding) => {
+    if (!holds(run)) return undefined;
     return {
-      label: t("runs.subRunsOf", { run: runReference(agentName(row.run), row.run) }),
-      open: isUnfolded(key),
-      onToggle: () => toggle(key),
+      label: t("runs.subRunsOf", { run: runReference(agentName(run), run) }),
+      open: isUnfolded(run.id),
+      onToggle: () => toggle(run.id),
     };
   };
 
@@ -87,7 +85,7 @@ export function useRunColumns({
       // The 16px icon plus the cell's padding (12px each side), which the unread dot overflows into.
       width: 40,
       resizable: false,
-      cell: ({ run }) => <RunStatusMark status={shownRunStatus(run)} unread={isLineUnread(run)} />,
+      cell: ({ run }) => <RunStatusMark status={shownRunStatus(run)} unread={run.unread} />,
       placeholder: <Skeleton className="size-4 shrink-0 rounded-full" />,
     },
     {
@@ -134,7 +132,7 @@ export function useRunColumns({
       // Raised over the row's link, for the tooltip of a figure that needs one.
       cell: ({ run }) => (
         <span className="relative z-10 text-xs tabular-nums">
-          <SpendReadout spend={lineCost(run)} />
+          <SpendReadout spend={totalRunCost(run)} />
         </span>
       ),
       placeholder: <SkeletonLine className="w-14 text-xs" />,

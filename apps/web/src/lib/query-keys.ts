@@ -87,8 +87,6 @@ interface RunListFilters {
   spaceKind?: RunSpaceScope["spaceKind"];
   spaceIds?: string;
   level?: "root" | "sub";
-  inConversation?: boolean;
-  fold?: "conversation";
   fields?: string;
   search?: string;
 }

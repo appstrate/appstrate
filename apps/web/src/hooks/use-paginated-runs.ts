@@ -41,10 +41,6 @@ interface UseRunsOptions<Field extends keyof EnrichedRun = keyof EnrichedRun> {
   spaces?: RunSpaceScope;
   /** Roots or sub-runs only; every run when absent. Ignored for a schedule's list, whose runs are roots. */
   level?: "root" | "sub";
-  /** Only the messages of conversations, or only the other runs. */
-  inConversation?: boolean;
-  /** One row per run, never per conversation: for a read that counts or looks up runs. */
-  everyRun?: boolean;
   /** What each row carries beside its id; the whole row when absent. */
   fields?: readonly Field[];
   enabled?: boolean;
@@ -81,8 +77,6 @@ export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
   spanning,
   spaces,
   level,
-  inConversation,
-  everyRun = false,
   fields,
   enabled = true,
   limit = RUNS_PAGE_SIZE,
@@ -92,7 +86,6 @@ export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
   const acrossSpaces = !scheduleId && !!spanning;
   const scope = useListScope(acrossSpaces, canRead);
   const { orgId, keySpace } = scope;
-  const fold = everyRun ? undefined : "conversation";
   const fieldsQuery = fields?.join(",");
 
   const statusKey = status && status.length > 0 ? status.join(",") : undefined;
@@ -120,8 +113,6 @@ export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
     spaceKind: acrossSpaces ? spaces?.spaceKind : undefined,
     spaceIds: acrossSpaces ? spaceIdsQuery?.join(",") : undefined,
     level: scheduleId ? undefined : level,
-    inConversation,
-    fold,
     fields: fieldsQuery,
     search,
     limit,
@@ -146,8 +137,6 @@ export function useRuns<Field extends keyof EnrichedRun = keyof EnrichedRun>({
           spaceId: scope.spaceId,
           spaces: { spaceKind: spaces?.spaceKind, spaceIds: spaceIdsQuery },
           level,
-          inConversation,
-          fold,
           fields: fieldsQuery,
           limit,
           startingAfter: pageParam,
@@ -171,7 +160,7 @@ export function useFirstRunsPage<Field extends keyof EnrichedRun = keyof Enriche
 
 /** An agent's latest run in every space the reader reaches. */
 export function useAgentLatestRunAcross(packageId: string, { enabled }: { enabled: boolean }) {
-  return useFirstRunsPage({ packageId, spanning: true, everyRun: true, limit: 1, enabled });
+  return useFirstRunsPage({ packageId, spanning: true, limit: 1, enabled });
 }
 
 const IN_FLIGHT_PAGE = 25;
@@ -187,7 +176,6 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
     packageId,
     spanning: true,
     status: IN_FLIGHT,
-    everyRun: true,
     limit: IN_FLIGHT_PAGE,
     enabled,
   });
@@ -200,8 +188,7 @@ export function useAgentRunsInFlightAcross(packageId: string, { enabled }: { ena
 }
 
 /** The org when it spans its spaces, else the space it is read in, named on the request. */
-type RunPageRequest = Omit<UseRunsOptions, "spanning" | "everyRun" | "fields" | "enabled"> & {
-  fold?: "conversation";
+type RunPageRequest = Omit<UseRunsOptions, "spanning" | "fields" | "enabled"> & {
   fields?: string;
   limit: number;
   startingAfter?: string;
@@ -231,8 +218,6 @@ export async function fetchRunPage<Row extends Partial<EnrichedRun> = EnrichedRu
     spaceId,
     spaces,
     level,
-    inConversation,
-    fold,
     fields,
     limit,
     startingAfter,
@@ -244,8 +229,6 @@ export async function fetchRunPage<Row extends Partial<EnrichedRun> = EnrichedRu
     startingAfter,
     status,
     q: search || undefined,
-    in_conversation: inConversation,
-    fold,
     fields,
     awaiting_answer: awaitingAnswer ? ("me" as const) : undefined,
   };

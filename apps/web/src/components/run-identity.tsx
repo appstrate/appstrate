@@ -9,9 +9,7 @@ import { CellIdentity } from "./table-cells";
 import { RunProvenanceBadges } from "./run-provenance-badges";
 import { RunDegradedBadge } from "./run-detail/run-warnings";
 import { RunDuration } from "./run-duration";
-import { ExchangePill } from "./exchange-pill";
 import { SubRunsPill } from "./sub-runs-pill";
-import { isConversationLine, type ConversationLine } from "../lib/run-conversation";
 import { shownRunNumber } from "../lib/run-title";
 
 /** What both lines read off a run: a tree's row carries it as a list's does. */
@@ -27,8 +25,7 @@ type IdentifiedRun = Pick<
   | "started_at"
   | "duration"
   | "sub_runs"
-> &
-  ConversationLine;
+>;
 
 /** The agent's tile leading a run. A phone's table gives its room to the name. */
 export const RUN_ROW_MEDIA = "size-8 rounded-lg @max-lg/table:hidden";
@@ -40,8 +37,7 @@ export const RUN_ROW_MEDIA = "size-8 rounded-lg @max-lg/table:hidden";
  * With its `agent`: the agent's tile and name, then `#42 · <start> · <duration>` under them.
  * Without (inside one agent, whose name is already the page's): `#42`, then
  * `<start> · <duration>`. Either way the badges explaining an action the run lacks follow the name,
- * then the runs below it (`SubRunsPill`) or, on the line of an exchange, those it holds
- * (`ExchangePill`), all shorter on a line with little room.
+ * then the runs below it (`SubRunsPill`), all shorter on a line with little room.
  */
 export function RunIdentity({
   run,
@@ -81,11 +77,7 @@ export function RunIdentity({
           <>
             <RunProvenanceBadges run={run} compact />
             <RunDegradedBadge metadata={run.metadata} />
-            {isConversationLine(run) ? (
-              <ExchangePill run={run} />
-            ) : (
-              <SubRunsPill subRuns={run.sub_runs} beside="short" />
-            )}
+            <SubRunsPill subRuns={run.sub_runs} compact />
           </>
         }
         detail={agent ? [number, start] : [number && start]}

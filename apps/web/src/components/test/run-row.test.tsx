@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
-import { continuing, makeConversation, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
+import { continuing, makeRun, makeSubRuns } from "../../test/run-fixture.ts";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { RunRow } from "../run-row.tsx";
 import { installFakeStorage } from "../../test/fake-storage.ts";
@@ -61,26 +61,15 @@ describe("RunRow — where it leads", () => {
     expect(words).toEqual(['<span class="sr-only">échoué</span>']);
   });
 
-  it("of an agent made to be talked to, counts its runs and no sub-run", () => {
-    const over = {
-      ...continuing(),
-      message_field: "message",
-      sub_runs: makeSubRuns(),
-    };
-    const html = drawn({ ...over, conversation: makeConversation({ total: 3 }) });
+  it("of a reply, counts the runs below it and opens it", () => {
+    const html = drawn({ ...continuing(), message_field: "message", sub_runs: makeSubRuns() });
     expect(hrefs(html)).toEqual(["/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1"]);
-    expect(html).toContain("3 runs<");
-    expect(html).not.toContain("sous-run");
-    const alone = drawn({ ...over, conversation: makeConversation({ total: 1 }) });
-    expect(hrefs(alone)).toEqual(hrefs(html));
-    expect(alone).not.toContain("1 run<");
+    expect(html).toContain("1 sous-run<");
   });
 
-  it("is unread as long as one of the messages is", () => {
-    const conversation = (unread: boolean) => makeConversation({ unread });
-    expect(drawn({ unread: false, conversation: conversation(true) })).toContain(DOT);
-    expect(drawn({ unread: true, conversation: null })).toContain(DOT);
-    expect(drawn({ unread: false, conversation: conversation(false) })).not.toContain(DOT);
+  it("is unread when its run is", () => {
+    expect(drawn({ unread: true })).toContain(DOT);
+    expect(drawn({ unread: false })).not.toContain(DOT);
   });
 });
 

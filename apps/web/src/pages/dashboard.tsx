@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
 import { useFirstName } from "../hooks/use-first-name";
 import { listedAgents, useAgents } from "../hooks/use-packages";
 import { useAllSchedules } from "../hooks/use-schedules";
@@ -12,6 +13,18 @@ import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { DashboardContent, DashboardHeader } from "./dashboard-content";
 
 const RECENT_RUNS = 15;
+/** The route's largest page: one exchange in progress may fill the recent runs. */
+const RUNS_ORDERING_AGENTS = 100;
+
+/** `agents` by their last run in `runs`, newest first; those with none after, in the order given. */
+function byLastRun(
+  agents: readonly AgentListItem[],
+  runs: readonly Pick<EnrichedRun, "packageId">[],
+) {
+  const ran = [...new Set(runs.map((run) => run.packageId))];
+  const rank = ({ id }: AgentListItem) => (ran.includes(id) ? ran.indexOf(id) : ran.length);
+  return [...agents].sort((a, b) => rank(a) - rank(b));
+}
 
 /**
  * `/o/:org/s/:space/dashboard`: the working space's dashboard, or in « Tous les espaces » the organization's home, drawn from every
@@ -26,18 +39,9 @@ export function DashboardPage() {
     isLoading: runsLoading,
     error: runsError,
   } = useFirstRunsPage({ level: "root", limit: RECENT_RUNS, spanning });
-  // The cards count runs, not the lines above.
-  const figures = useFirstRunsPage({
-    level: "root",
-    everyRun: true,
-    fields: ["status"],
-    limit: RECENT_RUNS,
-    spanning,
-  });
   const running = useFirstRunsPage({
     level: "root",
     status: ["running"],
-    everyRun: true,
     limit: 1,
     spanning,
   });
@@ -46,10 +50,17 @@ export function DashboardPage() {
   const agentName = useRunAgentName({ spanning });
   // Their failure is not the dashboard's, but the body waits so nothing reflows from « none ».
   const { data: schedules, isLoading: schedulesLoading } = useAllSchedules({ spanning });
+  const orderingRuns = useFirstRunsPage({
+    level: "root",
+    fields: ["packageId"],
+    limit: RUNS_ORDERING_AGENTS,
+    spanning,
+  });
   const firstName = useFirstName();
 
   // A disabled query is not loading, so an unresolved permission set (or listing) must be.
-  const isLoading = !ready || runsLoading || agentsLoading || schedulesLoading;
+  const isLoading =
+    !ready || runsLoading || agentsLoading || schedulesLoading || orderingRuns.isLoading;
   const error = runsError || agentsError;
 
   // The greeting is known before any read: only the body waits.
@@ -62,40 +73,15 @@ export function DashboardPage() {
     );
   if (error) return <ErrorState error={error} />;
 
-  const runs = runsData?.data ?? [];
-
-  const listed = listedAgents(agents ?? []);
-  const agentMap = new Map(listed.map((agent) => [agent.id, agent]));
-
-  // Deduplicate runs by packageId (keep first = most recent), limit to 8
-  // Only include agents that still exist (agentMap lookup)
-  const recentAgentIds: string[] = [];
-  const seen = new Set<string>();
-  for (const exec of runs) {
-    if (!exec.packageId || seen.has(exec.packageId)) continue;
-    seen.add(exec.packageId);
-    if (agentMap.has(exec.packageId)) {
-      recentAgentIds.push(exec.packageId);
-    }
-    if (recentAgentIds.length >= 8) break;
-  }
-
-  const orderedAgents = recentAgentIds
-    .map((id) => agentMap.get(id))
-    .filter((agent): agent is NonNullable<typeof agent> => Boolean(agent));
-  for (const agent of listed) {
-    if (!seen.has(agent.id)) orderedAgents.push(agent);
-  }
-
   return (
     <DashboardContent
       {...{
         firstName,
         spanning,
-        agents: orderedAgents,
+        agents: byLastRun(listedAgents(agents ?? []), orderingRuns.data?.data ?? []),
         agentById: new Map((agents ?? []).map((agent) => [agent.id, agent])),
-        runs,
-        figures: figures.data ?? (figures.isLoading ? undefined : null),
+        runs: runsData?.data ?? [],
+        runsTotal: runsData?.total ?? 0,
         runningTotal: running.data?.total ?? (running.isLoading ? undefined : null),
         schedules: schedules ?? [],
         agentName,

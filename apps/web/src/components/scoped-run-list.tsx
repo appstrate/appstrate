@@ -7,7 +7,6 @@ import { ListToolbar, type FilterSpec } from "./list-toolbar";
 import { NoMatchState } from "./page-states";
 import { useLocalListParams, type ListState } from "../lib/list-params";
 import { useRunLevelFilter } from "../hooks/use-run-level-filter";
-import { useRunModeFilter } from "../hooks/use-run-mode-filter";
 import { useRunStatusFilter } from "../hooks/use-run-status-filter";
 import { useSearchPlaceholder } from "../lib/search-placeholder";
 import { useAdmittingSpaces, useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -52,9 +51,8 @@ export function ScopedRunList({
   const ofAgent = "packageId" in scope;
   const facets = useRunFacets(list, spanning ? runSpaces : null, { withMessages });
   const levels = useRunLevelFilter(list, "all");
-  const mode = useRunModeFilter(list);
   const filters: FilterSpec[] = ofAgent
-    ? [statusFilter, levels.filter, mode.filter, ...facets.filters]
+    ? [statusFilter, levels.filter, ...facets.filters]
     : [statusFilter];
   const filtered = !!list.search || readerFiltered(filters);
 
@@ -71,7 +69,6 @@ export function ScopedRunList({
         awaitingAnswer: facets.awaitingAnswer,
         messages: facets.messages,
         levels,
-        inConversation: mode.inConversation,
       })}
       toolbar={({ columns }) => (
         <ListToolbar

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A page of runs, one line per conversation held with them: the query, the paging, and the table
- * underneath.
+ * A page of runs, one line each: the query, the paging, and the table underneath.
  *
  * Agent names resolve in `use-run-agent-name.ts` and their tiles in
  * `use-run-agent-identity.ts`; the table draws the rows.
@@ -52,8 +51,6 @@ interface RunListProps {
   awaitingAnswer?: boolean;
   /** Also the messages of the reader's own conversations. */
   messages?: boolean;
-  /** Only the messages of conversations, or only the other runs. */
-  inConversation?: boolean;
   /** Every space the reader reaches instead of the current one; each row then names its space. */
   spanning?: boolean;
   /** With `spanning`: only the runs of these spaces (the runs page's space filter). */
@@ -84,7 +81,6 @@ export function RunList({
   unread,
   awaitingAnswer,
   messages,
-  inConversation,
   spanning = false,
   spaces,
   levels,
@@ -112,7 +108,6 @@ export function RunList({
     unread,
     awaitingAnswer,
     messages,
-    inConversation,
   };
   const query = useRuns({ ...request, level: levels?.level });
   const { data, isLoading, isError, error } = query;
@@ -123,13 +118,10 @@ export function RunList({
 
   // Only what may match a sub-run and not its root asks: a tree is one person's, in one space.
   const asksSubRuns =
-    rootsOnly &&
-    (inConversation !== undefined ||
-      Boolean(querySearch || status?.length || agent || kind || period));
+    rootsOnly && Boolean(querySearch || status?.length || agent || kind || period);
   const matching = useFirstRunsPage({
     ...request,
     level: "sub",
-    everyRun: true,
     limit: 1,
     enabled: asksSubRuns,
   });

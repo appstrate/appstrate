@@ -26,7 +26,8 @@ import {
  */
 
 /**
- * The caller's unread lines of the runs list in the space, a conversation being one — the Runs badge; `enabled: false` where it is not shown.
+ * The caller's unread runs in the space, on every level: the Runs badge, and what « Non lus » lists on
+ * « Tous ». `enabled: false` where it is not shown.
  * `spanning`: in every space the reader reaches instead, narrowed to `spaces` when given (the
  * runs page; the sidebar badge passes none and counts every space).
  */

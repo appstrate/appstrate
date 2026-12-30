@@ -6,7 +6,6 @@ import { cn } from "@appstrate/ui/cn";
 import { RunStatusMark } from "./status-badge";
 import { RunIdentity } from "./run-identity";
 import { useRunLineLink } from "../hooks/use-run-page-href";
-import { isLineUnread } from "../lib/run-conversation";
 import { shownRunStatus } from "../lib/shown-run-status";
 import { SpaceNameOf, SpaceTilesOf } from "./space-name";
 
@@ -37,7 +36,7 @@ export function RunRow({
       {spanning && <RowSpaceName spaceId={run.spaceId} />}
       {/* Raised over the link's cover for its word on hover, and in the link: a click on it opens the run. */}
       <span className="relative z-10 shrink-0">
-        <RunStatusMark status={shownRunStatus(run)} unread={isLineUnread(run)} />
+        <RunStatusMark status={shownRunStatus(run)} unread={run.unread} />
       </span>
     </>
   );

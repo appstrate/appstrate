@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** « Niveau » and « Mode » on the runs page and in an agent's tab: what each asks, and the sub-runs a filter also matches. */
+/** « Niveau » on the runs page and in an agent's tab: what it asks, and the sub-runs a filter also matches. */
 
 import { describe, expect, it } from "bun:test";
 import type { ReactElement } from "react";
@@ -38,8 +38,6 @@ type Asked = {
   user?: string;
   messages?: boolean;
   unread?: boolean;
-  inConversation?: boolean;
-  fold?: string;
 };
 
 /** `spanning`: « Tous les espaces », a personal space among them. `writes`: the reader has the chat. */
@@ -170,28 +168,11 @@ describe("the runs page", () => {
     expect(html).toContain("Les afficher");
   });
 
-  it("asks for one mode, and how many sub-runs are of it too, a conversation of them not folded", () => {
-    for (const [search, inConversation] of [
-      ["?mode=conversation", true],
-      ["?mode=task", false],
-    ] as const) {
-      const { asked, html } = show(<RunsPage />, search, 2);
-      expect(asked).toMatchObject([
-        { level: "root", limit: 25, inConversation, fold: "conversation" },
-        { level: "sub", limit: 1, inConversation, fold: undefined },
-      ]);
-      expect(html).toContain("2 sous-runs correspondent aussi.");
-      expect(html).toContain("Aucun run ne correspond à ces filtres");
+  it("shows the whole list on an address that names a filter it does not have", async () => {
+    for (const mode of ["conversation", "task"]) {
+      expect(show(<RunsPage />, `?mode=${mode}`)).toEqual(show(<RunsPage />));
     }
-  });
-
-  it("leaves the mode out of the request on « Tout », and apart from the kind of agent", async () => {
-    const { asked } = show(<RunsPage />);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]!.inConversation).toBeUndefined();
-    const filters = await filtersOf(<RunsPage />);
-    expect(filters).toContain("ModeTout");
-    expect(filters).toContain("Type");
+    expect((await filtersOf(<RunsPage />)).filter((name) => name.startsWith("Mode"))).toEqual([]);
   });
 
   it("lists the runs of every space in « Tous les espaces », the team's alone on demand", async () => {
@@ -262,23 +243,12 @@ describe("an agent's tab", () => {
   });
 });
 
-describe("the mode of an agent's tab", () => {
-  it("narrows the tab under a name of its own in the address", () => {
-    const tab = <AgentRunsTab packageId="@acme/reporter" />;
-    const { asked, html } = show(tab, "?agentRunMode=conversation");
-    expect(asked).toMatchObject([{ inConversation: true, fold: "conversation" }]);
-    expect(filterCount(html)).toBe("1");
-    expect(show(tab, "?mode=conversation").asked[0]!.inConversation).toBeUndefined();
-  });
-});
-
 describe("a schedule's history", () => {
-  it("has no level, its runs being roots, nor a mode, and folds its conversations", async () => {
+  it("has no level, its runs being roots", async () => {
     const history = <ScopedRunList scope={{ scheduleId: "sch_1" }} emptyState={null} />;
     const { asked } = show(history);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.level).toBeUndefined();
-    expect(asked[0]!.fold).toBe("conversation");
     expect(await filtersOf(history)).toEqual(["Statut"]);
   });
 });
