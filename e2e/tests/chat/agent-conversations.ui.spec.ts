@@ -713,6 +713,50 @@ test("who leaves the end while an answer is written is not taken back to it", as
   );
 });
 
+for (const [how, leave] of [
+  ["the wheel, 2 px at a time", (page: Page) => page.mouse.wheel(0, -2)],
+  ["the arrow up", (page: Page) => page.keyboard.press("ArrowUp")],
+  ["a drag, 1 px at a time", (page: Page) => threadOf(page).evaluate((el) => el.scrollBy(0, -1))],
+] as const) {
+  test(`who leaves the end slowly while an answer is written leaves it: ${how}`, async ({
+    authedPage: page,
+    apiClient,
+    browserCtx: { org },
+  }) => {
+    test.slow();
+    await withModel(
+      apiClient,
+      async () => {
+        const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+        const first = await runOnce(apiClient, agent, { message: "Demande un" });
+        await runOnce(apiClient, agent, { message: "Demande deux" }, first);
+        await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, first)));
+        await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
+        await expectAtEnd(page);
+        await say(page, "Demande trois lentement");
+        await expect(parts(page).last()).toContainText("Paragraphe 2.");
+        await threadOf(page).hover();
+        await threadOf(page).focus();
+        for (let i = 0; i < 12; i++) {
+          await leave(page);
+          await page.waitForTimeout(80);
+        }
+        // The browser may still be gliding to where the last key led.
+        await page.waitForTimeout(300);
+        const read = await lineRead(page);
+        await expect(parts(page).last()).toContainText("Paragraphe 20.");
+        await expectUnmoved(page, read);
+
+        // Back at the end, it is followed again, though the browser glides to where that end was.
+        await page.keyboard.press("End");
+        await expect(parts(page).last().getByRole("button", { name: "Copier" })).toHaveCount(2);
+        await expectAtEnd(page);
+      },
+      30,
+    );
+  });
+}
+
 test("a thread followed to its end is still there once each answer is written", async ({
   authedPage: page,
   apiClient,

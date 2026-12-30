@@ -175,7 +175,7 @@ interface MessageContent {
 /**
  * The launch input of a message whose text goes to the field `text`: the fields `asked` with what
  * fills them, the settings that differ from their value, the files that are up, and the text if any.
- * Without `input`, which could not be read, the settings go as they are.
+ * Without `input`, which could not be read, the text alone.
  */
 export function messageValues(
   input: MessageInput | undefined,
@@ -184,11 +184,11 @@ export function messageValues(
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {
     ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
-    ...(input ? changedInputValues(input, input, settings) : settings),
+    ...(input && changedInputValues(input, input, settings)),
   };
   for (const { field, uri } of files) {
-    if (!uri) continue;
-    const property = input?.schema.properties[field];
+    if (!uri || !input) continue;
+    const property = input.schema.properties[field];
     values[field] =
       property && isMultipleFileField(property)
         ? [...((values[field] as string[] | undefined) ?? []), uri]

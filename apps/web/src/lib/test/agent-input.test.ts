@@ -403,17 +403,13 @@ describe("messageValues", () => {
     });
   });
 
-  it("sends what was set as it is while the agent's input is not read", () => {
+  it("sends the text alone while the agent's input is not read", () => {
     const content = {
       message: "Go on",
       settings: { period: "month" },
       files: [{ field: "statement", uri: "upload://s" }],
     };
-    expect(given(content, false)).toEqual({
-      message: "Go on",
-      period: "month",
-      statement: "upload://s",
-    });
+    expect(given(content, false)).toEqual({ message: "Go on" });
   });
 });
 

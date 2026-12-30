@@ -764,6 +764,56 @@ describe("while the agent is read", () => {
     expect(boxOf(page).textContent).toContain("Paramètres invalides");
   });
 
+  it("no longer can be: the text goes alone, what was prepared stays for when it is read again", async () => {
+    const fields = input({
+      releve: STATEMENT,
+      factures: INVOICES,
+      periode: { ...PERIOD, default: "T1" },
+    });
+    const runs = [message(1, null), message(2, 1, { version_ref: "2.0.0" })];
+    let fails = true;
+    const page = await opened(
+      (version) => {
+        if (version === "2.0.0" && fails) throw new ApiError("internal", "no", 500);
+        return fields;
+      },
+      { runs: runs.slice(0, 1) },
+    );
+    await set(page, { periode: "T2" });
+    await pick(page, "Factures PDF", file("a.pdf"), file("b.pdf"));
+    // The thread now ends on a run of another version.
+    await page.moves(() => void page.runs.push(runs[1]!));
+    await page.settle();
+    expect(boxOf(page).textContent).toContain("seul le texte sera envoyé");
+    const kept = ["a.pdf", "b.pdf"].map(
+      (name) => `${name}1 oPas envoyé avec ce message : ce fichier reste ici.`,
+    );
+    const chips = () => page.byTestId("message-file").map(({ textContent }) => textContent);
+    expect(chips()).toEqual(kept);
+    // They are no message by themselves.
+    expect(sending(page)).toBe(false);
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    await page.settle();
+    expect(page.sent.map((each) => each.input)).toEqual([{ message: "Et là ?" }]);
+    expect(page.written()).toEqual([""]);
+    expect(files(page)).toHaveLength(2);
+
+    fails = false;
+    await page.moves(() => Object.assign(page.runs[2]!, { status: "success" }));
+    await act(async () => page.queryClient.invalidateQueries({ queryKey: packageKeys.all }));
+    await page.settle();
+    expect(files(page)).toEqual(["a.pdf", "b.pdf"]);
+    expect(buttons(page)).toContain("Paramètres (1)");
+    await page.type("Encore", text(page));
+    await page.submit();
+    expect(page.sent[1]!.input).toEqual({
+      message: "Encore",
+      periode: "T2",
+      factures: ["upload://a.pdf", "upload://b.pdf"],
+    });
+  });
+
   it("is not where there is no box to draw", async () => {
     const page = await opened(input({}), { runs: [message(1, null, { can_message: false })] });
     expect(page.byTestId("exchange-message")).toEqual([]);

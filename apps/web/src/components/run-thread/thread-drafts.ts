@@ -84,8 +84,13 @@ export function useMessageDraft() {
     files,
     settings,
     change,
-    /** Once sent after the run `after`. */
-    clear: (after: string) => drafts.setState({ ...NOTHING, sent: after, moved: false }),
+    /** Once sent after the run `after`; `textOnly`: the rest did not go, and stays. */
+    clear: (after: string, textOnly: boolean) =>
+      drafts.setState(
+        textOnly
+          ? { message: "", sent: after, moved: false }
+          : { ...NOTHING, sent: after, moved: false },
+      ),
   };
 }
 

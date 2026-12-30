@@ -258,6 +258,75 @@ test("a run near the end stands as high as the thread allows, and rises to its p
   expect(offsets.every((at, i) => i === 0 || at <= offsets[i - 1]! + 1)).toBe(true);
 });
 
+/** « dernier » is long, of blocks whose lines wrap at one width and not at another. */
+async function stubLongRun(page: Page, spaceId: string) {
+  await stubConversation(page, spaceId);
+  const block = (n: number) =>
+    Array.from({ length: 5 }, (_, i) => `Bloc ${n}.${i} ${"mot ".repeat((n * 5 + i * 13) % 60)}`);
+  await mockRunTranscript(page, "dernier", [
+    userEntry(1, "Merci"),
+    ...Array.from({ length: 30 }, (_, n) => [
+      assistantText(3 * n + 2, block(n).join("\n\n")),
+      toolCallEntry(3 * n + 3, { id: `call_${n}`, name: "take_note", arguments: {} }),
+      toolResultEntry(3 * n + 4, `call_${n}`, { saved: true }),
+    ]).flat(),
+  ]);
+}
+
+test("a thread at its end stays there as the panel goes from over the page to beside it", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await stubLongRun(page, browserCtx.org.defaultSpaceId);
+  // The panel is open where it stands beside the thread.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(addressesOf(browserCtx.org).studio(runPage("dernier")));
+  await expect(part(page, "dernier").getByText("Bloc 29.4")).toBeAttached();
+  const left = async () => (await standing(page, "dernier")).left;
+  await expect.poll(left).toBeLessThanOrEqual(1);
+  for (const [width, height] of [
+    [900, 900],
+    [1280, 900],
+    [834, 1194],
+    [1194, 834],
+    [1194, 500],
+    [1194, 834],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(300);
+    expect(await left()).toBeLessThanOrEqual(1);
+  }
+});
+
+test("a reader who goes up a long run moves by what they scroll, whatever is drawn above", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await stubLongRun(page, browserCtx.org.defaultSpaceId);
+  await page.goto(addressesOf(browserCtx.org).studio(runPage("dernier")));
+  await expect(part(page, "dernier").getByText("Bloc 29.4")).toBeAttached();
+  await expect.poll(async () => (await standing(page, "dernier")).left).toBeLessThanOrEqual(1);
+  await thread(page).hover();
+  /** Where the first line in view stands, or the line that starts with `words`. */
+  const line = (words?: string) =>
+    thread(page).evaluate((el, words) => {
+      const { top } = el.getBoundingClientRect();
+      const lines = [...el.querySelectorAll("p")].map((each) => ({
+        words: each.textContent!.split(" mot")[0]!,
+        at: each.getBoundingClientRect().top - top,
+      }));
+      return lines.find((each) => (words ? each.words === words : each.at >= 0))!;
+    }, words);
+  const moved: number[] = [];
+  for (let i = 0; i < 15; i++) {
+    const { words, at } = await line();
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(80);
+    moved.push(Math.round((await line(words)).at - at));
+  }
+  expect(moved).toEqual(moved.map(() => 200));
+});
+
 test("a thread opens on its run, which those read above it do not move", async ({
   authedPage: page,
   browserCtx,
@@ -507,6 +576,46 @@ test("a preview's banner stays within reach of an enlarged panel", async ({
 
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 640 } });
+
+  test("the number of a long run stays whole, at the edge of its row", async ({
+    authedPage: page,
+    browserCtx: { org },
+  }) => {
+    const { runs } = await stubRunTree(page, org.defaultSpaceId);
+    const numbers = [7, 128, 12845, 128456];
+    const agent = { agent_name: AGENT, packageId: "@acme/assistant", message_field: "message" };
+    runs.push(
+      ...conversationRuns(
+        { spaceId: org.defaultSpaceId, ...agent },
+        numbers.map((runNumber) => ({
+          id: `run${"abcd"[numbers.indexOf(runNumber)]}`,
+          runNumber,
+          input: { message: "Résume" },
+          duration: 59 * 60_000 + 59_000,
+        })),
+      ),
+    );
+    for (const { id } of runs) {
+      await mockRunTranscript(page, id, [userEntry(1, "Résume"), assistantText(2, "Bonjour.")]);
+    }
+    await page.goto(addressesOf(org).studio(runPage("runa")));
+    await expect(shown(page)).toHaveCount(4);
+    for (const [i, number] of numbers.entries()) {
+      const row = shown(page).nth(i);
+      const [edge, name] = await Promise.all(
+        [row, row.getByText(`Run #${number}`, { exact: true })].map(
+          async (of) => (await of.boundingBox())!,
+        ),
+      );
+      expect(name!.height).toBeLessThan(24);
+      expect(name!.x + name!.width).toBeCloseTo(edge!.x + edge!.width, 0);
+      // Its Trace is still there to press, and to name.
+      const trace = row.getByRole("link", { name: `Trace · Run #${number}`, exact: true });
+      expect((await trace.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+    }
+    const room = await thread(page).evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(room).toBe(0);
+  });
 
   test("a thread stays inside its column, and its chooser is wide enough to touch", async ({
     authedPage: page,

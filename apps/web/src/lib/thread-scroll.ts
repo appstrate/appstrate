@@ -2,8 +2,11 @@
 
 import { focusVersionStep, type VersionStep } from "@appstrate/ui/transcript/version-step";
 
-/** How far from the end still counts as at the end, in px. */
+/** How far from the end a reader who comes down to it is at the end, in px. */
 const AT_END_SLACK = 40;
+
+/** How long after a scroll the next one is of the same move, in ms. */
+const SAME_MOVE = 150;
 
 /** What stays free over a run the thread opens on, in px: what `AgentTurn` leaves under the row above it. */
 const OVER_RUN = 8;
@@ -58,6 +61,11 @@ export function createThreadScroll() {
   let named = false;
   /** The last scroll offset written or seen. */
   let last = 0;
+  /** How wide the thread was when last put in its place. */
+  let width = 0;
+  /** How long it was before the reader came down, and when they last did: « End » glides to that end. */
+  let length = 0;
+  let down = -Infinity;
   /** What is held keeps its height even where the thread ends too early for it: the room is made. */
   let roomy = false;
   /** What the listeners were last told. */
@@ -197,23 +205,35 @@ export function createThreadScroll() {
       named = false;
     } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
     last = scroller.scrollTop;
+    width = scroller.clientWidth;
+    if (performance.now() - down > SAME_MOVE) length = scroller.scrollHeight;
     tell();
   };
 
   /** The reader stands where they scrolled to since the thread was last put in its place. */
   const look = () => {
-    const { scrollTop, scrollHeight, clientHeight } = scroller!;
-    const moved = Math.abs(scrollTop - last) > 1;
+    const { scrollTop, scrollHeight, clientHeight, clientWidth } = scroller!;
+    // Its lines wrap anew: the browser may have moved it on the way, by no height that is left to read.
+    if (clientWidth !== width) return;
+    const by = scrollTop - last;
+    const moved = Math.abs(by) >= 1;
     if (!moved) return;
     const below = scrollHeight - clientHeight - scrollTop;
     // The browser moves it too: back to the end of what became shorter, and nowhere else. What is drawn
     // has its height at once (`WindowedBlocks`), or that end would be further down by now.
-    const pulledBack = scrollTop < last && below <= 1;
+    const pulledBack = by < 0 && below < 1;
     last = scrollTop;
+    down = by > 0 ? performance.now() : -Infinity;
     if (pulledBack) return;
-    // The room made under a thread is not its end: what comes there takes it.
-    if (!columnOf()?.style.marginBottom && below < AT_END_SLACK) take("end");
+    // The end they came down to, whatever was written on the way. The room made under a thread is not
+    // its end: what comes there takes it.
+    const above = Math.min(length, scrollHeight) - clientHeight - scrollTop;
+    if (by > 0 && !columnOf()?.style.marginBottom && above < AT_END_SLACK) take("end");
     else holdWhatIsRead();
+  };
+  /** What is drawn between the key and the first move it makes is not where it leads. */
+  const onKey = () => {
+    down = performance.now();
   };
   /** Drawn anew, maybe before the scroll that precedes it is told. */
   const onDrawn = () => {
@@ -231,8 +251,11 @@ export function createThreadScroll() {
       if (element !== attached) opened = null;
       scroller = attached = element;
       last = element.scrollTop;
-      element.addEventListener("scroll", look, { passive: true });
+      width = element.clientWidth;
+      // Before the rows hear of it, which are drawn at once and move what is under the top.
+      element.addEventListener("scroll", look, { passive: true, capture: true });
       element.addEventListener("click", onClick);
+      element.addEventListener("keydown", onKey);
       const observer = new ResizeObserver(onDrawn);
       observer.observe(element);
       for (const child of element.children) observer.observe(child);
@@ -242,8 +265,9 @@ export function createThreadScroll() {
       return () => {
         observer.disconnect();
         redrawn.disconnect();
-        element.removeEventListener("scroll", look);
+        element.removeEventListener("scroll", look, { capture: true });
         element.removeEventListener("click", onClick);
+        element.removeEventListener("keydown", onKey);
         scroller = null;
       };
     },

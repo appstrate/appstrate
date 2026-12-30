@@ -17,7 +17,8 @@ import { useTranscriptText } from "./transcript-text.ts";
 import { Spark, TurnClock } from "./turn-loader.tsx";
 
 /** As tall as the button it may hold: 44 px on touch, a compact one under a mouse. */
-export const ACTION_ROW_CLASS = "mt-1 flex h-11 items-center gap-2 desktop-pointer:h-7";
+export const ACTION_ROW_CLASS =
+  "@container/turn mt-1 flex h-11 items-center gap-2 desktop-pointer:h-7";
 
 /**
  * Always visible on touch; under a mouse, on hover of the turn, or while one of its buttons is focused
@@ -57,7 +58,10 @@ export function UserTurnFooter({
   );
 }
 
-/** Opens the Trace of a turn that ended, beside its copy; `current` while it is open there. */
+/**
+ * Opens the Trace of a turn that ended, beside its copy; `current` while it is open there. Its icon
+ * alone in a narrow row, which may end on what is never cut.
+ */
 function TraceButton({
   current,
   ...props
@@ -72,13 +76,13 @@ function TraceButton({
       variant="ghost"
       size="sm"
       className={cn(
-        "text-muted-foreground desktop-pointer:h-7 h-11 gap-1.5 px-2 text-xs font-normal",
+        "text-muted-foreground desktop-pointer:h-7 h-11 gap-1.5 px-2 text-xs font-normal @max-xs/turn:min-w-11",
         current && "bg-accent text-foreground",
       )}
       aria-current={current || undefined}
     >
       <ListTree />
-      {t("context.tabs.trace")}
+      <span className="@max-xs/turn:sr-only">{t("context.tabs.trace")}</span>
     </Button>
   );
 }
@@ -193,7 +197,7 @@ export function TurnSignature({
   return (
     <>
       {model && <TurnModel model={model} connection={connection} failed={failed} />}
-      <div className={cn("shrink-0", ACTION_BAR_CLASS)}>
+      <div className={cn("shrink-0 @max-xs/turn:gap-0", ACTION_BAR_CLASS)}>
         {said && <CopySaid said={said} />}
         {trace && <TraceButton {...trace} />}
       </div>

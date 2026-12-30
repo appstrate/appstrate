@@ -40,6 +40,7 @@ import { useMessageDraft, writesMessage } from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 const NONE: string[] = [];
+const NO_FIELDS = { files: NONE, asked: NONE, settings: NONE };
 
 /**
  * Where the reader goes on with an exchange by a message: after the last run of `thread`, at the
@@ -79,7 +80,9 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
 
   const pending = read ? pendingQuestion(read, viewerId) : null;
   const { message, change, clear, ...prepared } = useMessageDraft();
-  const { files, settings } = takenByInput(fields, prepared);
+  /** The agent's fields could not be read: the text goes alone, the rest is kept. */
+  const textOnly = !input && agent.isError;
+  const { files, settings } = takenByInput(textOnly ? NO_FIELDS : fields, prepared);
   const writes = writesMessage({ message, files, settings });
   const { filled, values, set, refill } = useSettings(input);
   const attach = useAttach(input);
@@ -88,7 +91,9 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
   const [settingsOpen, setSettingsOpen] = useState(false);
   const askedForm = useRef<RjsfForm>(null);
   const settingsForm = useRef<RjsfForm>(null);
-  const { send, error, ...launcher } = useSendMessage(last, { onSent: () => clear(last.id) });
+  const { send, error, ...launcher } = useSendMessage(last, {
+    onSent: () => clear(last.id, textOnly),
+  });
 
   if (!mayLaunch || !may) return null;
   const fileFields = fields?.files ?? NONE;
@@ -135,7 +140,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
       t("run.message.missing", {
         fields: missing.map((key) => fieldTitle(input, key)).join(", "),
       }),
-    !input && agent.isError && t("run.message.fieldsUnread"),
+    textOnly && t("run.message.fieldsUnread"),
   ].filter(Boolean);
   const note =
     waits ??
@@ -189,7 +194,12 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
           if (take(Array.from(event.clipboardData.files))) event.preventDefault();
         }}
       >
-        <MessageAttachments input={input} fields={fields?.files} disabled={launcher.isPending} />
+        <MessageAttachments
+          input={input}
+          fields={fields?.files}
+          textOnly={textOnly}
+          disabled={launcher.isPending}
+        />
         <Textarea
           aria-label={t("run.message.label", { agent: agentName })}
           placeholder={

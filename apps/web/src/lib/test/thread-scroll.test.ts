@@ -106,6 +106,7 @@ const column = {
 };
 const card = {
   clientHeight: 500,
+  clientWidth: 600,
   firstElementChild: column,
   // The first part, or `[data-item-id="7"]`, whichever line is marked as the open one.
   querySelector: (selector: string) =>
@@ -196,6 +197,7 @@ beforeEach(() => {
   under = null;
   steps = [button("previous"), button("next")];
   column.style.marginBottom = "";
+  card.clientWidth = 600;
 });
 
 function attached(parts: Record<string, number>) {
@@ -270,6 +272,48 @@ describe("a thread opened at its end", () => {
     expect(told).toEqual([false, true]);
   });
 
+  it.each([1, 2, 5, 39])("is left %d px at a time, and followed again on the way back", (by) => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    for (let step = 1; step <= 5; step++) {
+      scrollTo(1500 - step * by);
+      grow("b", heights.b! + 30);
+      expect(scrollTop).toBe(1500 - step * by);
+    }
+    expect(scroll.isFollowing()).toBe(false);
+    scrollTo(1630);
+    grow("b", 1300);
+    expect(scrollTop).toBe(1800);
+  });
+
+  it("is followed again by who comes down to it as more is written", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    scrollTo(1000);
+    // The end they saw, told once the lines after it are drawn.
+    card.scrollTop = 1500;
+    grow("b", 1100);
+    expect(scrollTop).toBe(1600);
+    expect(scroll.isFollowing()).toBe(true);
+  });
+
+  it("is followed again by who glides down to where it was, not by who comes there later", async () => {
+    for (const later of [false, true]) {
+      const scroll = attached({ a: 1000, b: 1000 });
+      scroll.open("b", null, "end");
+      scrollTo(1000);
+      listeners.get("keydown")!({});
+      // Drawn before the first move.
+      if (!later) grow("b", 1050);
+      scrollTo(1200);
+      if (later) await Bun.sleep(200);
+      grow("b", 1100);
+      grow("b", 1200);
+      scrollTo(1500);
+      expect(scroll.isFollowing()).toBe(!later);
+    }
+  });
+
   it("does not move away from what the reader unfolds", () => {
     attached({ a: 1000, b: 1000 }).open("b", null, "end");
     press(foldAt(1800), "false");
@@ -311,6 +355,26 @@ describe("a thread the browser pulls back, its content shorter for a moment", ()
         expect(scrollTop).toBe(place);
         expect(scroll.isFollowing()).toBe(start === "end");
       }
+    }
+  });
+
+  it("keeps the place it was given as its lines wrap anew, longer then shorter", () => {
+    for (const [start, place] of [
+      ["end", 1700],
+      ["head", 1000],
+    ] as const) {
+      const scroll = attached({ a: 1000, b: 1000 });
+      scroll.open("b", null, start);
+      // Wider, then the panel docks beside it: told once both are drawn.
+      heights.b = 100;
+      card.scrollTop = scrollTop;
+      heights.b = 1200;
+      card.clientWidth = 400;
+      listeners.get("scroll")!({});
+      resized();
+      expect(scrollTop).toBe(place);
+      expect(scroll.isFollowing()).toBe(start === "end");
+      card.clientWidth = 600;
     }
   });
 

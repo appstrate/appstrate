@@ -973,7 +973,8 @@ picks a model uses this component.
     number is at the edge in every state, so it stays in place as the run ends, and the numbers line
     up from one run to the next. The name of another
     run is the link that selects it; the selected one's is in `text-primary` and leads nowhere. On a
-    phone the model is cut first, never the number. The part's own accessible name is « Run #42 ».
+    phone the model is cut first, never the number, and in a row under 320 px « Trace » is its icon
+    alone, here as in the chat. The part's own accessible name is « Run #42 ».
   - A part opens on the person's side, `UserTurn`: files, then `UserBubble`, then its row
     (`UserTurnFooter`), with « Copier » when they wrote something. It holds what a person gave and
     nothing else: the value of the message field its agent names (`runSaid`, whatever the type), an
@@ -1043,6 +1044,8 @@ picks a model uses this component.
       without a value stands in the box. An agent that asks for its message alone has neither button.
     - Its last row is as tall with its buttons as without: they come once the agent is read.
     - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings.
+    - While the agent's fields cannot be read, the text goes alone, as its note says. Each file says that
+      it stays, and stays with the settings until the fields are read.
     - Under it, in a shared space, « Lisible dans l'espace X » (`SpaceReadersNote`), whose icon stands in
       the header too (`SpaceReadersIcon`): the space's members may read what is written. Nothing in a
       personal space.
