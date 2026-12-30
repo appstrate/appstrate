@@ -70,7 +70,8 @@ async function firstWords(
  * Name the exchange its person replies to, or put its conversation back in their list, in the
  * transaction that creates the replying run. Nothing is written unless both the run that opened the
  * exchange and the one continued take their messages: a conversation found is always its opener's.
- * The caller has locked neither run (`docs/architecture/ASSISTANT.md` § "Lock order").
+ * The caller holds the admission of runs, so no other reply names it meanwhile, and has locked neither
+ * run (`docs/architecture/ASSISTANT.md` § "Lock order").
  */
 export async function nameExchange(
   tx: Tx,
@@ -95,24 +96,20 @@ export async function nameExchange(
     );
   if (!judged.every((run) => takesMessages(actor, run))) return;
 
-  const words = (await firstWords(tx, scope, exchangeId, actor.id)) ?? wordsOf(reply);
-  const [conversation] = await tx
-    .insert(chatSessions)
-    .values({
-      id: mintSessionId(),
-      orgId,
-      userId: actor.id,
-      spaceId,
-      exchangeId,
-      title: titleFromText((words ?? "").trim()),
-    })
-    .onConflictDoUpdate({
-      target: chatSessions.exchangeId,
-      targetWhere: isNotNull(chatSessions.exchangeId),
-      set: { unlisted: false, updatedAt: new Date() },
-    })
+  const [named] = await tx
+    .update(chatSessions)
+    .set({ unlisted: false, updatedAt: new Date() })
+    .where(and(eq(chatSessions.orgId, orgId), eq(chatSessions.exchangeId, exchangeId)))
     .returning({ id: chatSessions.id });
-  await notifySessionUpdateIn(tx, conversation!.id, orgId, actor.id);
+  const id = named?.id ?? mintSessionId();
+  if (!named) {
+    const words = (await firstWords(tx, scope, exchangeId, actor.id)) ?? wordsOf(reply);
+    const title = titleFromText((words ?? "").trim());
+    await tx
+      .insert(chatSessions)
+      .values({ id, orgId, userId: actor.id, spaceId, exchangeId, title });
+  }
+  await notifySessionUpdateIn(tx, id, orgId, actor.id);
 }
 
 /**
