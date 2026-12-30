@@ -49,6 +49,7 @@ import {
   storageFolderForType,
 } from "./package-items/config.ts";
 import { toISO } from "../lib/date-helpers.ts";
+import { orgOrSystemFilter } from "../lib/package-helpers.ts";
 import type { DbOrTx } from "../lib/db-helpers.ts";
 import { enqueueStorageDeletion } from "./storage-deletion.ts";
 import { AGENT_PACKAGES_BUCKET, versionZipKey } from "./package-storage-keys.ts";
@@ -333,6 +334,53 @@ async function resolveVersion(
     .where(eq(packageDistTags.packageId, packageId));
 
   return resolveVersionFromCatalog(query, allVersions, allDistTags);
+}
+
+/**
+ * The published version a pin selects of each of `ids`, packages of `type`, their versions and tags
+ * loaded once. Only the selected manifests need loading ({@link getVersionManifests}).
+ */
+export async function publishedVersionSelector(
+  type: PackageType,
+  ids: readonly string[],
+  orgId: string,
+  executor: DbOrTx = db,
+) {
+  const [versions, tags] = await Promise.all([
+    executor
+      .select({
+        packageId: packages.id,
+        id: packageVersions.id,
+        version: packageVersions.version,
+      })
+      .from(packageVersions)
+      .innerJoin(packages, eq(packages.id, packageVersions.packageId))
+      .where(and(inArray(packages.id, [...ids]), orgOrSystemFilter(orgId), eq(packages.type, type)))
+      .orderBy(desc(packageVersions.createdAt)),
+    executor
+      .select({
+        packageId: packages.id,
+        tag: packageDistTags.tag,
+        versionId: packageDistTags.versionId,
+      })
+      .from(packageDistTags)
+      .innerJoin(packages, eq(packages.id, packageDistTags.packageId))
+      .where(and(inArray(packages.id, [...ids]), orgOrSystemFilter(orgId))),
+  ]);
+  const versionsByPackage = Map.groupBy(versions, (row) => row.packageId);
+  const tagsByPackage = Map.groupBy(tags, (row) => row.packageId);
+  return (packageId: string, pin?: string | null) => {
+    const available = versionsByPackage.get(packageId);
+    if (!available) return { ok: false, reason: "no_published_version" } as const;
+    const id = resolveVersionFromCatalog(
+      pin?.trim() || "latest",
+      available,
+      tagsByPackage.get(packageId) ?? [],
+    );
+    return id === null
+      ? ({ ok: false, reason: "unsatisfiable_pin" } as const)
+      : ({ ok: true, id } as const);
+  };
 }
 
 /** Get a version row suitable for download (via 3-step resolution). Returns null if not found. */

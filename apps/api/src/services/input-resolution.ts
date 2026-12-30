@@ -93,6 +93,24 @@ export function storedInputValues(
 }
 
 /**
+ * Whether a launch can be valid over the stored `values`: those no caller can replace, on a locked
+ * field or on none `schema` declares any more, still fit it. `required` is dropped as above.
+ */
+export function imposedInputFits(
+  schema: JSONSchemaObject,
+  lockedFields: readonly string[],
+  values: Record<string, unknown>,
+): boolean {
+  const imposed = Object.entries({ ...authorDefaults(schema), ...values }).filter(
+    ([field]) => lockedFields.includes(field) || !(field in (schema.properties ?? {})),
+  );
+  return (
+    imposed.length === 0 ||
+    validateInput(Object.fromEntries(imposed), { ...schema, required: [] }).valid
+  );
+}
+
+/**
  * Write-time guard: a required field may not be locked with no value behind it.
  *
  * Locking a field removes it from the launch form, so a required field locked

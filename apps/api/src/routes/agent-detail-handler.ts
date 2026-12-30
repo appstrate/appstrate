@@ -15,6 +15,7 @@ import {
   getLatestVersionCreatedAt,
   computeHasUnpublishedChanges,
 } from "../services/package-versions.ts";
+import { agentMessageSpaces } from "../services/agent-message-spaces.ts";
 import { getLastRun, getRunningRunsForPackage } from "../services/state/runs.ts";
 import { isPackageActiveHere } from "../services/space-packages.ts";
 import {
@@ -40,6 +41,7 @@ import {
   packageDetailSpaces,
   type PackageReach,
 } from "../lib/package-access.ts";
+import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { runVisibilityFilter } from "../lib/run-visibility.ts";
 import { detailAvailability } from "../services/package-library.ts";
 import { isPackageReadableInSpace } from "../services/package-placement.ts";
@@ -232,6 +234,14 @@ export async function buildAgentDetailDto(
     packageDetailSpaces(orgId, agent.id, "agent", accessible),
   ]);
 
+  const messageSpaces = isDashboardSession(c)
+    ? await agentMessageSpaces(
+        orgId,
+        [{ id: agent.id, spaceIds: packageSpaces.space_ids }],
+        accessible,
+      )
+    : null;
+
   const parsed = parseScopedName(m.name);
   const launchMessageField = readAgentMessageField(m);
   // The agent's identity and message field are its draft's for every reader, as the index names it (`getPackageIcon`);
@@ -321,6 +331,7 @@ export async function buildAgentDetailDto(
     // a launcher needs it most.
     active,
     ...packageSpaces,
+    ...(messageSpaces ? { message_space_ids: messageSpaces.get(agent.id) ?? [] } : {}),
     // Which space's `agents:write` governs this agent, and whether THIS caller
     // holds it (`homeWireForCaller`, RBAC spec §6.9). Both emitted
     // UNCONDITIONALLY, for the same reason as the timeout above: a summary read

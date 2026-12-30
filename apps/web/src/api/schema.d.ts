@@ -8735,6 +8735,14 @@ export interface components {
             read_space_ids: string[];
             /** @description The spaces the caller reaches where the agent is ACTIVE (spc_ prefix), as the agent's row of `GET /api/orgs/{orgId}/agents` names them: its home first when it is one of them, then in the order of `GET /api/spaces`. Empty when it is active in none of them, the space read from included. Always emitted. */
             space_ids: string[];
+            /**
+             * @description The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.
+             *
+             *     A space is left out when the caller's role there does not allow launching agents and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill missing, a required integration not active. A missing connection, model or credit leaves the space in.
+             *
+             *     Present for a dashboard session only.
+             */
+            message_space_ids?: string[];
         };
         /** @description The agent's stored input settings for one space: the values the editor set once (layer 2 of the input resolution) and the fields it froze. Both are full replacements — an omitted key means cleared, never unchanged. */
         AgentInputSettings: {
@@ -8751,6 +8759,14 @@ export interface components {
             home_space_id: string | null;
             /** @description The spaces of the index where the package is ACTIVE (spc_ prefix): the request's space on a single-space index; on a list spanning spaces, those among the spaces it reads, the package's home first when it is one of them, then in the order of `GET /api/spaces`. */
             space_ids: string[];
+            /**
+             * @description The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.
+             *
+             *     A space is left out when the caller's role there does not allow launching agents and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill missing, a required integration not active. A missing connection, model or credit leaves the space in.
+             *
+             *     Present for a dashboard session only.
+             */
+            message_space_ids?: string[];
             /**
              * @description The icon, `null` when none is set. Written as `lucide:<name>` (a Lucide icon, e.g. `lucide:bot`), `emoji:<one emoji>`, or — on an organization only — an uploaded image as a base64 data URI, `data:image/webp;base64,…` or `data:image/png;base64,…` (at most 12000 bytes and 256×256 px). An `emoji:` value written to an organization or a space must hold exactly one emoji of Unicode's RGI set, and is stored in its RGI form, the only rewrite being U+FE0F added or removed: a U+FE0F the emoji does not take is removed (`emoji:👍️` → `emoji:👍`), and one is added after each text-default pictograph or keycap base that lacks it (`emoji:❤` → `emoji:❤️`, `emoji:1⃣` → `emoji:1️⃣`, `emoji:👁‍🗨` → `emoji:👁️‍🗨️`).
              *

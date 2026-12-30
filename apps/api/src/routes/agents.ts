@@ -71,6 +71,7 @@ import {
   type Bundle,
 } from "@appstrate/afps-runtime/bundle";
 import { toBundleApiError } from "../services/run-launcher/bundle-error-mapping.ts";
+import { isDashboardSession } from "../middleware/require-dashboard-session.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { recordAuditFromContext } from "../services/audit.ts";
 import {
@@ -301,14 +302,11 @@ export async function respondAgentIndex(
 ) {
   return c.json(
     listResponse(
-      await listAgentIndex(
-        orgId,
-        grants,
-        getActor(c),
-        packageAccessSpaces(c),
+      await listAgentIndex(orgId, grants, getActor(c), packageAccessSpaces(c), {
         singleSpaceId,
-        await unofferedAssistant(c),
-      ),
+        except: await unofferedAssistant(c),
+        writesMessages: isDashboardSession(c),
+      }),
     ),
   );
 }
