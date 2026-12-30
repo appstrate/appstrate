@@ -150,13 +150,13 @@
   "overrides": {
     "zod": "4.6.7",
     "jose": "6.3.1",
-    "@earendil-works/pi-agent-core": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-codemode": "1.10.0",
-    "@earendil-works/pi-mcp": "1.10.0",
-    "@earendil-works/pi-schema": "1.10.0",
-    "@earendil-works/pi-telemetry": "1.10.0",
-    "@earendil-works/pi-tui": "1.10.0",
+    "@earendil-works/pi-agent-core": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-codemode": "1.12.0",
+    "@earendil-works/pi-mcp": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0",
+    "@earendil-works/pi-telemetry": "1.12.0",
+    "@earendil-works/pi-tui": "1.12.0",
     "cross-spawn": "7.1.2"
   }
 }
