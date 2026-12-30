@@ -11713,7 +11713,7 @@ export interface components {
              *     False for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.
              */
             can_message?: boolean;
-            /** @description Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A run a conversation started from is not one of its messages. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space. */
+            /** @description Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A first message that continues no run is one of them; a run a conversation started from is not. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space. */
             agent_conversation_id?: string | null;
             /** @description Only where `can_reply` is. What the run asked before it ended, and who may still answer (`POST /api/runs/{id}/answer`). Null for a run that ended on no question. */
             question?: {
@@ -14829,9 +14829,15 @@ export interface operations {
                      */
                     previous_response_id?: string;
                     /**
-                     * @description This run is a message of that agent conversation, in the caller's chat: it is opened on this run when no conversation has the id, which the caller mints, and moves to this run when its last message is the run of `previous_response_id`. Without it none is opened: one of the caller's that ends on the run continued, or replayed, moves to the new run.
+                     * @description This run is a message of that agent conversation, in the caller's chat. The run it goes after is the one of `previous_response_id`, or of `rerun_from`; a first message goes after none.
+                     *     - No conversation has the id, which the caller mints: it is opened on this run, or `404` with `rerun_from`.
+                     *     - A conversation of the caller with an agent, in this space, that ends on the run it goes after: it moves to this run.
+                     *     - Any other of theirs in this space: `409 chat_head_moved`.
+                     *     - Any other conversation: `404`.
                      *
-                     *     Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat. `400` without `previous_response_id`, or when the run it names takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant. `409 chat_head_moved` when the conversation ends on another run, `404` when the id is any other conversation's: nothing is launched.
+                     *     Nothing is launched on a refusal, so the same request sent twice launches one run. Without the field no conversation is opened: one of the caller's that ends on the run continued or replayed moves to the new run, a replay only when the agent still takes a message.
+                     *
+                     *     Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat. For a first message or a replay, `400` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant. `400` too when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.
                      */
                     agent_conversation_id?: string;
                     /** @description Model ID override for this run — a system model key or an org-model UUID. Pins THIS run to that model, taking priority over the full resolution cascade (request `modelId` > agent model setting > org default model > system default). Without it, the org default is resolved at run creation — not ahead of time — so changing the org default between triggers silently changes the model used by subsequent runs. Returns 404 when the referenced model does not exist. The response echoes the resolved `model_label` + `model_source` so callers can verify which model the run actually uses. */
@@ -14971,7 +14977,7 @@ export interface operations {
             /**
              * @description The launch is refused as written:
              *     - `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;
-             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` with no run to continue or one that takes no messages from the caller;
+             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the agent, or the run continued, takes no message from the caller;
              *     - `locked_input_field`: the input sets a locked field;
              *     - `empty_prompt`, `missing_skill`: the agent is not ready to run;
              *     - `model_not_configured`, `model_credential_missing`;

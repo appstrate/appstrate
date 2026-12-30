@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { asc, eq, isNotNull } from "drizzle-orm";
 import { fileUri } from "@appstrate/core/file-uri";
 import { touchLaunchingSessionSpaces } from "@appstrate/db/conversation-spaces";
-import { chatSessions, chatSessionSpaces, runReads, runs } from "@appstrate/db/schema";
+import { chatSessions, chatSessionSpaces, packages, runReads, runs } from "@appstrate/db/schema";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import { overrideJwks } from "../../../src/modules/oidc/services/enduser-token.ts";
 import { ensureCliClient } from "../../../src/modules/oidc/services/ensure-cli-client.ts";
@@ -42,6 +42,7 @@ import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { flushRedis } from "../../helpers/redis.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import {
   created,
   runEnded,
@@ -80,7 +81,11 @@ describe("agent conversations", () => {
   let ctx: TestContext;
   let agent: string;
   let minute: number;
-  scriptedRuns();
+  let restoreSystemPackages = () => {};
+  scriptedRuns(() => {
+    restoreSystemPackages();
+    restoreSystemPackages = () => {};
+  });
 
   beforeEach(async () => {
     await truncateAll();
@@ -118,6 +123,11 @@ describe("agent conversations", () => {
     call("POST", `/api/agents/${agent}/run`, body, headers);
   const answer = (id: string, body: object, headers?: Headers) =>
     call("POST", `/api/runs/${id}/answer`, body, headers);
+  /** A first message, in the conversation `chat`. */
+  const opening = (chat: string, message = "Hello") => ({
+    input: { message },
+    agent_conversation_id: chat,
+  });
   /** The launch that goes on from `to` by `message`, in the conversation `chat` if given. */
   const saying = (to: Run, message: string, chat?: string) => ({
     input: { message },
@@ -138,6 +148,44 @@ describe("agent conversations", () => {
     const chat = mintSessionId();
     return { chat, first: await say(from, message, chat, headers) };
   };
+  /** A conversation opened by a first message, its only one. */
+  const begin = async (message = "Hello", headers?: Headers) => {
+    const chat = mintSessionId();
+    return { chat, only: await ended(launch(opening(chat, message), headers)) };
+  };
+  /** A conversation of the person whose only message is `run`. */
+  const conversationOn = async (run: Run & { startedAt: Date }) => {
+    const id = mintSessionId();
+    await db.insert(chatSessions).values({
+      id,
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      userId: ctx.user.id,
+      exchangeId: run.id,
+      headRunId: run.id,
+      title: "Hello",
+      createdAt: run.startedAt,
+    });
+    return id;
+  };
+  /** Refused by `answers`, and neither a run nor a conversation is written. */
+  const refused = async (
+    res: () => Response | Promise<Response>,
+    answers: string,
+    read = refusal,
+  ) => {
+    const before = [await db.$count(runs), await db.select().from(chatSessions)];
+    expect(await read(await res())).toBe(answers);
+    expect([await db.$count(runs), await db.select().from(chatSessions)]).toEqual(before);
+  };
+  /** Change the draft of an agent, whose published version stays as it is. */
+  const redraft = async (change: Record<string, unknown>, id = agent) => {
+    const [row] = await db.select().from(packages).where(eq(packages.id, id));
+    const draftManifest = { ...(row!.draftManifest as Record<string, unknown>), ...change };
+    await db.update(packages).set({ draftManifest }).where(eq(packages.id, id));
+  };
+  const settings = (values: Record<string, unknown>, locked: string[]) =>
+    seedSpacePackage(ctx.defaultSpaceId, agent, { inputSettings: { values, locked } });
 
   const stored = () =>
     db
@@ -238,9 +286,13 @@ describe("agent conversations", () => {
       const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
       const count = await db.$count(runs);
       for (const id of [chat, mintSessionId()]) {
-        expect(await refusal(await launch(saying(first, "Go on", id), headers))).toBe(
-          "403 dashboard_session_required",
-        );
+        for (const body of [
+          opening(id),
+          saying(first, "Go on", id),
+          { rerun_from: first.id, agent_conversation_id: id },
+        ]) {
+          expect(await refusal(await launch(body, headers))).toBe("403 dashboard_session_required");
+        }
         // Whoever may not answer is told so first.
         const answered = await answer(
           asking.id,
@@ -300,57 +352,66 @@ describe("agent conversations", () => {
       expect(await heads()).toEqual({ [chat]: run.id });
     });
 
-    it("is refused when the conversation ends on another run, and nothing is launched", async () => {
+    it("is refused when the conversation ends on another run, whatever its exchange", async () => {
       const from = await ran();
       const { chat, first } = await discuss(from);
       const second = await say(first, "And next?", chat);
-      const count = await db.$count(runs);
-      for (const earlier of [from, first]) {
-        expect(await refusal(await launch(saying(earlier, "Otherwise", chat)))).toBe(
-          "409 chat_head_moved",
-        );
+      const elsewhere = await ran("Another exchange");
+      for (const body of [
+        ...[from, first, elsewhere].map((earlier) => saying(earlier, "Otherwise", chat)),
+        ...[from, first, elsewhere].map((earlier) => ({
+          rerun_from: earlier.id,
+          agent_conversation_id: chat,
+        })),
+        opening(chat),
+      ]) {
+        await refused(() => launch(body), "409 chat_head_moved");
       }
-      expect(await db.$count(runs)).toBe(count);
       expect(await heads()).toEqual({ [chat]: second.id });
     });
 
-    it("is unknown when it is any other conversation's, and nothing is launched", async () => {
+    it("is unknown when it is anything else's, and nothing is launched", async () => {
       const colleague = await memberContext(ctx, "admin");
       const theirs = await discuss(await ran("Theirs", { userId: colleague.user.id }), "Mine", {
         ...authHeaders(colleague),
       });
-      const mine = await discuss(await ran("Another exchange"));
+      const space = await seedSpace({ orgId: ctx.orgId, name: "Second" });
+      await seedSpacePackage(space.id, agent);
+      const there = await begin("There", { ...authHeaders(ctx), "X-Space-Id": space.id });
       const outsider = await createTestContext({ orgSlug: "outside" });
       const from = await ran();
-      const kept = await db.select().from(chatSessions).orderBy(chatSessions.id);
-      const count = await db.$count(runs);
       const details = new Set<string>();
       for (const chat of [
         theirs.chat,
-        mine.chat,
+        there.chat,
         await seedConversation(ctx),
         await seedConversation(outsider),
       ]) {
-        const res = await launch(saying(from, "Go on", chat));
-        expect(res.status, await res.clone().text()).toBe(404);
-        details.add(((await res.json()) as { detail: string }).detail);
+        for (const body of [
+          opening(chat),
+          saying(from, "Go on", chat),
+          { rerun_from: from.id, agent_conversation_id: chat },
+        ]) {
+          await refused(
+            () => launch(body),
+            "404 not_found",
+            async (res) => {
+              details.add(((await res.clone().json()) as { detail: string }).detail);
+              return refusal(res);
+            },
+          );
+        }
       }
       expect(details.size).toBe(1);
-      expect(await db.$count(runs)).toBe(count);
-      const seeded = new Set(kept.map((row) => row.id));
-      const after = await db.select().from(chatSessions).orderBy(chatSessions.id);
-      expect(after.filter((row) => seeded.has(row.id))).toEqual(kept);
     });
 
-    it("needs a run to continue, one that takes the caller's messages", async () => {
+    it("goes, after a run, with one that takes the caller's messages", async () => {
       const chat = mintSessionId();
       const from = await ran();
       const colleagues = await ran("Hello", {
         userId: (await memberContext(ctx, "admin")).user.id,
       });
       for (const body of [
-        { input: { message: "Hello" }, agent_conversation_id: chat },
-        { rerun_from: from.id, agent_conversation_id: chat },
         saying(from, "Go on", "chs_short"),
         saying(colleagues, "Go on", chat),
         saying(await ran("Hello", { messageField: null }), "Go on", chat),
@@ -358,9 +419,7 @@ describe("agent conversations", () => {
         saying(await ran("Hello", { originChatSessionId: await seedConversation(ctx) }), "a", chat),
         saying(await ran("Hello", { originRunId: from.id, rootRunId: from.id }), "Go on", chat),
       ]) {
-        expect(await refusedField(await launch(body)), JSON.stringify(body)).toBe(
-          "400 agent_conversation_id",
-        );
+        await refused(() => launch(body), "400 agent_conversation_id", refusedField);
       }
       expect(await stored()).toEqual([]);
     });
@@ -399,12 +458,14 @@ describe("agent conversations", () => {
         [writing, true],
       ] as const) {
         const from = await ran("Hello", { userId: who.user.id });
-        const body = saying(from, "Go on", mintSessionId());
-        const res = await launch(body, authHeaders(who));
-        expect(res.status, await res.clone().text()).toBe(allowed ? 201 : 403);
+        for (const body of [saying(from, "Go on", mintSessionId()), opening(mintSessionId())]) {
+          const res = await launch(body, authHeaders(who));
+          expect(res.status, await res.clone().text()).toBe(allowed ? 201 : 403);
+        }
       }
       await waitForRunPipelineSettled();
-      expect(await stored()).toMatchObject([{ userId: writing.user.id }]);
+      const { id: userId } = writing.user;
+      expect(await stored()).toMatchObject([{ userId }, { userId }]);
     });
 
     it("sent twice alike, opens one conversation and launches one run", async () => {
@@ -416,6 +477,249 @@ describe("agent conversations", () => {
       expect(await db.$count(runs, eq(runs.previousRunId, from.id))).toBe(1);
       expect(await stored()).toHaveLength(1);
       await waitForRunPipelineSettled();
+    });
+  });
+
+  describe("a first message", () => {
+    it("opens the conversation, whose exchange and last message are its run", async () => {
+      const { chat, only } = await begin("Sum up the week");
+      const run = await runEnded(only.id);
+      expect(run).toMatchObject({ previousRunId: null, conversationId: null });
+      const [row, ...more] = await stored();
+      expect(more).toEqual([]);
+      expect(row).toMatchObject({
+        id: chat,
+        orgId: ctx.orgId,
+        spaceId: ctx.defaultSpaceId,
+        userId: ctx.user.id,
+        exchangeId: only.id,
+        headRunId: only.id,
+        title: "Sum up the week",
+        createdAt: run.startedAt,
+      });
+      expect(await listed()).toMatchObject([
+        { id: chat, title: "Sum up the week", runId: only.id, generating: false, unread: true },
+      ]);
+      expect((await call("PUT", `/api/runs/${only.id}/read`)).status).toBe(204);
+      expect(await listed()).toMatchObject([{ id: chat, unread: false }]);
+    });
+
+    it("is a message of the conversation, before and after a second one", async () => {
+      const { chat, only } = await begin();
+      expect(await messageOf(only)).toBe(chat);
+      expect(await messageOf(only, authHeaders(await memberContext(ctx, "admin")))).toBeNull();
+      const second = await say(only, "And next?", chat);
+      expect(await heads()).toEqual({ [chat]: second.id });
+      expect((await stored())[0]!.exchangeId).toBe(only.id);
+      expect(await messageOf(only)).toBe(chat);
+      expect(await messageOf(second)).toBe(chat);
+      // Another conversation starts from it, and does not take it.
+      const { first } = await discuss(only, "Otherwise");
+      expect(await messageOf(only)).toBe(chat);
+      expect(await messageOf(first)).not.toBe(chat);
+    });
+
+    it("sent twice alike, launches one run", async () => {
+      const chat = mintSessionId();
+      const replies = await Promise.all([1, 2].map(() => launch(opening(chat))));
+      expect(replies.map((res) => res.status).toSorted()).toEqual([201, 409]);
+      expect(await refusal(replies.find((res) => res.status === 409)!)).toBe("409 chat_head_moved");
+      const [run, ...more] = await db.select({ id: runs.id }).from(runs);
+      expect(more).toEqual([]);
+      expect(await stored()).toMatchObject([{ id: chat, exchangeId: run!.id, headRunId: run!.id }]);
+      await waitForRunPipelineSettled();
+    });
+
+    it.each([
+      ["no message field", () => redraft({ _meta: {} })],
+      ["its message locked by the space", () => settings({ message: "Hello" }, ["message"])],
+      [
+        "a required field the space locks empty",
+        async () => {
+          await redraft({
+            input: {
+              schema: {
+                type: "object",
+                properties: { message: { type: "string" }, topic: { type: "string" } },
+                required: ["topic"],
+              },
+            },
+          });
+          await settings({}, ["topic"]);
+        },
+      ],
+    ])("is refused by an agent with %s, at the version launched", async (_, arrange) => {
+      await arrange();
+      const path = `/api/agents/${agent}/run?version=draft`;
+      await refused(
+        () => call("POST", path, opening(mintSessionId())),
+        "400 agent_conversation_id",
+        refusedField,
+      );
+    });
+
+    it("is judged on the version launched, not on the draft", async () => {
+      await redraft({ _meta: {} });
+      const { chat, only } = await begin();
+      expect(await heads()).toEqual({ [chat]: only.id });
+    });
+
+    it("is refused by a personal assistant", async () => {
+      restoreSystemPackages = await installRuntimeBoundSystemPackages();
+      const { packageId, scope } = await assistantOf(ctx);
+      await redraft(
+        { _meta: { "dev.appstrate/interaction": { message_field: "message" } } },
+        packageId,
+      );
+      const headers = { ...authHeaders(ctx), "X-Space-Id": scope.spaceId };
+      const path = `/api/agents/${packageId}/run?version=draft`;
+      await refused(
+        () => call("POST", path, opening(mintSessionId()), headers),
+        "400 agent_conversation_id",
+        refusedField,
+      );
+    });
+
+    it("keeps the launch's own refusals", async () => {
+      const send = (id = agent) => call("POST", `/api/agents/${id}/run`, opening(mintSessionId()));
+      const unpublished = `@${ctx.org.slug}/unpublished`;
+      await seedAgent({ id: unpublished, orgId: ctx.orgId, homeSpaceId: ctx.defaultSpaceId });
+      await seedSpacePackage(ctx.defaultSpaceId, unpublished);
+      await refused(() => send(unpublished), "404 no_published_version");
+
+      const fields = { message: { type: "string" }, topic: { type: "string" } };
+      const schema = { type: "object", properties: fields, required: ["topic"] };
+      // Said before the message it does not take either.
+      const broken = await seedServedAgent(ctx, "broken", {
+        _meta: {},
+        dependencies: { skills: { "@talks/none": "^1.0.0" } },
+      });
+      await refused(() => send(broken), "400 missing_skill");
+      const topical = await seedServedAgent(ctx, "topical", {
+        input: { schema },
+        _meta: { "dev.appstrate/interaction": { message_field: "message" } },
+      });
+      await refused(() => send(topical), "400 validation_failed");
+
+      await seedSpacePackage(ctx.defaultSpaceId, agent, { enabled: false });
+      await refused(() => send(), "404 agent_not_active_in_space");
+      const elsewhere = await seedSpace({ orgId: ctx.orgId, name: "Second" });
+      const moved = await seedServedAgent(ctx, "moved", { spaceId: elsewhere.id });
+      await refused(() => send(moved), "404 agent_not_found");
+      await refused(() => send(`@${ctx.org.slug}/deleted`), "404 agent_not_found");
+    });
+  });
+
+  describe("a relaunch", () => {
+    const relaunch = (run: Run, body: object = {}, headers?: Headers) =>
+      launch({ rerun_from: run.id, ...body }, headers);
+    const naming = (chat: string) => ({ agent_conversation_id: chat });
+    const relaunchDraft = (run: Run, body: object = {}) =>
+      call("POST", `/api/agents/${agent}/run?version=draft`, { rerun_from: run.id, ...body });
+    const place = async () => {
+      const [row, ...more] = await stored();
+      expect(more).toEqual([]);
+      return { id: row!.id, exchange: row!.exchangeId, last: row!.headRunId, title: row!.title };
+    };
+
+    it.each([
+      ["a run that worked", {}],
+      ["one that failed while working", { status: "failed" }],
+      ["one that failed before it started", { status: "failed", taskStored: false }],
+    ] as [string, Turn][])(
+      "of an only message, %s, takes the conversation to its exchange",
+      async (_, overrides) => {
+        const only = await ran("Hello", overrides);
+        const chat = await conversationOn(only);
+        const again = await ended(relaunch(only));
+        const at = (run: Run) => ({ id: chat, exchange: run.id, last: run.id, title: "Hello" });
+        expect(await place()).toEqual(at(again));
+        expect(await messageOf(again)).toBe(chat);
+        expect(await messageOf(only)).toBeNull();
+        const reworded = await ended(relaunch(again, { input: { message: "Otherwise" } }));
+        expect(await place()).toEqual(at(reworded));
+
+        const next = await say(reworded, "And next?", chat);
+        expect(await place()).toEqual({ ...at(reworded), last: next.id });
+        expect(await messageOf(reworded)).toBe(chat);
+        // A page left open before the move, on another exchange, is told of it.
+        await refused(() => launch(saying(again, "Late", chat)), "409 chat_head_moved");
+        await refused(() => relaunch(only, naming(chat)), "409 chat_head_moved");
+        // The first message is no longer the last one, and the next keeps its exchange.
+        await ended(relaunch(reworded));
+        expect(await place()).toEqual({ ...at(reworded), last: next.id });
+        const nextAgain = await ended(relaunch(next));
+        expect(await place()).toEqual({ ...at(reworded), last: nextAgain.id });
+      },
+    );
+
+    it("moves the conversation it names, first message or not", async () => {
+      const { chat, only } = await begin();
+      const again = await ended(relaunch(only, naming(chat)));
+      expect(await place()).toMatchObject({ id: chat, exchange: again.id, last: again.id });
+      const next = await say(again, "And next?", chat);
+      const nextAgain = await ended(relaunch(next, naming(chat)));
+      expect(await place()).toMatchObject({ id: chat, exchange: again.id, last: nextAgain.id });
+    });
+
+    it("sent twice alike with the conversation, launches one run", async () => {
+      const { chat, only } = await begin();
+      const count = await db.$count(runs);
+      const replies = await Promise.all([1, 2].map(() => relaunch(only, naming(chat))));
+      expect(replies.map((res) => res.status).toSorted()).toEqual([201, 409]);
+      expect(await refusal(replies.find((res) => res.status === 409)!)).toBe("409 chat_head_moved");
+      expect(await db.$count(runs)).toBe(count + 1);
+      await waitForRunPipelineSettled();
+    });
+
+    it("opens none under an id no conversation has", async () => {
+      const from = await ran();
+      await refused(() => relaunch(from, naming(mintSessionId())), "404 not_found");
+    });
+
+    it.each([
+      ["whose message field was removed", () => redraft({ _meta: {} })],
+      ["whose message the space locks", () => settings({ message: "Hello" }, ["message"])],
+    ])(
+      "on an agent %s leaves the conversation, and is refused when it names it",
+      async (_, arrange) => {
+        const { chat, only } = await begin();
+        await arrange();
+        await refused(
+          () => relaunchDraft(only, naming(chat)),
+          "400 agent_conversation_id",
+          refusedField,
+        );
+        await ended(relaunchDraft(only));
+        expect(await heads()).toEqual({ [chat]: only.id });
+      },
+    );
+
+    it("of a later message, on a draft that takes none any more, leaves it too", async () => {
+      const { chat, only } = await begin();
+      const next = await say(only, "And next?", chat);
+      await redraft({ _meta: {} });
+      await refused(
+        () => relaunchDraft(next, naming(chat)),
+        "400 agent_conversation_id",
+        refusedField,
+      );
+      await ended(relaunchDraft(next));
+      expect(await heads()).toEqual({ [chat]: next.id });
+    });
+
+    it("by a colleague moves none", async () => {
+      const { chat, only } = await begin();
+      const colleague = authHeaders(await memberContext(ctx, "admin"));
+      await ended(relaunch(only, {}, colleague));
+      await refused(() => relaunch(only, naming(chat), colleague), "404 not_found");
+      expect(await heads()).toEqual({ [chat]: only.id });
+    });
+
+    it.each(others)("by %s moves none", async (_, headersOf) => {
+      const { chat, only } = await begin();
+      await ended(relaunch(only, {}, await headersOf()));
+      expect(await heads()).toEqual({ [chat]: only.id });
     });
   });
 

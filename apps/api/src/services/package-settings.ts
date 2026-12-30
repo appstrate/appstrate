@@ -361,7 +361,7 @@ export function orgLayerOf(row: {
   };
 }
 
-type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
+export type SettingLevels = { space: SpacePackageSettings; organization: OrgPackageSettings };
 
 /** Both levels at their defaults: what a package nobody configured runs with. */
 export function emptySettingLevels(): SettingLevels {

@@ -122,7 +122,7 @@ export const runAgentBodySchema = z
     rerun_from: z.string().optional(),
     /** The finished run of this agent the new one continues; judged by `resolveRunContinuation`. */
     previous_response_id: z.string().min(1).optional(),
-    /** The agent conversation the run is a message of; judged by `assertSendsInChat`. */
+    /** The agent conversation the run is a message of; judged by `requestedConversation`. */
     agent_conversation_id: agentConversationIdSchema.optional(),
     modelId: z.string().optional(),
     generation: modelGenerationSettingsSchema.optional(),

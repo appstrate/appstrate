@@ -109,7 +109,6 @@ import {
   holdConversation,
   moveConversation,
   type ConversationMove,
-  type HeldConversation,
 } from "../agent-conversations.ts";
 import { assertSameRequest, awaitsAnswerOf, settleAskingRun } from "../run-answer.ts";
 import {
@@ -1126,10 +1125,9 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
     // Before the files: the deletion of a conversation holds its messages, then what they hold.
     const origin = await resolveLaunchOrigin(tx, scope, params.launchOrigin);
     const { continuation } = params;
-    let held: HeldConversation | null = null;
+    if (continuation) await assertTurnsStored(tx, scope, continuation);
+    const held = await holdConversation(tx, scope, params);
     if (continuation) {
-      await assertTurnsStored(tx, scope, continuation);
-      held = await holdConversation(tx, scope, params, continuation);
       await holdContinuation(tx, scope, params, continuation, origin.conversationId);
     }
 
@@ -1237,7 +1235,10 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
         ? { resolvedIntegrationVersions: params.resolvedIntegrationVersions }
         : {}),
     });
-    if (held) await moveConversation(tx, scope, held, { id, startedAt });
+    if (held) {
+      const exchangeId = continuation?.conversationId ?? id;
+      await moveConversation(tx, scope, held, { id, exchangeId, startedAt });
+    }
 
     if (linkedFileIds.length > 0) {
       await tx
