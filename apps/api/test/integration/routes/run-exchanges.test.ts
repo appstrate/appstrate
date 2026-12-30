@@ -2,7 +2,7 @@
 
 /**
  * The exchanges held with runs (`previous_response_id`), as the run lists tell them: one row per run,
- * and the runs of one exchange (`conversation_id`). A chat session is another thing
+ * and the runs of one exchange (`exchange_id`). A chat session is another thing
  * (`chat_session_id`).
  */
 
@@ -32,7 +32,7 @@ type RunRow = Partial<typeof runs.$inferInsert>;
 const AGENT = "@convruns/agent";
 const AGENT_RUNS = `/api/agents/${AGENT}/runs`;
 
-describe("run conversations", () => {
+describe("run exchanges", () => {
   /** Reads every run of the space. */
   let owner: TestContext;
   /** Holds `runs:read`, not `runs:read-all`. */
@@ -133,7 +133,7 @@ describe("run conversations", () => {
     });
   });
 
-  it("refuses `fold`, `in_conversation` and the field `conversation`, on every list and the summary", async () => {
+  it("refuses `fold`, `in_conversation`, `conversation_id` and the field `conversation`, on every list and the summary", async () => {
     const { paths } = await everyList();
     const summary = `${orgRuns()}/summary`;
     for (const [path, query, param] of [
@@ -143,9 +143,13 @@ describe("run conversations", () => {
           ["fold=", "fold"],
           ["in_conversation=true", "in_conversation"],
           ["in_conversation=", "in_conversation"],
+          ["conversation_id=run_x", "conversation_id"],
+          ["conversation_id=", "conversation_id"],
         ].map(([query, param]) => [path, query, param]),
       ),
-      ...paths.map((path) => [path, "fields=id,conversation", "fields"]),
+      ...paths.flatMap((path) =>
+        ["conversation", "conversation_id"].map((field) => [path, `fields=id,${field}`, "fields"]),
+      ),
     ]) {
       const res = await app.request(`${path}?${query}`, { headers: authHeaders(owner) });
       expect({ path, query, status: res.status }).toEqual({ path, query, status: 400 });
@@ -161,10 +165,11 @@ describe("run conversations", () => {
     for (const run of [row, await res.json()]) {
       expect(run).toMatchObject({ id: opener });
       expect(run).not.toHaveProperty("conversation");
+      expect(run).not.toHaveProperty("conversation_id");
     }
   });
 
-  describe("conversation_id", () => {
+  describe("exchange_id", () => {
     it("keeps the opener and all that continue it", async () => {
       const { scheduleId, paths } = await everyList();
       const opener = await seed({ scheduleId });
@@ -172,22 +177,23 @@ describe("run conversations", () => {
       const second = await reply(opener, { scheduleId });
       const third = await reply(opener, { scheduleId, previousRunId: second });
       for (const path of paths) {
-        const page = await list(owner, `${path}?conversation_id=${opener}`);
-        expect(idsOf(page)).toEqual([third, second, opener]);
+        const page = await list(owner, `${path}?exchange_id=${opener}`);
+        expect(page.data.map((row) => [row.id, row.exchange_id])).toEqual([
+          [third, opener],
+          [second, opener],
+          [opener, null],
+        ]);
         expect(page.total).toBe(3);
       }
       await db.delete(runs).where(eq(runs.id, opener));
-      expect(idsOf(await list(owner, `/api/runs?conversation_id=${opener}`))).toEqual([
-        third,
-        second,
-      ]);
+      expect(idsOf(await list(owner, `/api/runs?exchange_id=${opener}`))).toEqual([third, second]);
     });
 
     it("keeps, for a caller who may not read all of it, the runs they may", async () => {
       const opener = await seed();
       const others = await reply(opener, { userId: owner.user.id });
       const own = await reply(opener, { previousRunId: others });
-      const query = `?conversation_id=${opener}`;
+      const query = `?exchange_id=${opener}`;
       for (const path of ["/api/runs", orgRuns(), AGENT_RUNS]) {
         expect(await list(member, path + query)).toMatchObject({
           data: [{ id: own, previous_response_id: others, previous_run: null }, { id: opener }],
@@ -207,7 +213,7 @@ describe("run conversations", () => {
         [member, opener],
         [stranger, opener],
       ] as const) {
-        const page = await list(ctx, `/api/runs?conversation_id=${id}`);
+        const page = await list(ctx, `/api/runs?exchange_id=${id}`);
         expect(page).toMatchObject({ data: [], total: 0 });
       }
     });
@@ -217,7 +223,7 @@ describe("run conversations", () => {
       await seed({ rootRunId: opener, originRunId: opener, cost: 8 });
       await reply(opener, { cost: 2, status: "failed" });
       await seed({ cost: 4 });
-      const res = await app.request(`${orgRuns()}/summary?conversation_id=${opener}`, {
+      const res = await app.request(`${orgRuns()}/summary?exchange_id=${opener}`, {
         headers: authHeaders(owner),
       });
       expect(res.status).toBe(200);

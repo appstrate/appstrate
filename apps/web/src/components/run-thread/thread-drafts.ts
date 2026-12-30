@@ -7,7 +7,7 @@ import type { QuestionAnswer } from "@appstrate/core/question";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { usePermissions } from "../../hooks/use-permissions";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRun } from "../../hooks/use-runs";
 
 /** A file of the message being written, from the moment it is chosen. */

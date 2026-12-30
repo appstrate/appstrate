@@ -12,7 +12,7 @@ import { useFirstRunsPage } from "./use-paginated-runs";
 import {
   agentsKeys,
   paginatedRunsKeys,
-  runConversationKeys,
+  runExchangeKeys,
   runKeys,
   scheduleKeys,
 } from "../lib/query-keys";
@@ -54,7 +54,7 @@ function invalidateRunReadState(qc: QueryClient) {
   for (const queryKey of [
     runKeys.all,
     paginatedRunsKeys.all,
-    runConversationKeys.all,
+    runExchangeKeys.all,
     agentsKeys.all,
     scheduleKeys.listAll,
     scheduleKeys.detailAll,

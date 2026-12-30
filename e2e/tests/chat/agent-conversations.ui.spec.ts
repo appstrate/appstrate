@@ -549,7 +549,7 @@ test("a file and a required setting go with one message, and the next one starts
     await expect(send).toBeEnabled();
     await send.click();
     await expect(parts(page).last()).toContainText("Réponse trois");
-    const { data } = await (await apiClient.get(`/runs?conversation_id=${first}`)).json();
+    const { data } = await (await apiClient.get(`/runs?exchange_id=${first}`)).json();
     const inputs = (data as { id: string; input: unknown }[]).map(({ input }) => input);
     expect(inputs.slice(0, 2)).toEqual([
       { message: "Demande trois", periode: "T3" },

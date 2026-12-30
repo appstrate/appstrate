@@ -737,7 +737,7 @@ describe("run tree reads", () => {
       await db.delete(runs).where(eq(runs.id, ids.viaMcp));
       const row = rowOf(await list(owner, "/api/runs"), ids.alone);
       expect(previousOf(row)).toEqual([null, null]);
-      expect(row.conversation_id).toBe(ids.viaMcp);
+      expect(row.exchange_id).toBe(ids.viaMcp);
     });
 
     it("costs a page no read more than `origin_run`, however many rows continue one", async () => {

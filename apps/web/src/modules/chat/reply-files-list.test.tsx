@@ -134,7 +134,7 @@ describe("the files a reply opens", () => {
         scheduleId: null,
         rootRunId: null,
         previousResponseId: null,
-        conversationId: null,
+        exchangeId: null,
         error: null,
         modelError: null,
         startedAt: null,

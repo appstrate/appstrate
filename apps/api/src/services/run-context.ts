@@ -48,7 +48,7 @@ export const runContextOutputSchema = z.object({
   organization: z.object({ id: z.string(), name: z.string() }),
   space: z.object({ id: z.string(), name: z.string(), personal: z.boolean() }),
   chat_session: z.object({ id: z.string(), url: z.string() }).nullable(),
-  conversation_id: z.string(),
+  exchange_id: z.string(),
   schedule: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
 });
 
@@ -156,7 +156,7 @@ export async function readRunContext(scope: SpaceScope, runId: string): Promise<
           url: toPublicAppUrl(chatConversationPath({ org, space: ALL_SPACES }, chatSessionId)).href,
         }
       : null,
-    conversation_id: run.conversationId ?? run.id,
+    exchange_id: run.conversationId ?? run.id,
     schedule,
   };
 }

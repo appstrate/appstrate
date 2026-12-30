@@ -207,7 +207,7 @@ describe("a run that continues another", () => {
     id: "m3",
     runNumber: 53,
     agent_name: "Assistant",
-    conversation_id: "m1",
+    exchange_id: "m1",
     message_field: "message",
     cost: 0.5,
     cost_pricing_status: "priced",

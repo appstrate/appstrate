@@ -35,7 +35,7 @@ export function makeRun(overrides: Partial<EnrichedRun> = {}): EnrichedRun {
     },
     previous_response_id: null,
     previous_run: null,
-    conversation_id: null,
+    exchange_id: null,
     origin_run_id: null,
     origin_run: null,
     origin_chat_session_id: null,
@@ -86,7 +86,7 @@ export function continuing(previous: Partial<RelatedRun> = {}) {
   };
   return {
     previous_response_id: previous_run.id,
-    conversation_id: previous_run.id,
+    exchange_id: previous_run.id,
     previous_run,
   };
 }

@@ -6,7 +6,7 @@ import { useStore } from "zustand";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
@@ -78,7 +78,7 @@ export function RunThread({
 
   // Where it opens is known with the runs of its exchange.
   if (loading) {
-    const wordless = last.conversation_id === null && !takesWords(last);
+    const wordless = last.exchange_id === null && !takesWords(last);
     return <ThreadSkeleton numbered={!!selected} wordless={wordless} />;
   }
 

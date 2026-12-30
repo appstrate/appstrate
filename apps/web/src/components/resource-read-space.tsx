@@ -6,9 +6,9 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { $api } from "../api/client";
 import { ReadSpaceProvider } from "../hooks/read-space";
-import type { MessageRun } from "../hooks/use-run-conversation";
+import type { MessageRun } from "../hooks/use-run-exchange";
 import { useAllSpaces, useCurrentOrgId } from "../hooks/use-scope";
-import { runConversationKeys, runKeys } from "../lib/query-keys";
+import { runExchangeKeys, runKeys } from "../lib/query-keys";
 import { isQueryInFlight } from "../lib/query-state";
 import { ResourceErrorState } from "./page-states";
 
@@ -49,7 +49,7 @@ export function ResourceReadSpace({
 
 function knownRuns(qc: QueryClient, orgId: string | null): Pick<EnrichedRun, "id" | "spaceId">[] {
   const read = qc.getQueriesData<EnrichedRun>({ queryKey: runKeys.inOrg(orgId) });
-  const listed = qc.getQueriesData<MessageRun[]>({ queryKey: runConversationKeys.inOrg(orgId) });
+  const listed = qc.getQueriesData<MessageRun[]>({ queryKey: runExchangeKeys.inOrg(orgId) });
   return [...read, ...listed].flatMap(([, runs]) => runs ?? []);
 }
 

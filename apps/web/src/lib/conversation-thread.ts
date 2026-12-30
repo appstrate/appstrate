@@ -3,7 +3,7 @@
 import { branchEnd } from "@appstrate/core/run-branch";
 import type { EnrichedRun } from "@appstrate/shared-types";
 
-type MessageRow = Pick<EnrichedRun, "id" | "previous_response_id" | "conversation_id">;
+type MessageRow = Pick<EnrichedRun, "id" | "previous_response_id" | "exchange_id">;
 
 export interface ConversationTurn<T> {
   message: T;
@@ -41,8 +41,8 @@ function place<T extends MessageRow>(messages: readonly T[]) {
         if (!aboveUnreadable.has(previousId)) aboveUnreadable.set(previousId, latest);
         parent = aboveUnreadable.get(previousId)!;
       }
-    } else if (message.conversation_id !== null) {
-      // The message it continued was deleted: its conversation alone still says there was one.
+    } else if (message.exchange_id !== null) {
+      // The message it continued was deleted: its exchange alone still says there was one.
       gap = "deleted";
       parent = latest;
     }
@@ -55,7 +55,7 @@ function place<T extends MessageRow>(messages: readonly T[]) {
 }
 
 /**
- * The branch that ends on the message `end`, oldest first. `messages`: all those of its conversation
+ * The branch that ends on the message `end`, oldest first. `messages`: all those of its exchange
  * the reader may read, newest first, as the run lists order them.
  */
 export function branchTo<T extends MessageRow>(

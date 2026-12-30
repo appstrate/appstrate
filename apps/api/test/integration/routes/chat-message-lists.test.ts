@@ -151,7 +151,7 @@ describe("the run lists", () => {
     ];
     const asked = "/api/runs?include_messages=true";
     expect(await listed(asked, authHeaders(author))).toEqual([...messages, [run, null]]);
-    const chat = `${asked}&conversation_id=${first}`;
+    const chat = `${asked}&exchange_id=${first}`;
     expect(await listed(chat, authHeaders(author))).toEqual(messages);
     expect(await listed(chat, authHeaders(ctx))).toEqual([]);
   });

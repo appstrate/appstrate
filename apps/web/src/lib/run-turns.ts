@@ -6,11 +6,11 @@ import { shownRunNumber } from "./run-title";
 import { VERSION_DRAFT } from "./version-selector";
 
 /** What a run says of the one it continues. */
-type RunTurn = Pick<EnrichedRun, "previous_response_id" | "previous_run" | "conversation_id">;
+type RunTurn = Pick<EnrichedRun, "previous_response_id" | "previous_run" | "exchange_id">;
 
-/** The run it continued was deleted: its conversation alone still says there was one. */
-function lostPreviousTurn(run: Pick<RunTurn, "previous_response_id" | "conversation_id">) {
-  return !!run.conversation_id && !run.previous_response_id;
+/** The run it continued was deleted: its exchange alone still says there was one. */
+function lostPreviousTurn(run: Pick<RunTurn, "previous_response_id" | "exchange_id">) {
+  return !!run.exchange_id && !run.previous_response_id;
 }
 
 /**

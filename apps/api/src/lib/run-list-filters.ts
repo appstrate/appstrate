@@ -19,7 +19,7 @@ import {
   parseIdFilter,
   parseSpaceIdFilter,
 } from "./list-query.ts";
-import { runsOfConversation } from "./run-conversation.ts";
+import { runsOfExchange } from "./run-exchange.ts";
 
 /** `runs.run_number` is an int4: a larger number names no run, and binding it overflows. */
 const MAX_RUN_NUMBER = 2_147_483_647;
@@ -75,7 +75,7 @@ const RUN_LIST_FIELD_FLAGS = {
   origin_tool_call_id: true,
   root_run_id: true,
   previous_response_id: true,
-  conversation_id: true,
+  exchange_id: true,
   message_session_id: true,
   message_field: true,
   of_assistant: true,
@@ -132,8 +132,8 @@ export interface RunListFilters {
    * (`runSearchCondition`). A substring match, unindexed.
    */
   search?: string;
-  /** Only the runs of this conversation, named by the run that opened it. */
-  conversationId?: string;
+  /** Only the runs of this exchange, named by the run that opened it. */
+  exchangeId?: string;
   /** Only the runs that wait for the actor's answer (`awaitsAnswerOf`, which each list asks). */
   awaitingAnswer?: boolean;
 }
@@ -142,7 +142,7 @@ export const runListFilterParams = {
   // Checked by `parseRunListFilters`.
   status: z.string().optional(),
   q: z.string().optional(),
-  conversation_id: z.string().optional(),
+  exchange_id: z.string().optional(),
   awaiting_answer: closedSet(["me"]),
 };
 
@@ -184,7 +184,7 @@ export function parseRunListFilters(
   return {
     status: parseClosedSetFilter(query.status, runStatusValues, "status"),
     search: query.q?.trim() || undefined,
-    conversationId: query.conversation_id || undefined,
+    exchangeId: query.exchange_id || undefined,
     awaitingAnswer: query.awaiting_answer === "me" || undefined,
   };
 }
@@ -212,7 +212,7 @@ export function runListConditions(filters: RunListFilters): SQL[] {
   // An empty list would be `IN ()`, SQL for "nothing", where the caller meant no filter.
   if (filters.status?.length) conditions.push(inArray(runs.status, filters.status));
   if (filters.search) conditions.push(runSearchCondition(filters.search));
-  if (filters.conversationId) conditions.push(runsOfConversation(filters.conversationId));
+  if (filters.exchangeId) conditions.push(runsOfExchange(filters.exchangeId));
   return conditions;
 }
 

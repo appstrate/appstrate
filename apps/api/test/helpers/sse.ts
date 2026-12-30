@@ -42,7 +42,7 @@ const NOTIFY_DEFAULTS: Record<string, Record<string, unknown>> = {
     schedule_id: null,
     root_run_id: null,
     previous_response_id: null,
-    conversation_id: null,
+    exchange_id: null,
     message_session_id: null,
     error: null,
     model_error: null,

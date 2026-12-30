@@ -24,7 +24,7 @@ import type { Tx } from "../lib/db-helpers.ts";
 import { invalidRequest, notFound } from "../lib/errors.ts";
 import { getPackageDisplayName, orgOrSystemFilter } from "../lib/package-helpers.ts";
 import { callerPermissions, CHAT_READ_PERMISSION } from "../lib/permissions.ts";
-import { messagedRunColumns, takesMessages } from "../lib/run-conversation.ts";
+import { messagedRunColumns, takesMessages } from "../lib/run-exchange.ts";
 import { getSpaceScope, type SpaceScope } from "../lib/scope.ts";
 import {
   assertDashboardSession,
@@ -102,7 +102,7 @@ export async function holdConversation(
   tx: Tx,
   { orgId, spaceId }: SpaceScope,
   message: CreateRunParams,
-  { conversationId: exchangeId }: RunContinuation,
+  { exchangeId }: RunContinuation,
 ): Promise<HeldConversation | null> {
   const { actor, conversation } = message;
   if (!conversation || actor?.type !== "user") return null;
@@ -184,7 +184,7 @@ export async function conversationOfRun(
   permissions: ReadonlySet<string>,
 ): Promise<string | null> {
   const actor = getActor(c);
-  if (run.conversation_id === null || !actorOwns(actor, run)) return null;
+  if (run.exchange_id === null || !actorOwns(actor, run)) return null;
   if (!isDashboardSession(c) || !permissions.has(CHAT_READ_PERMISSION)) return null;
   const [conversation] = await db
     .select({ id: chatSessions.id })
@@ -192,7 +192,7 @@ export async function conversationOfRun(
     .innerJoin(runs, and(eq(runs.id, run.id), eq(runs.orgId, run.orgId)))
     .where(
       and(
-        eq(chatSessions.exchangeId, run.conversation_id),
+        eq(chatSessions.exchangeId, run.exchange_id),
         eq(chatSessions.orgId, run.orgId),
         eq(chatSessions.userId, actor.id),
         lte(chatSessions.createdAt, runs.startedAt),

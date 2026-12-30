@@ -15,7 +15,7 @@ import { ShellBreadcrumb } from "../components/shell-breadcrumb.tsx";
 import { HeaderSlotOutlet, ShellFrameProvider } from "../components/shell-header-slots.tsx";
 import type { RunPageState } from "../hooks/use-run-page-href.ts";
 import { chatRest, chatStartRest, runRest, studioPath } from "../lib/addresses.ts";
-import { runConversationKeys, runKeys } from "../lib/query-keys.ts";
+import { runExchangeKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
@@ -52,8 +52,8 @@ export const message = (
     cost: 0.01,
     unread: false,
     ...(after === null
-      ? { previous_response_id: null, previous_run: null, conversation_id: null }
-      : { ...continuing({ id: `run_${after}`, runNumber: after }), conversation_id: "run_1" }),
+      ? { previous_response_id: null, previous_run: null, exchange_id: null }
+      : { ...continuing({ id: `run_${after}`, runNumber: after }), exchange_id: "run_1" }),
     ...over,
   });
 
@@ -255,7 +255,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       const id = params.path?.id ?? "";
       const { agent } = shown;
       const answer = async () => {
-        if (path === "/api/orgs/{orgId}/runs" && params.query?.conversation_id) {
+        if (path === "/api/orgs/{orgId}/runs" && params.query?.exchange_id) {
           reads.push("exchange");
           if (shown.exchange === "held") return new Promise(() => {});
           if (shown.exchange === "failed") throw new ApiError("forbidden", "no", 403);
@@ -443,7 +443,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       moves: async (change: () => void) => {
         change();
         await act(async () => {
-          await mounted.queryClient.invalidateQueries({ queryKey: runConversationKeys.all });
+          await mounted.queryClient.invalidateQueries({ queryKey: runExchangeKeys.all });
           await mounted.queryClient.invalidateQueries({ queryKey: runKeys.all });
         });
         await settle();

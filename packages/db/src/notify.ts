@@ -346,7 +346,7 @@ export async function createNotifyTriggers(db: Db): Promise<void> {
         'schedule_id', NEW.schedule_id,
         'root_run_id', NEW.root_run_id,
         'previous_response_id', NEW.previous_run_id,
-        'conversation_id', NEW.conversation_id,
+        'exchange_id', NEW.conversation_id,
         'message_session_id', NEW.message_session_id,
         -- Bound the error text: the whole NOTIFY payload must stay under
         -- Postgres' 8 000-BYTE limit, else pg_notify raises and aborts the

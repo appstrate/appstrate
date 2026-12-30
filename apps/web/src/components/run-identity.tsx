@@ -28,7 +28,7 @@ type IdentifiedRun = Pick<
   | "sub_runs"
   | "previous_response_id"
   | "previous_run"
-  | "conversation_id"
+  | "exchange_id"
   | "message_session_id"
 >;
 

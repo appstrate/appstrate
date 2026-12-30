@@ -33,7 +33,7 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   origin_run_id: null,
   root_run_id: null,
   previous_response_id: null,
-  conversation_id: null,
+  exchange_id: null,
   message_session_id: null,
   origin_run: null,
   previous_run: null,
@@ -68,7 +68,7 @@ export function conversationRuns(
   const rows = messages.map((message, index) => ({
     ...row(message.id, {
       started_at: new Date(Date.UTC(2026, 9, 16, 11, index)).toISOString(),
-      conversation_id: index === 0 ? null : messages[0]!.id,
+      exchange_id: index === 0 ? null : messages[0]!.id,
       previous_response_id: messages[index - 1]?.id ?? null,
       ...shared,
       ...message,
@@ -86,7 +86,7 @@ export function conversationRuns(
   return rows.map((run) => ({ ...run, conversation })).reverse();
 }
 
-const conversationKey = (run: RunRow) => run.conversation_id ?? run.id;
+const exchangeKey = (run: RunRow) => run.exchange_id ?? run.id;
 
 /**
  * Two roots, « Veille concurrentielle #42 » over « Rapport comparatif #16 » (itself over the inline
@@ -148,13 +148,13 @@ export async function stubRunTree(
     const level = query.get("chat_session_id") ? "root" : query.get("level");
     const statuses = query.getAll("status").flatMap((value) => value.split(","));
     const search = query.get("q")?.toLowerCase() ?? "";
-    const conversation = query.get("conversation_id");
+    const exchange = query.get("exchange_id");
     const inConversation = query.get("in_conversation");
     const kept = runs.filter(
       (run) =>
         (!root || run.root_run_id === root) &&
         (!previous || run.previous_response_id === previous) &&
-        (!conversation || conversationKey(run) === conversation) &&
+        (!exchange || exchangeKey(run) === exchange) &&
         (!inConversation || (inConversation === "true") === (run.conversation !== null)) &&
         (!level || (level === "root") === (run.root_run_id === null)) &&
         (statuses.length === 0 || statuses.includes(run.status!)) &&
@@ -163,8 +163,7 @@ export async function stubRunTree(
     if (query.get("fold") !== "conversation") return kept;
     const isLatest = (run: RunRow) =>
       !kept.some(
-        (other) =>
-          conversationKey(other) === conversationKey(run) && other.started_at! > run.started_at!,
+        (other) => exchangeKey(other) === exchangeKey(run) && other.started_at! > run.started_at!,
       );
     return kept.filter(isLatest);
   };

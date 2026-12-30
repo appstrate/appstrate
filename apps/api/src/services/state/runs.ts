@@ -409,7 +409,7 @@ function runRowToWireDto(row: RunProjection): RunWireDto {
     origin_tool_call_id: row.originToolCallId,
     root_run_id: row.rootRunId,
     previous_response_id: row.previousRunId,
-    conversation_id: row.conversationId,
+    exchange_id: row.conversationId,
     message_session_id: row.messageSessionId,
     message_field: runMessageField(row),
     of_assistant: row.ofAssistant,
@@ -1216,7 +1216,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       platformCeiling: params.platformCeiling ?? null,
       rootRunId,
       previousRunId: continuation ? continuedRunId(continuation) : null,
-      conversationId: continuation?.conversationId ?? null,
+      conversationId: continuation?.exchangeId ?? null,
       clientTools: params.clientTools ? [...params.clientTools] : null,
       ...(params.connectionOverrides !== undefined
         ? { connectionOverrides: params.connectionOverrides }

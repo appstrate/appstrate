@@ -88,7 +88,7 @@ for (const scenario of [
               agent_name: "Incident",
               package_ephemeral: false,
             },
-            conversation_id: continues,
+            exchange_id: continues,
             client_tools: null,
             cost: null,
             token_usage: null,

@@ -11,7 +11,7 @@ import { useInAppLinks } from "../hooks/use-in-app-links";
 import { useRun } from "../hooks/use-runs";
 import { useRunAgentName } from "../hooks/use-run-agent-name";
 import { ShownRunTabContext, useRunPageLink, type RunPageState } from "../hooks/use-run-page-href";
-import { useExchange, useThreadSpend, type MessageRun } from "../hooks/use-run-conversation";
+import { useExchange, useThreadSpend, type MessageRun } from "../hooks/use-run-exchange";
 import { DetailBar } from "../components/detail-bar";
 import { PackageIcon } from "../components/package-icon";
 import { UnreadableDetail } from "../components/unreadable-detail";
@@ -21,8 +21,8 @@ import { useUrlModal } from "../hooks/use-url-modal";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { isUnreadable } from "../api/errors";
 import { formatDateField } from "../lib/format-date";
-import { conversationKey } from "../lib/run-conversation";
-import { runConversationKeys } from "../lib/query-keys";
+import { exchangeKey } from "../lib/run-exchange";
+import { runExchangeKeys } from "../lib/query-keys";
 import { inlineRunDisplayName, runPageTitle, runReference } from "../lib/run-title";
 import { shownRunStatus } from "../lib/shown-run-status";
 import { RunActions } from "../components/run-detail/run-actions";
@@ -72,17 +72,15 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
   const { exchange } = (useLocation().state ?? {}) as RunPageState;
   const isOfExchange = (key: string) =>
     exchange === key ||
-    !!qc
-      .getQueryData<MessageRun[]>(runConversationKeys.of(orgId, key))
-      ?.some(({ id }) => id === runId);
+    !!qc.getQueryData<MessageRun[]>(runExchangeKeys.of(orgId, key))?.some(({ id }) => id === runId);
   const held =
-    last && (inFlight || isPlaceholderData) && isOfExchange(conversationKey(last)) ? last : null;
+    last && (inFlight || isPlaceholderData) && isOfExchange(exchangeKey(last)) ? last : null;
   if (inFlight && !held) return <RunDetailSkeleton panel={panel} />;
   const run = held ?? data;
   // A run on screen outlives a read that failed for another reason: what is being written stays.
   if (!run || isUnreadable(error)) return <UnreadableDetail kind="run" id={runId} error={error} />;
   return (
-    <ExchangeScope key={conversationKey(run)}>
+    <ExchangeScope key={exchangeKey(run)}>
       <RunDetailBody run={run} panel={panel} />
     </ExchangeScope>
   );

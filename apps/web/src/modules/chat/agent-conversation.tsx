@@ -38,7 +38,7 @@ import { isUnreadable } from "../../api/errors";
 import { ReadSpaceProvider } from "../../hooks/read-space";
 import { refreshChatSession } from "../../hooks/use-global-run-sync";
 import { usePermissions } from "../../hooks/use-permissions";
-import { useExchange, useThreadSpend } from "../../hooks/use-run-conversation";
+import { useExchange, useThreadSpend } from "../../hooks/use-run-exchange";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";

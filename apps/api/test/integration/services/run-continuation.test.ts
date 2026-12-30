@@ -57,8 +57,8 @@ describe("resolveRunContinuation", () => {
     await seedTurn(ctx, agentId, { previous: opening });
     const last = await seedTurn(ctx, agentId, { previous: failed });
 
-    const { conversationId, turns } = await resolve(last.id);
-    expect(conversationId).toBe(opening.id);
+    const { exchangeId, turns } = await resolve(last.id);
+    expect(exchangeId).toBe(opening.id);
     expect(turns.map((turn) => turn.runId)).toEqual([opening.id, failed.id, last.id]);
     expect(turns[0]).toMatchObject({ status: "success", modelId: "model-a" });
     expect(turns[0].fileValues.toSorted()).toEqual([

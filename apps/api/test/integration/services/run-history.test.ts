@@ -98,7 +98,7 @@ describe("loadRunHistory", () => {
     );
 
   const load = (turns: RunContinuation["turns"], model = MODEL, runId = "run_next") =>
-    loadRunHistory({ orgId: ctx.orgId }, runId, { conversationId: turns[0].runId, turns }, model);
+    loadRunHistory({ orgId: ctx.orgId }, runId, { exchangeId: turns[0].runId, turns }, model);
 
   const textsOf = async (loading: ReturnType<typeof load>) =>
     (await loading).history.entries.flatMap((entry) =>

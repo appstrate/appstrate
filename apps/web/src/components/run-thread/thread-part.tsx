@@ -31,7 +31,7 @@ import { VersionSwitch } from "@appstrate/ui/transcript/version-switch";
 import { useFiles } from "../../hooks/use-files";
 import { openingAnswer } from "../../hooks/use-given-answer";
 import { useNearScreen } from "../../hooks/use-near-screen";
-import type { MessageRun } from "../../hooks/use-run-conversation";
+import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRun } from "../../hooks/use-runs";
 import type { ConversationTurn } from "../../lib/conversation-thread";
 import { isModifiedPress } from "@appstrate/ui/row-click";

@@ -2048,7 +2048,7 @@ export const schemas = {
       "origin_tool_call_id",
       "root_run_id",
       "previous_response_id",
-      "conversation_id",
+      "exchange_id",
       "message_session_id",
       "message_field",
       "of_assistant",
@@ -2467,12 +2467,12 @@ export const schemas = {
       previous_response_id: {
         type: ["string", "null"],
         description:
-          "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `conversation_id` is then still set.",
+          "The run this one continues, as its launch named it. Null on a run that continues none, and once the continued run is deleted: `exchange_id` is then still set.",
       },
-      conversation_id: {
+      exchange_id: {
         type: ["string", "null"],
         description:
-          "The conversation this run continues: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the conversation it opens.",
+          "The exchange this run is in, the runs that continue each other: the id of the run that opened it. Null on a run that continues none, the opening run included, whose own id is the key of the exchange it opens.",
       },
       message_session_id: {
         type: ["string", "null"],

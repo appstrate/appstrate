@@ -33,7 +33,7 @@ afterEach(() => {
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { paginatedRunsKeys, runConversationKeys, runKeys } = await import("../../lib/query-keys.ts");
+const { paginatedRunsKeys, runExchangeKeys, runKeys } = await import("../../lib/query-keys.ts");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
@@ -82,7 +82,7 @@ const ENDED: Omit<RunUpdateEvent, "id" | "previousResponseId"> = {
   spaceId: "spc_a",
   scheduleId: null,
   rootRunId: null,
-  conversationId: "run_1",
+  exchangeId: "run_1",
   error: null,
   modelError: null,
   startedAt: null,
@@ -1876,7 +1876,7 @@ describe("the message box", () => {
         await page.go(traceOf("run_1"));
         await page.settle();
         page.runs.push(message(4, 2));
-        const of = { queryKey: runConversationKeys.all };
+        const of = { queryKey: runExchangeKeys.all };
         if (how === "forgotten") page.queryClient.removeQueries(of);
         else await act(() => page.queryClient.refetchQueries({ ...of, type: "all" }));
         await page.go(agentPage("run_1"));
@@ -1987,7 +1987,7 @@ describe("the message box", () => {
           page.runs.splice(2, 1);
           const { queryClient } = page;
           await act(() =>
-            queryClient.refetchQueries({ queryKey: runConversationKeys.all, type: "all" }),
+            queryClient.refetchQueries({ queryKey: runExchangeKeys.all, type: "all" }),
           );
           await toJournal(page);
         },
@@ -2154,7 +2154,7 @@ describe("the message box", () => {
       await page.type("Et là ?", field(page));
       page.runs.push(mute(4, 3));
       const { queryClient } = page;
-      const exchange = { queryKey: runConversationKeys.all };
+      const exchange = { queryKey: runExchangeKeys.all };
       await act(() => queryClient.invalidateQueries(exchange));
       page.runs.push(message(5, 2));
       await act(() => queryClient.invalidateQueries(exchange));

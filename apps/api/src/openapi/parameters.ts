@@ -98,12 +98,12 @@ export const parameters = {
       "Free-text filter, combined with every other filter. Matches the agent the run executed (scope and name, as stamped on the run) and the error it ended on, case-insensitively and anywhere in the value. A query of digits (optionally prefixed with `#`) also matches the run number. Longer than 200 characters is rejected with `400`.",
     schema: { type: "string", maxLength: 200 },
   },
-  RunConversationId: {
-    name: "conversation_id",
+  RunExchangeId: {
+    name: "exchange_id",
     in: "query" as const,
     required: false,
     description:
-      "Return only the runs of this run conversation: the one that opened it, whose id is the conversation's, and every run that continues it, on any branch. The id of a later run names no conversation. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
+      "Return only the runs of this exchange, the runs that continue each other: the one that opened it, whose id is the exchange's, and every later one, on any branch. The id of a later run names no exchange. Not a chat session (`chat_session_id`). Only runs the caller may read are returned; an unknown id matches nothing.",
     schema: { type: "string" },
   },
   RunAwaitingAnswer: {

@@ -22,7 +22,7 @@ export function PreviousRunMark({
 }: {
   run: Pick<
     TreeRun,
-    "previous_response_id" | "previous_run" | "conversation_id" | "message_session_id"
+    "previous_response_id" | "previous_run" | "exchange_id" | "message_session_id"
   >;
 }) {
   const { t } = useTranslation("agents");

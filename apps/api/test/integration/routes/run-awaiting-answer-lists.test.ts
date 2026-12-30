@@ -118,7 +118,7 @@ describe("awaiting_answer=me", () => {
     const waiting = await ask();
     const done = await ask({ status: "success" });
     expect(idsOf(await get(`/api/runs?${FILTER}&status=success`))).toEqual([]);
-    expect(idsOf(await get(`/api/runs?${FILTER}&conversation_id=${waiting}`))).toEqual([waiting]);
+    expect(idsOf(await get(`/api/runs?${FILTER}&exchange_id=${waiting}`))).toEqual([waiting]);
     for (const path of lists) {
       expect(idsOf(await get(`${path}?awaiting_answer=`))).toEqual([done, waiting]);
     }

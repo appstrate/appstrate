@@ -217,8 +217,8 @@ export interface RunWireDto {
   root_run_id: string | null;
   /** The run this one continues (`previous_response_id` at its launch); null also once it is deleted. */
   previous_response_id: string | null;
-  /** The run that opened the conversation this run continues; null on a run that continues none. */
-  conversation_id: string | null;
+  /** The run that opened the exchange this run is in; null on a run that continues none. */
+  exchange_id: string | null;
   /** The chat conversation this run is a message of; null on every other run. */
   message_session_id: string | null;
   /**

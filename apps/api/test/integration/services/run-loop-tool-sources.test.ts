@@ -2903,11 +2903,11 @@ describe("exposed tool names", () => {
       const result = (await tools.get("appstrate_platform__run_context")!.execute("c1", {})) as {
         content: { text: string }[];
       };
-      return JSON.parse(result.content[0]!.text) as { person: unknown; conversation_id: string };
+      return JSON.parse(result.content[0]!.text) as { person: unknown; exchange_id: string };
     };
     expect(await context()).toMatchObject({
       person: { type: "user", id: ctx.user.id, role: "owner" },
-      conversation_id: host.id,
+      exchange_id: host.id,
     });
     await db
       .update(runs)
@@ -2915,7 +2915,7 @@ describe("exposed tool names", () => {
       .where(eq(runs.id, host.id));
     expect(await context()).toMatchObject({
       person: { type: "user", id: other.user.id, role: "member" },
-      conversation_id: "run_opener",
+      exchange_id: "run_opener",
     });
     await sources.close();
   });

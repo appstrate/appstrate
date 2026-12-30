@@ -204,7 +204,7 @@ describe("NOTIFY triggers (regression)", () => {
     const framesOf = () =>
       frames
         .filter((f) => f.id === next.id)
-        .map((f) => [f.operation, f.previous_response_id, f.conversation_id]);
+        .map((f) => [f.operation, f.previous_response_id, f.exchange_id]);
     for (let i = 0; i < 40 && framesOf().length < 2; i++) {
       await new Promise((r) => setTimeout(r, 25));
     }

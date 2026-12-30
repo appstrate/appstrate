@@ -127,7 +127,7 @@ describe("the page of a message still running", () => {
       scheduleId: null,
       rootRunId: null,
       previousResponseId: null,
-      conversationId: null,
+      exchangeId: null,
       error: null,
       modelError: null,
       startedAt: null,
@@ -376,7 +376,7 @@ describe("« Relancer » on a run that continues another", () => {
   });
 
   it("is refused before the press once that run was deleted, and says why", async () => {
-    const mounted = await page(run({ conversation_id: "run_1" }));
+    const mounted = await page(run({ exchange_id: "run_1" }));
     expect(rerun(mounted).hasAttribute("disabled")).toBe(true);
     expect(mounted.text()).toContain(
       "Le run que celui-ci poursuivait a été supprimé : il ne peut plus être relancé. Lancez un nouveau run.",

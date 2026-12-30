@@ -6,8 +6,8 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { totalRunCost, totalSpend, type Spend } from "../components/run-cost";
 import { branchTo } from "../lib/conversation-thread";
-import { runConversationKeys } from "../lib/query-keys";
-import { conversationKey } from "../lib/run-conversation";
+import { runExchangeKeys } from "../lib/query-keys";
+import { exchangeKey } from "../lib/run-exchange";
 import { readOrgRuns } from "./use-run-tree";
 import { useCurrentOrgId } from "./use-scope";
 
@@ -17,7 +17,7 @@ const MESSAGE_FIELDS = [
   "root_run_id",
   "previous_response_id",
   "previous_run",
-  "conversation_id",
+  "exchange_id",
   "message_session_id",
   "origin_chat_session_id",
   "userId",
@@ -45,11 +45,11 @@ const MESSAGE_FIELDS = [
 export type MessageRun = Pick<EnrichedRun, (typeof MESSAGE_FIELDS)[number]>;
 
 /** Exported for its test. */
-export function runConversationQuery(orgId: string | null, conversationId: string) {
+export function runExchangeQuery(orgId: string | null, exchangeId: string) {
   return queryOptions({
-    queryKey: runConversationKeys.of(orgId, conversationId),
+    queryKey: runExchangeKeys.of(orgId, exchangeId),
     queryFn: ({ signal }) =>
-      readOrgRuns<MessageRun>(orgId, { conversation_id: conversationId }, MESSAGE_FIELDS, signal),
+      readOrgRuns<MessageRun>(orgId, { exchange_id: exchangeId }, MESSAGE_FIELDS, signal),
   });
 }
 
@@ -77,9 +77,9 @@ export function useExchange(run: EnrichedRun): Exchange {
   const orgId = useCurrentOrgId();
   const alone = run.message_session_id !== null;
   const mayGoOn = isTerminalRunStatus(run.status) && run.runOrigin !== "remote";
-  const hasOthers = !alone && (run.conversation_id !== null || mayGoOn);
+  const hasOthers = !alone && (run.exchange_id !== null || mayGoOn);
   const read = useQuery({
-    ...runConversationQuery(orgId, conversationKey(run)),
+    ...runExchangeQuery(orgId, exchangeKey(run)),
     enabled: !!orgId && hasOthers,
   });
   const { error, refetch } = read;
@@ -104,7 +104,7 @@ export function useExchange(run: EnrichedRun): Exchange {
  */
 export function useThreadSpend(run: EnrichedRun, lastId: string): Spend | null {
   const { data = [] } = useQuery({
-    ...runConversationQuery(useCurrentOrgId(), conversationKey(run)),
+    ...runExchangeQuery(useCurrentOrgId(), exchangeKey(run)),
     enabled: false,
   });
   const turns = branchTo(withRead(data, run), lastId);

@@ -13,7 +13,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { actorOwns } from "./actor.ts";
 
 /** The runs of the exchange that the run `id` opened: the opener, which names none, and all that name it. */
-export function runsOfConversation(id: string): SQL {
+export function runsOfExchange(id: string): SQL {
   return or(and(eq(runs.id, id), isNull(runs.conversationId)), eq(runs.conversationId, id))!;
 }
 
