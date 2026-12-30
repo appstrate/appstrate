@@ -46,7 +46,7 @@
     "@electric-sql/pglite": "^0.6.4",
     "better-auth": "1.7.31",
     "drizzle-orm": "^0.45.4",
-    "nodemailer": "^10.6.8",
+    "nodemailer": "^11.4.1",
     "postgres": "^4.4.0",
     "zod": "^4.6.7"
   },
