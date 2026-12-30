@@ -27,8 +27,8 @@ describe("claude-code module", () => {
     // Checked against Pi's anthropic records in the API suite.
     const cc = claudeCodeModule.modelProviders?.()[0];
     expect(cc?.featuredModels).toEqual([
-      "claude-opus-5-5",
-      "claude-sonnet-5-5",
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-haiku-5-5",
       "claude-fable-5-2",
     ]);

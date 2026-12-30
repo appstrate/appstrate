@@ -48,7 +48,7 @@ const anthropic: ModelProviderDefinition = {
   baseUrlOverridable: false,
   authMode: "api_key",
   featured: true,
-  featuredModels: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"],
+  featuredModels: ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"],
 };
 
 const cerebras: ModelProviderDefinition = {
@@ -217,7 +217,7 @@ const zai: ModelProviderDefinition = {
   defaultBaseUrl: "https://api.z.ai/api/paas/v4",
   baseUrlOverridable: false,
   authMode: "api_key",
-  featuredModels: ["glm-5.3-flash", "glm-5.3", "glm-5.2"],
+  featuredModels: ["glm-5.3-flash", "glm-5.3", "glm-5.4"],
 };
 
 /**
