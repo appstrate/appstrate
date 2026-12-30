@@ -1041,7 +1041,9 @@ picks a model uses this component.
     then moves to the new run: what is drawn stays.
     - It takes what the agent's input declares at that run's version (`messageFields`): `＋` names the
       file fields, « Paramètres » holds the others in the launch form's own fields, and a required one
-      without a value stands in the box. An agent that asks for its message alone has neither button.
+      without a value stands in the box, a file apart: the agent still has the files of the earlier
+      messages, and the launch takes the message without one. An agent that asks for its message alone
+      has neither button.
     - Its last row is as tall with its buttons as without: they come once the agent is read.
     - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings.
     - While the agent's fields cannot be read, the text goes alone, as its note says. Each file says that
