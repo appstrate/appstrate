@@ -47,7 +47,7 @@
     "hono": "^5.0.5",
     "ioredis": "^6.2.0",
     "jose": "^6.3.1",
-    "nodemailer": "^10.6.8",
+    "nodemailer": "^11.4.1",
     "rate-limiter-flexible": "^11.8.0",
     "tldts": "^7.6.10",
     "zod": "^4.6.7"
