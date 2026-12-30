@@ -79,6 +79,8 @@ const panel = (page: Page) => page.getByRole("complementary", { name: "Détails 
 /** The parts of the thread, in order. */
 const shown = (page: Page) => thread(page).getByRole("article");
 const part = (page: Page, id: string) => page.locator(`#part-${id}`);
+/** The panel is the page's own, which takes the place of its skeleton's: a press on that one may be lost. */
+const panelOfPage = (page: Page) => expect(part(page, "variante")).toBeVisible();
 
 /** Which run a part is, at the end of the row under its reply. */
 const named = (page: Page, id: string, name: string) =>
@@ -298,13 +300,57 @@ test("a thread at its end stays there as the panel goes from over the page to be
   }
 });
 
+/** The last paragraph of the long run: its text is one until the code that formats it has loaded. */
+const formatted = (page: Page) =>
+  part(page, "dernier")
+    .locator("p")
+    .filter({ hasText: /^Bloc 29\.4/ });
+
+test("what a reader stands on stays as the texts are formatted, long after they are drawn", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await stubLongRun(page, browserCtx.org.defaultSpaceId);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/markdown-impl-*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(addressesOf(browserCtx.org).studio(runPage("dernier")));
+  await expect(part(page, "dernier").getByText("Bloc 29.4")).toBeAttached();
+  await expect.poll(async () => (await standing(page, "dernier")).left).toBeLessThanOrEqual(1);
+  await thread(page).hover();
+  /** Where the block under the top stands, or the block `index`. */
+  const block = (index?: string) =>
+    thread(page).evaluate((el, index) => {
+      const { top } = el.getBoundingClientRect();
+      const at = (each: Element) => each.getBoundingClientRect();
+      const row = [...el.querySelectorAll("[data-index]")].find((each) =>
+        index ? each.getAttribute("data-index") === index : at(each).bottom > top + 1,
+      )!;
+      return { index: row.getAttribute("data-index")!, at: Math.round(at(row).top - top) };
+    }, index);
+  const end = await block();
+  await page.mouse.wheel(0, -400);
+  await expect.poll(async () => (await block()).index).not.toBe(end.index);
+  const stood = await block();
+
+  release();
+  await expect(formatted(page)).toBeAttached();
+  await expect.poll(async () => (await block(stood.index)).at).toBe(stood.at);
+  // It is not on its way elsewhere: what is above has been measured.
+  await page.waitForTimeout(300);
+  expect(await block(stood.index)).toEqual(stood);
+});
+
 test("a reader who goes up a long run moves by what they scroll, whatever is drawn above", async ({
   authedPage: page,
   browserCtx,
 }) => {
   await stubLongRun(page, browserCtx.org.defaultSpaceId);
   await page.goto(addressesOf(browserCtx.org).studio(runPage("dernier")));
-  await expect(part(page, "dernier").getByText("Bloc 29.4")).toBeAttached();
+  await expect(formatted(page)).toBeAttached();
   await expect.poll(async () => (await standing(page, "dernier")).left).toBeLessThanOrEqual(1);
   await thread(page).hover();
   /** Where the first line in view stands, or the line that starts with `words`. */
@@ -467,6 +513,7 @@ test("a wide panel reads the line of the Trace beside its list, a narrow one ove
     assistantText(4, "C’est noté."),
   ]);
   await page.goto(studio(runPage("variante")));
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Agrandir le panneau" }).click();
   await panel(page).getByRole("tab", { name: "Trace" }).click();
   const list = panel(page).getByRole("log");
@@ -497,7 +544,7 @@ test("the panel is left as its reader wants it, whatever an address opens, and c
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
-  await expect(panel(page)).toContainText("Exécution");
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Fermer le panneau" }).click();
   await expect(panel(page)).toHaveAttribute("inert", "");
   const show = page.getByRole("button", { name: "Afficher les détails du run" });
@@ -531,6 +578,7 @@ test("what only the panel draws is read once it opens", async ({
   const { studio } = addressesOf(browserCtx.org);
   await stubConversation(page, browserCtx.org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Fermer le panneau" }).click();
   let files = 0;
   page.on("request", (request) => {
@@ -561,6 +609,7 @@ test("a preview's banner stays within reach of an enlarged panel", async ({
   });
   await stubConversation(page, org.defaultSpaceId);
   await page.goto(studio(runPage("variante")));
+  await panelOfPage(page);
   await panel(page).getByRole("button", { name: "Agrandir le panneau" }).click();
   await expect(page.getByRole("main")).toHaveAttribute("inert", "");
   const banner = page.getByTestId("view-as-banner");

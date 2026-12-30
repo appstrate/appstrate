@@ -110,6 +110,8 @@ class PlainDocument {
   querySelector = () => null;
   createElement = (name: string) => new PlainNode(this, 1, name.toUpperCase());
   createElementNS = (_: string, name: string) => new PlainNode(this, 1, name);
+  /** Nothing is laid out. */
+  elementFromPoint = (): object | null => null;
   createTextNode = (text: string) => new PlainNode(this, 3, "#text", String(text));
 }
 

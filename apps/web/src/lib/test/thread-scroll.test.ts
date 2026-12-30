@@ -44,7 +44,7 @@ const elementAt = (offset: () => number, height: () => number, isConnected: () =
   },
   getBoundingClientRect: () => ({ top: header + offset() - scrollTop, height: height() }),
   querySelectorAll: () => steps.filter(({ enabled }) => enabled),
-  closest: (_selector: string): object | null => null,
+  parentElement: null as object | null,
 });
 const drawnPart = (id: string) => {
   const at = elementAt(
@@ -54,7 +54,6 @@ const drawnPart = (id: string) => {
   );
   return Object.assign(at, {
     id,
-    closest: () => at,
     focus: ({ preventScroll }: FocusOptions) => {
       focused = preventScroll ? id : `scrolled to ${id}`;
     },
@@ -212,7 +211,7 @@ const grow = (id: string, height: number) => {
 };
 const scrollTo = (top: number) => {
   card.scrollTop = top;
-  listeners.get("scroll")!({});
+  listeners.get("scroll")!({ target: card });
 };
 /** A press on a fold, or on a line that is none (`expanded: null`). */
 const press = (el: ReturnType<typeof elementAt>, expanded: "true" | "false" | null) => {
@@ -340,7 +339,7 @@ describe("a thread the browser pulls back, its content shorter for a moment", ()
     told();
     grow("b", 1080);
   };
-  const scrolled = () => listeners.get("scroll")!({});
+  const scrolled = () => listeners.get("scroll")!({ target: card });
 
   it("keeps the place it was given, at its end or on a part", () => {
     for (const told of [scrolled, () => redrawn(), () => resized()]) {
@@ -370,7 +369,7 @@ describe("a thread the browser pulls back, its content shorter for a moment", ()
       card.scrollTop = scrollTop;
       heights.b = 1200;
       card.clientWidth = 400;
-      listeners.get("scroll")!({});
+      listeners.get("scroll")!({ target: card });
       resized();
       expect(scrollTop).toBe(place);
       expect(scroll.isFollowing()).toBe(start === "end");
@@ -388,6 +387,84 @@ describe("a thread the browser pulls back, its content shorter for a moment", ()
   });
 });
 
+describe("a scroll told once what is above has grown", () => {
+  const scrolled = () => listeners.get("scroll")!({ target: card });
+  /** What hears of it first: what was drawn, what was measured, or the scroll itself. */
+  const orders = { drawn: () => redrawn(), measured: () => resized(), scrolled };
+
+  for (const [first, hears] of Object.entries(orders)) {
+    it(`moves the reader by what they scroll, from the end or above it (${first} first)`, () => {
+      const scroll = attached({ a: 1000, b: 1000, c: 1000 });
+      scroll.open("c", null, "end");
+      for (const [scrolledTo, stands] of [
+        [2300, 3100],
+        [2900, 3700],
+      ] as const) {
+        card.scrollTop = scrolledTo;
+        heights.a! += 800;
+        hears();
+        scrolled();
+        resized();
+        expect(scrollTop).toBe(stands);
+        expect(scroll.isFollowing()).toBe(false);
+      }
+    });
+
+    it(`moves them so as what they read is drawn anew (${first} first)`, () => {
+      const scroll = attached({ a: 1000, b: 1000, c: 1000 });
+      scroll.open("c", null, "end");
+      let drawn = true;
+      const line = elementAt(
+        () => offsetOf("b") + 700,
+        () => 20,
+        () => drawn,
+      );
+      under = Object.assign(line, { parentElement: partOf("b") });
+      scrollTo(1700);
+      under = null;
+      card.scrollTop = 1500;
+      drawn = false;
+      heights.a = 1800;
+      hears();
+      scrolled();
+      expect(scrollTop).toBe(2300);
+    });
+
+    it(`takes them to the end they come down to (${first} first)`, () => {
+      const scroll = attached({ a: 1000, b: 1000 });
+      scroll.open("b", null, "end");
+      scrollTo(1000);
+      card.scrollTop = 1500;
+      heights.a = 1800;
+      hears();
+      scrolled();
+      resized();
+      expect([scrollTop, scroll.isFollowing()]).toEqual([2300, true]);
+    });
+  }
+});
+
+describe("a block of the thread that scrolls by itself", () => {
+  it("moves nothing else, neither at once nor at the reader's next scroll", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    let inner = 0;
+    const line = elementAt(
+      () => 1400 - inner,
+      () => 20,
+      () => true,
+    );
+    under = Object.assign(line, { parentElement: partOf("b") });
+    for (const top of [1400, 1300]) {
+      scrollTo(top);
+      inner += 60;
+      listeners.get("scroll")!({ target: line });
+      resized();
+      expect(scrollTop).toBe(top);
+    }
+  });
+});
+
 describe("a scroll that comes with no gesture: find in page, a screen reader", () => {
   it("moves the reader, what is drawn before it is told included", () => {
     for (const drawn of [() => redrawn(), () => resized(), () => {}]) {
@@ -396,7 +473,7 @@ describe("a scroll that comes with no gesture: find in page, a screen reader", (
       card.scrollTop = 400;
       heights.b = 1300;
       drawn();
-      listeners.get("scroll")!({});
+      listeners.get("scroll")!({ target: card });
       expect(scrollTop).toBe(400);
       expect(scroll.isFollowing()).toBe(false);
       grow("b", 1400);
@@ -502,7 +579,7 @@ describe("a thread opened on a run among others", () => {
     const stands: number[] = [];
     // Its scroll stopped by the end of the thread is told as any other, and is not the reader's.
     const read = (id: string, height: number) => {
-      listeners.get("scroll")!({});
+      listeners.get("scroll")!({ target: card });
       grow(id, height);
       stands.push(scrollTop, card.scrollHeight - total());
     };
@@ -521,7 +598,7 @@ describe("a thread opened on a run among others", () => {
     scroll.open("b", null, "run");
     expect([scrollTop, card.scrollHeight]).toEqual([0, 500]);
     // To be stopped there is not a scroll of the reader's.
-    listeners.get("scroll")!({});
+    listeners.get("scroll")!({ target: card });
     heights = { a: 1000, b: 600 };
     resized();
     expect(scrollTop).toBe(992);
@@ -546,7 +623,7 @@ describe("what is read above the end", () => {
       () => 200,
       () => drawn,
     );
-    under = Object.assign(at, { closest: () => partOf(of) });
+    under = Object.assign(at, { parentElement: partOf(of) });
     return {
       /** What the person said is read before it. */
       pushed: (by: number) => {
@@ -585,6 +662,35 @@ describe("what is read above the end", () => {
     scrollTo(290);
     grow("a", 800);
     expect(scrollTop).toBe(790);
+  });
+});
+
+describe("a text formatted as it is read", () => {
+  it("stays under the top, whatever its run's other texts then take", () => {
+    const scroll = attached({ a: 1000, b: 1000 });
+    scroll.open("b", null, "end");
+    let above = 300;
+    let raw = true;
+    const row = elementAt(
+      () => 1000 + above,
+      () => 400,
+      () => true,
+    );
+    const text = elementAt(
+      () => 1000 + above,
+      () => 400,
+      () => raw,
+    );
+    under = Object.assign(text, {
+      parentElement: Object.assign(row, { parentElement: partOf("b") }),
+    });
+    scrollTo(1400);
+    raw = false;
+    under = row;
+    above = 1000;
+    heights.b = 1800;
+    redrawn();
+    expect(scrollTop).toBe(2100);
   });
 });
 

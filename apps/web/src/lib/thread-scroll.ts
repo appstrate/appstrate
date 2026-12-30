@@ -14,8 +14,7 @@ const OVER_RUN = 8;
 /**
  * Where the reader stands: at the end, or with an element at a height of what they see. Until it is
  * drawn they do not move, or are at the end (`or`). What they read is held at a height of the screen
- * (`onScreen`): the header above may grow over it. It goes away as its run is read, whose part does not
- * (`within`).
+ * (`onScreen`): the header above may grow over it.
  */
 type Stand =
   | "end"
@@ -24,7 +23,6 @@ type Stand =
       at: number | "center";
       onScreen?: number;
       or?: "end";
-      within?: { part: Element; at: number };
     };
 
 /** What of the thread a run holds: its part, the switch between its versions, the card of the question it asked. */
@@ -61,6 +59,11 @@ export function createThreadScroll() {
   let named = false;
   /** The last scroll offset written or seen. */
   let last = 0;
+  /**
+   * Where on the screen something of the thread was at that offset, then each element around it: it goes
+   * away as its text is formatted or its run read, and what held it stays.
+   */
+  let marks: { el: Element; at: number }[] = [];
   /** How wide the thread was when last put in its place. */
   let width = 0;
   /** How long it was before the reader came down, and when they last did: « End » glides to that end. */
@@ -72,8 +75,8 @@ export function createThreadScroll() {
   let told = { following: true, away: false };
   const listeners = new Set<() => void>();
 
-  const top = (el: Element) =>
-    el.getBoundingClientRect().top - scroller!.getBoundingClientRect().top;
+  const onScreen = (el: Element) => el.getBoundingClientRect().top;
+  const top = (el: Element) => onScreen(el) - onScreen(scroller!);
   const columnOf = () => (scroller?.firstElementChild ?? null) as HTMLElement | null;
   /** The reader left the end, and neither it nor the question the run waits on is in view. */
   const isAway = () => {
@@ -160,37 +163,45 @@ export function createThreadScroll() {
     }
   };
 
+  const mark = (from: Element | null) => {
+    marks = [];
+    for (let el = from; el && el !== scroller; el = el.parentElement) {
+      marks.push({ el, at: onScreen(el) });
+    }
+  };
+  /** How far what is above has pushed what is marked. */
+  const pushed = () => {
+    const left = marks.find(({ el }) => el.isConnected);
+    return left ? onScreen(left.el) - left.at : 0;
+  };
+
   /** On `el`, where it is now. */
   const holdElement = (el: Element) => {
-    const part = el.closest(PARTS);
-    take({
-      find: () => el,
-      at: top(el),
-      onScreen: el.getBoundingClientRect().top,
-      ...(part && { within: { part, at: top(part) } }),
-    });
+    take({ find: () => el, at: top(el), onScreen: onScreen(el) });
+    mark(el);
   };
-  const holdWhatIsRead = () => {
+  const whatIsRead = () => {
     const { left, top: edge, width } = scroller!.getBoundingClientRect();
     let el = document.elementFromPoint(left + width / 2, edge + 1);
     // Between two runs: the next one, which moves with what is above it.
     if (el && el === columnOf()) el = [...el.children].find((each) => top(each) >= 0) ?? el;
-    if (el && el !== scroller && scroller!.contains(el)) holdElement(el);
+    return el && el !== scroller && scroller!.contains(el) ? el : null;
+  };
+  const holdWhatIsRead = () => {
+    const el = whatIsRead();
+    if (el) holdElement(el);
   };
 
   const settle = () => {
     if (!scroller) return;
-    if (stand !== "end" && stand.within && !stand.find()?.isConnected) {
-      const { part, at } = stand.within;
-      if (part.isConnected) {
-        scroller.scrollTop += top(part) - at;
-        holdWhatIsRead();
-      }
+    if (stand !== "end" && stand.onScreen !== undefined && !stand.find()?.isConnected) {
+      scroller.scrollTop += pushed();
+      holdWhatIsRead();
     }
     const el = stand === "end" ? null : stand.find();
     if (stand !== "end" && el?.isConnected) {
       if (stand.onScreen !== undefined) {
-        stand.at = stand.onScreen - scroller.getBoundingClientRect().top;
+        stand.at = stand.onScreen - onScreen(scroller);
       }
       const at =
         stand.at === "center"
@@ -200,11 +211,11 @@ export function createThreadScroll() {
       if (roomy) makeRoom(from > 0 ? from + scroller.clientHeight : 0);
       const by = top(el) - at;
       if (Math.abs(by) >= 1) scroller.scrollTop += by;
-      if (stand.within) stand.within.at = top(stand.within.part);
       if (named) takeFocus(el, true);
       named = false;
     } else if (stand === "end" || stand.or === "end") scroller.scrollTop = scroller.scrollHeight;
     last = scroller.scrollTop;
+    mark(el?.isConnected ? el : whatIsRead());
     width = scroller.clientWidth;
     if (performance.now() - down > SAME_MOVE) length = scroller.scrollHeight;
     tell();
@@ -223,13 +234,24 @@ export function createThreadScroll() {
     // has its height at once (`WindowedBlocks`), or that end would be further down by now.
     const pulledBack = by < 0 && below < 1;
     last = scrollTop;
+    for (const each of marks) each.at -= by;
     down = by > 0 ? performance.now() : -Infinity;
     if (pulledBack) return;
     // The end they came down to, whatever was written on the way. The room made under a thread is not
     // its end: what comes there takes it.
     const above = Math.min(length, scrollHeight) - clientHeight - scrollTop;
-    if (by > 0 && !columnOf()?.style.marginBottom && above < AT_END_SLACK) take("end");
-    else holdWhatIsRead();
+    if (by > 0 && !columnOf()?.style.marginBottom && above < AT_END_SLACK) return take("end");
+    // What was drawn above since then moved them too, and they did not ask for it.
+    const push = pushed();
+    if (Math.abs(push) >= 1) last = scroller!.scrollTop += push;
+    holdWhatIsRead();
+  };
+  const onScroll = (event: Event) => {
+    look();
+    if (event.target === scroller) return;
+    // A block of the thread that scrolls by itself moves what it shows, not the reader.
+    if (stand !== "end" && stand.onScreen !== undefined) holdWhatIsRead();
+    else mark(whatIsRead());
   };
   /** What is drawn between the key and the first move it makes is not where it leads. */
   const onKey = () => {
@@ -253,7 +275,7 @@ export function createThreadScroll() {
       last = element.scrollTop;
       width = element.clientWidth;
       // Before the rows hear of it, which are drawn at once and move what is under the top.
-      element.addEventListener("scroll", look, { passive: true, capture: true });
+      element.addEventListener("scroll", onScroll, { passive: true, capture: true });
       element.addEventListener("click", onClick);
       element.addEventListener("keydown", onKey);
       const observer = new ResizeObserver(onDrawn);
@@ -265,7 +287,7 @@ export function createThreadScroll() {
       return () => {
         observer.disconnect();
         redrawn.disconnect();
-        element.removeEventListener("scroll", look, { capture: true });
+        element.removeEventListener("scroll", onScroll, { capture: true });
         element.removeEventListener("click", onClick);
         element.removeEventListener("keydown", onKey);
         scroller = null;
