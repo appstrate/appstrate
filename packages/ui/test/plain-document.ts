@@ -113,8 +113,9 @@ class PlainNode {
 
 class PlainDocument {
   readonly nodeType = 9;
-  readonly activeElement = null;
   readonly body = new PlainNode(this, 1, "BODY");
+  /** As a browser says when nothing is focused. */
+  readonly activeElement = this.body;
   readonly documentElement = this.body;
   addEventListener = noop;
   removeEventListener = noop;

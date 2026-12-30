@@ -243,7 +243,8 @@ describe("loading skeletons", () => {
   });
 
   it("holds the line of whom a new conversation is for, where there may be an agent to choose", () => {
-    const writer = ["chat:read", "chat:write", "mcp:read", "agents:read", "agents:run"];
+    const writes = ["chat:read", "chat:write", "mcp:read"];
+    const writer = [...writes, "agents:read", "agents:run", "runs:read"];
     const LINE = "desktop-pointer:h-8 flex h-11";
     const drawn = (permissions: string[], agents?: object[]) => {
       const queryClient = memberSpaceClient([testSpace("spc_a", permissions)]);
@@ -259,7 +260,9 @@ describe("loading skeletons", () => {
     expect(drawn(writer)).toContain(LINE);
     expect(drawn(writer, [{ ...reporter, message_space_ids: ["spc_a"] }])).toContain(LINE);
     expect(drawn(writer, [{ ...reporter, message_space_ids: [] }])).not.toContain(LINE);
-    expect(drawn(writer.filter((one) => one !== "agents:run"))).not.toContain(LINE);
+    for (const missing of ["agents:run", "runs:read"]) {
+      expect(drawn(writer.filter((one) => one !== missing))).not.toContain(LINE);
+    }
     expect(render(<AgentWelcomeSkeleton spaceId="spc_1" />)).toContain(LINE);
   });
 
