@@ -78,19 +78,6 @@ const CASES: Record<string, Case> = {
     accountId: "jason@basecamp.com",
     source_doc: "github.com/basecamp/api — sections/authentication.md",
   },
-  "@appstrate/calendly": {
-    authKey: "primary",
-    source: {
-      resource: {
-        uri: "https://api.calendly.com/users/AAAA",
-        name: "Jane Doe",
-        email: "jane@example.com",
-        slug: "janedoe",
-      },
-    },
-    accountId: "jane@example.com",
-    source_doc: "developer.calendly.com/how-to-find-the-organization-or-user-uri",
-  },
   "@appstrate/clickup": {
     authKey: "primary",
     source: { user: { id: 123, username: "John Doe", email: "user@company.com", initials: "JD" } },
@@ -261,22 +248,6 @@ const CASES: Record<string, Case> = {
     source: { type: "admin", id: "2001", email: "wash@serenity.io", name: "Hoban Washburn" },
     accountId: "wash@serenity.io",
     source_doc: "developers.intercom.com — GET https://api.intercom.io/me",
-  },
-  "@appstrate/jira": {
-    authKey: "primary",
-    // Atlassian hides `email` behind profile visibility on most accounts, so
-    // this fixture omits it: the account key must survive that, which is why
-    // the mapping reads `account_id` rather than the email every sibling uses.
-    source: {
-      account_type: "atlassian",
-      account_id: "5b10a2844c20165700ede21g",
-      name: "Mia Krystof",
-      picture: "https://avatar-management/initials/MK-0.png",
-      account_status: "active",
-    },
-    accountId: "5b10a2844c20165700ede21g",
-    source_doc:
-      "developer.atlassian.com/cloud/jira/platform — GET https://api.atlassian.com/me (read:me)",
   },
   "@appstrate/linkedin": {
     authKey: "primary",

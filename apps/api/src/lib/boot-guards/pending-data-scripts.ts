@@ -191,11 +191,16 @@ export const DIRECT_CALL_SELECTION = {
  * retired one would stay in every organization's catalogue. Deleted with the `0080` entry.
  */
 export const RETIRED_API_INTEGRATIONS = [
+  "@appstrate/calendly",
   "@appstrate/canva",
+  "@appstrate/dropbox",
+  "@appstrate/fathom",
   "@appstrate/firecrawl",
   "@appstrate/github",
   "@appstrate/google-calendar",
   "@appstrate/google-sheets",
+  "@appstrate/jira",
+  "@appstrate/mailchimp",
   "@appstrate/notion",
 ] as const;
 

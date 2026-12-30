@@ -9,7 +9,7 @@
  * forged state, XSS in `?error`), and the one mock IdP in the repo answered
  * `200` with a token for any request. A token exchange that sent a malformed
  * client credential therefore passed every test in CI and failed at a
- * customer's consent screen — which is how `@appstrate/dropbox` shipped
+ * customer's consent screen — which is how the Dropbox integration shipped
  * unconnectable.
  *
  * Each case here runs: register client → POST /connect/oauth2 → follow the
@@ -999,7 +999,7 @@ describe("integration OAuth2 flow (conformant provider)", () => {
 
   // The declaration is authoritative only for "not_supported". A manifest that
   // says nothing still gets the strict refusal, which is what caught
-  // @appstrate/dropbox.
+  // the Dropbox integration.
   it("still refuses when the manifest declares nothing", async () => {
     startProvider({
       clientId: "cid",

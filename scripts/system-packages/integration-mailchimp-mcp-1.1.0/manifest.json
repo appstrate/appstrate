@@ -1,11 +1,11 @@
 {
   "name": "@appstrate/mailchimp-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Mailchimp",
   "icon": "data:image/png;base64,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",
-  "description": "Mailchimp's hosted MCP server (mcp.mailchimp.com): campaigns, reports, audiences, segments, templates and store data, within the connected user's role. OAuth, whose client the platform provides itself; on Mailchimp's screen the user allows reading, writing and sending separately, and the server lists only the tools of the groups allowed. The default selection only reads. The tools that write a segment or a draft, or send a test and schedule a campaign, are selected per agent: each answers a preview first and runs once called again to confirm. So are `mailchimp_search_tools` and `mailchimp_call_tool`, which reach the rest of Mailchimp's catalog, writes included, as far as the connection allows.",
+  "description": "Mailchimp's hosted MCP server (mcp.mailchimp.com): campaigns, reports, audiences, segments, templates and store data, within the connected user's role. OAuth, whose client the platform provides itself; on Mailchimp's screen the user allows reading, writing and sending separately, and the server lists only the tools of the groups allowed. The default selection only reads. The tools that write a segment or a draft, or send a test and schedule a campaign, are selected per agent: each answers a preview first and runs once called again to confirm. So are `mailchimp_search_tools` and `mailchimp_call_tool`, which reach the rest of Mailchimp's catalog, writes included, as far as the connection allows, and `api_call`, which calls the Marketing API with the same connection (https://us1.api.mailchimp.com/3.0/, whatever the account's data center) for what no tool does, such as adding, changing or archiving a contact, within the same limits but with no preview: a write runs at once. Mailchimp refuses this connection the automations, customer journeys, batches and SMS campaigns of that API.",
   "keywords": ["email-marketing", "marketing"],
   "license": "Apache-2.0",
   "source": {
@@ -207,7 +207,7 @@
           "description": "Delete websites in Mailchimp."
         }
       ],
-      "authorized_uris": ["https://mcp.mailchimp.com/**"],
+      "authorized_uris": ["https://mcp.mailchimp.com/**", "https://*.api.mailchimp.com/**"],
       "delivery": {
         "http": {
           "in": "header",
@@ -253,6 +253,7 @@
     "mailchimp_search_tags_by_name"
   ],
   "tools_policy": {
+    "api_call": {},
     "mailchimp_call_tool": {},
     "mailchimp_get_advanced_segment_contacts": {
       "required_scopes": {
@@ -327,6 +328,11 @@
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/api": {
+      "auths": {
+        "oauth": {}
+      }
     }
   }
 }

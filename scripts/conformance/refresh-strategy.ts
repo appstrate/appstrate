@@ -21,7 +21,7 @@
  * BECAUSE the class already shipped once: `@appstrate/gmail` self-disconnected
  * on Google without `access_type=offline`. But a runtime refusal fires on a
  * real user, mid-consent, after they registered an OAuth app — which is
- * exactly how `@appstrate/dropbox` (missing `token_access_type=offline`)
+ * exactly how the Dropbox integration (missing `token_access_type=offline`)
  * reached a customer.
  *
  * This check moves the same question to authoring time. It cannot know what a
@@ -112,7 +112,6 @@ export const UNVERIFIED = new Set<string>([
   "@appstrate/airtable:primary",
   "@appstrate/asana:primary",
   "@appstrate/basecamp:primary",
-  "@appstrate/calendly:primary",
   "@appstrate/canva-mcp:oauth",
   "@appstrate/clickup:primary",
   "@appstrate/clickup-mcp:oauth",
@@ -124,7 +123,6 @@ export const UNVERIFIED = new Set<string>([
   "@appstrate/intercom:primary",
   "@appstrate/linear:primary",
   "@appstrate/linkedin:primary",
-  "@appstrate/mailchimp:primary",
   "@appstrate/monday:primary",
   "@appstrate/notion-mcp:oauth",
   "@appstrate/paypal:primary",
@@ -281,11 +279,11 @@ function declaredAuthKeys(entries: SystemPackageEntry[]): Set<string> {
  *
  * The equality is also what makes the remaining hole small enough to police
  * by review. Raising this constant is still just an edit — no gate can stop
- * a determined `= 27` — but it is now the ONLY edit that can turn a grown
+ * a determined `= 25` — but it is now the ONLY edit that can turn a grown
  * list green, it is one line, it is named, and it contradicts the sentence
- * directly above it. A `+1` buried in a 26-line alphabetical list is not.
+ * directly above it. A `+1` buried in a 24-line alphabetical list is not.
  */
-export const UNVERIFIED_CEILING = 26;
+export const UNVERIFIED_CEILING = 24;
 
 /**
  * Fail unless the backlog is exactly its ceiling — in either direction. See
