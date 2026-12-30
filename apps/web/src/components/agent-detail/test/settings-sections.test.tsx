@@ -56,6 +56,7 @@ const DETAIL: Versioned<AgentDetail> = {
   icon: null,
   color: null,
   message_field: null,
+  message: null,
   source: "local",
   dependencies: { skills: [], integrations: [] },
   input: {

@@ -901,6 +901,10 @@
                       "icon": "lucide:mail",
                       "color": "blue",
                       "message_field": null,
+                      "message": {
+                        "required": false,
+                        "attachments": true
+                      },
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -927,6 +931,7 @@
                       "icon": null,
                       "color": null,
                       "message_field": null,
+                      "message": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -1035,6 +1040,10 @@
                       "icon": "lucide:mail",
                       "color": "blue",
                       "message_field": null,
+                      "message": {
+                        "required": false,
+                        "attachments": true
+                      },
                       "display_name": "Email Sorter",
                       "description": "Automatically sorts and labels incoming emails",
                       "schema_version": "0.1",
@@ -1061,6 +1070,7 @@
                       "icon": null,
                       "color": null,
                       "message_field": null,
+                      "message": null,
                       "display_name": "Code Reviewer",
                       "description": "Reviews pull requests and suggests improvements",
                       "schema_version": "0.1",
@@ -29447,6 +29457,7 @@
                               "description",
                               "takes_input",
                               "message_field",
+                              "message",
                               "inactive_required_integrations",
                               "published",
                               "home_writable",
@@ -29470,6 +29481,21 @@
                               "message_field": {
                                 "type": ["string", "null"],
                                 "description": "The input field of that version that holds what a person says to the agent; null when it names none."
+                              },
+                              "message": {
+                                "type": ["object", "null"],
+                                "required": ["required", "attachments"],
+                                "properties": {
+                                  "required": {
+                                    "type": "boolean",
+                                    "description": "Whether a launch without a message is refused."
+                                  },
+                                  "attachments": {
+                                    "type": "boolean",
+                                    "description": "Whether the message may carry files, with or without a text."
+                                  }
+                                },
+                                "description": "The message that version takes, beside its input; null when it takes none."
                               },
                               "inactive_required_integrations": {
                                 "type": "array",
@@ -29652,6 +29678,7 @@
                         "description": "Sorts and labels incoming email.",
                         "takes_input": false,
                         "message_field": null,
+                        "message": null,
                         "inactive_required_integrations": [],
                         "published": true,
                         "home_writable": false,
@@ -36660,7 +36687,7 @@
         },
         "tags": ["Packages"],
         "summary": "Create a user agent",
-        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { \"dev.appstrate/interaction\": { \"message_field\": \"message\" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
+        "description": "Creates an agent from a manifest and a prompt, and publishes its first version.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to declares that it takes a message, `_meta: { \"dev.appstrate/interaction\": { \"message\": { \"required\": true, \"attachments\": true } } }`, both members optional: `required` refuses a launch without a message, `attachments` lets a message carry files, with or without a text. An agent that declares none takes no message. The message is no field of `input.schema`, which holds only the parameters the work needs. Any other member there, or another value, is refused (`400 validation_failed`).\n\nSuch an agent answers one message per run, and declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the message nor the reply carries earlier answers or a progress state.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -36832,7 +36859,7 @@
         "operationId": "updateAgent",
         "tags": ["Packages"],
         "summary": "Update a user agent",
-        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { \"dev.appstrate/interaction\": { \"message_field\": \"message\" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).\n\nEach following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\nTo read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
+        "description": "Updates the draft of an agent: its manifest, its prompt and its files. `If-Match` carries the draft's `ETag`.\n\nAn agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.\n\nAn agent people talk to declares that it takes a message, `_meta: { \"dev.appstrate/interaction\": { \"message\": { \"required\": true, \"attachments\": true } } }`, both members optional: `required` refuses a launch without a message, `attachments` lets a message carry files, with or without a text. An agent that declares none takes no message. The message is no field of `input.schema`, which holds only the parameters the work needs. Any other member there, or another value, is refused (`400 validation_failed`).\n\nSuch an agent answers one message per run, and declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the message nor the reply carries earlier answers or a progress state.\n\nAn agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.\n\n**Who may do this.** The caller needs the package type's `write` permission (`delete` for a deletion) in the package's home space. The space the request is made from gives no right over the draft, the versions or the name. Every package of the organization has a home; one that belongs to no team is homed in the organization's default space. `PUT /api/packages/{scope}/{name}/home` moves it.\n\nA package the caller cannot read answers `404` rather than `403`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -49885,6 +49912,10 @@
                         "description": "Sorts incoming Gmail threads into priority buckets.",
                         "icon": null,
                         "source_kind": null,
+                        "message": {
+                          "required": false,
+                          "attachments": true
+                        },
                         "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                         "home_writable": true,
                         "home_deletable": true,
@@ -49937,6 +49968,7 @@
                         "description": "Google Mail OAuth integration.",
                         "icon": "logos:google-gmail",
                         "source_kind": "none",
+                        "message": null,
                         "home_space_id": null,
                         "home_writable": false,
                         "home_deletable": false,
@@ -50095,6 +50127,10 @@
                         "description": "Sorts incoming Gmail threads into priority buckets.",
                         "icon": null,
                         "source_kind": null,
+                        "message": {
+                          "required": false,
+                          "attachments": true
+                        },
                         "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                         "home_writable": true,
                         "home_deletable": true,
@@ -50147,6 +50183,7 @@
                         "description": "Google Mail OAuth integration.",
                         "icon": "logos:google-gmail",
                         "source_kind": "none",
+                        "message": null,
                         "home_space_id": null,
                         "home_writable": false,
                         "home_deletable": false,
@@ -51977,6 +52014,7 @@
           "icon",
           "color",
           "message_field",
+          "message",
           "source",
           "type",
           "running_runs",
@@ -52027,6 +52065,21 @@
           "message_field": {
             "type": ["string", "null"],
             "description": "The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta[\"dev.appstrate/interaction\"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version."
+          },
+          "message": {
+            "type": ["object", "null"],
+            "required": ["required", "attachments"],
+            "properties": {
+              "required": {
+                "type": "boolean",
+                "description": "Whether a launch without a message is refused."
+              },
+              "attachments": {
+                "type": "boolean",
+                "description": "Whether the message may carry files, with or without a text."
+              }
+            },
+            "description": "The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta[\"dev.appstrate/interaction\"].message`."
           },
           "display_name": {
             "type": "string"
@@ -52168,6 +52221,7 @@
           "version",
           "definition",
           "dependencies",
+          "message",
           "input",
           "running_runs",
           "last_run",
@@ -52233,6 +52287,21 @@
             "type": "string",
             "format": "date-time",
             "description": "Last updated timestamp (user agents only)"
+          },
+          "message": {
+            "type": ["object", "null"],
+            "required": ["required", "attachments"],
+            "properties": {
+              "required": {
+                "type": "boolean",
+                "description": "Whether a launch without a message is refused."
+              },
+              "attachments": {
+                "type": "boolean",
+                "description": "Whether the message may carry files, with or without a text."
+              }
+            },
+            "description": "The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta[\"dev.appstrate/interaction\"].message`."
           },
           "input": {
             "type": "object",
@@ -58139,6 +58208,7 @@
             "description",
             "icon",
             "source_kind",
+            "message",
             "home_space_id",
             "home_writable",
             "home_deletable",
@@ -58179,6 +58249,21 @@
               "type": ["string", "null"],
               "enum": ["local", "remote", "none", null],
               "description": "An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill."
+            },
+            "message": {
+              "type": ["object", "null"],
+              "required": ["required", "attachments"],
+              "properties": {
+                "required": {
+                  "type": "boolean",
+                  "description": "Whether a launch without a message is refused."
+                },
+                "attachments": {
+                  "type": "boolean",
+                  "description": "Whether the message may carry files, with or without a text."
+                }
+              },
+              "description": "The message an agent takes, as its index row carries it (`AgentListItem.message`): `null` when it takes none. Always `null` for a skill or an integration."
             },
             "home_space_id": {
               "type": ["string", "null"],

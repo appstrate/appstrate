@@ -93,6 +93,8 @@ export interface AgentHit {
   display_name: string;
   description: string;
   published: boolean;
+  /** The message it takes, `null` when it takes none. */
+  message: Record<string, unknown> | null;
   /** The home space, `null` where the index withholds it. */
   home_space_id: string | null;
   icon: string | null;
@@ -137,6 +139,7 @@ export async function listAgents(
         display_name: name || id,
         description: typeof row?.description === "string" ? row.description : "",
         published: row?.published === true,
+        message: asRecord(row?.message) ?? null,
         home_space_id: typeof row?.home_space_id === "string" ? row.home_space_id : null,
         icon: typeof row?.icon === "string" ? row.icon : null,
         color: typeof row?.color === "string" ? row.color : null,
@@ -157,6 +160,7 @@ const AGENT_LAUNCH_FIELDS = [
   "definition",
   "active",
   "home_writable",
+  "message",
   "input",
   "output",
   "effective_timeout_seconds",

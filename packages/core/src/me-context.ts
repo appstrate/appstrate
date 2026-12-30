@@ -60,6 +60,7 @@ const agentEntry = z.looseObject({
   description: z.string(),
   takes_input: z.boolean(),
   message_field: z.string().nullable(),
+  message: z.looseObject({ required: z.boolean(), attachments: z.boolean() }).nullable(),
   inactive_required_integrations: z.array(z.string()),
   published: z.boolean(),
   home_writable: z.boolean(),

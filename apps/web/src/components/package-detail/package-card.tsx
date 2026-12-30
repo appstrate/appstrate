@@ -46,7 +46,7 @@ export function PackageCard({
   detail: PackageFacts;
   /** The working space's; `null` or absent where it holds nothing of the package. */
   availability?: PackageAvailability | null;
-  /** An agent made to be talked to (it names a message field). */
+  /** An agent made to be talked to. */
   conversation?: boolean;
   /** What being active means for the type (a skill: who it is offered to), under the rows. */
   note?: ReactNode;

@@ -68,6 +68,7 @@ function agent(over: Partial<AgentDetail> = {}): AgentDetail {
     icon: null,
     color: null,
     message_field: null,
+    message: null,
     source: "local",
     dependencies: { skills: [], integrations: [] },
     input: {

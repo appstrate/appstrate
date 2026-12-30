@@ -361,6 +361,7 @@ function PackageSheetBody({
             packageId={packageId}
             hasUnarchivedChanges={hasTimestampChanges}
             etag={base.etag}
+            messageRequired={!!agent?.message?.required}
           />
         )}
       </DetailTabs>

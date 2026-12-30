@@ -47,6 +47,7 @@ function packageRow(
     description: "",
     icon: null,
     source_kind: type === "integration" ? "none" : null,
+    message: null,
     type,
     source: "local",
     home_space_id: null,

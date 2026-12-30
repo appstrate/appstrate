@@ -5887,11 +5887,9 @@ export interface paths {
          *
          *     An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
          *
-         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { "dev.appstrate/interaction": { "message_field": "message" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).
+         *     An agent people talk to declares that it takes a message, `_meta: { "dev.appstrate/interaction": { "message": { "required": true, "attachments": true } } }`, both members optional: `required` refuses a launch without a message, `attachments` lets a message carry files, with or without a text. An agent that declares none takes no message. The message is no field of `input.schema`, which holds only the parameters the work needs. Any other member there, or another value, is refused (`400 validation_failed`).
          *
-         *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
-         *
-         *     To read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *     Such an agent answers one message per run, and declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the message nor the reply carries earlier answers or a progress state.
          *
          *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          */
@@ -5942,11 +5940,9 @@ export interface paths {
          *
          *     An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
          *
-         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { "dev.appstrate/interaction": { "message_field": "message" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).
+         *     An agent people talk to declares that it takes a message, `_meta: { "dev.appstrate/interaction": { "message": { "required": true, "attachments": true } } }`, both members optional: `required` refuses a launch without a message, `attachments` lets a message carry files, with or without a text. An agent that declares none takes no message. The message is no field of `input.schema`, which holds only the parameters the work needs. Any other member there, or another value, is refused (`400 validation_failed`).
          *
-         *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
-         *
-         *     To read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *     Such an agent answers one message per run, and declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the message nor the reply carries earlier answers or a progress state.
          *
          *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          *
@@ -8644,6 +8640,13 @@ export interface components {
              * @description Last updated timestamp (user agents only)
              */
             updatedAt?: string;
+            /** @description The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta["dev.appstrate/interaction"].message`. */
+            message: {
+                /** @description Whether a launch without a message is refused. */
+                required: boolean;
+                /** @description Whether the message may carry files, with or without a text. */
+                attachments: boolean;
+            } | null;
             /** @description AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. Read from a space where the agent is not placed (`availability: null`), `values`, `organization.values` and `in_force` are empty and `locked_fields` is `[]`. */
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
@@ -8777,6 +8780,13 @@ export interface components {
             color: string | null;
             /** @description The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version. */
             message_field: string | null;
+            /** @description The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta["dev.appstrate/interaction"].message`. */
+            message: {
+                /** @description Whether a launch without a message is refused. */
+                required: boolean;
+                /** @description Whether the message may carry files, with or without a text. */
+                attachments: boolean;
+            } | null;
             display_name?: string;
             description?: string;
             schema_version?: string;
@@ -10253,6 +10263,13 @@ export interface components {
              * @enum {string|null}
              */
             source_kind: "local" | "remote" | "none" | null;
+            /** @description The message an agent takes, as its index row carries it (`AgentListItem.message`): `null` when it takes none. Always `null` for a skill or an integration. */
+            message: {
+                /** @description Whether a launch without a message is refused. */
+                required: boolean;
+                /** @description Whether the message may carry files, with or without a text. */
+                attachments: boolean;
+            } | null;
             /** @description Space (`spc_…`) whose `<type>:write` authorizes editing, publishing, renaming and deleting this package — emitted ONLY when the caller reaches that space. `null` means the home is not a space this caller can see: a colleague's personal space, for instance, which is readable through a placement but never nameable, or a system package, which the platform ships into every space instead of housing in one. Use `home_writable` rather than inferring authority from this field. Other spaces the package is placed in consume it and never gain write authority. */
             home_space_id: string | null;
             /** @description Whether THIS caller holds the package type's `write` in its home space — the exact predicate the write routes enforce (`PUT`, publish, restore, rename, move). `false` on a package the caller may read but not author, including one whose `home_space_id` is withheld. It does NOT answer for `DELETE`, which enforces `<type>:delete`: read `home_deletable` for that. */
@@ -14119,6 +14136,10 @@ export interface operations {
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
                      *           "message_field": null,
+                     *           "message": {
+                     *             "required": false,
+                     *             "attachments": true
+                     *           },
                      *           "display_name": "Email Sorter",
                      *           "description": "Automatically sorts and labels incoming emails",
                      *           "schema_version": "0.1",
@@ -14150,6 +14171,7 @@ export interface operations {
                      *           "icon": null,
                      *           "color": null,
                      *           "message_field": null,
+                     *           "message": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
                      *           "schema_version": "0.1",
@@ -24151,6 +24173,10 @@ export interface operations {
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
                      *             "icon": null,
                      *             "source_kind": null,
+                     *             "message": {
+                     *               "required": false,
+                     *               "attachments": true
+                     *             },
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -24206,6 +24232,7 @@ export interface operations {
                      *             "description": "Google Mail OAuth integration.",
                      *             "icon": "logos:google-gmail",
                      *             "source_kind": "none",
+                     *             "message": null,
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
@@ -26421,6 +26448,7 @@ export interface operations {
                      *             "description": "Sorts and labels incoming email.",
                      *             "takes_input": false,
                      *             "message_field": null,
+                     *             "message": null,
                      *             "inactive_required_integrations": [],
                      *             "published": true,
                      *             "home_writable": false,
@@ -26586,6 +26614,13 @@ export interface operations {
                                 takes_input: boolean;
                                 /** @description The input field of that version that holds what a person says to the agent; null when it names none. */
                                 message_field: string | null;
+                                /** @description The message that version takes, beside its input; null when it takes none. */
+                                message: {
+                                    /** @description Whether a launch without a message is refused. */
+                                    required: boolean;
+                                    /** @description Whether the message may carry files, with or without a text. */
+                                    attachments: boolean;
+                                } | null;
                                 /** @description Ids of the integrations the agent declares `required` that are not active in this space; `[]` when none. Non-empty: a launch here is refused (`409`, `errors[].code: integration_not_active`) until each is activated in this space (`POST /api/spaces/{id}/packages`). Empty does not mean the launch will succeed: connections are judged at launch and by `GET /api/agents/{scope}/{name}/connection-readiness`. Judged on the definition a launch with `version` omitted runs: the latest published version (the rest of the entry describes the draft), or, for an agent with no published version, the draft (`version=draft` is then its only launch), or a system agent's own definition. A launch naming another version may differ. */
                                 inactive_required_integrations: string[];
                                 /** @description True when the agent has a published version (or is a system agent) — run it via `runAgent` with `version` omitted. False means draft-only: omitting `version` answers 404 `no_published_version`. */
@@ -32579,6 +32614,10 @@ export interface operations {
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
                      *           "message_field": null,
+                     *           "message": {
+                     *             "required": false,
+                     *             "attachments": true
+                     *           },
                      *           "display_name": "Email Sorter",
                      *           "description": "Automatically sorts and labels incoming emails",
                      *           "schema_version": "0.1",
@@ -32610,6 +32649,7 @@ export interface operations {
                      *           "icon": null,
                      *           "color": null,
                      *           "message_field": null,
+                     *           "message": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
                      *           "schema_version": "0.1",
@@ -43021,6 +43061,10 @@ export interface operations {
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
                      *             "icon": null,
                      *             "source_kind": null,
+                     *             "message": {
+                     *               "required": false,
+                     *               "attachments": true
+                     *             },
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -43076,6 +43120,7 @@ export interface operations {
                      *             "description": "Google Mail OAuth integration.",
                      *             "icon": "logos:google-gmail",
                      *             "source_kind": "none",
+                     *             "message": null,
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,

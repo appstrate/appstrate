@@ -22,6 +22,7 @@ function pkg(
     description: "",
     icon: null,
     source_kind: null,
+    message: null,
     home_space_id: home,
     home_writable: true,
     home_deletable: true,

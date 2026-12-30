@@ -23,6 +23,7 @@ function integration(
     description: "",
     icon: null,
     source_kind: "none",
+    message: null,
     home_space_id: "spc_home",
     home_writable: true,
     home_deletable: true,

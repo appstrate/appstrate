@@ -188,9 +188,8 @@ const AGENT_PROGRESS_TOOL_RULE =
  */
 const AGENT_CONVERSATION_RULE =
   "\n\n" +
-  'An agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { "dev.appstrate/interaction": { "message_field": "message" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).\n\n' +
-  "Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.\n\n" +
-  "To read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.\n\n" +
+  'An agent people talk to declares that it takes a message, `_meta: { "dev.appstrate/interaction": { "message": { "required": true, "attachments": true } } }`, both members optional: `required` refuses a launch without a message, `attachments` lets a message carry files, with or without a text. An agent that declares none takes no message. The message is no field of `input.schema`, which holds only the parameters the work needs. Any other member there, or another value, is refused (`400 validation_failed`).\n\n' +
+  "Such an agent answers one message per run, and declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the message nor the reply carries earlier answers or a progress state.\n\n" +
   "An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.";
 
 /** `GET /packages/{type}/.../versions` → the standard list envelope of versions. */

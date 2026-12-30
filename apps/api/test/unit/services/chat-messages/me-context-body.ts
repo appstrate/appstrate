@@ -21,6 +21,7 @@ export const fullAgent = (packageId: string, display_name: string) => ({
   description: "",
   takes_input: false,
   message_field: null,
+  message: null,
   inactive_required_integrations: [],
   published: true,
   home_writable: false,

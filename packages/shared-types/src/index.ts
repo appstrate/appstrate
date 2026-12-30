@@ -7,6 +7,7 @@ import {
   type ModelErrorReason,
 } from "@appstrate/core/model-error";
 import type { z } from "zod";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
@@ -777,6 +778,8 @@ export interface AgentListItem extends BasePackageListItem {
   color: string | null;
   /** The input field that holds what a person says, named by its saved manifest: it is made to be talked to. */
   message_field: string | null;
+  /** The message its saved manifest declares it takes; `null` when it takes none. */
+  message: AgentMessageDeclaration | null;
   display_name?: string;
   schema_version?: string;
   author?: string;
@@ -862,6 +865,8 @@ export interface AgentDetail {
      */
     integrations: AgentIntegrationEntry[];
   };
+  /** The message a launch of this definition takes; `null` when it takes none. */
+  message: AgentMessageDeclaration | null;
   /**
    * The agent's single parameter schema plus the per-space layers the
    * launch form needs: `values` are the editor's stored defaults (layer 2 of

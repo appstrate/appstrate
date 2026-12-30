@@ -630,7 +630,7 @@ Most-touched optional variables: `MODULES`, `DATABASE_URL`, `REDIS_URL`, `S3_BUC
 
 ### Integration manifest write rules
 
-Each check of `checkManifest` (`services/package-items/config.ts`), applied when a manifest is created, saved, imported (a bundle's root package included), forked or published. An agent has one check, `findUndeclaredMessageField`: a `message_field` that names no input field.
+Each check of `checkManifest` (`services/package-items/config.ts`), applied when a manifest is created, saved, imported (a bundle's root package included), forked or published. An agent has two checks: `findUndeclaredMessageField`, a `message_field` that names no input field, and `findInvalidInteractionMeta`, a member of `_meta["dev.appstrate/interaction"]` with a value it cannot have. A member of that extension the platform does not know is refused only to the write that brings it or changes it (`validateManifestForRoute`, `validateInlineManifest`): import, publication, restore and fork keep it.
 
 | Check                               | Refuses                                                                                                                                                         |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |

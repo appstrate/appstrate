@@ -900,6 +900,7 @@ async function searchAgentKind({ ctx, spaces, tokens, limit, signal }: SearchCal
     display_name: hit.display_name,
     description: hit.description,
     published: hit.published,
+    message: hit.message,
     ...(spaces ? { granted_in: spaceIds } : {}),
   }));
   return {
@@ -1085,7 +1086,8 @@ function buildDescribeTool(
       "credential (API key, OAuth token), whose scopes must include each. A granted operation " +
       "can still be refused on the record it acts on; that refusal names its reason." +
       (kinds.includes("agent")
-        ? " An `agent`: its launch contract at the definition a launch by you runs (input " +
+        ? " An `agent`: its launch contract at the definition a launch by you runs (the `message` it " +
+          "takes, `null` for none, input " +
           "schema and, in `message_field`, the name of the input field that holds what the user says to " +
           "it, stored values, locked fields, output, declared integrations)" +
           (surface.runs ? " and the `run_with` call that launches it." : ".")

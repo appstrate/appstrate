@@ -22,6 +22,7 @@ import { ScheduledAt } from "../scheduled-at";
 import { AGENT_RUN_PARAMS, counterQuery, latestMemoryDate } from "../../lib/agent-overview";
 import { runRest } from "../../lib/addresses";
 import { linkedSpacePath } from "../../lib/across-spaces";
+import { isConversationAgent } from "../../lib/package-card-item";
 import { agentConfigurationHref } from "../../lib/settings-section-href";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { searchOf } from "../../lib/url-search";
@@ -80,7 +81,7 @@ export function AgentPackageCard({
     <PackageCard
       detail={agentFacts(packageId, detail)}
       availability={detail.availability}
-      conversation={!!detail.message_field}
+      conversation={isConversationAgent(detail)}
     />
   );
 }

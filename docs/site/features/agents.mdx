@@ -131,6 +131,7 @@ The fields the platform reads:
 | `integrations_configuration.<id>`                  | Per-integration selection: `tools`, `scopes`, `auth_key`, `required`, and the [`api_call` limit](/integrations/agent-access#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                      |
 | `skills_configuration.<id>`                        | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it (Preview). Every key must match a declared skill dependency.                                                                                                                                                                    |
 | `icon`, `_meta["dev.appstrate/ui"].color`          | Optional visual identity of the agent in the web app: `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
+| `_meta["dev.appstrate/interaction"].message`       | The [message](#message) the agent takes, beside `input`: `{ "required": true, "attachments": true }`, both optional. It makes it [an agent people talk to](#an-agent-people-talk-to) (Preview). The agent list and detail return it as `message` (`null` without one).                                                                          |
 | `_meta["dev.appstrate/interaction"].message_field` | The name of the input field that holds what a person says to the agent, of any type. It makes it [an agent people talk to](#an-agent-people-talk-to) (Preview). It must be a property of `input.schema`. The agent list and detail return it as `message_field` (`null` without one), and each run keeps the one of the version it executes.    |
 
 The platform validates manifests on every write path.
@@ -175,11 +176,36 @@ curl -X PUT https://your-instance/api/agents/@acme/support-triage/input-settings
 
 Without `agents:read`, run responses do not show the values set by the author, the space, the organization or a schedule. On a run they launched from the dashboard, people still read the fields they filled in themselves; otherwise `input` is `null`.
 
+### Message
+
+An agent may take a message (Preview): what a person says to it for one run, as a text, files or both. It is not an input field: it comes beside the input, and makes the agent [one that people talk to](#an-agent-people-talk-to).
+
+To declare it, open the agent's editor and turn on **Takes a message**, below its icon and colour. Two options then appear under it:
+
+- **Required**: a launch without a message is refused.
+- **Attachments**: the message may carry files, with or without a text. A file alone is a message.
+
+In the manifest, this writes the member `message` of `_meta["dev.appstrate/interaction"]`. An option left out is off, so `"message": {}` is an agent that may receive a text.
+
+```json
+{
+  "_meta": {
+    "dev.appstrate/interaction": { "message": { "required": true, "attachments": true } }
+  }
+}
+```
+
+Nothing else can be set. An agent that needs files of a given type, or a given number of them, declares a file field in its input.
+
+A save that adds a member Appstrate does not know there is refused, with the form to write. An import keeps such a member, without effect, and warns about it. A known member with a value it cannot have is refused everywhere.
+
+Another platform that runs AFPS agents may ignore this part of the manifest, and so run an agent whose message is required without one. The web app says so before you publish such an agent.
+
 #### An agent people talk to
 
 An agent people talk to answers one message per run (Preview). Declare no `output.schema`: the last message of the run is its reply, as text. Launch each following message as a run that [continues the previous one](/features/continuing-runs): it already holds the whole conversation, so the agent needs no field for the earlier answers or for its progress.
 
-**Name its message field** (Preview): the input field that holds what the person says. Open the agent's editor and choose it under **Message field**, below its icon and colour. In the manifest, this writes `_meta["dev.appstrate/interaction"].message_field`. You need the right to edit the agent. Any input field can be chosen: a text, a number, a file. A manifest that names a field the input does not have is refused on save, on import and on publish, with the list of the fields it has.
+**Name its message field** (Preview): the input field that holds what the person says. In the manifest, `_meta["dev.appstrate/interaction"].message_field` names it. Any input field can be chosen: a text, a number, a file. A manifest that names a field the input does not have is refused on save, on import and on publish, with the list of the fields it has.
 
 - The chat and the [Responses API](/api/responses-api) put the person's words in that field, in the version of the agent they run. In the chat, the assistant fills in a file field itself.
 - The agent wears a **Conversation** badge in the agent lists, its page gives **Conversation agent** as its type, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.

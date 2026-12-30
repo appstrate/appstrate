@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import { readAgentMessageField } from "@appstrate/core/validation";
-import { agentAppearancePatch, agentMessageFieldPatch } from "../agent-meta-patch.ts";
+import {
+  agentAppearancePatch,
+  agentMessageFieldPatch,
+  agentMessagePatch,
+} from "../agent-meta-patch.ts";
 
 describe("agentAppearancePatch", () => {
   it("writes a picked icon and nothing else", () => {
@@ -54,6 +59,25 @@ describe("agentAppearancePatch", () => {
       icon: "lucide:bot",
       _meta: { "dev.appstrate/ui": { color: "cyan" } },
     });
+  });
+});
+
+describe("agentMessagePatch", () => {
+  it("writes the declaration core reads, and nothing else", () => {
+    const message = { required: true, attachments: false };
+    const patch = agentMessagePatch({ name: "@acme/writer" }, message);
+    expect(patch).toEqual({
+      _meta: { "dev.appstrate/interaction": { message: { required: true } } },
+    });
+    expect(readAgentMessage(patch)).toEqual(message);
+  });
+
+  it("does not change the manifest it reads", () => {
+    const manifest = { _meta: { "dev.appstrate/interaction": { message: { required: true } } } };
+    const before = structuredClone(manifest);
+    agentMessagePatch(manifest, null);
+    agentMessagePatch(manifest, { required: false, attachments: true });
+    expect(manifest).toStrictEqual(before);
   });
 });
 

@@ -296,7 +296,14 @@ describe("the agent index across spaces", () => {
       (qc) =>
         qc.setQueryData(
           ["agents", "org_1", "across-spaces"],
-          [...AGENTS, { ...AGENTS[0]!, id: "@acme/talks", message_field: "request" }],
+          [
+            ...AGENTS,
+            {
+              ...AGENTS[0]!,
+              id: "@acme/talks",
+              message: { required: false, attachments: false },
+            },
+          ],
         ),
     );
     expect(rowsOf(html)).toHaveLength(1);

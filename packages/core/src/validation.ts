@@ -159,7 +159,10 @@ export type Manifest = {
 /** Appstrate vendor-extension key for an agent's presentation: `color`, read by Appstrate surfaces only. */
 export const AGENT_UI_META_KEY = "dev.appstrate/ui";
 
-/** Appstrate vendor-extension key for how a person talks to an agent: `message_field`. */
+/**
+ * Appstrate vendor-extension key for how a person talks to an agent: `message`
+ * (`@appstrate/core/agent-message`) and `message_field`.
+ */
 export const AGENT_INTERACTION_META_KEY = "dev.appstrate/interaction";
 
 /**

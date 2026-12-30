@@ -8,7 +8,11 @@ import {
 import { ASSIGNABLE_ORG_ROLES } from "@appstrate/shared-types";
 import { STD_RESPONSE_HEADERS } from "../headers.ts";
 import { ASSISTANT_DASHBOARD_ONLY, connectionPinnedContent, problemContent } from "../responses.ts";
-import { APPEARANCE_PROPERTIES, INACTIVE_REQUIRED_INTEGRATIONS } from "../schemas.ts";
+import {
+  AGENT_MESSAGE,
+  APPEARANCE_PROPERTIES,
+  INACTIVE_REQUIRED_INTEGRATIONS,
+} from "../schemas.ts";
 import { NEEDS_RECONNECTION_RECORD_PROPERTIES } from "../needs-reconnection-record.ts";
 import { DEFAULT_PACKAGE_HINT_LIMIT } from "../../services/space-packages.ts";
 import {
@@ -1358,6 +1362,7 @@ export const mePaths = {
                         "description",
                         "takes_input",
                         "message_field",
+                        "message",
                         "inactive_required_integrations",
                         "published",
                         "home_writable",
@@ -1379,6 +1384,11 @@ export const mePaths = {
                           type: ["string", "null"],
                           description:
                             "The input field of that version that holds what a person says to the agent; null when it names none.",
+                        },
+                        message: {
+                          ...AGENT_MESSAGE,
+                          description:
+                            "The message that version takes, beside its input; null when it takes none.",
                         },
                         inactive_required_integrations: INACTIVE_REQUIRED_INTEGRATIONS,
                         published: {
@@ -1534,6 +1544,7 @@ export const mePaths = {
                       description: "Sorts and labels incoming email.",
                       takes_input: false,
                       message_field: null,
+                      message: null,
                       inactive_required_integrations: [],
                       published: true,
                       home_writable: false,

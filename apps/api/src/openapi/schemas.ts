@@ -303,6 +303,24 @@ const AGENT_MESSAGE_FIELD = {
     'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version.',
 };
 
+/** The message an agent's manifest declares, on every surface that describes the agent. */
+export const AGENT_MESSAGE = {
+  type: ["object", "null"],
+  required: ["required", "attachments"],
+  properties: {
+    required: {
+      type: "boolean",
+      description: "Whether a launch without a message is refused.",
+    },
+    attachments: {
+      type: "boolean",
+      description: "Whether the message may carry files, with or without a text.",
+    },
+  },
+  description:
+    'The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta["dev.appstrate/interaction"].message`.',
+};
+
 export const ORG_SETTINGS_PROPERTIES = {
   restrict_package_copy: {
     type: "boolean",
@@ -1475,6 +1493,7 @@ export const schemas = {
       "icon",
       "color",
       "message_field",
+      "message",
       "source",
       "type",
       "running_runs",
@@ -1496,6 +1515,7 @@ export const schemas = {
       message_space_ids: MESSAGE_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
       message_field: AGENT_MESSAGE_FIELD,
+      message: AGENT_MESSAGE,
       display_name: { type: "string" },
       description: { type: "string" },
       schema_version: { type: "string" },
@@ -1615,6 +1635,7 @@ export const schemas = {
       "version",
       "definition",
       "dependencies",
+      "message",
       "input",
       "running_runs",
       "last_run",
@@ -1662,6 +1683,7 @@ export const schemas = {
         format: "date-time",
         description: "Last updated timestamp (user agents only)",
       },
+      message: AGENT_MESSAGE,
       input: {
         // Stated explicitly alongside `allOf`: the branches below are a
         // conjunction on an object, and a reader that stops at the top level
@@ -4027,6 +4049,7 @@ export const schemas = {
         "description",
         "icon",
         "source_kind",
+        "message",
         "home_space_id",
         "home_writable",
         "home_deletable",
@@ -4066,6 +4089,11 @@ export const schemas = {
           enum: ["local", "remote", "none", null],
           description:
             "An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.",
+        },
+        message: {
+          ...AGENT_MESSAGE,
+          description:
+            "The message an agent takes, as its index row carries it (`AgentListItem.message`): `null` when it takes none. Always `null` for a skill or an integration.",
         },
         ...LIBRARY_HOME_PROPERTIES,
         access: {

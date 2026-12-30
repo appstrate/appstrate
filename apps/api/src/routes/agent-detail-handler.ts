@@ -24,6 +24,7 @@ import {
   readSettingLevels,
 } from "../services/package-settings.ts";
 import { resolveRunTimeout } from "../services/run-limits.ts";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
 import { parseScopedName } from "@appstrate/core/naming";
@@ -276,6 +277,7 @@ export async function buildAgentDetailDto(
     // Launch disabled.
     definition,
     dependencies,
+    message: readAgentMessage(m),
     // The agent's ONE parameter schema, plus the per-space layers the
     // launch form needs: `values` are the editor's stored defaults and
     // `locked_fields` the fields it froze (not asked at launch, not
