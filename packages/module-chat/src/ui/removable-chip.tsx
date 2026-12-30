@@ -3,7 +3,8 @@
 /**
  * A composer setting that departs from the default, shown as a chip whose X restores the default.
  * With `open`, the chip's body is itself a button (it reopens the setting's picker). Inside a
- * chip row (`data-chip-row`), the X hands the focus on to its neighbour as the chip leaves.
+ * chip row (`data-chip-row`), the X hands the focus on to its neighbour as the chip leaves. A
+ * narrow composer, one line, has no room for it: the tools panel names the setting.
  */
 
 import type { ComponentProps, ReactNode } from "react";
@@ -48,7 +49,7 @@ export function RemovableChip({
       data-removable-chip=""
       className={cn(
         badgeVariants({ variant: "secondary" }),
-        "text-muted-foreground desktop-pointer:h-7 h-10 max-w-56 min-w-0 shrink gap-1.5 py-0 pl-2.5 font-normal",
+        "text-muted-foreground desktop-pointer:h-7 h-10 max-w-56 min-w-0 shrink gap-1.5 py-0 pl-2.5 font-normal @max-md/composer:hidden",
         onRemove ? "desktop-pointer:pr-1 pr-0" : "pr-2.5",
         NOTE_TEXT_CLASS,
         ICON,

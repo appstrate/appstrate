@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useEffectEvent, useRef } from "react";
 import { useStore } from "zustand";
-import { isFocusInSidePanel, shouldAutofocusComposer } from "@appstrate/module-chat/composer-focus";
+import { isFocusInSidePanel, shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
 import { ThreadConversationContext, useThreadDrafts } from "./thread-drafts";
 
 /**

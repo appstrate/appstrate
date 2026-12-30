@@ -15,7 +15,7 @@ import {
 } from "@appstrate/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { shouldAutofocusComposer } from "@appstrate/module-chat/composer-focus";
+import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
 import { RecipientLineSkeleton } from "../../components/loading-skeletons";
 import { PackageIcon } from "../../components/package-icon";
 import { RetryAlert } from "../../components/retry-alert";

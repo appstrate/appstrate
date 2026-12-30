@@ -20,7 +20,7 @@ function Page({ modelLabel }: { modelLabel?: string }) {
     <QueryClientProvider client={new QueryClient()}>
       <ChatHostProvider value={{ ...testHost(), modelLabel }}>
         <ThreadRuntime messages={[]}>
-          <Thread messageQueue={createMessageQueue()} />
+          <Thread draftKey="new" messageQueue={createMessageQueue()} />
         </ThreadRuntime>
       </ChatHostProvider>
     </QueryClientProvider>

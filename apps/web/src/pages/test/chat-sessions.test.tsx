@@ -16,6 +16,7 @@ import {
 } from "../../../../../packages/module-chat/src/ui/runtime-context.ts";
 import { FileAttachment } from "../../../../../packages/module-chat/src/ui/file-attachment.tsx";
 import { ChatRunBlock } from "../../../../../packages/module-chat/src/ui/chat-run.tsx";
+import { testDrafts } from "../../../../../packages/module-chat/test/test-host.ts";
 import { runCallOf } from "@appstrate/ui/transcript/run-call";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { render } from "../../test/render.tsx";
@@ -162,6 +163,7 @@ function hostWith(granted: string[]): ChatHost {
     orgHref: (rest) => `/o/acme/${rest}`,
     assistantSettings: null,
     useSpaceLabelOf: () => () => undefined,
+    ...testDrafts(),
   };
 }
 

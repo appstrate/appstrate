@@ -4,7 +4,7 @@
 // module package (`@appstrate/module-chat/ui`); this wrapper is the ONLY place
 // the shell imports the module, and it injects everything the module needs:
 // scoping headers, navigation, the file services (preview, authenticated
-// download, authenticated image preview, staged upload) and the translator.
+// download, authenticated image preview), the page's drafts and uploads, and the translator.
 // Lazy-loaded behind `features.chat`. The shell around it is the app's layout,
 // shared with Studio and kept mounted across a product switch; the chat's own
 // part of it, the conversation list, is `chat-sidebar.tsx` (the only other
@@ -20,6 +20,7 @@ import {
   ChatPage,
   ChatTransportProvider,
   ConversationNotFound,
+  NEW_DRAFT_KEY,
   SelectConversationProvider,
   type AttachTarget,
   type NewMessage,
@@ -49,7 +50,7 @@ import { ResourceErrorState } from "../../components/page-states";
 import { ChatConversationSkeleton } from "../../components/loading-skeletons";
 import { formatBytes } from "../../lib/format-bytes";
 import { useViewAs } from "../../stores/view-as-store";
-import { useUploadInSpace } from "../../hooks/use-upload";
+import { drafts, uploads } from "../../stores/composer-drafts";
 import {
   INITIAL_CONVERSATION_SIDEBAR_STATE,
   conversationSidebarReducer,
@@ -223,6 +224,8 @@ export function ChatModulePage() {
     },
     [navigate, chat, markStarted],
   );
+  // Every file attached from the computer goes to the caller's own personal space.
+  const { spaceId: personalSpaceId, failed: spacesFailed } = useOwnPersonalSpaceId();
   const chooseRecipient = (
     agent: { packageId: string; spaceId: string } | null,
     message: NewMessage,
@@ -231,6 +234,15 @@ export function ChatModulePage() {
       agent && space ? studio(chatAgentRest(agent.packageId, agent.spaceId, space)) : chat();
     if (to === here) return;
     dispatchSidebar({ type: "conversation-change" });
+    drafts.end(NEW_DRAFT_KEY);
+    // An agent's box takes what is carried to it itself.
+    if (!agent) {
+      drafts.write(NEW_DRAFT_KEY, message.text, null);
+      const files = message.files.map((file) =>
+        drafts.add(NEW_DRAFT_KEY, file, { place: null, after: null }),
+      );
+      if (personalSpaceId) drafts.addTo(NEW_DRAFT_KEY, personalSpaceId, files);
+    }
     writeTo(to, message);
   };
   const { lineFor, step: recipientStep } = useRecipientChoice({
@@ -238,10 +250,12 @@ export function ChatModulePage() {
     arrived: carried !== null,
     onChoose: chooseRecipient,
   });
-  const newMessage = useMemo<NewMessage>(
-    () => carried ?? { text: readChatDraft(location.state) ?? "", files: [] },
-    [carried, location.state],
-  );
+  // A text prepared elsewhere for a new conversation; its history entry may be reached again.
+  const prepared = readChatDraft(location.state);
+  useEffect(() => {
+    if (prepared && !drafts.get(NEW_DRAFT_KEY).text.includes(prepared))
+      drafts.put(NEW_DRAFT_KEY, { text: prepared });
+  }, [prepared]);
   const agentConversations = useAgentConversations();
   const agentName = useConversationAgentName();
   // What the chat may do is judged over the spaces it acts in, not the working one.
@@ -249,8 +263,6 @@ export function ChatModulePage() {
   // A call's grant is judged in the space the call acted in.
   const canIn = useRowSpaceGrants();
   const actingSpaceIds = useChatActingSpaceIds();
-  // Every file attached from the computer goes to the caller's own personal space.
-  const { spaceId: personalSpaceId, failed: spacesFailed } = useOwnPersonalSpaceId();
   // A role preview holds no personal space: attaching is unavailable for good, not loading.
   const previewing = useViewAs() !== null;
   const attachTarget = useMemo<AttachTarget>(
@@ -324,9 +336,6 @@ export function ChatModulePage() {
     [reachableLink, studio],
   );
   const packageHref = useReachablePackageLink();
-  // The very same uploader every SchemaForm file field uses — including its
-  // refresh of the org storage gauge — into the space the chat names for each file.
-  const uploadFile = useUploadInSpace();
   const queryClient = useQueryClient();
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
@@ -460,7 +469,6 @@ export function ChatModulePage() {
               transport={transport}
               conversationId={conversationId ?? null}
               newConversationId={assistantId}
-              initialDraft={newMessage}
               recipient={lineFor(null)}
               onConversationChange={onConversationChange}
               composerBand={runningAgents}
@@ -469,7 +477,8 @@ export function ChatModulePage() {
               replyTrace={replyTrace}
               useFileImageSrc={useFileImageSrc}
               useConversationFiles={useReplyFiles}
-              uploadFile={uploadFile}
+              drafts={drafts}
+              uploads={uploads}
               t={translate}
               can={can}
               canIn={canIn}

@@ -2,12 +2,12 @@
 
 import { describe, expect, it } from "bun:test";
 import {
-  canQueueDraft,
   createMessageQueue,
   draftInQueue,
   flushDecision,
   joinQueued,
   queuedAgain,
+  waitsForReply,
 } from "../src/ui/message-queue.ts";
 
 const AGENT = ":agent[Report]{name=run-report} for Q3";
@@ -130,24 +130,16 @@ describe("draftInQueue", () => {
   });
 });
 
-describe("canQueueDraft", () => {
-  const draft = { running: true, text: "more", hasAttachments: false };
-
-  it("queues the text typed while a turn runs", () => {
-    expect(canQueueDraft(draft)).toBe(true);
+describe("waitsForReply", () => {
+  it("keeps a draft with a file, or that names an agent, until the turn ends", () => {
+    expect(waitsForReply({ text: "lis", hasFiles: true })).toBe(true);
+    expect(waitsForReply({ text: AGENT, hasFiles: false })).toBe(true);
   });
 
-  it("does not queue a draft that names an agent: no launch waits in a queue", () => {
-    expect(canQueueDraft({ ...draft, text: AGENT })).toBe(false);
-  });
-
-  it("queues a draft that names a skill: it is pinned when the queue is sent", () => {
-    expect(canQueueDraft({ ...draft, text: "use :skill[tone]{name=@acme/tone}" })).toBe(true);
-  });
-
-  it("does not queue blank text, files, or outside a running turn", () => {
-    expect(canQueueDraft({ ...draft, text: "  " })).toBe(false);
-    expect(canQueueDraft({ ...draft, hasAttachments: true })).toBe(false);
-    expect(canQueueDraft({ ...draft, running: false })).toBe(false);
+  it("lets a text queue, one that names a skill too: it is pinned when the queue is sent", () => {
+    expect(waitsForReply({ text: "more", hasFiles: false })).toBe(false);
+    expect(waitsForReply({ text: "use :skill[tone]{name=@acme/tone}", hasFiles: false })).toBe(
+      false,
+    );
   });
 });

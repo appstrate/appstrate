@@ -18,8 +18,9 @@ import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { askedQuestions, type AskedQuestion, type QuestionAnswer } from "@appstrate/core/question";
 import { chatSourceOf, questionIn } from "./chat-thread.ts";
-import { ownWords, useConversationPath, useDraftKeptWhenGone } from "./conversation-path.ts";
+import { ownWords, useConversationPath, useMessageLeft } from "./conversation-path.ts";
 import { useConversationTurnCan } from "./conversation-scope.ts";
+import { focusThreadComposer } from "./focus-composer.ts";
 import { RefusalAlert } from "./message-error.tsx";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { useChatHost } from "./runtime-context.ts";
@@ -77,15 +78,15 @@ export function QuestionCard({
     sent.current = false;
     if (asks || given) return;
     const words = getWords();
-    if (words) keepDraft(words);
+    if (words) keepDraft({ text: words });
     const focused = document.activeElement;
     if (focused !== document.body && !card.current?.contains(focused)) return;
     card.current?.focus({ preventScroll: true });
+    if (words) focusThreadComposer(card.current);
   }, [asks, getWords, keepDraft]);
-  const getAsks = useLatest(asks);
-  useDraftKeptWhenGone(
-    React.useCallback(() => (getAsks() ? getWords() : null), [getAsks, getWords]),
-  );
+  useMessageLeft((gone) => {
+    if (gone && asks) keepDraft({ text: ownWords(drafts) });
+  });
 
   // A thread at its bottom shows the question it now ends on from its head.
   const { showHead } = React.useContext(PlaceContext);
@@ -127,6 +128,7 @@ export function QuestionCard({
           answer({ type: "agent_answer", runId, agent: agent ?? "", questions, reply });
           // The control that held the focus is out of use from now on.
           card.current?.focus({ preventScroll: true });
+          focusThreadComposer(card.current);
         }}
         note={
           agent !== undefined && (

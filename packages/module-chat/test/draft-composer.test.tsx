@@ -218,6 +218,14 @@ describe("the field over a draft of the page", () => {
     expect(drafts.get("a").text).toBe("au revoir!");
   });
 
+  it("stands after what the page writes in an empty field", async () => {
+    await show("a");
+    await act(async () => caretTo(0));
+    await act(async () => drafts.put("a", { text: "à demain" }));
+    await act(async () => type("!"));
+    expect(drafts.get("a").text).toBe("à demain!");
+  });
+
   it("keeps it beside a chip and on an empty line too", async () => {
     const text = `à ${CHIP}${CHIP} et\n\n${CHIP}`;
     /** Where the caret may stand: in a line, before one of its children, or in a text. */

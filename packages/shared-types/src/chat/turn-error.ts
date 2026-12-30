@@ -117,19 +117,17 @@ export function problemRequestId(value: unknown): string | undefined {
   return turnRefusalOf(value)?.requestId;
 }
 
+const REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 401, 402, 403, 409]);
+
 /**
  * The refusal code a refused send carries, if it is one. Its `code` is the stable,
  * machine-readable half of the contract; its `detail` is English prose for API consumers and is
  * never shown in a localized UI, so the caller picks its own sentence.
  *
- * Only a REFUSAL carries a code worth displaying: 401/402/403/409 mean "you must act". Any other
- * status (a module failing closed with a 500) describes an internal fault the user can do nothing
- * about.
+ * Only a REFUSAL carries a code worth displaying: these statuses mean "you must act". Any other
+ * (a module failing closed with a 500) describes an internal fault the user can do nothing about.
  */
 export function refusalCode(value: unknown): string | undefined {
   const refusal = turnRefusalOf(value);
-  if (!refusal) return undefined;
-  const { status, code } = refusal;
-  if (status !== 401 && status !== 402 && status !== 403 && status !== 409) return undefined;
-  return code;
+  return refusal && REFUSAL_STATUSES.has(refusal.status) ? refusal.code : undefined;
 }

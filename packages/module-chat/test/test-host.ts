@@ -2,9 +2,19 @@
 
 /** The `ChatHost` and `ConversationScope` seams, faked for a render, and a row of the list. */
 
+import { createDrafts } from "@appstrate/ui/composer/drafts";
+import { createUploads, type Upload } from "@appstrate/ui/composer/uploads";
 import type { ConversationScope } from "../src/ui/conversation-scope.ts";
 import type { AgentConversations, ChatHost } from "../src/ui/runtime-context.ts";
 import type { AgentConversationRow, SessionSummary } from "../src/ui/sessions.ts";
+
+const noUpload: Upload = () => Promise.reject(new Error("not uploaded here"));
+
+/** The drafts and the uploads of a page. */
+export function testDrafts(upload = noUpload, lifeMs = 3_600_000) {
+  const uploads = createUploads({ upload, lifeMs });
+  return { uploads, drafts: createDrafts(uploads) };
+}
 
 /** A host granting everything, acting nowhere, keys echoed: `overrides` set what a test reads. */
 export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
@@ -40,6 +50,7 @@ export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
     orgHref: (rest) => `/o/acme/${rest}`,
     assistantSettings: null,
     useSpaceLabelOf: () => () => undefined,
+    ...testDrafts(),
     ...overrides,
   };
 }

@@ -164,7 +164,7 @@ test("a refused edit keeps what was typed, and a message gone in another tab han
   await expect(page.getByText("Lu.")).toBeVisible();
 
   // Taken out, it does not come back with the next refusal.
-  await edit.getByRole("button", { name: "Retirer la pièce jointe" }).click();
+  await edit.getByRole("button", { name: "Retirer contrat.pdf" }).click();
   await edit.getByRole("button", { name: "Envoyer" }).click();
   await expect.poll(() => chat.sends.length).toBe(2);
   await expect(edit.getByRole("alert")).toBeVisible();

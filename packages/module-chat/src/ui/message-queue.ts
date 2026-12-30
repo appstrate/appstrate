@@ -11,6 +11,8 @@
  */
 
 import type { AppendMessage } from "@assistant-ui/react";
+import type { StoredFile } from "@appstrate/ui/composer/drafts";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 import { namesAgent } from "./directive-send.ts";
 
 export interface QueuedMessage {
@@ -19,17 +21,22 @@ export interface QueuedMessage {
   readonly append?: Pick<AppendMessage, "content" | "attachments" | "metadata">;
 }
 
-/** What a message says, its files aside: one paragraph per text. */
-export function textOfMessage({ content }: Pick<AppendMessage, "content">): string {
-  return joinQueued(content.flatMap((part) => (part.type === "text" ? [part.text] : [])));
-}
+/** What a message holds, to be written again. */
+export const draftOf = (parts: readonly UserPart[]) => ({
+  text: joinQueued(parts.flatMap((part) => (part.type === "text" ? [part.content] : []))),
+  files: parts.flatMap((part): StoredFile[] =>
+    part.type === "file"
+      ? [{ uri: part.uri, name: part.name ?? "", type: part.mime_type, size: 0 }]
+      : [],
+  ),
+});
 
 export function queuedAgain({
   content,
   attachments,
   metadata,
 }: Pick<AppendMessage, "content" | "attachments" | "metadata">): QueuedMessage {
-  const text = textOfMessage({ content });
+  const text = joinQueued(content.flatMap((part) => (part.type === "text" ? [part.text] : [])));
   const textAlone =
     (attachments ?? []).length === 0 && Object.keys(metadata?.custom ?? {}).length === 0;
   return textAlone ? { text } : { text, append: { content, attachments, metadata } };
@@ -55,16 +62,9 @@ export function draftInQueue(items: readonly QueuedMessage[], draft: string): st
   return joinQueued([...joined.map((item) => item.text), draft]);
 }
 
-/** Whether the draft can join the queue: a turn runs, text alone, no agent launch (none waits in a queue). */
-export function canQueueDraft(input: {
-  running: boolean;
-  text: string;
-  hasAttachments: boolean;
-}): boolean {
-  return (
-    input.running && !input.hasAttachments && input.text.trim() !== "" && !namesAgent(input.text)
-  );
-}
+/** Whether a draft written while a turn runs cannot join the queue, which takes no file and launches no agent. */
+export const waitsForReply = ({ text, hasFiles }: { text: string; hasFiles: boolean }) =>
+  hasFiles || namesAgent(text);
 
 export type FlushDecision = "send" | "hold" | "none";
 

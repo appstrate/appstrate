@@ -5,21 +5,19 @@
  * draws. Apart from it so it is tested without a DOM.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  useExternalStoreRuntime,
-  type AppendMessage,
-  type AssistantRuntime,
-} from "@assistant-ui/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
+import { isWritten } from "@appstrate/ui/composer/drafts";
+import type { Uploads } from "@appstrate/ui/composer/uploads";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLatest } from "./use-latest.ts";
 import { recordUploadResolutions } from "./upload.ts";
-import { createMessageQueue, queuedAgain, textOfMessage } from "./message-queue.ts";
+import { createMessageQueue, draftOf, queuedAgain } from "./message-queue.ts";
 import { useChatHost } from "./runtime-context.ts";
-import type { ChatTransport, SelectConversation, UploadFile } from "./runtime-context.ts";
+import type { ChatTransport, SelectConversation } from "./runtime-context.ts";
 import {
   assistantOnly,
   patchSessionsCache,
@@ -63,7 +61,6 @@ import type { ConversationModel } from "./use-conversation-model.ts";
 import { getContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useOffersContextAllSpaces } from "./composer-panel.ts";
 import { getInlineRunModelEnabled } from "./inline-run-model-store.ts";
-import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
 import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
 import type { ConversationSkillsState } from "./use-conversation-skills.ts";
 
@@ -108,13 +105,27 @@ async function afterTurnInFlight<T>(send: () => Promise<T>): Promise<T> {
 const namesOf = (parts: readonly UserPart[]) =>
   JSON.stringify(parts.flatMap((part) => (part.type === "file" ? [part.name] : [])));
 
+/** `append` with addresses that serve now: it may have waited since its files were uploaded. */
+async function withLiveFiles(append: AppendMessage, live: Uploads["live"]): Promise<AppendMessage> {
+  const attachments = (append.attachments ?? []).map(async (attachment) => ({
+    ...attachment,
+    content: await Promise.all(
+      attachment.content.map(async (part) =>
+        part.type === "file" ? { ...part, data: await live(part.data) } : part,
+      ),
+    ),
+  }));
+  return { ...append, attachments: await Promise.all(attachments) };
+}
+
+/** The page's draft of a conversation that holds nothing yet. */
+export const NEW_DRAFT_KEY = "new";
+
 export interface ConversationRuntimeProps {
   id: string;
   transport?: ChatTransport;
   isPersisted: boolean;
   onConversationChange?: SelectConversation;
-  /** The host's uploader, which the conversation's attachment adapter stages files through. */
-  uploadFile: UploadFile;
   /** The messages on screen that have several versions. */
   versions: readonly MessageVersions[];
   /** Server session row `generating`, from the list or the conversation; `undefined` = no row. */
@@ -138,7 +149,6 @@ export function useConversationRuntime({
   onCreated,
   isPersisted,
   onConversationChange,
-  uploadFile,
   serverGenerating,
   versions,
   turnSkills,
@@ -146,21 +156,9 @@ export function useConversationRuntime({
   getCreation,
 }: ConversationRuntimeProps) {
   const queryClient = useQueryClient();
-  const { t, attachTarget } = useChatHost();
+  const { drafts, uploads } = useChatHost();
   const scope = useConversationScope();
   const { takeForTurn } = turnSkills;
-  // Picked files are staged through the HOST uploader, into the caller's personal space, as
-  // `upload://` parts the server materializes into files of the conversation.
-  const getAttachTarget = useLatest(attachTarget);
-  const attachments = useMemo(
-    () =>
-      createChatAttachmentAdapter({
-        upload: uploadFile,
-        t,
-        attachTarget: getAttachTarget,
-      }),
-    [uploadFile, t, getAttachTarget],
-  );
   const listOrgId = transport?.orgId;
   const filterSpaceId = transport?.spaceId ?? null;
   // Read when the turn starts (the row it creates), not a reason to re-run the effect below.
@@ -244,11 +242,10 @@ export function useConversationRuntime({
   useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
 
   const [messageQueue] = useState(createMessageQueue);
-  // An edited message's draft was handed to the composer: said there until the next send.
+  // What was written in a place the thread left was handed to the composer: said there until the next send.
   const [draftKept, setDraftKept] = useState(false);
-  // Read by callbacks the runtime itself is given.
-  const runtimeRef = useRef<AssistantRuntime | null>(null);
-  const getRuntime = useCallback(() => runtimeRef.current, []);
+  const [draftKey, setDraftKey] = useState(isPersisted ? id : NEW_DRAFT_KEY);
+  const getDraftKey = useLatest(draftKey);
   // The turns on their way to the server: one send each at a time.
   const delivering = useRef(new Set<string>());
   const getPending = useLatest(pending);
@@ -274,28 +271,31 @@ export function useConversationRuntime({
   }, [reload, readVersions]);
 
   const keepDraft = useCallback<ConversationPathActions["keepDraft"]>(
-    ({ text, attachments }) => {
-      const composer = getRuntime()?.thread.composer;
-      const files = attachments.map(({ id: uri, name }) => ({
-        type: "file" as const,
-        uri,
-        mime_type: "",
-        name,
-      }));
-      const parts = [{ type: "text" as const, content: text }, ...files];
+    (kept) => {
+      const from = "from" in kept ? kept.from : `kept:${id}`;
+      if ("text" in kept) drafts.put(from, kept);
+      const draft = drafts.get(from);
+      if (!isWritten(draft)) return drafts.end(from);
+      const parts: UserPart[] = [
+        { type: "text", content: draft.text },
+        ...draft.files.map(({ source: { name, type } }) => ({
+          type: "file" as const,
+          uri: "",
+          mime_type: type,
+          name,
+        })),
+      ];
       // The thread left the message because this very text took its place, with these very files.
       const names = namesOf(parts);
       const same = getEntries().filter(
         (entry) =>
           entry.kind === "message" && entry.role === "user" && namesOf(entry.parts) === names,
       );
-      if (!composer || storedEntryOfTurn(same, parts, new Set()) !== null) return;
-      // Beside what the composer already holds.
-      composer.setText([composer.getState().text, text].filter((part) => part.trim()).join("\n\n"));
-      for (const attachment of attachments) void composer.addAttachment(attachment).catch(() => {});
+      if (storedEntryOfTurn(same, parts, new Set()) !== null) return drafts.end(from);
+      drafts.move(from, getDraftKey());
       setDraftKept(true);
     },
-    [getRuntime, getEntries],
+    [id, drafts, getDraftKey, getEntries],
   );
 
   const dismiss = useCallback(
@@ -332,7 +332,7 @@ export function useConversationRuntime({
     ({ content }: SentTurn) => {
       const words =
         content.answer && "answers" in content.answer && ownWords(content.answer.answers);
-      if (words) keepDraft(words);
+      if (words) keepDraft({ text: words });
     },
     [keepDraft],
   );
@@ -340,8 +340,9 @@ export function useConversationRuntime({
   // Sends `turn` (already pending), as a fresh send would be computed now. With `reconcile`, the
   // stored transcript is read first: a send whose answer was lost may be stored.
   const deliver = useCallback(
-    async (turn: SentTurn, reconcile: boolean) => {
-      const { localId } = turn;
+    async (given: SentTurn, reconcile: boolean) => {
+      const { localId } = given;
+      let turn = given;
       const current = getTransport();
       // A turn needs the organization's route: without the host's transport there is nowhere to send it.
       if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
@@ -379,6 +380,15 @@ export function useConversationRuntime({
             accept(localId, storedId, creating);
             return;
           }
+        }
+        if (turn.append?.attachments?.length) {
+          const append = await withLiveFiles(turn.append, uploads.live);
+          const { message, parts } = submittedTurnOf(append, localId);
+          turn = { ...turn, append, parts, content: { message } };
+          const renewed = { append, parts, content: turn.content };
+          setPending((previous) =>
+            previous.map((held) => (held.localId === localId ? { ...held, ...renewed } : held)),
+          );
         }
         const send = () =>
           sendTurn(
@@ -428,6 +438,8 @@ export function useConversationRuntime({
           previous.map((held) => (held.localId === localId ? { ...held, refusal } : held)),
         );
         if (settledBy(refusal)) giveBack(turn);
+        // As it is, it would be refused again: the box holds it, to be shortened. An edit has its own.
+        if (code === "message_too_large" && queues) drafts.put(getDraftKey(), draftOf(turn.parts));
         if (code === "chat_head_moved") readPath();
         // The row still says what this send marked it (the effect below).
         void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
@@ -457,6 +469,9 @@ export function useConversationRuntime({
       readUpTo,
       readVersions,
       readPath,
+      uploads,
+      drafts,
+      getDraftKey,
     ],
   );
 
@@ -474,9 +489,14 @@ export function useConversationRuntime({
         turn,
       ]);
       setDraftKept(false);
+      // One draw for both: between the two the field would show another draft, and lose its caret.
+      if (getDraftKey() === NEW_DRAFT_KEY) {
+        drafts.move(NEW_DRAFT_KEY, id);
+        setDraftKey(id);
+      }
       await deliver(turn, false);
     },
-    [getEntries, deliver],
+    [getEntries, deliver, getDraftKey, drafts, id],
   );
 
   const onNew = useCallback(
@@ -492,16 +512,12 @@ export function useConversationRuntime({
   const onEdit = useCallback(
     async (append: AppendMessage) => {
       const edited = getMessages().find((message) => message.id === append.sourceId);
-      if (edited?.role !== "user" || edited.turnId === null) {
-        // Its files were on their way when the thread left it.
-        keepDraft({ text: textOfMessage(append), attachments: append.attachments ?? [] });
-        return;
-      }
+      if (edited?.role !== "user" || edited.turnId === null) return;
       const localId = crypto.randomUUID();
       const { message, parts } = submittedTurnOf(append, localId);
       await send({ localId, parts, replaces: edited.turnId, content: { message }, append });
     },
-    [getMessages, send, keepDraft],
+    [getMessages, send],
   );
 
   const tryAgain = useCallback(
@@ -629,11 +645,7 @@ export function useConversationRuntime({
     onNew,
     onEdit,
     onCancel,
-    adapters: { attachments },
   });
-  useLayoutEffect(() => {
-    runtimeRef.current = runtime;
-  }, [runtime]);
   const asked = questionsWaiting(messages);
   const path = useMemo(
     (): ConversationPathActions => ({
@@ -668,5 +680,5 @@ export function useConversationRuntime({
       didSince,
     ],
   );
-  return { runtime, messageQueue, path };
+  return { runtime, messageQueue, path, draftKey };
 }

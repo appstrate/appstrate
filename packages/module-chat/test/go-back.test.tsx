@@ -2,16 +2,17 @@
 
 /**
  * Going back in a conversation, by the requests each gesture makes and what the thread shows of
- * them: the runtime is the page's own (`use-conversation-runtime.ts`), mounted without its DOM over
- * a scripted server.
+ * them: the runtime is the page's own (`use-conversation-runtime.ts`), over a scripted server.
  */
 
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { act } from "react";
-import { ThreadPrimitive, useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/react";
+import { ThreadPrimitive, useAuiState } from "@assistant-ui/react";
 import { QueryClient } from "@tanstack/react-query";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
+import { elementsOf, propsOf } from "../../ui/test/plain-document.ts";
 import {
   answerIn,
   chatSourceOf,
@@ -20,8 +21,9 @@ import {
 } from "../src/ui/chat-thread.ts";
 import type { ChatHost } from "../src/ui/runtime-context.ts";
 import { sessionQueryKey } from "../src/ui/sessions.ts";
-import { useMessageEdit } from "../src/ui/use-message-edit.ts";
-import { CHAT, SESSION, conversationHarness, type Page } from "./conversation-fixture.tsx";
+import { UserMessage } from "../src/ui/thread.tsx";
+import { editDraftKey } from "../src/ui/use-message-edit.ts";
+import { CHAT, SESSION, conversationHarness } from "./conversation-fixture.tsx";
 import {
   answerEntry,
   askingRunResponse,
@@ -38,6 +40,10 @@ import {
 import { sessionRow } from "./test-host.ts";
 
 const openConversation = conversationHarness();
+beforeAll(() => {
+  const media = { matches: false, addEventListener() {}, removeEventListener() {} };
+  Object.assign(window, { matchMedia: () => media });
+});
 const HEAD = `${CHAT}/sessions/${SESSION}/head`;
 
 const FILE_PART = {
@@ -46,16 +52,7 @@ const FILE_PART = {
   mime_type: "application/pdf",
   name: "contrat.pdf",
 };
-const picked: CompleteAttachment = {
-  id: "att_1",
-  type: "document",
-  name: "devis.pdf",
-  contentType: "application/pdf",
-  status: { type: "complete" },
-  content: [
-    { type: "file", data: "upload://upl_1", mimeType: "application/pdf", filename: "devis.pdf" },
-  ],
-};
+const PICKED = { uri: "upload://upl_1", name: "devis.pdf", type: "application/pdf", size: 1 };
 
 const first = inTurn(
   "trn_1",
@@ -85,9 +82,13 @@ const accepted =
   () =>
     Response.json({ turn_id: "trn_new", user_entry_id: entry, uploads: [] }, { status: 202 });
 
-interface OpenEditor {
-  open: () => void;
-  composer: () => ReturnType<Page["aui"]["composer"]>;
+function OwnMessage() {
+  const { turnId } = useAuiState((s) => chatSourceOf(s.message)) as UserThreadMessage;
+  return (
+    <div data-turn={turnId}>
+      <UserMessage />
+    </div>
+  );
 }
 
 /** The conversation open on `entries`; `answers` are the server's to its sends and switches, in order. */
@@ -115,15 +116,6 @@ async function openAs(
     });
     return (answers.shift() ?? accepted())();
   };
-  /** The person's messages as the thread edits them, by the message each one opens. */
-  const editors = new Map<string | null, OpenEditor>();
-  function OwnMessage() {
-    const aui = useAui();
-    const source = useAuiState((s) => chatSourceOf(s.message)) as UserThreadMessage;
-    const { open: openEdit } = useMessageEdit(source.refused);
-    editors.set(source.turnId, { open: openEdit, composer: () => aui.composer() });
-    return null;
-  }
   const conversation = await openConversation({
     entries,
     answer,
@@ -134,20 +126,40 @@ async function openAs(
       return new Promise((resolve) => (endReload = resolve));
     },
     children: () => (
-      <ThreadPrimitive.Messages
-        components={{ UserMessage: OwnMessage, AssistantMessage: () => null }}
-      />
+      <TranscriptTextContext value={{ t: (key) => key, locale: "fr" }}>
+        <ThreadPrimitive.Messages
+          components={{ UserMessage: OwnMessage, AssistantMessage: () => null }}
+        />
+      </TranscriptTextContext>
     ),
   });
-  const { sources } = conversation;
+  const { sources, drafts } = conversation;
   return {
     ...conversation,
     requests,
     reloads,
+    /** The message `turnId`, edited in its place. */
     editor: (turnId: string) => {
-      const { open, composer } = editors.get(turnId)!;
-      const { isEditing, text, attachments } = composer().getState();
-      return { open, composer: composer(), isEditing, text, files: attachments.map((a) => a.name) };
+      const key = editDraftKey(turnId);
+      const drawn = () =>
+        elementsOf(
+          elementsOf(conversation.at).find((node) => node.attributes.get("data-turn") === turnId)!,
+        );
+      const form = () => drawn().find(({ tagName }) => tagName === "FORM");
+      const { text, files } = drafts.get(key);
+      return {
+        text,
+        files: files.map(({ source }) => source.name),
+        isEditing: form() !== undefined,
+        open: () =>
+          propsOf(
+            drawn().find((node) => node.attributes.get("aria-label") === "version.edit")!,
+          ).onClick(),
+        write: (words: string) => drafts.write(key, words, null),
+        attach: () => drafts.put(key, { text: "", files: [PICKED] }),
+        remove: (index: number) => drafts.remove(key, files[index]!.id),
+        send: () => propsOf(form()!).onSubmit({ preventDefault() {} }),
+      };
     },
     detail: () => queryClient.getQueryData<Record<string, unknown>>(key),
     users: () => sources().filter((m): m is UserThreadMessage => m.role === "user"),
@@ -169,16 +181,12 @@ const open = (
 ) => openAs({}, entries, ...answers);
 type Open = Awaited<ReturnType<typeof open>>;
 
-/** Edits the message at `index` to `text`, `change`d in its editor as the person would. */
-const edit = (c: Open, index: number, text: string, change?: (composer: Editor) => void) =>
-  c.act(() => {
-    const composer = c.page.runtime.thread.getMessageByIndex(index).composer;
-    composer.beginEdit();
-    composer.setText(text);
-    change?.(composer);
-    composer.send();
-  });
-type Editor = ReturnType<Page["runtime"]["thread"]["getMessageByIndex"]>["composer"];
+/** Edits the message `turnId` to `text`. */
+const edit = async (c: Open, turnId: string, text: string) => {
+  await c.act(() => c.editor(turnId).open());
+  await c.act(() => c.editor(turnId).write(text));
+  await c.act(() => c.editor(turnId).send());
+};
 
 const partsOf = (request: Open["requests"][number]) =>
   (request.body.message as { parts: Record<string, unknown>[] }).parts;
@@ -216,7 +224,7 @@ describe("the message a send follows", () => {
 describe("editing a message", () => {
   it("sends another version with its files, and what followed it leaves the thread", async () => {
     const c = await open([...first, ...second]);
-    await edit(c, 0, "relis-le");
+    await edit(c, "trn_1", "relis-le");
     const [sent] = c.requests;
     expect(sent!.body).toMatchObject({ head_turn_id: "trn_2", replaces_turn_id: "trn_1" });
     expect(partsOf(sent!)).toMatchObject([
@@ -246,11 +254,10 @@ describe("editing a message", () => {
 
   it("removes a file and adds one", async () => {
     const c = await open(first);
-    const composer = () => c.page.runtime.thread.getMessageByIndex(0).composer;
-    await c.act(() => composer().beginEdit());
-    await c.act(() => void composer().getAttachmentByIndex(0).remove());
-    await c.act(() => void composer().addAttachment(picked));
-    await c.act(() => composer().send());
+    await c.act(() => c.editor("trn_1").open());
+    await c.act(() => c.editor("trn_1").remove(0));
+    await c.act(() => c.editor("trn_1").attach());
+    await c.act(() => c.editor("trn_1").send());
     expect(partsOf(c.requests[0]!)).toMatchObject([
       { type: "text", text: "lis-le" },
       { type: "file", url: "upload://upl_1", filename: "devis.pdf" },
@@ -269,7 +276,7 @@ describe("editing a message", () => {
     ["the chat is full", refuse(429, "chat_capacity"), 0],
   ])("keeps the thread and what was typed when %s", async (_, refusal, reloads) => {
     const c = await open([...first, ...second], refusal);
-    await edit(c, 0, "relis-le");
+    await edit(c, "trn_1", "relis-le");
     expect(c.users().map(({ turnId }) => turnId)).toEqual(["trn_1", "trn_2"]);
     const { refused } = c.users()[0]!;
     expect(refused?.append?.content).toMatchObject([{ type: "text", text: "relis-le" }]);
@@ -283,7 +290,7 @@ describe("editing a message", () => {
 
   it("forgets a refused version once its message left the thread", async () => {
     const c = await open([...first, ...second], refuse(409, "chat_head_moved"));
-    await edit(c, 2, "et donc ?");
+    await edit(c, "trn_2", "et donc ?");
     await c.show(first);
     expect(c.sources()).toHaveLength(2);
     await c.show([...first, ...second]);
@@ -291,12 +298,13 @@ describe("editing a message", () => {
   });
 
   it("hands the draft of a message that left the thread to the composer, beside what it holds", async () => {
-    const c = await open(first);
-    await c.act(() => c.page.runtime.thread.composer.setText("déjà là"));
-    await c.act(() => c.page.path.keepDraft({ text: "et donc ?", attachments: [picked] }));
-    const { text, attachments } = c.page.runtime.thread.composer.getState();
-    expect(text).toBe("déjà là\n\net donc ?");
-    expect(attachments.map(({ name }) => name)).toEqual(["devis.pdf"]);
+    const c = await open([...first, ...second]);
+    await c.act(() => c.drafts.write(SESSION, "déjà là", null));
+    await c.act(() => c.editor("trn_2").open());
+    await c.act(() => c.editor("trn_2").write("et donc ?"));
+    await c.act(() => c.editor("trn_2").attach());
+    await c.show(first);
+    expect(c.written()).toEqual(["déjà là\n\net donc ?", "devis.pdf"]);
     expect(c.page.path.draftKept).toBe(true);
 
     await c.act(() => c.page.aui.thread().append("autre"));
@@ -307,17 +315,18 @@ describe("editing a message", () => {
 describe("the draft of a message that left the thread", () => {
   it("is kept whole when what took its place holds another file", async () => {
     const c = await open(first);
-    await c.act(() => c.page.path.keepDraft({ text: "lis-le", attachments: [picked] }));
-    const { text, attachments } = c.page.runtime.thread.composer.getState();
-    expect(text).toBe("lis-le");
-    expect(attachments.map(({ name }) => name)).toEqual(["devis.pdf"]);
+    await c.act(() => c.drafts.put("edit:gone", { text: "lis-le", files: [PICKED] }));
+    await c.act(() => c.page.path.keepDraft({ from: "edit:gone" }));
+    expect(c.written()).toEqual(["lis-le", "devis.pdf"]);
   });
 
   it("is dropped when this very text and file took its place", async () => {
     const c = await open(first);
-    const same = { ...picked, name: "contrat.pdf" };
-    await c.act(() => c.page.path.keepDraft({ text: "lis-le", attachments: [same] }));
-    expect(c.page.runtime.thread.composer.getState().text).toBe("");
+    const same = { ...PICKED, name: "contrat.pdf" };
+    await c.act(() => c.drafts.put("edit:gone", { text: "lis-le", files: [same] }));
+    await c.act(() => c.page.path.keepDraft({ from: "edit:gone" }));
+    expect(c.written()).toEqual([""]);
+    expect(c.drafts.get("edit:gone").text).toBe("");
     expect(c.page.path.draftKept).toBe(false);
   });
 });
@@ -343,15 +352,15 @@ describe("the form of an edited message", () => {
     const c = await open([...first, ...second], cut, cut);
     await c.act(() => c.editor("trn_1").open());
     for (let refusals = 1; refusals <= 2; refusals++) {
-      await c.act(() => c.editor("trn_1").composer.setText(`relis-le ${refusals}`));
-      await c.act(() => c.editor("trn_1").composer.send());
+      await c.act(() => c.editor("trn_1").write(`relis-le ${refusals}`));
+      await c.act(() => c.editor("trn_1").send());
       expect(c.editor("trn_1")).toMatchObject({
         isEditing: true,
         text: `relis-le ${refusals}`,
         files: ["contrat.pdf"],
       });
     }
-    await c.act(() => c.editor("trn_1").composer.send());
+    await c.act(() => c.editor("trn_1").send());
     expect(c.requests.map(filesOf)).toEqual([["contrat.pdf"], ["contrat.pdf"], ["contrat.pdf"]]);
   });
 
@@ -359,11 +368,11 @@ describe("the form of an edited message", () => {
     const c = await open(twoFiles, cut);
     await c.act(() => c.editor("trn_1").open());
     expect(c.editor("trn_1").files).toEqual(["contrat.pdf", "annexe.pdf"]);
-    await c.act(() => void c.editor("trn_1").composer.attachment({ index: 0 }).remove());
-    await c.act(() => void c.editor("trn_1").composer.addAttachment(picked));
-    await c.act(() => c.editor("trn_1").composer.send());
+    await c.act(() => c.editor("trn_1").remove(0));
+    await c.act(() => c.editor("trn_1").attach());
+    await c.act(() => c.editor("trn_1").send());
     expect(c.editor("trn_1").files).toEqual(["annexe.pdf", "devis.pdf"]);
-    await c.act(() => c.editor("trn_1").composer.send());
+    await c.act(() => c.editor("trn_1").send());
     expect(c.requests.map(filesOf)).toEqual([
       ["annexe.pdf", "devis.pdf"],
       ["annexe.pdf", "devis.pdf"],
@@ -384,7 +393,7 @@ describe("the form of an edited message", () => {
     const written = c.editor("trn_1").text;
     expect(written).toContain("fais le point");
     expect(c.editor("trn_1").files).toEqual([]);
-    await c.act(() => c.editor("trn_1").composer.send());
+    await c.act(() => c.editor("trn_1").send());
     expect(c.editor("trn_1")).toMatchObject({ isEditing: true, text: written, files: [] });
   });
 });
@@ -494,7 +503,7 @@ describe.each([
   it("leaves its place to the answer another tab gave first, its own words to the composer", async () => {
     const c = await open(asking, () => Response.json({ turn_id: "trn_a", answered: pdf }));
     await c.act(() => c.page.path.answer(given(word)));
-    expect(c.page.runtime.thread.composer.getState().text).toBe("en couleur");
+    expect(c.written()[0]).toBe("en couleur");
     await c.reread([...asking, ...replied]);
     expect(shown(c)).toEqual({ reply: pdf, phase: "answered" });
     expect(c.users()).toHaveLength(2);
@@ -546,7 +555,7 @@ describe.each([
     const c = await open(asking, refuse(409, "chat_question_closed"));
     await c.act(() => c.page.path.answer(given(word)));
     expect(shown(c)).toEqual({ reply: undefined, phase: "closed" });
-    expect(c.page.runtime.thread.composer.getState().text).toBe("en couleur");
+    expect(c.written()[0]).toBe("en couleur");
   });
 });
 

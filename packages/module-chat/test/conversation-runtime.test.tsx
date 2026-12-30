@@ -12,8 +12,10 @@ import type { CompleteAttachment } from "@assistant-ui/react";
 import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { agentOfTurn } from "../src/ui/agent-prompt-part.ts";
 import { resumeMessage } from "../src/ui/auth-offer.ts";
+import { NEW_DRAFT_KEY } from "../src/ui/use-conversation-runtime.ts";
 import { useQueueFlush } from "../src/ui/use-queue-flush.ts";
-import { conversationHarness, type Page } from "./conversation-fixture.tsx";
+import { SESSION, conversationHarness, type Page } from "./conversation-fixture.tsx";
+import { testDrafts } from "./test-host.ts";
 import { assistantEntry, stepEntry, turnEndEntry, userEntry } from "./thread-fixture.tsx";
 
 const openConversation = conversationHarness();
@@ -31,9 +33,10 @@ const FILE: CompleteAttachment = {
 };
 
 class Refused extends Error {
-  readonly status = 409;
+  readonly status: number;
   constructor(readonly code: string) {
     super(code);
+    this.status = code === "message_too_large" ? 400 : 409;
   }
 }
 
@@ -48,7 +51,12 @@ function Flush({ page }: { page: Page }) {
 const ANSWERED = [userEntry("1", "lance"), assistantEntry("2", "lancé"), turnEndEntry("3")];
 
 /** The open conversation, after one answered turn; `refusals` answer its first sends, `undefined` for one accepted. */
-async function open(...refusals: (string | undefined)[]) {
+const open = (...refusals: (string | undefined)[]) => openAs({ entries: ANSWERED }, ...refusals);
+
+async function openAs(
+  given: Pick<Parameters<typeof openConversation>[0], "entries" | "isNew" | "host">,
+  ...refusals: (string | undefined)[]
+) {
   const sent: { text: string; files: unknown[]; metadata: unknown; agents: unknown[] }[] = [];
   const stops: string[] = [];
   const answer = (path: string, init: RequestInit | undefined) => {
@@ -75,7 +83,7 @@ async function open(...refusals: (string | undefined)[]) {
   };
 
   const conversation = await openConversation({
-    entries: ANSWERED,
+    ...given,
     answer,
     children: (page) => <Flush page={page} />,
   });
@@ -203,10 +211,10 @@ describe("a turn that opens by itself", () => {
   });
 });
 
-describe("sending a refused message again", () => {
-  const resend = (c: Awaited<ReturnType<typeof open>>) =>
-    c.act(() => c.page.path.resend(c.sources().at(-1)!.refused!.localId));
+const resend = (c: Awaited<ReturnType<typeof open>>) =>
+  c.act(() => c.page.path.resend(c.sources().at(-1)!.refused!.localId));
 
+describe("sending a refused message again", () => {
   it("sends it as it was, under the same message", async () => {
     const c = await open("chat_turn_scope_changed");
     await c.send({ ...text("lis-le"), attachments: [FILE] });
@@ -242,6 +250,98 @@ describe("sending a refused message again", () => {
     await c.receive(userEntry("100", stored), turnEndEntry("102"));
     await resend(c);
     expect(c.sent).toHaveLength(3);
+  });
+});
+
+describe("a message too long to leave", () => {
+  it("goes back to the box, below what was written since, until a shorter one replaces it", async () => {
+    const c = await open("message_too_large");
+    await c.act(() => c.drafts.write(SESSION, "et ceci", null));
+    await c.send({ ...text("trop long"), attachments: [FILE] });
+    expect(c.showsRefusal()).toBe(true);
+    expect(c.page.path.draftKept).toBe(false);
+    const { text: written, files } = c.drafts.get(SESSION);
+    expect(written).toBe("et ceci\n\ntrop long");
+    expect(files.map(({ source }) => source)).toMatchObject([
+      { uri: c.sent[0]!.files[0], name: "contrat.pdf" },
+    ]);
+    await c.send(text("court"));
+    expect(c.showsRefusal()).toBe(false);
+  });
+
+  it("stays in the thread alone when it is refused for anything else", async () => {
+    const c = await open("chat_capacity");
+    await c.send(text("bonjour"));
+    expect(c.showsRefusal()).toBe(true);
+    expect(c.drafts.get(SESSION).text).toBe("");
+  });
+});
+
+describe("the files of a message", () => {
+  /** As long as `live` asks before it uploads again, and a little more. */
+  const LIFE_MS = 60_050;
+  /** An open page that uploads as `upload://1`, `upload://2`…, whose `failing`-th upload is refused. */
+  async function page({ failing }: { failing?: number } = {}, ...refusals: string[]) {
+    let uploaded = 0;
+    const host = testDrafts(async () => {
+      if (++uploaded === failing) throw new Error("no network");
+      return `upload://${uploaded}`;
+    }, LIFE_MS);
+    const uri = await host.uploads.stage(new File(["x"], "contrat.pdf"), "spc_me");
+    const [part] = FILE.content;
+    const attached = { ...FILE, content: [{ ...part!, data: uri }] } as CompleteAttachment;
+    const c = await openAs({ entries: ANSWERED, host }, ...refusals);
+    return {
+      ...c,
+      sendFile: () => c.send({ ...text("lis-le"), attachments: [attached] }),
+      overdue: () => c.act(() => {}, 60),
+    };
+  }
+  const files = (c: Awaited<ReturnType<typeof page>>) => c.sent.map((send) => send.files);
+
+  it("leave under the address they were uploaded at while it serves", async () => {
+    const c = await page();
+    await c.sendFile();
+    expect(files(c)).toEqual([["upload://1"]]);
+  });
+
+  it("are uploaded again once it no longer does, at the send and at each retry", async () => {
+    const c = await page({}, "chat_turn_scope_changed");
+    await c.overdue();
+    await c.sendFile();
+    expect(files(c)).toEqual([["upload://2"]]);
+    await c.overdue();
+    await resend(c);
+    expect(files(c)).toEqual([["upload://2"], ["upload://3"]]);
+    expect(c.showsRefusal()).toBe(false);
+  });
+
+  it("not uploaded again, leave the message in the thread, to be sent by a retry", async () => {
+    const c = await page({ failing: 2 });
+    await c.overdue();
+    await c.sendFile();
+    expect(files(c)).toEqual([]);
+    expect([c.showsRefusal(), c.running()]).toEqual([true, false]);
+    await resend(c);
+    expect(files(c)).toEqual([["upload://3"]]);
+  });
+});
+
+describe("the draft of a new conversation", () => {
+  it("becomes the conversation's own as its first message leaves", async () => {
+    const c = await openAs({ entries: [], isNew: true });
+    expect(c.page.draftKey).toBe(NEW_DRAFT_KEY);
+    // Sent by a suggestion, beside what is being written.
+    await c.act(() => c.drafts.write(NEW_DRAFT_KEY, "et ceci", null));
+    await c.send(text("bonjour"));
+    expect(c.page.draftKey).toBe(SESSION);
+    expect(c.written()).toEqual(["et ceci"]);
+    expect(c.drafts.get(NEW_DRAFT_KEY).text).toBe("");
+  });
+
+  it("is that one from the start in a conversation the server holds", async () => {
+    const c = await openAs({ entries: [] });
+    expect(c.page.draftKey).toBe(SESSION);
   });
 });
 

@@ -79,7 +79,7 @@ function render(
         <ChatTransportProvider value={transport}>
           <ReplyTraceProvider value={{ shown: traced, open: () => {} }}>
             <ThreadRuntime messages={messages} isRunning={running}>
-              <Thread messageQueue={createMessageQueue()} {...thread} />
+              <Thread draftKey="new" messageQueue={createMessageQueue()} {...thread} />
             </ThreadRuntime>
           </ReplyTraceProvider>
         </ChatTransportProvider>

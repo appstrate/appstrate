@@ -148,7 +148,7 @@ export function elementsOf(at: HTMLElement): Drawn[] {
 /** What React runs: the plain document dispatches nothing. */
 export const propsOf = (node: Drawn) =>
   node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))!] as Record<
-    "onClick" | "onChange" | "onKeyDown",
+    "onClick" | "onChange" | "onKeyDown" | "onSubmit",
     (event?: object) => void
   >;
 

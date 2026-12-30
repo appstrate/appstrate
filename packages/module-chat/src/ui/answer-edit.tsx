@@ -7,12 +7,11 @@
  */
 
 import * as React from "react";
-import { useAui } from "@assistant-ui/react";
 import { draftsOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import type { AgentAnswerPart } from "@appstrate/core/transcript";
 import { answerIn, type PendingTurn } from "./chat-thread.ts";
-import { ownWords, useConversationPath } from "./conversation-path.ts";
+import { ownWords, useConversationPath, useMessageLeft } from "./conversation-path.ts";
 import { RefusalAlert } from "./message-error.tsx";
 import { DoneStaysNote } from "./own-message-actions.tsx";
 import { useChatHost } from "./runtime-context.ts";
@@ -31,14 +30,16 @@ export function AnswerEdit({
   onClosed: () => void;
 }) {
   const { t } = useChatHost();
-  const aui = useAui();
-  const { locked, answer } = useConversationPath();
+  const { locked, answer, keepDraft } = useConversationPath();
   const [opened] = React.useState(() => draftsOf(given.reply));
   const [drafts, setDrafts] = React.useState(() =>
     refused ? draftsOf((answerIn(refused.parts) ?? given).reply) : opened,
   );
-  const words = drafts === opened ? null : ownWords(drafts);
-  const { root, cancel, leave, onKeyDown } = useEditPlace<HTMLDivElement>(words, refused, onClosed);
+  const { root, cancel, leave, onKeyDown } = useEditPlace(refused, onClosed);
+  const sent = React.useRef(false);
+  useMessageLeft((gone) => {
+    if (gone && !sent.current && drafts !== opened) keepDraft({ text: ownWords(drafts) });
+  });
   // The button that opened it is gone.
   React.useLayoutEffect(() => root.current?.focus({ preventScroll: true }), [root]);
 
@@ -58,8 +59,8 @@ export function AnswerEdit({
         onDrafts={setDrafts}
         disabled={locked}
         onReply={(reply) => {
+          sent.current = true;
           leave();
-          aui.composer().cancel();
           answer({ ...given, reply }, turnId);
         }}
         onCancel={cancel}

@@ -52,7 +52,7 @@ function reasonOf(mark: FileMark, { t, locale, space }: Composer): string | unde
 }
 
 /** The image as it is on this computer, for as long as it is drawn. */
-function LocalThumbnail({ file }: { file: File }) {
+export function LocalThumbnail({ file }: { file: File }) {
   const attach = useCallback(
     (img: HTMLImageElement | null) => {
       if (!img) return;

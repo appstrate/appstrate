@@ -22,7 +22,6 @@ import { useTranscript } from "@appstrate/ui/transcript/use-transcript";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
-import type { NewMessage } from "./composer-draft.ts";
 import { ConversationSkeleton } from "./conversation-skeleton.tsx";
 import { THREAD_SIDE_PADDING_CLASS } from "./phone-text.ts";
 import { Thread } from "./thread.tsx";
@@ -43,7 +42,6 @@ import type {
   RecipientSlot,
   ReplyTrace,
   SelectConversation,
-  UploadFile,
   UseConversationFiles,
   UseFileImageSrc,
 } from "./runtime-context.ts";
@@ -58,6 +56,7 @@ export type {
   ConversationContextViews,
   FollowRuns,
   GetHeaders,
+  NewMessage,
   OpenFile,
   OpenFileTarget,
   OpenThreadItem,
@@ -69,8 +68,8 @@ export type {
   ThreadItem,
   UseConversationFiles,
 } from "./runtime-context.ts";
-export type { NewMessage } from "./composer-draft.ts";
 export { ChatConversationList, ChatConversationMenu } from "./thread-list.tsx";
+export { NEW_DRAFT_KEY } from "./use-conversation-runtime.ts";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
@@ -139,8 +138,6 @@ export interface ChatPageProps {
    * under the send. Another id is another new conversation.
    */
   newConversationId: string;
-  /** What a brand-new conversation's composer starts with; the reader edits or discards it, nothing is sent. */
-  initialDraft?: NewMessage;
   /** Whom a brand-new conversation is for (see `RecipientSlot`). */
   recipient?: RecipientSlot;
   /**
@@ -163,13 +160,14 @@ export interface ChatPageProps {
   replyTrace: ReplyTrace;
   /**
    * REQUIRED host services — the chat implements none of them itself (see
-   * `runtime-context.ts`): the authenticated image
-   * preview hook, the staged uploader, and the translator for user-facing text.
+   * `runtime-context.ts`): the messages being written and their uploads, the authenticated image
+   * preview hook, and the translator for user-facing text.
    */
+  drafts: ChatHost["drafts"];
+  uploads: ChatHost["uploads"];
   useFileImageSrc: UseFileImageSrc;
   /** The conversation's files (see `UseConversationFiles`). Pass a stable hook. */
   useConversationFiles: UseConversationFiles;
-  uploadFile: UploadFile;
   t: ChatTranslate;
   /** The caller's grants (see `ChatCan`). Pass a stable function. */
   can: ChatCan;
@@ -218,16 +216,16 @@ export function ChatPage({
   transport,
   conversationId,
   newConversationId,
-  initialDraft,
   recipient,
   onConversationChange,
   composerBand,
   onOpenFile,
   onOpenThreadItem,
   replyTrace,
+  drafts,
+  uploads,
   useFileImageSrc,
   useConversationFiles,
-  uploadFile,
   t,
   can,
   canIn,
@@ -320,6 +318,8 @@ export function ChatPage({
   );
   const host = useMemo<ChatHost>(
     () => ({
+      drafts,
+      uploads,
       openFile: onOpenFile,
       openThreadItem: onOpenThreadItem,
       useFileImageSrc,
@@ -350,6 +350,8 @@ export function ChatPage({
       useSpaceLabelOf,
     }),
     [
+      drafts,
+      uploads,
       onOpenFile,
       onOpenThreadItem,
       useFileImageSrc,
@@ -423,10 +425,8 @@ export function ChatPage({
                   id={activeId}
                   transport={transport}
                   isPersisted={isPersisted}
-                  initialDraft={isPersisted ? undefined : initialDraft}
                   recipient={isPersisted ? undefined : recipient}
                   onConversationChange={onConversationChange}
-                  uploadFile={uploadFile}
                   canWrite={canWrite}
                   serverGenerating={serverGenerating}
                   storedSpaceId={storedSpaceId}
@@ -446,15 +446,8 @@ export function ChatPage({
 
 interface ConversationProps extends Pick<
   ConversationRuntimeProps,
-  | "id"
-  | "transport"
-  | "isPersisted"
-  | "onConversationChange"
-  | "uploadFile"
-  | "serverGenerating"
-  | "choiceForTurn"
+  "id" | "transport" | "isPersisted" | "onConversationChange" | "serverGenerating" | "choiceForTurn"
 > {
-  initialDraft?: NewMessage;
   recipient?: RecipientSlot;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */
   canWrite: boolean;
@@ -476,7 +469,7 @@ interface ConversationProps extends Pick<
  * `memo`: `ChatPage` re-renders on every session-list refetch, and this subtree hosts the
  * thread. Every prop is either a primitive (`id`, `isPersisted`, the `server*` / `stored*`
  * fields of the active row, `activeRuns`) or a host value the host memoises (`onConversationChange`,
- * `uploadFile`, `composerBand`, and `transport`, rebuilt when the list filter changes), so a list refetch that
+ * `composerBand`, and `transport`, rebuilt when the list filter changes), so a list refetch that
  * leaves the active row untouched is a no-op here. `recipient` alone moves with the host's render,
  * and a conversation that holds messages has none.
  */
@@ -644,15 +637,14 @@ function ConversationInner({
   composerTools,
   composerBand,
   activeRuns,
-  initialDraft,
   recipient,
   ...props
 }: ConversationRuntimeProps &
-  Pick<ConversationProps, "initialDraft" | "recipient" | "composerBand" | "activeRuns"> & {
+  Pick<ConversationProps, "recipient" | "composerBand" | "activeRuns"> & {
     composerTools: React.ReactNode;
   }) {
   const { transcript } = props;
-  const { runtime, messageQueue, path } = useConversationRuntime(props);
+  const { runtime, messageQueue, path, draftKey } = useConversationRuntime(props);
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ConversationPathProvider value={path}>
@@ -667,8 +659,8 @@ function ConversationInner({
                 composerTools={composerTools}
                 composerBand={composerBand}
                 activeRuns={activeRuns}
-                initialDraft={initialDraft}
                 recipient={recipient}
+                draftKey={draftKey}
                 messageQueue={messageQueue}
               />
             </ReplyFilesProvider>

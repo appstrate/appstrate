@@ -65,7 +65,7 @@ const DraftComposer = resource(
 /** `children` with that composer. One field per draft: key what holds it, or its undo crosses them. */
 export function DraftComposerScope({ children, ...scope }: DraftScope & { children: ReactNode }) {
   // Not in the resource, which draws a write from outside too late: a key typed first erases it.
-  useSyncExternalStore(scope.subscribe, scope.read);
+  useSyncExternalStore(scope.subscribe, scope.read, scope.read);
   return (
     <AuiProvider extends={useAui()} config={AuiConfig({ composer: DraftComposer(scope) })}>
       {children}

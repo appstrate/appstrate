@@ -7,7 +7,7 @@
  */
 
 import { createContext, useContext, useEffect } from "react";
-import { useAui, useAuiState, type CompleteAttachment } from "@assistant-ui/react";
+import { useAui, useAuiState } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
 import type { QuestionAnswer } from "@appstrate/core/question";
 import type { AgentAnswerPart } from "@appstrate/core/transcript";
@@ -16,16 +16,9 @@ import { presentationMethod } from "@appstrate/ui/transcript/tool-presentation";
 import { replyItems, type ChatThreadMessage } from "./chat-thread.ts";
 import { useLatest } from "./use-latest.ts";
 
-/** What was typed in a message, and not sent. */
-export interface KeptDraft {
-  text: string;
-  attachments: readonly CompleteAttachment[];
-}
-
-/** The person's own words in the answers to a question; `null` for none. */
-export function ownWords(answers: readonly QuestionAnswer[]): KeptDraft | null {
-  const text = answers.flatMap(({ text }) => text?.trim() || []).join("\n\n");
-  return text ? { text, attachments: [] } : null;
+/** The person's own words in the answers to a question; "" for none. */
+export function ownWords(answers: readonly QuestionAnswer[]): string {
+  return answers.flatMap(({ text }) => text?.trim() || []).join("\n\n");
 }
 
 export interface ConversationPathActions {
@@ -46,8 +39,8 @@ export interface ConversationPathActions {
   resend: (localId: string) => void;
   /** Forgets the refused send `localId`. */
   dismiss: (localId: string) => void;
-  /** Hands a draft whose place in the thread is gone to the composer. */
-  keepDraft: (draft: KeptDraft) => void;
+  /** Hands what was written in a place the thread left to the composer: words, or the draft `from`. */
+  keepDraft: (kept: { text: string } | { from: string }) => void;
   /** The composer holds such a draft. */
   draftKept: boolean;
   /** How many questions the assistant's card waits on, `0` for none: the next message answers them. */
@@ -79,18 +72,20 @@ export const ConversationPathProvider = PathContext.Provider;
 
 export const useConversationPath = () => useContext(PathContext);
 
-/** Hands what `getDraft` gives, if anything, to the composer when the thread leaves the message it is in. */
-export function useDraftKeptWhenGone(getDraft: () => KeptDraft | null) {
+/** Runs `ended` when what is drawn in a message goes: `gone`, the thread left that message. */
+export function useMessageLeft(ended: (gone: boolean) => void) {
   const aui = useAui();
-  const getKeepDraft = useLatest(useConversationPath().keepDraft);
+  const getEnded = useLatest(ended);
   const messageId = useAuiState((s) => s.message.id);
   useEffect(
-    () => () => {
-      const { messages } = aui.thread().getState();
-      const draft = messages.some(({ id }) => id === messageId) ? null : getDraft();
-      if (draft) getKeepDraft()(draft);
-    },
-    [aui, messageId, getDraft, getKeepDraft],
+    () => () =>
+      getEnded()(
+        !aui
+          .thread()
+          .getState()
+          .messages.some(({ id }) => id === messageId),
+      ),
+    [aui, messageId, getEnded],
   );
 }
 

@@ -63,7 +63,7 @@ export function pickModel(models: readonly OrgModelInfo[], modelId?: string): Li
     );
   }
   if (modelId) throw invalidRequest(`Model "${modelId}" is not an enabled model on this instance.`);
-  // A 409, not a 400: the chat words the code of a refusal the person can act on (`refusalCode`).
+  // The organization's state, not a fault of the request: a 409, whose code the chat words.
   throw conflict(
     "no_enabled_model",
     "No enabled model is configured (Settings › Organization settings › Models).",

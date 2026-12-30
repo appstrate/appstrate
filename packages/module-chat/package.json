@@ -10,7 +10,6 @@
   "exports": {
     ".": "./src/index.ts",
     "./ui": "./src/ui/index.tsx",
-    "./composer-focus": "./src/ui/composer-focus.ts",
     "./conversation-skeleton": "./src/ui/conversation-skeleton.tsx",
     "./unread": "./src/ui/use-sessions.ts",
     "./chat-commands": "./src/ui/use-chat-commands.ts",

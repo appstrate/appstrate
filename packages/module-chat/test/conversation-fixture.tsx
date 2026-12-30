@@ -22,7 +22,7 @@ import { useActiveSession } from "../src/ui/use-sessions.ts";
 import { useConversationRuntime } from "../src/ui/use-conversation-runtime.ts";
 import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { transportOver } from "./fake-request.ts";
-import { conversationScope, testHost } from "./test-host.ts";
+import { conversationScope, testDrafts, testHost } from "./test-host.ts";
 
 export const SESSION = `chs_${"a".repeat(32)}`;
 export const CHAT = "/api/orgs/org_1/chat";
@@ -32,6 +32,8 @@ type Entries = readonly PublicTranscriptEntry[];
 
 interface Opened {
   entries: Entries;
+  /** Nothing of it is on the server yet. */
+  isNew?: boolean;
   /** Its row as the server lists it; without one, the page knows nothing of the server's. */
   row?: SessionSummary;
   /** The server, for what is not the conversation list. */
@@ -52,7 +54,7 @@ export function conversationHarness() {
     root = undefined;
   });
 
-  return async ({ answer, host, children, reload, row, ...opened }: Opened) => {
+  return async ({ answer, host, children, reload, row, isNew = false, ...opened }: Opened) => {
     let { entries } = opened;
     const queryClient =
       opened.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -64,13 +66,11 @@ export function conversationHarness() {
       null,
       () => ({ "X-Org-Id": "org_1" }),
     );
+    const { drafts, uploads } = { ...testDrafts(), ...host };
     const props = {
       id: SESSION,
       transport,
-      isPersisted: true,
-      uploadFile: async () => {
-        throw new Error("not uploaded here");
-      },
+      isPersisted: !isNew,
       versions: [],
       onCreated: () => {},
       turnSkills: { takeForTurn: () => undefined },
@@ -116,7 +116,7 @@ export function conversationHarness() {
         root!.render(
           <QueryClientProvider client={queryClient}>
             <ChatTransportProvider value={transport}>
-              <ChatHostProvider value={testHost(host)}>
+              <ChatHostProvider value={testHost({ ...host, drafts, uploads })}>
                 <ConversationScopeProvider value={conversationScope()}>
                   <Conversation />
                 </ConversationScopeProvider>
@@ -132,6 +132,12 @@ export function conversationHarness() {
       /** What `children` drew. */
       at,
       page,
+      drafts,
+      /** What its composer holds: the text, then the names of the files. */
+      written: () => {
+        const { text, files } = drafts.get(page.draftKey);
+        return [text, ...files.map(({ source }) => source.name)];
+      },
       messages,
       sources: () => messages().map((message) => chatSourceOf(message)!),
       running: () => page.aui.thread().getState().isRunning,

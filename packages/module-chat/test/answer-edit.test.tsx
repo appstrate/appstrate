@@ -119,17 +119,13 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
       ),
     submit: () =>
       c.act(() =>
-        (
-          propsOf(all((node) => node.tagName === "FORM").at(-1)!) as unknown as {
-            onSubmit: (event: object) => void;
-          }
-        ).onSubmit({ preventDefault() {} }),
+        propsOf(all((node) => node.tagName === "FORM").at(-1)!).onSubmit({ preventDefault() {} }),
       ),
     offered: (label: string) =>
       all((node) => node.tagName === "BUTTON" && node.attributes.get("aria-label") === label)
         .length,
     alerts: () => all((node) => node.attributes.get("role") === "alert").length,
-    kept: () => c.page.runtime.thread.composer.getState().text,
+    kept: () => c.written()[0],
   };
 }
 

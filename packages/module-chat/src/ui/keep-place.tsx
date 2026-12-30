@@ -69,7 +69,8 @@ export function KeepPlace() {
     const focused = editor.getRootElement() === document.activeElement;
     editor.update(
       () => {
-        if (caret !== null && text.startsWith(shown.slice(0, caret))) $caretTo(caret);
+        // In an empty field it stands before nothing: after what comes.
+        if (shown && caret !== null && text.startsWith(shown.slice(0, caret))) $caretTo(caret);
       },
       { tag: focused ? [] : SKIP_DOM_SELECTION_TAG },
     );

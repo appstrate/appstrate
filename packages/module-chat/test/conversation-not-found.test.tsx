@@ -57,6 +57,8 @@ const {
   orgHref,
   assistantSettings,
   useSpaceLabelOf,
+  drafts,
+  uploads,
 } = testHost();
 const HOST_PROPS = {
   newConversationId: "chs_new",
@@ -80,6 +82,8 @@ const HOST_PROPS = {
   orgHref,
   assistantSettings,
   useSpaceLabelOf,
+  drafts,
+  uploads,
 };
 
 const transport = transportOf(() => ({ "X-Org-Id": "org_1", "X-Space-Id": "spc_a" }));
@@ -97,7 +101,6 @@ function render(detail: unknown, can: (permission: string) => boolean): string {
           onConversationChange={() => {}}
           useFileImageSrc={() => null}
           useConversationFiles={() => []}
-          uploadFile={async () => "upload://upl_1"}
           t={(key) => key}
           can={can}
           actingSpaceIds={ACTING}
@@ -144,7 +147,6 @@ describe("a conversation URL the caller has no conversation for", () => {
             onConversationChange={() => {}}
             useFileImageSrc={() => null}
             useConversationFiles={() => []}
-            uploadFile={async () => "upload://upl_1"}
             t={(key) => key}
             can={() => true}
             actingSpaceIds={ACTING}
@@ -171,7 +173,6 @@ describe("a new conversation", () => {
             onConversationChange={() => {}}
             useFileImageSrc={() => null}
             useConversationFiles={() => []}
-            uploadFile={async () => "upload://upl_1"}
             t={(key) => key}
             can={() => true}
             actingSpaceIds={ACTING}

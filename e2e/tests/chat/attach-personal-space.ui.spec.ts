@@ -2,8 +2,8 @@
 
 /**
  * A file dropped into the chat from « Tous les espaces », where the member acts in several team
- * spaces, is staged in their personal space (« Mon espace »): no space question, and the file
- * is listed there once the turn has materialized it. The model is a local OpenAI-compatible stub.
+ * spaces, is uploaded at once to their personal space (« Mon espace »): no space question, and the
+ * file is listed there once the turn has materialized it. The model is a local OpenAI-compatible stub.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -35,7 +35,7 @@ async function dropFile(page: Page, dropzone: Locator, name: string): Promise<vo
   await dropzone.dispatchEvent("drop", { dataTransfer: transfer });
 }
 
-test("a drop in « Tous les espaces » stages the file in the personal space", async ({
+test("a drop in « Tous les espaces » uploads the file to the personal space", async ({
   browser,
   browserCtx,
   apiClient,
@@ -67,18 +67,18 @@ test("a drop in « Tous les espaces » stages the file in the personal space", a
           page.getByRole("button", { name: "Joindre des fichiers", exact: true }),
         ).toBeEnabled();
 
-        await dropFile(page, page.getByTestId("chat-dropzone"), "depose.txt");
-        await expect(page.getByText("depose.txt", { exact: true })).toBeVisible();
-
         const upload = page.waitForResponse(
           (res) =>
             res.request().method() === "POST" && new URL(res.url()).pathname === "/api/uploads",
         );
-        await message.fill("Voici le fichier.");
-        await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+        await dropFile(page, page.getByTestId("chat-dropzone"), "depose.txt");
+        await expect(page.getByText("depose.txt", { exact: true })).toBeVisible();
         const response = await upload;
         expect(response.ok()).toBe(true);
         expect(await response.request().headerValue("X-Space-Id")).toBe(personal!.id);
+
+        await message.fill("Voici le fichier.");
+        await page.getByRole("button", { name: "Envoyer", exact: true }).click();
         await expect(page.getByText(answer, { exact: true })).toBeVisible();
         await expect(page.getByText("depose.txt", { exact: true })).toBeVisible();
 
@@ -114,7 +114,7 @@ test("a drop under a role preview says why nothing is attached", async ({
       page.getByRole("textbox", { name: "Message Appstrate…", exact: true }),
     ).toBeVisible();
     await dropFile(page, page.getByTestId("chat-dropzone"), "depose.txt");
-    await expect(page.getByRole("alert").filter({ hasText: /Aperçu d’un rôle/ })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: /Aperçu d’un rôle/ })).toBeVisible();
   } finally {
     await context.close();
   }

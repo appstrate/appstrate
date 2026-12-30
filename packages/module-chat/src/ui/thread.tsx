@@ -8,15 +8,7 @@
  */
 
 import * as React from "react";
-import {
-  ThreadPrimitive,
-  MessagePrimitive,
-  ComposerPrimitive,
-  AuiIf,
-  useAui,
-  useAuiState,
-  unstable_useComposerInput,
-} from "@assistant-ui/react";
+import { ThreadPrimitive, MessagePrimitive, AuiIf, useAui, useAuiState } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
   ListPlusIcon,
@@ -24,10 +16,8 @@ import {
   RepeatIcon,
   SendHorizontalIcon,
   SquareIcon,
-  UploadIcon,
   XIcon,
 } from "lucide-react";
-import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import { cn } from "@appstrate/ui/cn";
 import { ChatReply } from "./chat-reply.tsx";
@@ -42,7 +32,6 @@ import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text"
 import {
   AgentTurn,
   AgentTurnBody,
-  COMPOSER_FRAME_CLASS,
   THREAD_WIDTH_CLASS,
   UserBubble,
   UserTurn,
@@ -54,21 +43,20 @@ import {
   UserTurnFooter,
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
-import { FileChip, FileThumbnail } from "@appstrate/ui/components/file-chip";
+import { FileChip } from "@appstrate/ui/components/file-chip";
+import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
+import { COMPOSER_HEAD_CLASS } from "@appstrate/ui/composer/composer-skeleton";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
-import {
-  resolvedUploadsSnapshot,
-  stagedImagePreviewUrl,
-  subscribeResolvedUploads,
-} from "./upload.ts";
+import { resolvedUploadsSnapshot, subscribeResolvedUploads } from "./upload.ts";
 import {
   actsIn,
   useChatHost,
   useChatTransport,
   useReplyTrace,
+  type NewMessage,
   type RecipientSlot,
 } from "./runtime-context.ts";
-import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
+import { useConversationTurnCan } from "./conversation-scope.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
 import { draftCrossesThreshold, estimateDraftTokens } from "./model-fit.ts";
@@ -80,31 +68,17 @@ import {
   turnModelLabel,
 } from "./turn-model.ts";
 import { turnStartOf } from "./turn-status.ts";
-import { FileAttachment } from "./file-attachment.tsx";
+import { DraftFileMedia, FileAttachment } from "./file-attachment.tsx";
 import { isImageMime } from "@appstrate/core/mime";
-import { takesDraft, type NewMessage } from "./composer-draft.ts";
 import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
-  COMPOSER_FIELD_CLASS,
-  COMPOSER_HEAD_CLASS,
-  COMPOSER_PLACEHOLDER_CLASS,
-  COMPOSER_ROW_CLASS,
-  COMPOSER_SEND_CLASS,
-  COMPOSER_TOOLS_CLASS,
   DISCLAIMER_CLASS,
-  NOTE_TEXT_CLASS,
   READING_TEXT_CLASS,
   THREAD_FOOTER_CLASS,
   THREAD_SIDE_PADDING_CLASS,
   THREAD_VIEWPORT_CLASS,
 } from "./phone-text.ts";
-import {
-  canQueueDraft,
-  draftInQueue,
-  type MessageQueue,
-  type QueuedMessage,
-  type QueueSnapshot,
-} from "./message-queue.ts";
+import type { MessageQueue, QueuedMessage, QueueSnapshot } from "./message-queue.ts";
 import { sendQueued, useQueueFlush } from "./use-queue-flush.ts";
 import { hasBubbleContent } from "./agent-prompt-part.ts";
 import { AnswerEdit } from "./answer-edit.tsx";
@@ -116,10 +90,9 @@ import {
   turnEndOf,
   type AssistantThreadMessage,
 } from "./chat-thread.ts";
-import { useComposerAttach } from "./composer-attach.ts";
-import { ComposerAttachments } from "./composer-attachments.tsx";
+import { AssistantComposer } from "./assistant-composer.tsx";
 import { useConversationPath } from "./conversation-path.ts";
-import { focusThreadComposer, shouldAutofocusComposer } from "./composer-focus.ts";
+import { focusThreadComposer } from "./focus-composer.ts";
 import { IconButton } from "./icon-button.tsx";
 import { MessageEdit } from "./message-edit.tsx";
 import { useMessageEdit } from "./use-message-edit.ts";
@@ -129,22 +102,17 @@ import { useChangeAnnouncement } from "./use-change-announcement.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { PlaceProvider, turnAnchor, useThreadPlace } from "./version-place.ts";
 import { DirectiveText } from "./directive-chip.tsx";
-import { namesSeveralAgents } from "./directive-send.ts";
 import { plainDirectives, readableDirectives } from "@appstrate/shared-types/chat/directives";
-import { ComposerEditor } from "./composer-input.tsx";
-import { CommandPopover, CommandTriggers } from "./composer-popover.tsx";
-import {
-  DraftSkillsProvider,
-  useConversationSkillsContext,
-  useDraftSkillsOf,
-} from "./use-conversation-skills.ts";
+import { ThreadDraftProvider } from "./thread-draft-provider.tsx";
+import { useThreadDraft } from "./thread-draft.ts";
+import { NEW_DRAFT_KEY } from "./use-conversation-runtime.ts";
 
 export function Thread({
   composerTools,
   composerBand,
   activeRuns = 0,
-  initialDraft,
   recipient,
+  draftKey,
   messageQueue,
 }: {
   /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
@@ -154,29 +122,22 @@ export function Thread({
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
   activeRuns?: number;
   /** See `ChatPageProps`. */
-  initialDraft?: NewMessage;
   recipient?: RecipientSlot;
+  /** The page's draft of the message being written here. */
+  draftKey: string;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
   messageQueue: MessageQueue;
 }) {
   useQueueFlush(messageQueue);
   const { viewport, keeping, thread } = useThreadPlace();
-  const seededDraft = React.useRef(false);
   const { t, lang } = useChatHost();
   const text = React.useMemo(() => ({ t, locale: lang }), [t, lang]);
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
-  // The whole thread is the drop target, welcome screen and transcript alike; a reader gets none.
-  // Where attaching is unavailable a drop still reaches the adapter, whose refusal says why
-  // (a disabled dropzone would cancel the drop silently).
   return (
     <ConversationContextProvider>
       <PlaceProvider value={thread}>
-        <ComposerPrimitive.AttachmentDropzone
-          disabled={!canWrite}
-          data-testid="chat-dropzone"
-          className="group/drop relative h-full min-h-0"
-        >
+        <ThreadDraftProvider draftKey={draftKey} queue={messageQueue}>
           <ThreadPrimitive.Root
             // `canvas`, not `background`: a full-page thread is a PAGE, and pages in
             // this shell are grey with white cards on top (the composer, the tool
@@ -186,10 +147,6 @@ export function Thread({
             // Lets a control inside find this thread's own composer (`ScrollToBottom`).
             data-chat-thread=""
           >
-            {initialDraft && canWrite && (
-              <InitialComposerDraft draft={initialDraft} seededRef={seededDraft} />
-            )}
-
             {/* Empty: composer centered mid-screen for a strong first impression.
           Non-empty: classic scrollable transcript with a sticky footer. */}
             <AuiIf condition={(s) => s.thread.isEmpty}>
@@ -237,19 +194,7 @@ export function Thread({
               </ThreadPrimitive.Viewport>
             </AuiIf>
           </ThreadPrimitive.Root>
-          {/* The app's dropzone in its drag-over state (the form file field, the
-          import dialog): dashed border, primary tint. Over the thread it needs
-          a veil so the transcript does not show through. */}
-          <div
-            aria-hidden="true"
-            className="bg-canvas/90 duration-base ease-surface pointer-events-none absolute inset-0 z-20 p-3 opacity-0 transition-opacity group-data-[dragging=true]/drop:opacity-100"
-          >
-            <div className="border-primary bg-primary/5 flex h-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed text-center">
-              <UploadIcon className="text-primary motion-safe:group-data-[dragging=true]/drop:animate-in motion-safe:group-data-[dragging=true]/drop:slide-in-from-bottom-1 size-6" />
-              <p className="text-sm font-medium">{t("composer.dropzone")}</p>
-            </div>
-          </div>
-        </ComposerPrimitive.AttachmentDropzone>
+        </ThreadDraftProvider>
       </PlaceProvider>
     </ConversationContextProvider>
   );
@@ -272,36 +217,6 @@ function AwaitingAgentsLine({ count }: { count: number }) {
   );
 }
 
-/** The welcome and footer render alternate inputs into this same conversation composer. */
-function InitialComposerDraft({
-  draft,
-  seededRef,
-}: {
-  draft: NewMessage;
-  seededRef: React.RefObject<boolean>;
-}) {
-  const aui = useAui();
-  const { attachTarget } = useChatHost();
-  const { add } = useComposerAttach();
-  const empty = useAuiState((s) => s.composer.isEditing && !s.composer.text);
-  // Its files would be refused until it is known where they go.
-  const waits =
-    draft.files.length > 0 &&
-    "unavailable" in attachTarget &&
-    attachTarget.unavailable === "loading";
-  const seed = React.useEffectEvent(() => {
-    if (!takesDraft(draft, { seeded: seededRef.current, typed: aui.composer.getState().text }))
-      return;
-    seededRef.current = true;
-    aui.composer.setText(draft.text, { origin: "user" });
-    add?.([...draft.files]);
-  });
-  React.useEffect(() => {
-    if (empty && !waits) seed();
-  }, [draft, empty, waits]);
-  return null;
-}
-
 function ThreadWelcome({
   composerTools,
   recipient,
@@ -311,16 +226,15 @@ function ThreadWelcome({
   recipient: RecipientSlot | undefined;
   queue: MessageQueue;
 }) {
-  const aui = useAui();
+  const { t, firstName: name, actingSpaceIds, drafts } = useChatHost();
   /** What is written, for a box that knows no `/`. */
   const take = (): NewMessage => {
-    const { text, attachments } = aui.composer.getState();
+    const { text, files } = drafts.get(NEW_DRAFT_KEY);
     return {
       text: plainDirectives(text),
-      files: attachments.flatMap(({ file }) => file ?? []),
+      files: files.flatMap(({ source }) => ("uri" in source ? [] : [source])),
     };
   };
-  const { t, firstName: name, actingSpaceIds } = useChatHost();
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
   // The host is looking at a space where the chat does not act (a viewer there): the conversation
@@ -404,8 +318,9 @@ function ScrollToBottom() {
  * content route serves files only.
  */
 function SentAttachmentChip() {
+  const { uploads } = useChatHost();
   const name = useAuiState((s) => s.attachment.name);
-  const contentType = useAuiState((s) => s.attachment.contentType);
+  const contentType = useAuiState((s) => s.attachment.contentType) ?? "";
   // The content array reference is stable for a settled attachment, so this
   // selector doesn't churn re-renders; memo keeps the resolved ref stable too.
   const content = useAuiState((s) => s.attachment.content);
@@ -417,15 +332,18 @@ function SentAttachmentChip() {
   );
 
   if (resolved.kind !== "file") {
-    // Just-sent optimistic attachment (`upload://`) whose file the stream has not
-    // named yet: the staged-image cache still holds a local preview of the picked
-    // file. Not interactive for that instant — there is no file id yet.
-    const localSrc = resolved.uri ? stagedImagePreviewUrl(resolved.uri) : undefined;
+    // Just sent (`upload://`), and the stream has not named the file it became: the page still
+    // holds the picked one. Not interactive for that instant — there is no file id yet.
+    const { uri } = resolved;
     return (
       <FileChip
         name={name || UNNAMED_FILE}
         mime={contentType}
-        media={localSrc && isImageMime(contentType) ? <FileThumbnail src={localSrc} /> : undefined}
+        media={
+          uri && isImageMime(contentType) && uploads.fileOf(uri) ? (
+            <DraftFileMedia file={{ uri, type: contentType }} />
+          ) : undefined
+        }
       />
     );
   }
@@ -442,48 +360,20 @@ function SentAttachmentChip() {
 /** The draft would take the conversation past the summarizing threshold (`draftCrossesThreshold`). */
 function useDraftCrossesThreshold(): boolean {
   const reading = useConversationContext();
-  const textLength = useAuiState((s) => s.composer.text.length);
-  const attachments = useAuiState((s) => s.composer.attachments);
+  const { composer } = useThreadDraft();
   const { modelSends, modelCompaction } = useChatHost();
   const { image: readsImages, pdf: readsPdf } = modelSends;
-  const draftTokens = React.useMemo(
-    () =>
-      estimateDraftTokens(
-        {
-          textLength,
-          files: attachments.map((a) => ({
-            name: a.name,
-            mime: a.file?.type || a.contentType || "",
-            size: a.file?.size ?? 0,
-          })),
-        },
-        { readsImages, readsPdf },
-      ),
-    [textLength, attachments, readsImages, readsPdf],
+  // By an approximation, against the last measure.
+  const draftTokens = estimateDraftTokens(
+    {
+      textLength: composer.text.length,
+      files: composer.files.map(({ source: { name, type, size } }) => ({ name, mime: type, size })),
+    },
+    { readsImages, readsPdf },
   );
   // Without a threshold the window is what is crossed, which an assumed one is never said to be.
   if (!reading || (!modelCompaction && reading.context.windowAssumed)) return false;
   return draftCrossesThreshold(reading.context, draftTokens);
-}
-
-/**
- * Warns when the draft (its text and files) would take the conversation past the summarizing
- * threshold, by an approximation (`estimateDraftTokens`) against the last measure. Nothing before
- * one. The live region stays mounted: one inserted already filled is often not announced.
- */
-function DraftContextNotice({ crosses }: { crosses: boolean }) {
-  const { t, modelCompaction } = useChatHost();
-  return (
-    <div role="status" className="empty:hidden">
-      {crosses ? (
-        <Alert role={undefined} variant="warning" size="sm">
-          <AlertDescription>
-            {t(modelCompaction ? "composer.draftPastThreshold" : "composer.draftPastWindow")}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-    </div>
-  );
 }
 
 /** What the queue shows of a message: its text, its files' names, or the connection it reports. */
@@ -555,7 +445,8 @@ function QueuedMessages({
               className="desktop-pointer:size-6"
               // The composer would take its text alone.
               disabled={!composerEmpty || item.append !== undefined}
-              onClick={() => {
+              onClick={(event) => {
+                focusThreadComposer(event.currentTarget, { asked: true });
                 queue.remove(index);
                 onEdit(item.text);
               }}
@@ -576,34 +467,6 @@ function QueuedMessages({
   );
 }
 
-/**
- * The field's placeholder while it is empty. `short`: the model it names, which stands alone on a
- * phone's narrow line, never a sentence cut before it; from `md` up, the sentence. CSS picks the
- * span, so the first render is already the right one.
- */
-function ComposerPlaceholder({
-  placeholder,
-  short,
-}: {
-  placeholder: string;
-  short: string | null | undefined;
-}) {
-  const empty = useAuiState((s) => s.composer.text === "");
-  if (!empty) return null;
-  return (
-    <div aria-hidden className={COMPOSER_PLACEHOLDER_CLASS}>
-      {short ? (
-        <>
-          <span className="md:hidden">{short}</span>
-          <span className="max-md:hidden">{placeholder}</span>
-        </>
-      ) : (
-        placeholder
-      )}
-    </div>
-  );
-}
-
 function Composer({
   head,
   tools,
@@ -614,26 +477,12 @@ function Composer({
   tools?: React.ReactNode;
   queue: MessageQueue;
 }) {
-  const { t, modelLabel } = useChatHost();
+  const { t, modelLabel, modelCompaction } = useChatHost();
+  const aui = useAui();
   const can = useConversationTurnCan();
-  const composer = unstable_useComposerInput();
+  const { composer, message } = useThreadDraft();
   const running = useAuiState((s) => s.thread.isRunning);
-  const hasAttachments = useAuiState((s) => s.composer.attachments.length > 0);
-  const autofocus = shouldAutofocusComposer();
   const draftCrosses = useDraftCrossesThreshold();
-  // The runtime's text, not the input's value: a draft restored on reload holds it before any input.
-  const draft = useAuiState((s) => s.composer.text);
-  // The turn carries the limit and its files go to its spaces: none leaves before the change lands.
-  const limitPending = useConversationScope().pending;
-  // Only text is added to the queue: attachments stay in the composer until the next real send.
-  const queued = React.useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
-  // While a turn runs the draft joins the queue, which is sent as one message: it is counted whole.
-  const message = running ? draftInQueue(queued.items, draft) : draft;
-  const conversationSkills = useConversationSkillsContext()?.skills ?? null;
-  const draftSkills = useDraftSkillsOf(conversationSkills, message);
-  // What the message names must be sendable: one agent.
-  const issue = namesSeveralAgents(message);
-  const issueId = React.useId();
   const { draftKept, asked } = useConversationPath();
   const answering = asked > 0;
   // A question that waits: that a message answers it. Else the model it goes to.
@@ -648,16 +497,8 @@ function Composer({
     answering ? t("question.title", { count: asked }) : "",
     true,
   );
-  const canQueue = canQueueDraft({ running, text: composer.value, hasAttachments });
-  const enqueue = () => {
-    if (canQueue && queue.add(composer.value)) composer.setText("");
-  };
-  const blocked = limitPending || issue;
-  // Enter queues while a turn runs and sends otherwise, as the Send button does.
-  const enter = () => {
-    if (running) enqueue();
-    else if (!blocked) composer.send();
-  };
+  const crossed = modelCompaction ? "composer.draftPastThreshold" : "composer.draftPastWindow";
+  const stop = () => aui.thread().cancelRun();
   // Sending, stopping and attaching all guard on `chat:write`.
   if (!can("chat:write")) {
     return (
@@ -667,98 +508,55 @@ function Composer({
     );
   }
   return (
-    <ComposerPrimitive.Root
-      className={cn(COMPOSER_FRAME_CLASS, "group/composer relative gap-1")}
-      onSubmit={(e) => {
-        if (blocked) e.preventDefault();
-      }}
-    >
-      <DraftSkillsProvider value={draftSkills}>
-        <ComposerPanelProvider>
-          <CommandTriggers>
+    <ComposerPanelProvider>
+      <AssistantComposer
+        composer={composer}
+        message={message}
+        label={t("composer.placeholder")}
+        placeholder={placeholder}
+        shortPlaceholder={named}
+        // A phone would open its keyboard on arrival, before anything was asked for.
+        autofocus={shouldAutofocusComposer()}
+        inThread
+        escape={running ? stop : undefined}
+        head={
+          <>
             <div className={COMPOSER_HEAD_CLASS}>{head}</div>
             <QueuedMessages
               queue={queue}
               running={running}
-              composerEmpty={composer.value.trim() === ""}
-              onEdit={composer.setText}
+              composerEmpty={composer.text.trim() === ""}
+              onEdit={composer.write}
             />
-            <CommandPopover />
-            <ComposerAttachments />
-            <DraftContextNotice crosses={draftCrosses} />
-            <p role="status" className={cn("text-muted-foreground empty:hidden", NOTE_TEXT_CLASS)}>
-              {draftKept ? t("version.draftKept") : null}
-            </p>
             <p role="status" className="sr-only">
               {arrived}
             </p>
-            <div className={COMPOSER_ROW_CLASS}>
-              <div className={COMPOSER_TOOLS_CLASS}>{tools}</div>
-              <div className={cn("relative", COMPOSER_FIELD_CLASS)}>
-                <ComposerPlaceholder placeholder={placeholder} short={named} />
-                <ComposerEditor
-                  label={t("composer.placeholder")}
-                  placeholder={placeholder}
-                  // A phone would open its keyboard on arrival, before anything was asked for.
-                  autofocus={autofocus}
-                  onEnter={enter}
-                />
-              </div>
-              <div className={COMPOSER_SEND_CLASS}>
-                <ContextIndicator draftCrosses={draftCrosses} />
-                <ThreadPrimitive.If running={false}>
-                  <ComposerPrimitive.Send asChild disabled={blocked}>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      className={COMPOSER_BUTTON_CLASS}
-                      aria-label={t("composer.send")}
-                      aria-describedby={issue ? issueId : undefined}
-                    >
-                      <SendHorizontalIcon />
-                    </Button>
-                  </ComposerPrimitive.Send>
-                </ThreadPrimitive.If>
-                <ThreadPrimitive.If running>
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="outline"
-                    className={COMPOSER_BUTTON_CLASS}
-                    aria-label={t("composer.queue.add")}
-                    title={t("composer.queue.add")}
-                    disabled={!canQueue}
-                    aria-describedby={issue ? issueId : undefined}
-                    onClick={enqueue}
-                  >
-                    <ListPlusIcon />
-                  </Button>
-                  <ComposerPrimitive.Cancel asChild>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="secondary"
-                      className={COMPOSER_BUTTON_CLASS}
-                      aria-label={t("composer.stop")}
-                    >
-                      <SquareIcon className="fill-current" />
-                    </Button>
-                  </ComposerPrimitive.Cancel>
-                </ThreadPrimitive.If>
-              </div>
-            </div>
-            {/* Always mounted, so a screen reader hears the issue appear. */}
-            <p
-              id={issueId}
-              role="status"
-              className={issue ? cn(NOTE_TEXT_CLASS, "text-destructive") : "sr-only"}
+          </>
+        }
+        attach={tools}
+        actions={<ContextIndicator draftCrosses={draftCrosses} />}
+        action={
+          running
+            ? { label: t("composer.queue.add"), icon: <ListPlusIcon />, variant: "outline" }
+            : { label: t("composer.send"), icon: <SendHorizontalIcon /> }
+        }
+        stop={
+          running && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="secondary"
+              className={COMPOSER_BUTTON_CLASS}
+              aria-label={t("composer.stop")}
+              onClick={stop}
             >
-              {issue ? t("composer.oneAgentOnly") : ""}
-            </p>
-          </CommandTriggers>
-        </ComposerPanelProvider>
-      </DraftSkillsProvider>
-    </ComposerPrimitive.Root>
+              <SquareIcon className="fill-current" />
+            </Button>
+          )
+        }
+        note={draftKept ? t("version.draftKept") : draftCrosses && t(crossed)}
+      />
+    </ComposerPanelProvider>
   );
 }
 
@@ -795,7 +593,7 @@ export function UserMessage() {
   // No `turn_end` closes a run the conversation replies to: what was asked of it stays as it is.
   const closed = useAuiState((s) => turnEndOf(s.thread.messages[s.message.index + 1]) !== null);
   const refused = said?.refused;
-  const edit = useMessageEdit(refused);
+  const edit = useMessageEdit(said);
   const editButton = useFocusWhenDrawn<HTMLButtonElement>();
   const { resend } = useConversationPath();
   const copyText = useCopyText();

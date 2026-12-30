@@ -5,10 +5,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   COMPOSER_INPUT_CLASS,
-  COMPOSER_FIELD_CLASS,
-  COMPOSER_ROW_CLASS,
-  COMPOSER_PLACEHOLDER_CLASS,
-  COMPOSER_TOOLS_CLASS,
   DISCLAIMER_CLASS,
   NEW_CONVERSATION_CLASS,
   NOTE_TEXT_CLASS,
@@ -17,11 +13,12 @@ import {
   SEARCH_INPUT_CLASS,
   THREAD_VIEWPORT_CLASS,
 } from "../src/ui/phone-text.ts";
+import { COMPOSER_TEXT_CLASS } from "@appstrate/ui/composer/composer-skeleton";
 import { AgentTurnBody, UserBubble } from "@appstrate/ui/transcript/turn";
 import { TRANSCRIPT_PROSE_CLASS } from "@appstrate/ui/transcript/transcript-markdown";
 
 it("keeps the composer and search at 1rem on touch in both orientations", () => {
-  for (const classes of [COMPOSER_INPUT_CLASS, SEARCH_INPUT_CLASS]) {
+  for (const classes of [COMPOSER_TEXT_CLASS, SEARCH_INPUT_CLASS]) {
     expect(classes.split(" ")).toContain("text-base");
     expect(classes.split(/\s+/).filter((t) => /^(?:[a-z-]+:)?text-(?:xs|sm)$/.test(t))).toEqual(
       classes.includes("desktop-pointer:text-sm") ? ["desktop-pointer:text-sm"] : [],
@@ -35,12 +32,7 @@ const classesOf = (side: typeof UserBubble) =>
   /class="([^"]*)"/.exec(renderToStaticMarkup(createElement(side, null, "x")))![1]!;
 
 it("sizes the conversation's text alike, by pointer and never by width", () => {
-  for (const classes of [
-    COMPOSER_INPUT_CLASS,
-    COMPOSER_PLACEHOLDER_CLASS,
-    classesOf(UserBubble),
-    classesOf(AgentTurnBody),
-  ]) {
+  for (const classes of [COMPOSER_TEXT_CLASS, classesOf(UserBubble), classesOf(AgentTurnBody)]) {
     const tokens = classes.split(/\s+/);
     expect(tokens).toContain("text-base");
     expect(tokens).toContain("desktop-pointer:text-sm");
@@ -86,21 +78,13 @@ describe("secondary text", () => {
   });
 });
 
-describe("composer row", () => {
-  it("is one line on a phone, always, and two from md up", () => {
-    const row = COMPOSER_ROW_CLASS.split(/\s+/);
-    expect(row).not.toContain("flex-wrap");
-    expect(row).toContain("md:flex-wrap");
-    // The field is the line's stretchy cell on a phone and a line of its own from md.
-    expect(COMPOSER_FIELD_CLASS.split(/\s+/)).toContain("max-md:flex-1");
-    expect(COMPOSER_FIELD_CLASS.split(/\s+/)).toContain("md:basis-full");
-    // Empty, a narrow screen's placeholder is one line, never two.
-    expect(COMPOSER_PLACEHOLDER_CLASS.split(/\s+/)).toContain("truncate");
-    expect(COMPOSER_INPUT_CLASS.split(/\s+/)).toContain("text-base");
-  });
-
-  it('keeps the phone\'s line to the "+", the field and send: the model is in the panel', () => {
-    expect(COMPOSER_TOOLS_CLASS.split(/\s+/)).toContain("max-md:flex-none");
+describe("the composer's field", () => {
+  it("has the text of every message's box, on the element that holds it", () => {
+    for (const token of COMPOSER_TEXT_CLASS.split(" ")) {
+      const [utility, ...variants] = token.split(":").reverse();
+      const held = [...variants.reverse(), "[&_.aui-lexical-input]", utility].join(":");
+      expect(COMPOSER_INPUT_CLASS.split(" ")).toContain(held);
+    }
   });
 });
 

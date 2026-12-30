@@ -35,6 +35,8 @@ const { DropdownMenuContent, DropdownMenuItem } =
 const { PopoverContent } = await import("@appstrate/ui/components/popover");
 const chatUi = await import("@appstrate/module-chat/ui");
 const { runPage } = await import("../../test/run-page.tsx");
+const { drafts } = await import("../../stores/composer-drafts.ts");
+const { chatDraftState } = await import("../../lib/creation-handoff.ts");
 const { ChatModulePage } = await import("./chat-page.tsx");
 
 await i18nReady;
@@ -46,7 +48,7 @@ type Page = Awaited<ReturnType<typeof view>>;
 type Shown = NonNullable<Parameters<typeof view>[1]>;
 type Composer = Pick<
   Parameters<typeof chatUi.ChatPage>[0],
-  "newConversationId" | "initialDraft" | "recipient" | "conversationId"
+  "newConversationId" | "recipient" | "conversationId"
 >;
 
 /** What the assistant's composer was last given, and what is written in it. */
@@ -62,7 +64,15 @@ beforeEach(() => {
     return <div data-testid="assistant">{given.recipient?.({ take: () => written })}</div>;
   });
 });
-afterEach(() => chatPage.mockRestore());
+afterEach(() => {
+  chatPage.mockRestore();
+  drafts.clear();
+});
+/** The message to the assistant: its text, then its files. */
+const forAssistant = () => {
+  const { text, files } = drafts.get(chatUi.NEW_DRAFT_KEY);
+  return [text, ...files.map(({ source }) => source)];
+};
 
 const WRITER = ["runs:read", "agents:read", "agents:run", "chat:read", "chat:write", "mcp:read"];
 const agent = (name: string, over: object = {}) => ({
@@ -282,7 +292,7 @@ describe("the list of « À : »", () => {
 
 describe("another recipient", () => {
   it("takes what is written, both ways, each under its own conversation", async () => {
-    const page = await open({ asks: { veille: FACTURE } });
+    const page = await open({ asks: { veille: FACTURE }, spaces: { personal: true } });
     const assistantId = composer!.newConversationId;
     const mars = pdf("mars.pdf");
     written = { text: "Relis tone", files: [mars] };
@@ -300,9 +310,9 @@ describe("another recipient", () => {
     await choose(page, "Mon assistant");
     expect(window.location.search).toBe("");
     expect(composer!.newConversationId).toBe(assistantId);
-    expect(composer!.initialDraft).toEqual({ text: "Relis encore", files: [mars] });
-    // The upload is that agent's: given up with it.
-    expect(page.uploads[0]!.aborted).toBe(true);
+    expect(forAssistant()).toEqual(["Relis encore", mars]);
+    // The upload is that agent's: given up with it. The assistant's goes to the personal space.
+    expect(page.uploads.map((signal) => signal!.aborted)).toEqual([true, false]);
   });
 
   it("keeps the text and drops the fields from an agent to another, and finds its first again", async () => {
@@ -346,7 +356,7 @@ describe("another recipient", () => {
     await page.startsOver();
     expect(line(page)).toBe("À : Mon assistant");
     expect(composer!.newConversationId).not.toBe(newConversationId);
-    expect(composer!.initialDraft).toEqual({ text: "", files: [] });
+    expect(forAssistant()).toEqual([""]);
   });
 
   it("gives what was written back to the assistant when the agent is no longer available", async () => {
@@ -360,7 +370,7 @@ describe("another recipient", () => {
     expect(page.text()).toContain("Cet agent n’est pas disponible");
     await page.press("Nouvelle conversation");
     await page.settle();
-    expect(composer!.initialDraft).toEqual({ text: "Bonjour", files: [] });
+    expect(forAssistant()).toEqual(["Bonjour"]);
   });
 
   it("has the caret after the text it is given, from the assistant as from an agent", async () => {
@@ -512,4 +522,15 @@ describe("in « Tous les espaces »", () => {
     expect(addressed()).toEqual(["@acme/bilan", "spc_a"]);
     expect(nameOf(page.area()!)).toBe("Message à Bilan");
   });
+});
+
+it("puts a text prepared elsewhere once in the message to the assistant, under what is written", async () => {
+  const page = await open();
+  drafts.write(chatUi.NEW_DRAFT_KEY, "Bonjour", null);
+  const at = "/o/acme/s/spc_a/chat";
+  for (const to of [at, `${at}/chs_1`, at]) {
+    await page.go(to, to === at ? chatDraftState("Crée un agent") : undefined);
+    await page.settle();
+  }
+  expect(forAssistant()).toEqual(["Bonjour\n\nCrée un agent"]);
 });

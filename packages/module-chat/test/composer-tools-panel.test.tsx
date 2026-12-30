@@ -5,23 +5,20 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ComposerPanelProvider, useComposerPanel } from "../src/ui/composer-panel.ts";
 import { ComposerToolsPanel } from "../src/ui/composer-tools-panel.tsx";
 import { ConversationScopeProvider } from "../src/ui/conversation-scope.ts";
+import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
+import { ThreadDraftProvider } from "../src/ui/thread-draft-provider.tsx";
 import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { conversationScope, testHost } from "./test-host.ts";
+import { ThreadRuntime } from "./thread-fixture.tsx";
 
 const container = installPlainDocument();
 let root: Root | undefined;
 afterEach(() => act(() => root?.unmount()));
-
-function Runtime({ children }: { children: ReactNode }) {
-  const runtime = useLocalRuntime({ run: async () => ({ content: [] }) });
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
-}
 
 describe("the tools panel's link to the assistant's settings", () => {
   it("follows the host's own link, and closes the panel", () => {
@@ -47,11 +44,13 @@ describe("the tools panel's link to the assistant's settings", () => {
         <QueryClientProvider client={new QueryClient()}>
           <ChatHostProvider value={testHost({ assistantSettings: <HostLink /> })}>
             <ConversationScopeProvider value={conversationScope()}>
-              <Runtime>
-                <ComposerPanelProvider>
-                  <Panel />
-                </ComposerPanelProvider>
-              </Runtime>
+              <ThreadRuntime messages={[]}>
+                <ThreadDraftProvider draftKey="new" queue={createMessageQueue()}>
+                  <ComposerPanelProvider>
+                    <Panel />
+                  </ComposerPanelProvider>
+                </ThreadDraftProvider>
+              </ThreadRuntime>
             </ConversationScopeProvider>
           </ChatHostProvider>
         </QueryClientProvider>,

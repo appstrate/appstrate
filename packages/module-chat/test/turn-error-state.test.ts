@@ -225,6 +225,19 @@ describe("turnErrorState", () => {
     });
   });
 
+  it("says a message is too long as the app does, with no retry: the same one never leaves", () => {
+    const refusal = {
+      status: 400,
+      code: "message_too_large",
+      param: "message",
+      request_id: "req_1",
+    };
+    expect(refusalState(refusal, t, manager, orgHref, true)).toMatchObject({
+      text: "common:apiError.message_too_large",
+      retryable: false,
+    });
+  });
+
   it("names a runtime-version refusal without a retry", () => {
     // The provider refused the model for the client version the SDK announces
     // (#2148): only a platform release clears it, so neither a retry nor a

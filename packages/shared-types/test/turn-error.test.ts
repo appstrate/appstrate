@@ -151,7 +151,7 @@ describe("refusalCode", () => {
   it("recovers the code of a refusal", () => {
     expect(refusalCode(refused({ status: 402, code: "quota_exceeded" }))).toBe("quota_exceeded");
     expect(refusalCode({ status: 409, code: "needs_reconnection" })).toBe("needs_reconnection");
-    for (const status of [401, 403]) {
+    for (const status of [400, 401, 403]) {
       expect(refusalCode({ status, code: "x" })).toBe("x");
     }
   });

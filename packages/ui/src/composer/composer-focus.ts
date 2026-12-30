@@ -4,3 +4,7 @@
 export const shouldAutofocusComposer = () =>
   typeof window === "undefined" ||
   window.matchMedia("(min-width: 48rem) and (hover: hover) and (pointer: fine)").matches;
+
+/** Its person is in the side panel of the page: a field that appears leaves them there. */
+export const isFocusInSidePanel = () =>
+  typeof document !== "undefined" && !!document.activeElement?.closest("[data-side-panel]");
