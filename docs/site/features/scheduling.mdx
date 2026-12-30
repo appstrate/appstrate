@@ -36,6 +36,7 @@ Only `cron_expression` is required. The body is closed: an unknown field is a `4
 | `name`                                            | Label.                                                                                                                                                                                                                                                                       |
 | `cron_expression`                                 | Five-field cron (minute, hour, day of month, month, day of week); an optional leading seconds field is also accepted. Validated at write time (`400 invalid_cron_expression`).                                                                                               |
 | `timezone`                                        | IANA zone, default `UTC`. An unknown zone is refused (`400 invalid_timezone`).                                                                                                                                                                                               |
+| `message`                                         | What each run says to an agent that takes a [message](/features/agents#message), as `{ "text": "…" }` (Preview). Frozen on the schedule and sent word for word at every tick. A schedule sends no file: `files` is refused. `null` or a blank text is no message.            |
 | `input`                                           | Frozen on the schedule and replayed at every tick. Validated against the agent's input schema, merged on top of the stored values of the space. Naming a locked field is refused.                                                                                            |
 | `version_override`                                | Which agent definition to run: `published` (default, the latest published version), a version spec, or `draft` (needs write access to the agent when you write the schedule).                                                                                                |
 | `model_id_override`, `generation_config_override` | Frozen overrides applied to every run of the schedule. A schedule never spends a member's personal model credential, so the model, set here or inherited, must be served by an organization connection, otherwise the write is refused with `409 model_credential_required`. |
@@ -56,7 +57,9 @@ It stays disabled until it is enabled again, after that member pins a connection
 
 A schedule has no proxy of its own: its runs use the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), like every run, for their `api_call` calls and their sandbox's traffic. A site-specific need, such as a geolocation or a fixed IP a site allow-lists, is set on the service that visits the page, for example Firecrawl's proxy or location setting.
 
-An agent whose input schema declares **file fields cannot be scheduled**. The input is validated against the definition the schedule will actually fire (the published version unless you chose `draft`), not against the editor's working copy.
+An agent whose input schema declares **file fields cannot be scheduled**. One whose message takes attachments can be, with a text (Preview).
+
+The input is validated against the definition the schedule will actually fire (the published version unless you chose `draft`), not against the editor's working copy. The message is judged with it, by the same rules as a launch, when you create the schedule, when you change either of them or the version, and when you enable the schedule again (Preview).
 
 ## Who a schedule runs as
 
@@ -106,17 +109,17 @@ curl https://your-instance/api/schedules/sched_xxx/runs -H "Authorization: Beare
 curl -X DELETE https://your-instance/api/schedules/sched_xxx -H "Authorization: Bearer apst_your_key"
 ```
 
-Pausing keeps the schedule and removes its job, so no tick fires. `GET /api/schedules/{id}` answers with an `ETag`, and `PATCH` accepts it as `If-Match` (`412` when it no longer matches). A `PATCH` is judged against the schedule as it was when the request started: if another write lands in between, it answers `409 schedule_modified_concurrently`, writes nothing, and you reload and retry. Deleting the agent deletes its schedules.
+Pausing keeps the schedule and removes its job, so no tick fires. It is accepted whatever the schedule holds. `GET /api/schedules/{id}` answers with an `ETag`, and `PATCH` accepts it as `If-Match` (`412` when it no longer matches). A `PATCH` is judged against the schedule as it was when the request started: if another write lands in between, it answers `409 schedule_modified_concurrently`, writes nothing, and you reload and retry. Deleting the agent deletes its schedules.
 
-Permissions: `schedules:read`, `schedules:write`, `schedules:delete`. The `builder` and `admin` space roles hold all three, `operator` can only read. Listing the runs of a schedule additionally needs a run read permission.
+Permissions: `schedules:read`, `schedules:write`, `schedules:delete`. The `builder` and `admin` space roles hold all three, `operator` can only read. Listing the runs of a schedule additionally needs a run read permission. Whoever can read a schedule reads its message (Preview) and its input.
 
 ## What happens at each tick
 
 1. The schedule row is read and the actor re-validated.
 2. The platform checks that the agent is still **placed and active** in the space. If it is not, the tick produces a visible failed run that says whether the agent is not placed or switched off, and the schedule stays armed so that switching the agent back on resumes it.
-3. A tick that cannot start for another reason (agent deleted, no published version, invalid stored input, a connection that needs reconnecting) also produces a failed run with the reason, so a broken schedule never fails silently. A refusal over the schedule's own connection choice produces that failed run and also disables the schedule (`connection_choice_invalid`), including a schedule run as another member whose write accepted a choice left open.
-4. Otherwise the run starts normally with the frozen input and overrides.
+3. A tick that cannot start for another reason (agent deleted, no published version, stored values that the agent no longer takes, a connection that needs reconnecting) also produces a failed run with the reason, so a broken schedule never fails silently. A refusal over the schedule's own connection choice produces that failed run and also disables the schedule (`connection_choice_invalid`), including a schedule run as another member whose write accepted a choice left open.
+4. Otherwise the run starts normally with the frozen message (Preview), input and overrides.
 
-A schedule never pins a version unless you set `version_override`. By default each tick runs the latest published version, so publishing a new version changes what the next tick executes.
+A schedule never pins a version unless you set `version_override`. By default each tick runs the latest published version, so publishing a new version changes what the next tick executes. When that version requires a message the schedule does not have, its ticks fail until you write one (Preview).
 
 The scheduling worker processes up to 10 ticks concurrently per instance. With Redis, ticks are also capped at 30 per minute across all instances, a backstop against runaway schedules. The in-process queue used without Redis has no per-minute cap.

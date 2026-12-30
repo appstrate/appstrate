@@ -12,7 +12,8 @@
  *   - `dependency_overrides`: the agent run, the remote run and schedules take
  *     {@link dependencyOverridesSchema}; an inline run declares none, its
  *     manifest stating its own versions.
- *   - `message`: the agent run and the inline run take {@link runMessageSchema}.
+ *   - `message`: the agent run and the inline run take {@link runMessageSchema};
+ *     a schedule, which sends no file, takes a text alone.
  *   - `input`: the agent run, the inline run and the remote run take
  *     {@link runInputSchema}; the Responses API reads its JSON text with it.
  */

@@ -8852,6 +8852,7 @@
                   "disabled_reason": null,
                   "cron_expression": "0 9 * * 1-5",
                   "timezone": "Europe/Paris",
+                  "message": null,
                   "input": {
                     "folder": "inbox",
                     "maxEmails": 50
@@ -8960,7 +8961,7 @@
         "operationId": "createSchedule",
         "tags": ["Schedules"],
         "summary": "Create a schedule",
-        "description": "Creates a cron schedule for an agent. Requires `schedules:write`; 10 per minute. The agent must be active in the space, and an agent with file inputs cannot be scheduled.\n\nThe write checks what a fire would: the version to run, the input, the actor, the connections (`409`) and the model. A fire that cannot start records a failed run.",
+        "description": "Creates a cron schedule for an agent. Requires `schedules:write`; 10 per minute. The agent must be active in the space, and an agent with file inputs cannot be scheduled.\n\nThe write checks what a fire would: the version to run, the message with the input, the actor, the connections (`409`) and the model. A fire that cannot start records a failed run.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -8994,6 +8995,18 @@
                   "timezone": {
                     "type": "string",
                     "default": "UTC"
+                  },
+                  "message": {
+                    "type": ["object", "null"],
+                    "description": "What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing.",
+                    "required": ["text"],
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "At most 256 KiB in UTF-8."
+                      }
+                    },
+                    "additionalProperties": false
                   },
                   "input": {
                     "type": "object",
@@ -9111,6 +9124,7 @@
                   "disabled_reason": null,
                   "cron_expression": "0 9 * * 1-5",
                   "timezone": "Europe/Paris",
+                  "message": null,
                   "input": {
                     "folder": "inbox",
                     "maxEmails": 50
@@ -9136,7 +9150,7 @@
             }
           },
           "400": {
-            "description": "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), an input that does not match the agent's schema (`validation_failed`) or sets a locked field (`locked_input_field`), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).",
+            "description": "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).\n\nThe message and the input are refused as a launch refuses them:\n\n- `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;\n- `message_required`: it needs a message to start;\n- `message_too_large`: see `message.text`;\n- `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;\n- `validation_failed`: the input does not match its schema, or `message` holds `files`;\n- `locked_input_field`: the input sets a locked field.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9246,6 +9260,7 @@
                   "disabled_reason": null,
                   "cron_expression": "0 9 * * 1-5",
                   "timezone": "Europe/Paris",
+                  "message": null,
                   "input": {
                     "folder": "inbox",
                     "maxEmails": 50
@@ -9287,7 +9302,7 @@
         "operationId": "updateSchedule",
         "tags": ["Schedules"],
         "summary": "Update a schedule",
-        "description": "Updates a schedule: name, expression, timezone, enabled state, input, overrides or actor. Requires `schedules:write`. Merge semantics (RFC 7396): an absent field is unchanged, `null` clears a nullable one.\n\nA schedule running as another member lends that member's connections to its runs. Any patch of it, enabling and disabling included, takes the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (`403 forbidden`). A schedule running as an end-user takes an API key or `api-keys:create`.",
+        "description": "Updates a schedule: name, expression, timezone, enabled state, message, input, overrides or actor. Requires `schedules:write`. Merge semantics (RFC 7396): an absent field is unchanged, `null` clears a nullable one.\n\nThe message and the input are judged together when the patch sends either of them or `version_override`, or turns the schedule back on. Turning it off is accepted whatever they hold.\n\nA schedule running as another member lends that member's connections to its runs. Any patch of it, enabling and disabling included, takes the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (`403 forbidden`). A schedule running as an end-user takes an API key or `api-keys:create`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -9325,6 +9340,18 @@
                   },
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "message": {
+                    "type": ["object", "null"],
+                    "description": "What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing.",
+                    "required": ["text"],
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "description": "At most 256 KiB in UTF-8."
+                      }
+                    },
+                    "additionalProperties": false
                   },
                   "input": {
                     "type": "object",
@@ -9441,7 +9468,7 @@
             }
           },
           "400": {
-            "description": "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), invalid input, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).",
+            "description": "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).\n\nThe message and the input are refused as a launch refuses them:\n\n- `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;\n- `message_required`: it needs a message to start;\n- `message_too_large`: see `message.text`;\n- `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;\n- `validation_failed`: the input does not match its schema, or `message` holds `files`;\n- `locked_input_field`: the input sets a locked field.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9459,7 +9486,7 @@
           },
           "404": {
             "$ref": "#/components/responses/NoPublishedVersion",
-            "description": "The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `input`, `version_override`, `connection_overrides` or `dependency_overrides` and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`."
+            "description": "The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`."
           },
           "409": {
             "description": "Something a fire needs is not settled; nothing was written.\n\n`missing_integration_connection`: nothing names the connections a fire binds for an integration (no `connection_overrides` entry, no admin pin, no pin of the actor for this agent, no org default), and its actor holds one or several, or only connections other members share. An unattended run cannot ask. It is judged while the schedule is, or stays, enabled, for the actor, against the definition it fires.\n\nA caller writing for itself is not refused over one own connection: the server stores it in `connection_overrides`. A write for another member is never refused `must_choose_connection`, whatever that member holds.\n\n`errors[]` carries one item per integration (`field: integrations.<id>`):\n\n- `must_choose_connection`: name one of `candidate_connections` in `connection_overrides`.\n- `override_connection_unavailable`: the set names a connection the actor cannot reach (deleted, unshared, or another identity's). Only a new pick clears it.\n- `override_outranked`: the set names a connection outside the one an admin pin or enforced org default imposes, and no additions are allowed.\n- `auth_serves_no_selected_tool`: a connection of the set is on an auth exposing none of the agent's selected tools.\n- `required_integration_unbound`: the set is `[]` on a `required` integration and nothing imposes a set.\n- `connection_set_too_large`: the additions take the imposed set past the cap.\n\nWhen the actor is another member, the caller binds only what both reach. On every write, enabled or not, a set naming an unshared connection is refused as `override_connection_unavailable`, the same answer whatever the id. A set is exempt only when the write changes neither the actor nor that set. For an end-user actor the caller picks among all of its connections.\n\nOther connection problems (not connected, needs reconnection, missing scopes, inactive integration) are accepted here: they are repaired without editing the schedule, and a fire they block records a failed run. A fire refused over one of the items above records a failed run and disables the schedule (`disabled_reason: connection_choice_invalid`).\n\nOr `model_credential_required`: the model a fire would use (`model_id_override`, else the agent's model in the space, else the organization default) is served only by each member's own credential, and a schedule spends organization credentials only.\n\nOr `schedule_governance_changed`: a pin or org default the connections were judged under changed before the write. Reload and retry.\n\nOr `schedule_modified_concurrently`: the schedule was written since this patch read it (another patch, a connection deleted or unshared, the removal of a pin or org default, a fire disabling it, the actor leaving the organization, or a field lock). Nothing was written; reload and retry.",
@@ -53723,6 +53750,7 @@
           "disabled_reason",
           "cron_expression",
           "timezone",
+          "message",
           "input",
           "generation_config_override",
           "model_id_override",
@@ -53789,6 +53817,16 @@
           },
           "timezone": {
             "type": "string"
+          },
+          "message": {
+            "type": ["object", "null"],
+            "required": ["text"],
+            "description": "What each run it fires says to the agent, apart from its parameters (`input`). Null: nothing.",
+            "properties": {
+              "text": {
+                "type": "string"
+              }
+            }
           },
           "input": {
             "type": ["object", "null"],

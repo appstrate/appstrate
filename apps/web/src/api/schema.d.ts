@@ -547,7 +547,7 @@ export interface paths {
          * Create a schedule
          * @description Creates a cron schedule for an agent. Requires `schedules:write`; 10 per minute. The agent must be active in the space, and an agent with file inputs cannot be scheduled.
          *
-         *     The write checks what a fire would: the version to run, the input, the actor, the connections (`409`) and the model. A fire that cannot start records a failed run.
+         *     The write checks what a fire would: the version to run, the message with the input, the actor, the connections (`409`) and the model. A fire that cannot start records a failed run.
          */
         post: operations["createSchedule"];
         delete?: never;
@@ -7635,7 +7635,9 @@ export interface paths {
         head?: never;
         /**
          * Update a schedule
-         * @description Updates a schedule: name, expression, timezone, enabled state, input, overrides or actor. Requires `schedules:write`. Merge semantics (RFC 7396): an absent field is unchanged, `null` clears a nullable one.
+         * @description Updates a schedule: name, expression, timezone, enabled state, message, input, overrides or actor. Requires `schedules:write`. Merge semantics (RFC 7396): an absent field is unchanged, `null` clears a nullable one.
+         *
+         *     The message and the input are judged together when the patch sends either of them or `version_override`, or turns the schedule back on. Turning it off is accepted whatever they hold.
          *
          *     A schedule running as another member lends that member's connections to its runs. Any patch of it, enabling and disabling included, takes the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (`403 forbidden`). A schedule running as an end-user takes an API key or `api-keys:create`.
          */
@@ -12252,6 +12254,10 @@ export interface components {
             disabled_reason: "actor_invalid" | "actor_left_org" | "connection_deleted" | "connection_unshared" | "connection_set_unnamed" | "connection_choice_invalid" | "package_removed" | "connection_out_of_client_reach" | null;
             cron_expression: string;
             timezone: string;
+            /** @description What each run it fires says to the agent, apart from its parameters (`input`). Null: nothing. */
+            message: {
+                text: string;
+            } | null;
             input: {
                 [key: string]: unknown;
             } | null;
@@ -15506,6 +15512,11 @@ export interface operations {
                     cron_expression: string;
                     /** @default UTC */
                     timezone?: string;
+                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text: string;
+                    } | null;
                     input?: {
                         [key: string]: unknown;
                     };
@@ -15581,6 +15592,7 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
+                     *       "message": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -15613,7 +15625,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), an input that does not match the agent's schema (`validation_failed`) or sets a locked field (`locked_input_field`), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`). */
+            /**
+             * @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).
+             *
+             *     The message and the input are refused as a launch refuses them:
+             *
+             *     - `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;
+             *     - `message_required`: it needs a message to start;
+             *     - `message_too_large`: see `message.text`;
+             *     - `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;
+             *     - `validation_failed`: the input does not match its schema, or `message` holds `files`;
+             *     - `locked_input_field`: the input sets a locked field.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -36452,6 +36475,7 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
+                     *       "message": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -42430,6 +42454,7 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
+                     *       "message": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -42519,6 +42544,11 @@ export interface operations {
                     cron_expression?: string;
                     timezone?: string;
                     enabled?: boolean;
+                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text: string;
+                    } | null;
                     input?: {
                         [key: string]: unknown;
                     };
@@ -42569,7 +42599,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), invalid input, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`). */
+            /**
+             * @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).
+             *
+             *     The message and the input are refused as a launch refuses them:
+             *
+             *     - `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;
+             *     - `message_required`: it needs a message to start;
+             *     - `message_too_large`: see `message.text`;
+             *     - `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;
+             *     - `validation_failed`: the input does not match its schema, or `message` holds `files`;
+             *     - `locked_input_field`: the input sets a locked field.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -42585,7 +42626,7 @@ export interface operations {
              *     On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).
              */
             403: components["responses"]["Forbidden"];
-            /** @description The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `input`, `version_override`, `connection_overrides` or `dependency_overrides` and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`. */
+            /** @description The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`. */
             404: components["responses"]["NoPublishedVersion"];
             /**
              * @description Something a fire needs is not settled; nothing was written.

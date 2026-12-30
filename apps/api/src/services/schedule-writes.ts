@@ -5,6 +5,7 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { toPgSafe } from "@appstrate/db/pg-safe";
+import { isBlankMessage } from "@appstrate/core/agent-message";
 import { asJSONSchemaObject, schemaHasFileFields } from "@appstrate/core/form";
 import {
   modelGenerationSettingsSchema,
@@ -48,7 +49,7 @@ import {
 import { getOrgMember } from "./organizations.ts";
 import { getPackage } from "./package-catalog.ts";
 import { getPackageSettingsInForce, type PackageSettingsInForce } from "./package-settings.ts";
-import { inputFieldErrors, resolveParameters } from "./request-resolution.ts";
+import { inputFieldErrors } from "./request-resolution.ts";
 import {
   assertScheduleConnectionsChosen,
   withScheduleFallback,
@@ -57,7 +58,12 @@ import {
   sameRecord,
   sameSet,
 } from "./schedule-connections.ts";
-import { assertScheduleActorValid, type NewSchedule, type SchedulePatch } from "./scheduler.ts";
+import {
+  assertScheduleActorValid,
+  resolveScheduledRequest,
+  type NewSchedule,
+  type SchedulePatch,
+} from "./scheduler.ts";
 
 /**
  * Refuses a cron/timezone pair no fire can come of. An unknown zone is silent all the way down:
@@ -113,15 +119,16 @@ function movedDependencyOverrides(
 }
 
 /**
- * Validates a schedule's stored input against the manifest its fires replay, never the editor's
- * working copy: a disagreement accepted here fails at every tick. Who may choose the draft is
- * judged by the caller, at the write: a fire has no request to judge it from.
+ * Validates a schedule's stored message and input against the manifest its fires replay, never the
+ * editor's working copy: a disagreement accepted here fails at every tick. Who may choose the draft
+ * is judged by the caller, at the write: a fire has no request to judge it from.
  */
 function assertScheduleTargetValid(args: {
   /** The agent at the version every fire replays ({@link scheduledDefinition}). */
   definition: LoadedPackage;
   packageSettings: PackageSettingsInForce;
-  input: Record<string, unknown> | undefined;
+  message: ScheduleWireDto["message"];
+  input: Record<string, unknown> | null;
 }): void {
   const inputSchema = args.definition.manifest.input?.schema;
 
@@ -131,11 +138,7 @@ function assertScheduleTargetValid(args: {
 
   // The editor's stored values sit under the schedule's own, so a required field they answer is not
   // demanded again; a schedule value naming a locked field is refused (400 `locked_input_field`).
-  const { errors } = resolveParameters({
-    inputSchema,
-    settings: args.packageSettings,
-    overlay: { origin: "schedule input", values: args.input },
-  });
+  const { errors } = resolveScheduledRequest(args.definition, args.packageSettings, args);
   if (errors) throw validationFailed(inputFieldErrors(errors));
 }
 
@@ -244,12 +247,22 @@ async function resolveScheduleActor(
   return { type: "end_user", id: selected.endUserId! };
 }
 
+/** What each fire says to the agent. */
+const messageSchema = z
+  .strictObject({
+    text: z.string().overwrite(toPgSafe),
+    files: z.never("A schedule sends no file: its message is a `text` alone.").optional(),
+  })
+  .transform(({ text }) => (isBlankMessage({ text }) ? null : { text }))
+  .nullable();
+
 /** `.strict()`: a field stripped in silence would be a wrong run at every fire. */
 export const createScheduleSchema = z
   .object({
     name: z.string().overwrite(toPgSafe).optional(),
     cron_expression: z.string().min(1, "cron_expression is required"),
     timezone: z.string().default("UTC"),
+    message: messageSchema.optional(),
     input: inputValuesSchema.default({}),
     model_id_override: z.string().optional(),
     generation_config_override: modelGenerationSettingsSchema.optional(),
@@ -268,7 +281,8 @@ export const updateScheduleSchema = z
     timezone: z.string().optional(),
     input: inputValuesSchema.optional(),
     enabled: z.boolean().optional(),
-    // `null` clears the override; omitted leaves it untouched.
+    // `null` clears the value; omitted leaves it untouched.
+    message: messageSchema.optional(),
     model_id_override: z.string().nullable().optional(),
     generation_config_override: modelGenerationSettingsSchema.nullable().optional(),
     version_override: z.string().nullable().optional(),
@@ -317,7 +331,12 @@ export async function prepareScheduleCreate(
   // A creation chooses every selector it carries, so each is judged.
   await assertDraftSelectorAllowed(c, agent.id, data.version_override);
   const effectiveAgent = (await resolveAgentRunVersion(agent, data.version_override)).agent;
-  assertScheduleTargetValid({ definition: effectiveAgent, packageSettings, input: data.input });
+  assertScheduleTargetValid({
+    definition: effectiveAgent,
+    packageSettings,
+    message: data.message ?? null,
+    input: data.input,
+  });
   // Refused here, not at every tick: a key the effective manifest does not declare.
   assertConnectionOverridesAllowed(
     effectiveAgent.manifest as unknown as Record<string, unknown>,
@@ -396,6 +415,7 @@ export async function prepareScheduleCreate(
       name: data.name,
       cronExpression: data.cron_expression,
       timezone: data.timezone,
+      message: data.message,
       input: data.input,
       modelIdOverride: data.model_id_override ?? null,
       generationConfigOverride: generationConfigOverride ?? null,
@@ -421,6 +441,7 @@ export function scheduleCreatedAudit(
       name: schedule.name,
       cronExpression: schedule.cron_expression,
       timezone: schedule.timezone,
+      message: schedule.message,
       input: schedule.input,
       modelIdOverride: schedule.model_id_override,
       generationConfigOverride: schedule.generation_config_override,
@@ -472,13 +493,21 @@ export async function prepareScheduleUpdate(
     await assertDraftSelectorAllowed(c, existing.packageId, data.version_override);
   }
 
-  // Only when the patch moves the input or the manifest, as a pair: a patch that reduces what the row
-  // does (`enabled: false`) must apply even to an agent whose version no longer resolves.
-  if (data.input !== undefined || data.version_override !== undefined) {
+  // Only when the patch moves the message, the input or the manifest, judged together, or turns the
+  // row back on: a patch that reduces what the row does (`enabled: false`) must apply even to an
+  // agent whose version no longer resolves.
+  const turnedOn = data.enabled === true && !existing.enabled;
+  if (
+    data.message !== undefined ||
+    data.input !== undefined ||
+    data.version_override !== undefined ||
+    turnedOn
+  ) {
     assertScheduleTargetValid({
       definition: await firedDefinition(),
       packageSettings,
-      input: data.input ?? existing.input ?? undefined,
+      message: data.message === undefined ? existing.message : data.message,
+      input: data.input ?? existing.input,
     });
   }
 
@@ -592,7 +621,7 @@ export async function prepareScheduleUpdate(
   // schedule fires nothing, and an unrelated edit has no news to report.
   const resolutionMoved =
     actorChanged ||
-    (data.enabled === true && !existing.enabled) ||
+    turnedOn ||
     draftSelectorMoved(data.version_override, existing.version_override) ||
     !sameRecord(nextOverrides, existing.connection_overrides, sameSet) ||
     !sameRecord(effectiveDependencyOverrides, existing.dependency_overrides, (x, y) => x === y);
@@ -637,6 +666,7 @@ export async function prepareScheduleUpdate(
     name: [existing.name, data.name],
     cronExpression: [existing.cron_expression, data.cron_expression],
     timezone: [existing.timezone, data.timezone],
+    message: [existing.message, data.message],
     input: [existing.input, data.input],
     enabled: [existing.enabled, data.enabled],
     modelIdOverride: [existing.model_id_override, data.model_id_override],
@@ -652,6 +682,7 @@ export async function prepareScheduleUpdate(
       name: data.name,
       cronExpression: data.cron_expression,
       timezone: data.timezone,
+      message: data.message,
       input: data.input,
       enabled: data.enabled,
       modelIdOverride: data.model_id_override,

@@ -25,8 +25,9 @@ import {
 } from "../lib/package-helpers.ts";
 import { assertScheduleAgentActive } from "./space-packages.ts";
 import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
-import { getPackageSettingsInForce } from "./package-settings.ts";
+import { getPackageSettingsInForce, type PackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
+import { messageRefusal, parametersRefusal } from "./message-refusal.ts";
 import { resolveParameters } from "./request-resolution.ts";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
 import { getErrorMessage } from "@appstrate/core/errors";
@@ -88,6 +89,7 @@ export function toSchedule(row: typeof schedules.$inferSelect): ScheduleWireDto 
     disabled_reason: row.disabledReason,
     cron_expression: row.cronExpression,
     timezone: row.timezone,
+    message: row.message,
     input: asRecordOrNull(row.input),
     generation_config_override: row.generationConfigOverride ?? null,
     model_id_override: row.modelIdOverride,
@@ -391,6 +393,28 @@ export async function shutdownScheduleWorker(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
+ * What a schedule holds, judged as the new request each of its fires makes: at its write, then at
+ * each fire. Answers the parameters resolved, or the errors of their schema; any other refusal is
+ * thrown.
+ */
+export function resolveScheduledRequest(
+  agent: LoadedPackage,
+  settings: PackageSettingsInForce,
+  { message, input }: Pick<ScheduleWireDto, "message" | "input">,
+) {
+  const requested = { agent, settings };
+  const refusal =
+    messageRefusal(requested, { message: message ?? undefined, newRequest: true }) ??
+    (message ? parametersRefusal(requested, { sendsParameters: true }) : null);
+  if (refusal) throw refusal;
+  return resolveParameters({
+    inputSchema: agent.manifest.input?.schema,
+    settings,
+    overlay: { origin: "schedule input", values: input ?? undefined },
+  });
+}
+
+/**
  * Fire one scheduled run from the schedule row, read now; any `ApiError` becomes a visible failed
  * run (`failSchedule()`), and a refusal over the schedule's own definition — an invalid actor, a
  * connection verdict (`isScheduleOwned`) — also disables the row this fire read
@@ -413,10 +437,10 @@ export async function triggerScheduledRun(
   }
   if (!(await claim())) return null;
 
-  const { packageId, orgId, spaceId } = row;
+  const { packageId, orgId, spaceId, message } = row;
   // `package_schedules_exactly_one_actor` guarantees exactly one of the two ids.
   const actor = actorFromIds(row.userId, row.endUserId)!;
-  const input = asRecordOrNull(row.input) ?? undefined;
+  const input = asRecordOrNull(row.input);
   const versionOverride = row.versionOverride ?? undefined;
   const dependencyOverrides = row.dependencyOverrides ?? null;
 
@@ -611,17 +635,13 @@ export async function triggerScheduledRun(
       return row;
     }
 
-    // Judged again at each fire: the layers and the schema can drift after the
-    // schedule was written (a field locked since, a tightened schema). A cron
-    // fire has no caller to answer, so a refusal becomes `failSchedule` + a
-    // visible failed run rather than a throw into the worker.
+    // Judged again at each fire: the layers and the manifest can drift after the
+    // schedule was written (a field locked since, a tightened schema, a message
+    // now required). A cron fire has no caller to answer, so a refusal becomes
+    // `failSchedule` + a visible failed run rather than a throw into the worker.
     let resolvedInput: Record<string, unknown>;
     try {
-      const resolution = resolveParameters({
-        inputSchema: agent.manifest.input?.schema,
-        settings: packageSettings,
-        overlay: { origin: "schedule input", values: input },
-      });
+      const resolution = resolveScheduledRequest(agent, packageSettings, { message, input });
       if (resolution.errors) {
         logger.warn("Scheduled input validation failed, skipping run", {
           scheduleId,
@@ -635,9 +655,8 @@ export async function triggerScheduledRun(
       }
       resolvedInput = resolution.input;
     } catch (err) {
-      // `locked_input_field` — the one refusal resolution itself raises.
       if (err instanceof ApiError) {
-        logger.warn("Schedule input no longer resolvable", {
+        logger.warn("Scheduled request refused, skipping run", {
           scheduleId,
           packageId,
           code: err.code,
@@ -664,6 +683,8 @@ export async function triggerScheduledRun(
         actor,
         // A schedule never spends a personal credential: organization credentials only.
         payerUserId: null,
+        message: message && { text: message.text, files: [] },
+        messageAuthored: message ? false : null,
         input: resolvedInput,
         modelIds: finalModelIds,
         generationConfig: packageSettings.generationConfig,
@@ -936,6 +957,7 @@ export interface NewSchedule {
   name?: string;
   cronExpression: string;
   timezone?: string;
+  message?: ScheduleWireDto["message"];
   input?: Record<string, unknown>;
   modelIdOverride?: string | null;
   generationConfigOverride?: ModelGenerationSettings | null;
@@ -1010,6 +1032,7 @@ export async function insertSchedule(
       enabled: true,
       cronExpression: data.cronExpression,
       timezone: tz,
+      message: data.message ?? null,
       input: data.input ?? null,
       modelIdOverride: data.modelIdOverride ?? null,
       generationConfigOverride: data.generationConfigOverride ?? null,
@@ -1043,6 +1066,7 @@ export interface SchedulePatch {
   name?: string;
   cronExpression?: string;
   timezone?: string;
+  message?: ScheduleWireDto["message"];
   input?: Record<string, unknown>;
   enabled?: boolean;
   modelIdOverride?: string | null;
@@ -1111,7 +1135,8 @@ export async function writeSchedulePatch(
   if (enabled) payload.disabledReason = null;
   if (data.name !== undefined) payload.name = data.name;
   if (data.input !== undefined) payload.input = data.input;
-  // Explicit `null` clears the override; `undefined` leaves it untouched.
+  // Explicit `null` clears the value; `undefined` leaves it untouched.
+  if (data.message !== undefined) payload.message = data.message;
   if (data.modelIdOverride !== undefined) payload.modelIdOverride = data.modelIdOverride;
   if (data.generationConfigOverride !== undefined)
     payload.generationConfigOverride = data.generationConfigOverride;

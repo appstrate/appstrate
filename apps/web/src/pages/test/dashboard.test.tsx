@@ -83,6 +83,7 @@ function makeSchedule(i: number, overrides: Partial<EnrichedSchedule> = {}): Enr
     disabled_reason: null,
     cron_expression: "0 9 * * *",
     timezone: "UTC",
+    message: null,
     input: null,
     generation_config_override: null,
     model_id_override: null,

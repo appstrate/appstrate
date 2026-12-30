@@ -533,6 +533,8 @@ export interface ScheduleWireDto {
   disabled_reason: ScheduleDisabledReason | null;
   cron_expression: string;
   timezone: string;
+  /** What each run it fires says to the agent. */
+  message: Pick<RecordedMessage, "text"> | null;
   input: Record<string, unknown> | null;
   generation_config_override: ModelGenerationSettings | null;
   model_id_override: string | null;

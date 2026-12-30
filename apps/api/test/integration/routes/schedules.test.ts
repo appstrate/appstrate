@@ -1750,6 +1750,15 @@ describe("Schedules API", () => {
         expect(res.status).toBe(404);
         expect(((await res.json()) as any).code).toBe("no_published_version");
       });
+
+      it("404s when it is turned back on", async () => {
+        const scheduleId = await seedLegacy("legacy-enable");
+        await put(scheduleId, { enabled: false });
+
+        const res = await put(scheduleId, { enabled: true });
+
+        expect(await res.json()).toMatchObject({ status: 404, code: "no_published_version" });
+      });
     });
   });
 

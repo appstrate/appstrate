@@ -2679,6 +2679,7 @@ export const schemas = {
       "disabled_reason",
       "cron_expression",
       "timezone",
+      "message",
       "input",
       "generation_config_override",
       "model_id_override",
@@ -2717,6 +2718,13 @@ export const schemas = {
       },
       cron_expression: { type: "string" },
       timezone: { type: "string" },
+      message: {
+        type: ["object", "null"],
+        required: ["text"],
+        description:
+          "What each run it fires says to the agent, apart from its parameters (`input`). Null: nothing.",
+        properties: { text: { type: "string" } },
+      },
       input: { type: ["object", "null"], additionalProperties: true },
       generation_config_override: NULLABLE_GENERATION,
       model_id_override: { type: ["string", "null"] },

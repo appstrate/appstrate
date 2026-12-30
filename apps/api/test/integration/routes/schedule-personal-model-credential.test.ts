@@ -260,6 +260,7 @@ describe("schedule payer — organization credentials only", () => {
       spaceId: ctx.defaultSpaceId,
       userId: ctx.user.id,
       modelIdOverride: modelDbId,
+      versionOverride: "draft",
       enabled: false,
     });
     const patch = (body: Record<string, unknown>) =>
