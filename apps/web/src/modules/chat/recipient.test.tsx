@@ -23,7 +23,9 @@ installSpaStorage({
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { Modal } = await import("../../components/modal.tsx");
 const { RecipientLineSkeleton } = await import("../../components/loading-skeletons.tsx");
+const { RetryAlert } = await import("../../components/retry-alert.tsx");
 const { SpaceStepDialog } = await import("../../components/space-step-dialog.tsx");
 const { orgModelFixture } = await import("../../test/org-model-fixture.ts");
 const { CommandEmpty, CommandInput, CommandItem } =
@@ -200,11 +202,69 @@ describe("the list of « À : »", () => {
   it.each<[string, Shown]>([
     ["no agent takes a message", { agents: [agent("Muet", { message_space_ids: [] })] }],
     ["its reader may not launch", { permissions: WRITER.filter((one) => one !== "agents:run") }],
+    ["its reader may not read runs", { permissions: WRITER.filter((one) => one !== "runs:read") }],
     ["its reader may not write", { permissions: WRITER.filter((one) => one !== "chat:write") }],
   ])("is not there, nor its place, when %s", async (_why, over) => {
     const page = await open(over);
     expect(page.byTestId("assistant")).toHaveLength(1);
     expect(page.byTestId("assistant")[0]!.childNodes).toHaveLength(0);
+  });
+
+  describe("when the agents cannot be read", () => {
+    /** The first read fails, the next one waits for `answer`. */
+    const failing = (error: Error) => {
+      const { promise, resolve } = Promise.withResolvers<typeof AGENTS>();
+      let reads = 0;
+      const agents = () => {
+        reads += 1;
+        if (reads === 1) throw error;
+        return promise;
+      };
+      return { agents, answer: () => resolve(AGENTS) };
+    };
+    const failure = (page: Page) =>
+      listOf(page).find(({ type }) => type === RetryAlert)?.props as
+        Parameters<typeof RetryAlert>[0] | undefined;
+
+    it("stays for the assistant, says so, and reads them again when asked", async () => {
+      const { agents, answer } = failing(new ApiError("internal_error", "no", 500));
+      const page = await open({ agents });
+      expect(line(page)).toBe("À : Mon assistant");
+      await page.press("À : Mon assistant");
+      expect(names(page)).toEqual(["Mon assistant"]);
+      expect(failure(page)?.message).toBe("Les agents n’ont pas pu être chargés.");
+      await search(page, "zzz");
+      expect(listOf(page).some(({ type }) => type === CommandEmpty)).toBe(false);
+      await search(page, "");
+      await act(async () => failure(page)!.onRetry());
+      await act(() => Bun.sleep(20));
+      expect(failure(page)).toBeUndefined();
+      expect(line(page)).toBe("À : Mon assistant");
+      answer();
+      await page.settle();
+      expect(names(page)).toEqual(["Mon assistant", "Bilan", "Veille"]);
+      expect(failure(page)).toBeUndefined();
+    });
+
+    it("says so in the box of an agent", async () => {
+      const { agents } = failing(new TypeError("Failed to fetch"));
+      const page = await open({ agents });
+      await page.go("/o/acme/s/spc_a/chat?agent=%40acme%2Fveille");
+      await page.settle();
+      expect(line(page)).toBe("À : Veille");
+      expect(names(page)).toEqual(["Mon assistant"]);
+      expect(failure(page)).toBeDefined();
+    });
+
+    it("offers nothing to who may not read them", async () => {
+      const { agents } = failing(new ApiError("forbidden", "no", 403));
+      const page = await open({ agents });
+      expect(line(page)).toBeUndefined();
+      await page.go("/o/acme/s/spc_a/chat?agent=%40acme%2Fveille");
+      await page.settle();
+      expect(line(page)).toBe("À : Veille");
+      expect(failure(page)).toBeUndefined();
+    });
   });
 
   it("has its place held while it is read", async () => {
@@ -424,6 +484,23 @@ describe("in « Tous les espaces »", () => {
     expect(addressed()).toEqual(["@acme/veille", "spc_a"]);
     expect(line(page)).not.toBe(there);
     expect(page.written()).toEqual(["Bonjour"]);
+  });
+
+  it("opens the step on the personal space when it is offered, else on none", async () => {
+    const opened = async (space_ids: string[]) => {
+      const page = await open({
+        ...BOTH,
+        spaces: { personal: true },
+        agents: [agent("Veille", { message_space_ids: space_ids })],
+      });
+      await choose(page, "Veille");
+      const [body] = heldBy(
+        page.propsOf(Modal).find(({ title }) => title === step(page)?.title)!.children,
+      );
+      return (body!.props as { value: string | null }).value;
+    };
+    expect(await opened(["spc_b", "spc_a"])).toBe("spc_a");
+    expect(await opened(["spc_b", "spc_c"])).toBeNull();
   });
 
   it("takes the only space of an agent without asking", async () => {

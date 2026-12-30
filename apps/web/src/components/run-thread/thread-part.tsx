@@ -189,7 +189,7 @@ export function ThreadPart({
 
   // The server goes on from no such run, whatever its agent: its transcript opens on nothing given.
   const neverStarted = work.reading.complete && !opening;
-  const inChat = useContext(ThreadConversationContext) !== null;
+  const inStoredChat = useContext(ThreadConversationContext)?.stored;
 
   const question = (call?: ToolCallItem) => (
     <RunQuestion
@@ -313,7 +313,7 @@ export function ThreadPart({
               </div>
             )}
             {failure !== null && <PartFailure status={outcome.status} text={failure} />}
-            {inChat && last && neverStarted && !outcome.can_message && outcome.packageId && (
+            {inStoredChat && last && neverStarted && !outcome.can_message && outcome.packageId && (
               <MessageRerun run={outcome} packageId={outcome.packageId} />
             )}
           </div>

@@ -417,7 +417,10 @@ export function useAnswerRun(run: ExchangeRun) {
       });
       return data!;
     },
-    onMutate: () => window.location.pathname,
+    onMutate: () => {
+      conversation?.onSending();
+      return window.location.pathname;
+    },
     onSuccess: (launched, _answer, sentFrom) => {
       if (run.packageId) {
         toastWarnings({ kind: "run" }, run.packageId, launched.warnings, run.spaceId);
@@ -451,15 +454,16 @@ export function useThreadLauncher(
   const { mutateAsync, variables, error } = useRunAgent(packageId, meta);
   const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
     const sentFrom = window.location.pathname;
-    const launched = await mutateAsync(
-      { launch: { ...launch, agent_conversation_id: conversation?.id }, spaceId },
-      {
-        onError: (refusal) => {
-          conversation?.onFailed();
-          if (isHeadMoved(refusal)) void refreshRuns(qc);
-        },
-      },
-    );
+    conversation?.onSending();
+    // Not a callback given to the mutation: none is called once its box is gone.
+    const launched = await mutateAsync({
+      launch: { ...launch, agent_conversation_id: conversation?.id },
+      spaceId,
+    }).catch((refusal: Error) => {
+      conversation?.onFailed();
+      if (isHeadMoved(refusal)) void refreshRuns(qc);
+      throw refusal;
+    });
     onSent?.(launched);
     await open(launched, sentFrom);
   });

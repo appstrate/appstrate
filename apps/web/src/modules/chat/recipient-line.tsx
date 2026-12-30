@@ -18,21 +18,24 @@ import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { shouldAutofocusComposer } from "@appstrate/module-chat/composer-focus";
 import { RecipientLineSkeleton } from "../../components/loading-skeletons";
 import { PackageIcon } from "../../components/package-icon";
+import { RetryAlert } from "../../components/retry-alert";
 import { SpaceTilesOf, WorkingSpaceName } from "../../components/space-name";
 import { useAllSpaces } from "../../hooks/use-scope";
 import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import { matchesSearch } from "../../lib/strings";
-import type { OfferedAgent, RecipientAgent } from "./use-recipients";
+import type { ChosenAgent, OfferedAgent, RecipientAgent } from "./use-recipients";
 
 const ASSISTANT = "assistant";
 
 /**
  * « À : », at the head of the box of a new conversation: whom it is for, and the list to choose
- * another. For the assistant it is drawn only once there is an agent to choose.
+ * another. For the assistant it is drawn only once there is an agent to choose, or the agents could
+ * not be read.
  */
 export function RecipientLine({
   agents,
   pending,
+  retry,
   current,
   arrived,
   disabled,
@@ -40,8 +43,10 @@ export function RecipientLine({
 }: {
   agents: readonly OfferedAgent[];
   pending: boolean;
+  /** Reads the agents again, when that failed. */
+  retry: (() => void) | null;
   /** `null`: the assistant. */
-  current: (RecipientAgent & { spaceId: string }) | null;
+  current: ChosenAgent | null;
   /** The box is that of a recipient just chosen. */
   arrived: boolean;
   disabled?: boolean;
@@ -58,8 +63,9 @@ export function RecipientLine({
     if (arrived && !shouldAutofocusComposer()) trigger.current?.focus({ preventScroll: true });
   });
   useEffect(() => onArrival(), []);
-  if (!current && pending) return <RecipientLineSkeleton />;
-  if (!current && agents.length === 0) return null;
+  // Asked for again from the list, they are waited for there.
+  if (!current && pending && !open) return <RecipientLineSkeleton />;
+  if (!current && !pending && !retry && agents.length === 0) return null;
 
   const assistant = t("common:nav.assistant");
   const name = current?.name ?? assistant;
@@ -123,7 +129,7 @@ export function RecipientLine({
             placeholder={t("recipient.search")}
           />
           <CommandList>
-            {!pending && (
+            {!pending && !retry && (
               <CommandEmpty className="px-4 py-6 text-center text-sm">
                 {t("recipient.empty")}
               </CommandEmpty>
@@ -144,6 +150,14 @@ export function RecipientLine({
             )}
           </CommandList>
         </Command>
+        {/* Outside the list, which takes Enter for its marked row. */}
+        {retry && (
+          <RetryAlert
+            className="m-1 w-auto"
+            message={t("catalogue.unavailable.agents")}
+            onRetry={retry}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );

@@ -72,6 +72,15 @@ interface Posted {
   body: Record<string, unknown>;
 }
 
+interface ListedAgent {
+  id: string;
+  display_name?: string;
+  icon?: string;
+  color?: string;
+  is_assistant?: boolean;
+  message_space_ids?: string[];
+}
+
 interface Shown {
   permissions?: string[];
   /** The run whose page it is; the last one by default. */
@@ -85,15 +94,8 @@ interface Shown {
   files?: { id?: string; runId?: string | null }[];
   /** The runs below those of the exchange, in one tree. */
   tree?: EnrichedRun[];
-  /** The agents of every space the reader reaches. */
-  agents?: {
-    id: string;
-    display_name?: string;
-    icon?: string;
-    color?: string;
-    is_assistant?: boolean;
-    message_space_ids?: string[];
-  }[];
+  /** The agents of every space the reader reaches; a function answers instead (a failure, a wait). */
+  agents?: ListedAgent[] | (() => ListedAgent[] | Promise<ListedAgent[]>);
   /** Their list is answered once this settles. */
   agentsHeld?: Promise<unknown>;
   /** The agents the chat offers, in every space it acts in (`null`) or in the one it is limited to. */
@@ -287,7 +289,8 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         if (path === "/api/agents" || path === "/api/orgs/{orgId}/agents") {
           reads.push("agents");
           await shown.agentsHeld;
-          return list(shown.agents ?? []);
+          const { agents = [] } = shown;
+          return list(typeof agents === "function" ? await agents() : agents);
         }
         if (path.endsWith("/runs/{id}")) {
           reads.push(`run ${id}`);

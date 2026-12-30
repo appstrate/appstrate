@@ -8,8 +8,8 @@ import { rawTextField } from "@appstrate/core/input-resolution";
 import { AgentWelcomeFrame } from "../../components/run-thread/agent-welcome-frame";
 import { MessageForm } from "../../components/run-thread/message-form";
 import {
+  useDrawnEnd,
   useMessageDraft,
-  useNoRunDrawn,
   useThreadDrafts,
 } from "../../components/run-thread/thread-drafts";
 import { useOpeningFocus } from "../../components/run-thread/use-opening-focus";
@@ -73,7 +73,8 @@ export function AgentWelcome({
       },
     },
   );
-  useNoRunDrawn();
+  // It ends on no run: one that comes otherwise than by this message is after what is written.
+  useDrawnEnd("", () => false);
   return (
     <AgentWelcomeFrame
       icon={

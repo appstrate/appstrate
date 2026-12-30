@@ -33,7 +33,6 @@ import {
   useActiveSessionRead,
   type AgentConversationRow,
 } from "@appstrate/module-chat/unread";
-import type { EnrichedRun } from "@appstrate/shared-types";
 import { useAppConfig } from "../../hooks/use-app-config";
 import { useAuth } from "../../hooks/use-auth";
 import { useInAppLinks } from "../../hooks/use-in-app-links";
@@ -69,11 +68,7 @@ import { ChatTitleCrumb } from "./chat-title-crumb";
 import { RunningAgentsBand } from "./running-agents-band";
 import { ProposalCard } from "./proposal-card";
 import { renderSpaces } from "./render-spaces";
-import {
-  useAgentConversations,
-  useConversationAgentName,
-  type OpenAgentConversation,
-} from "./use-agent-conversations";
+import { useAgentConversations, useConversationAgentName } from "./use-agent-conversations";
 import { useConversationScope } from "./use-conversation-scope";
 import { useReplyFiles } from "./use-conversation-lists";
 import { useNewConversation } from "./use-new-conversation";
@@ -166,32 +161,31 @@ export function ChatModulePage() {
   const startAgent =
     conversationId || startRun || !space ? null : startAgentOf(location.search, space);
   const startKey = startRun ?? (startAgent && `${startAgent.packageId} ${startAgent.spaceId}`);
-  const { assistantId, started, setStarted, carried, writeTo } = useNewConversation(
-    startKey !== null,
-  );
+  const { assistantId, started, start, firstMessageOf, carried, writeTo } =
+    useNewConversation(startKey);
   // The one with an agent last on screen, until it is read: just stored, or out of the loaded list
   // and to be read by itself.
   const [held, setHeld] = useState<AgentConversationRow | null>(null);
   if (session?.object === "agent_conversation" && session !== held) setHeld(session);
   // Read as the new conversation ends: nothing keeps it after.
-  const stored = Object.values(started).find(({ id }) => id === conversationId);
-  if (stored && stored.runId !== null && !session && stored !== held) setHeld(stored);
-  const unstored = startKey ? started[startKey] : undefined;
+  const left = Object.values(started).find((one) => one.conversation.id === conversationId);
+  if (left?.first === "stored" && !session && left.conversation !== held) {
+    setHeld(left.conversation);
+  }
+  const starting = startKey ? started[startKey] : undefined;
   const conversation =
     session === undefined
-      ? (unstored ?? (conversationId && held?.id === conversationId ? held : undefined))
+      ? (starting?.conversation ??
+        (conversationId && held?.id === conversationId ? held : undefined))
       : session;
-  // Stored by a first message whose answer never came: the list alone says so.
-  const listed = useActiveSessionRead(transport, unstored?.id ?? "", false).session;
+  // Its first message accepted, or failed and stored all the same, as the list alone then says: its
+  // own address takes the place of the one it started at.
+  const failedId = starting?.first === "failed" ? starting.conversation.id : "";
+  const listed = useActiveSessionRead(transport, failedId, false).session;
+  const storedId = starting?.first === "stored" ? starting.conversation.id : listed?.id;
   useEffect(() => {
-    if (listed) navigate(chat(listed.id), { replace: true });
-  }, [listed, navigate, chat]);
-  const onStart = useCallback(
-    (starting: OpenAgentConversation) => {
-      if (startKey) setStarted((others) => ({ ...others, [startKey]: starting }));
-    },
-    [startKey, setStarted],
-  );
+    if (storedId) navigate(chat(storedId), { replace: true });
+  }, [storedId, navigate, chat]);
   const withAssistant = conversation?.object === "chat_session" ? conversation : null;
   // The agents it launched outlive its turns: what says they go stands on the composer. Memoised,
   // as the thread is (`ChatPageProps.composerBand`).
@@ -229,18 +223,6 @@ export function ChatModulePage() {
     },
     [navigate, chat, markStarted],
   );
-  // Its first message was accepted, as `run`: its own address takes the place of the one it started
-  // at, unless its reader left. That one then starts another.
-  const onStored = (key: string, stored: OpenAgentConversation, run: EnrichedRun) => {
-    const at = window.location;
-    if (at.pathname + at.search !== here) {
-      setStarted(({ [key]: _stored, ...others }) => others);
-      return;
-    }
-    const { id: runId, runNumber } = run;
-    setStarted((others) => ({ ...others, [key]: { ...stored, runId, runNumber } }));
-    navigate(chat(stored.id), { replace: true });
-  };
   const chooseRecipient = (
     agent: { packageId: string; spaceId: string } | null,
     message: NewMessage,
@@ -376,7 +358,7 @@ export function ChatModulePage() {
               conversationId={null}
               transport={transport}
               name={
-                unstored || conversation.runId === null
+                starting || conversation.runId === null
                   ? agentName(conversation.agent)
                   : agentConversations.nameOf(conversation)
               }
@@ -396,9 +378,7 @@ export function ChatModulePage() {
                     })
                   : undefined
               }
-              onStored={
-                unstored && startKey ? (run) => onStored(startKey, unstored, run) : undefined
-              }
+              first={starting && firstMessageOf(conversation.id)}
             />
             {recipientStep}
           </div>
@@ -422,7 +402,7 @@ export function ChatModulePage() {
       <AgentConversationStart
         key={startRun}
         runId={startRun}
-        onStart={onStart}
+        onStart={start}
         unknown={notFound()}
       />
     );
@@ -432,7 +412,7 @@ export function ChatModulePage() {
       <AgentConversationWith
         key={startKey}
         {...startAgent}
-        onStart={onStart}
+        onStart={start}
         unavailable={notFound({
           title: translate("agentConversation.unavailable.title"),
           hint: translate("agentConversation.unavailable.hint"),

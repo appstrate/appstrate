@@ -1660,7 +1660,8 @@ words of the run's page (`useRerun`).
 **A new conversation has a recipient**, on the line « À : » at the head of its box (`recipient-line.tsx`):
 « Mon assistant », or an agent with its icon. It opens a searched list, the assistant first, then the
 agents by name; in « Tous les espaces » each has the tiles of its spaces, and the line names the space of
-the agent chosen. With no agent to offer, there is no line.
+the agent chosen. With no agent to offer, there is no line; when the agents could not be read, it stays, and
+the list says so with « Réessayer » (`RetryAlert`).
 
 - Choosing one changes the address (`chat?agent=<id>`, with `&space=<id>` in « Tous les espaces »), which a
   reload keeps. An agent offered in several spaces asks for one first (`useMessageSpace`, §9), in the words

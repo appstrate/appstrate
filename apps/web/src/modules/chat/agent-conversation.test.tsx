@@ -534,13 +534,13 @@ describe("« Relancer » under the last message of a conversation", () => {
     const page = await stopped({
       launch: () => {
         const of = [undefined, undefined, undefined, "agent_conversation_id"] as const;
-        throw new ApiError("invalid_request", "takes no message", 400, ...of);
+        throw new ApiError("agent_takes_no_message", "takes no message", 400, ...of);
       },
     });
     page.queryClient.getMutationCache().config = appClient.getMutationCache().config;
     await page.press();
     expect(toasted.mock.calls.map(([words]) => words)).toEqual([
-      "Cet agent ne prend plus de message dans cet espace : rien n'a été lancé.",
+      "Cet agent ne prend plus de message dans cet espace : rien n’a été lancé.",
     ]);
     toasted.mockRestore();
     expect(shown(page)).toBe("Question 1 Question 2 Question 3");
@@ -780,6 +780,23 @@ describe("a conversation about to start from a run", () => {
     expect(page.address()).toBe(`REPLACE ${id}`);
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3"]);
     expect(menuOf(page)).toEqual(["Renommer", "Retirer du chat"]);
+  });
+
+  it("offers no relaunch of a run that ended before it started: nothing is stored to move", async () => {
+    const run = message(1, null, { status: "running" });
+    const page = await start([run], {
+      startsFrom: "run_1",
+      transcripts: { run_1: [] },
+      stream: () =>
+        new Response("event: end\ndata: {}\n\n", {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    });
+    expect(page.area()).toBeDefined();
+    await page.moves(() => void Object.assign(run, { status: "failed", can_message: false }));
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.area()).toBeUndefined();
+    expect(page.names()).not.toContain("Relancer");
   });
 
   it("leaves its reader where they went while its first message was on its way", async () => {
@@ -1134,6 +1151,143 @@ describe("a new conversation with an agent, at its address", () => {
     expect(page.area()!.selectionStart).toBe("Question 1".length);
     expect(page.text()).toContain("Envoyer après le run #1");
     expect(page.sent).toHaveLength(1);
+  });
+
+  it("keeps what is written after its answer was lost, in the conversation then opened", async () => {
+    const page = await open({
+      launch: () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await page.send("Question 1");
+    expect(page.address()).toBe("POP chat");
+    await page.type("Question 1, en détail", page.area());
+    page.accept(page.sent[0]!);
+    await signalled(page, page.sent[0]!.id);
+    expect(page.address()).toBe(`REPLACE ${page.sent[0]!.id}`);
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.written()).toEqual(["Question 1, en détail"]);
+    expect(page.sent).toHaveLength(1);
+  });
+
+  describe("while its first message is on its way", () => {
+    const AT = "?agent=%40acme%2Freporter";
+    /** Opened with a message sent, which `answer` settles as the server took it, `lose` as it did not say. */
+    const sending = async (over: Start = {}) => {
+      const launches: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+      const page = await open({
+        launch: () => {
+          launches.push(Promise.withResolvers());
+          return launches[launches.length - 1]!.promise;
+        },
+        ...over,
+      });
+      await page.send("Question 1");
+      const settled = async (settle: () => void) => {
+        await act(async () => settle());
+        await page.settle();
+      };
+      return {
+        ...page,
+        answer: (nth = 0) => settled(() => launches[nth]!.resolve(page.accept(page.sent[nth]!))),
+        lose: (nth = 0) => settled(() => launches[nth]!.reject(new TypeError("Failed to fetch"))),
+      };
+    };
+    const waits = (page: Page) =>
+      (propsOf(page.area()!) as unknown as { readOnly: boolean }).readOnly;
+
+    it("is not opened by the list, which may hold it before the answer", async () => {
+      const page = await sending();
+      const { id } = page.sent[0]!;
+      const run = page.accept(page.sent[0]!);
+      await signalled(page, id);
+      expect(page.address()).toBe("POP chat");
+      expect(waits(page)).toBe(true);
+      page.runs.length = 0;
+      await page.answer();
+      expect(run.id).toBe("run_1");
+      expect(page.address()).toBe(`REPLACE ${id}`);
+      expect(page.questions()).toEqual(["Question 1"]);
+      expect(page.written()).toEqual([""]);
+    });
+
+    it("is opened by the list once that answer is lost, then once a next try's is", async () => {
+      const page = await sending();
+      const { id } = page.sent[0]!;
+      await page.lose();
+      expect(page.address()).toBe("POP chat");
+      expect(waits(page)).toBe(false);
+      await page.send();
+      page.accept(page.sent[0]!);
+      await signalled(page, id);
+      expect(page.address()).toBe("POP chat");
+      expect(waits(page)).toBe(true);
+      await page.lose(1);
+      expect(page.address()).toBe(`REPLACE ${id}`);
+      expect(page.written()).toEqual(["Question 1"]);
+    });
+
+    it("leaves another one with the same agent in place, with its text and its own id", async () => {
+      const page = await sending();
+      await page.go("/o/acme/s/spc_a/chat");
+      await page.settle();
+      await page.go(`/o/acme/s/spc_a/chat${AT}`);
+      await page.settle();
+      await page.type("Autre chose", page.area());
+      await page.answer();
+      expect(page.address()).toBe("PUSH chat");
+      expect(page.questions()).toEqual([]);
+      expect(page.written()).toEqual(["Autre chose"]);
+      await page.send();
+      expect(page.sent[1]!.after).toBeUndefined();
+      expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
+    });
+
+    it("is opened in the scope its reader narrowed to meanwhile", async () => {
+      const page = await sending({ space: "all", startsWith: { agent: AGENT, space: "spc_a" } });
+      await page.go(`/o/acme/s/spc_a/chat${AT}`);
+      await page.settle();
+      expect(waits(page)).toBe(true);
+      await page.answer();
+      expect(window.location.pathname).toBe(`/o/acme/s/spc_a/chat/${page.sent[0]!.id}`);
+      expect(page.questions()).toEqual(["Question 1"]);
+      expect(page.written()).toEqual([""]);
+    });
+
+    const elsewhere = (space: string) => `/o/acme/s/all/chat${AT}&space=${space}`;
+    const inBoth = {
+      space: "all",
+      startsWith: { agent: AGENT, space: "spc_a" },
+      agent: agentWith({}, { message_space_ids: ["spc_a", "spc_b"] }),
+    } as const;
+
+    it("brings back no reader gone to another recipient, whose way back starts another", async () => {
+      const page = await sending(inBoth);
+      await page.go(elsewhere("spc_b"));
+      await page.settle();
+      await page.answer();
+      expect(window.location.search).toContain("space=spc_b");
+      expect(page.address()).toBe("PUSH chat");
+      await page.go(elsewhere("spc_a"));
+      await page.settle();
+      expect(page.address()).toBe("PUSH chat");
+      expect(page.questions()).toEqual([]);
+      await page.send("Question 2");
+      expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
+    });
+
+    it("is found by its reader come back, when its answer was lost while they were away", async () => {
+      const page = await sending(inBoth);
+      await page.go(elsewhere("spc_b"));
+      await page.settle();
+      page.accept(page.sent[0]!);
+      await page.lose();
+      expect(page.address()).toBe("PUSH chat");
+      await page.go(elsewhere("spc_a"));
+      await page.settle();
+      expect(page.address()).toBe(`REPLACE ${page.sent[0]!.id}`);
+      expect(page.questions()).toEqual(["Question 1"]);
+    });
   });
 
   const gone = (code: string, status: number) => () => {

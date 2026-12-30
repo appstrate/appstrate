@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Navigate } from "react-router";
-import { canReadRuns } from "@appstrate/core/permissions";
+import { canReadRuns, canRunAgents } from "@appstrate/core/permissions";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import { cn } from "@appstrate/ui/cn";
 import { THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
@@ -48,13 +48,29 @@ interface AgentStart extends Start<OpenAgentConversation> {
   unavailable: ReactNode;
 }
 
+/** The conversation `id` of an agent in a space, as the chat would list it, but for its last run. */
+const unsent = (
+  id: string,
+  spaceId: string,
+  agent: AgentConversationRow["agent"],
+): Omit<AgentConversationRow, "runId" | "runNumber"> => ({
+  object: "agent_conversation",
+  id,
+  title: null,
+  agent,
+  spaceId,
+  generating: false,
+  unread: false,
+  updatedAt: "",
+});
+
 /** A new conversation with an agent, until that agent is read in the space of the conversation. */
 export function AgentConversationWith(start: AgentStart) {
   const { packageId, spaceId, unavailable } = start;
   const { data: spaces, error, refetch } = useSpaces();
   if (!spaceId || !isPackageId(packageId)) return unavailable;
   // Without them, what its reader may do there is not known.
-  if (error && !spaces) return <Unread error={error} onRetry={() => void refetch()} />;
+  if (error && !spaces) return <ReadFailed error={error} onRetry={() => void refetch()} />;
   return (
     <ReadSpaceProvider spaceId={spaceId}>
       <AgentToWriteTo {...start} spaceId={spaceId} />
@@ -71,7 +87,7 @@ function AgentToWriteTo({
   const query = usePackageDetail("agent", packageId);
   const { data: agent, error } = query;
   const { can, ready } = usePermissions();
-  const may = useWritesInChat() && can("agents:run") && canReadRuns(can);
+  const may = useWritesInChat() && canRunAgents(can);
   const [id] = useState(mintSessionId);
   // An answer kept from another page does not say what the agent takes now.
   const read = ready && (query.isFetchedAfterMount || (!query.isPending && !query.isFetching));
@@ -79,33 +95,22 @@ function AgentToWriteTo({
   const starts = read && offered;
   useEffect(() => {
     if (!starts || !agent) return;
+    const { display_name = null, icon = null, color = null } = agent;
     onStart({
-      object: "agent_conversation",
-      id,
-      title: null,
-      agent: {
-        packageId,
-        display_name: agent.display_name ?? null,
-        icon: agent.icon ?? null,
-        color: agent.color ?? null,
-      },
-      spaceId,
+      ...unsent(id, spaceId, { packageId, display_name, icon, color }),
       runId: null,
       runNumber: null,
-      generating: false,
-      unread: false,
-      updatedAt: "",
     });
   }, [starts, agent, packageId, spaceId, id, onStart]);
   if (ready && !may) return unavailable;
   if (!read || starts) return <AgentStartSkeleton spaceId={spaceId} />;
   if (error && !isUnreadable(error) && !agent) {
-    return <Unread error={error} onRetry={() => void query.refetch()} />;
+    return <ReadFailed error={error} onRetry={() => void query.refetch()} />;
   }
   return unavailable;
 }
 
-function Unread({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+function ReadFailed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <>
       <ChatTitleCrumb conversationId={null} />
@@ -148,21 +153,14 @@ function RunToStartFrom({ runId, onStart, unknown }: RunStart) {
     if (!ready) return;
     const agent = agents.data?.find((each) => each.id === run.packageId);
     onStart({
-      object: "agent_conversation",
-      id,
-      title: null,
-      agent: {
+      ...unsent(id, run.spaceId, {
         packageId: run.packageId,
         display_name: agent?.display_name ?? run.agent_name,
         icon: agent?.icon ?? null,
         color: agent?.color ?? null,
-      },
-      spaceId: run.spaceId,
+      }),
       runId: run.id,
       runNumber: run.runNumber,
-      generating: false,
-      unread: false,
-      updatedAt: "",
     });
   }, [ready, run, agents.data, id, onStart]);
   if (run?.agent_conversation_id) return <Navigate to={chat(run.agent_conversation_id)} replace />;

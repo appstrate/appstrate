@@ -61,14 +61,23 @@ import {
 } from "./use-agent-conversation-panel";
 import { useChatCan, useChatTranslate } from "./use-chat-runtime";
 
+/** What becomes of the first message of a conversation the chat does not hold yet. */
+export interface FirstMessage {
+  onSending: () => void;
+  /** Accepted as `run`: the chat holds the conversation. */
+  onStored: (run: EnrichedRun) => void;
+  /** Refused, or its answer lost. */
+  onFailed: () => void;
+}
+
 interface Opened {
   conversation: OpenAgentConversation;
   /** What its first message begins with. */
   draft?: NewMessage | null;
   /** Whom it is for, while it is new. */
   recipient?: RecipientSlot;
-  /** Set until the chat stores it: what to do once `run`, its first message there, is accepted. */
-  onStored?: (run: EnrichedRun) => void;
+  /** Set until the chat stores it: whom to tell of the message that does. */
+  first?: FirstMessage;
 }
 
 /** Keyed by its conversation. Read in the space of its runs, whatever the address's scope. */
@@ -82,7 +91,7 @@ export function AgentConversation(opened: Opened) {
   );
 }
 
-function OpenedConversation({ conversation, recipient, onStored }: Opened) {
+function OpenedConversation({ conversation, recipient, first }: Opened) {
   const { id, runId, agent, spaceId } = conversation;
   const agentName = useConversationAgentName();
   const panel = useAgentConversationPanel();
@@ -105,15 +114,20 @@ function OpenedConversation({ conversation, recipient, onStored }: Opened) {
   }, [lost, qc, id]);
   // One frame, whatever is read: a dialog its header opened stays.
   return (
-    <ConversationFrame conversation={conversation} stored={!onStored} lastId={lastId} panel={panel}>
+    <ConversationFrame conversation={conversation} stored={!first} lastId={lastId} panel={panel}>
       <ThreadConversationContext
         value={{
           id,
+          stored: !first,
+          onSending: () => first?.onSending(),
           onSent: (run) => {
             setSent({ after: runId, runId: run.id });
-            onStored?.(run);
+            first?.onStored(run);
           },
-          onFailed: () => refreshChatSession(qc, id),
+          onFailed: () => {
+            first?.onFailed();
+            refreshChatSession(qc, id);
+          },
         }}
       >
         {lastId === null ? (

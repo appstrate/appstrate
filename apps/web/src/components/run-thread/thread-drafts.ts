@@ -81,6 +81,10 @@ export const useThreadDrafts = () => useContext(ThreadDraftsContext)!;
 /** What the thread tells the chat about the conversation it is. */
 interface ThreadConversation {
   id: string;
+  /** The chat holds it. Until then its first message alone opens it: a relaunch has none to move. */
+  stored: boolean;
+  /** A message leaves. */
+  onSending: () => void;
   /** `run` was just launched as its next message. */
   onSent: (run: EnrichedRun) => void;
   /** A message was refused, or its answer lost: the conversation may hold more than is drawn. */
@@ -170,6 +174,3 @@ export function useDrawnEnd(id: string | null, left: (end: string) => boolean): 
   }, [last, writtenFor, drafts]);
   return writtenFor !== last;
 }
-
-/** {@link useDrawnEnd} of a thread that has no run yet: one that comes otherwise than by its message is after it. */
-export const useNoRunDrawn = () => void useDrawnEnd("", () => false);
