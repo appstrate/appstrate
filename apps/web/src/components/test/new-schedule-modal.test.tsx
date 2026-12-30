@@ -55,6 +55,9 @@ function renderForm(qc = new QueryClient()): string {
       <ScheduleFieldsReady
         deps={DEPS}
         agentId="@acme/mailer"
+        agentName="Mailer"
+        message=""
+        onMessageChange={() => {}}
         onCreated={() => {}}
         onCancel={() => {}}
       />,

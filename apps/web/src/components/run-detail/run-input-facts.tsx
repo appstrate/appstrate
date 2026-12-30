@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { extractFileIds } from "@appstrate/core/file-uri";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -90,11 +91,7 @@ export function RunInputFacts({
 
   const parameters = (
     <>
-      {inputValueEntries.map(([key, value]) => (
-        <Fact key={key} label={humanizeInputKey(key)}>
-          <SnapshotValue value={value} />
-        </Fact>
-      ))}
+      <ParameterFacts entries={inputValueEntries} />
       {showFiles && (
         <Fact label={inputDocumentLabel}>
           <div className="min-w-0">
@@ -148,37 +145,70 @@ export function RunInputFacts({
               <SkeletonLine className="w-48" />
             </Fact>
           )}
-          {message && (
-            <Fact label={t("run.message.name")}>
-              <div className="flex flex-col gap-2">
-                {message.text.trim() && <p>{message.text}</p>}
-                {message.files.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    <SentFiles
-                      sent={message.files}
-                      listed={isLoading || error || filesDenied ? undefined : files}
-                      cut={hasMore}
-                      spaceId={spaceId}
-                      onOpen={onOpenFile}
-                    />
-                  </div>
-                )}
-              </div>
-            </Fact>
-          )}
-          {!message
-            ? parameters
-            : showParameters && (
-                <Fact label={t("run.message.settings")}>
-                  <FactGrid columns={1} className="border-l pl-3">
-                    {parameters}
-                  </FactGrid>
-                </Fact>
-              )}
+          <ToldFacts
+            message={message}
+            files={
+              message &&
+              message.files.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  <SentFiles
+                    sent={message.files}
+                    listed={isLoading || error || filesDenied ? undefined : files}
+                    cut={hasMore}
+                    spaceId={spaceId}
+                    onOpen={onOpenFile}
+                  />
+                </div>
+              )
+            }
+            parameters={showParameters && parameters}
+          />
         </FactGrid>
       )}
     </div>
   );
+}
+
+/** The message, then the parameters that go with it, apart from it whatever they are called. */
+export function ToldFacts({
+  message,
+  files,
+  parameters,
+}: {
+  message: { text: string } | null;
+  /** Those of the message, drawn. */
+  files?: ReactNode;
+  /** Their facts; nothing without any. */
+  parameters: ReactNode;
+}) {
+  const { t } = useTranslation("agents");
+  if (!message) return parameters;
+  return (
+    <>
+      <Fact label={t("run.message.name")}>
+        <div className="flex flex-col gap-2">
+          {message.text.trim() && <p>{message.text}</p>}
+          {files}
+        </div>
+      </Fact>
+      {parameters && (
+        <Fact label={t("run.message.settings")}>
+          <FactGrid columns={1} className="border-l pl-3">
+            {parameters}
+          </FactGrid>
+        </Fact>
+      )}
+    </>
+  );
+}
+
+/** Each parameter under its name, as it is. */
+export function ParameterFacts({ entries }: { entries: [string, unknown][] }) {
+  return entries.map(([key, value]) => (
+    <Fact key={key} label={humanizeInputKey(key)}>
+      <SnapshotValue value={value} />
+    </Fact>
+  ));
 }
 
 /** A scalar as text; an array or an object as the payload itself, never a summary of it. */

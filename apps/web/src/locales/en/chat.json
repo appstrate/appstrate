@@ -227,7 +227,6 @@
   "proposal.scheduleUnnamed": "unnamed",
   "proposal.scheduleName": "Name",
   "proposal.frequency": "Frequency",
-  "proposal.request": "Request",
   "proposal.scheduleState": "State",
   "proposal.scheduleOn": "Active",
   "proposal.scheduleOff": "Inactive",

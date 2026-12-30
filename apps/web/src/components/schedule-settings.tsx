@@ -14,6 +14,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowRight, Lock, Pause, Play, Trash2, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
 import { ApiError } from "../api/errors";
 import { Button } from "@appstrate/ui/components/button";
@@ -32,6 +33,7 @@ import { AgentIntegrationsBlock } from "./package-detail/agent-integrations-bloc
 import { InputFieldRow } from "./settings/input-field-row";
 import { ScheduleActorConnectionChoice } from "./schedule-actor-connection-choice";
 import { ScheduleConnectionAnswer } from "./schedule-connection-answer";
+import { ScheduleMessageField } from "./schedule-message-field";
 import { useAgentConnectionReadiness } from "../hooks/use-integrations";
 import { useActorName } from "../hooks/use-actor-name";
 import { useStudioPath } from "../hooks/use-scope";
@@ -99,10 +101,18 @@ function useIsViewer(actor: ActorValue): boolean {
   return !!user && sameActor(actor, { userId: user.id });
 }
 
-/** What the fires run at `version`: the integrations it declares, with their `required` flag. */
+/**
+ * What the fires run at `version`: the integrations it declares, with their `required` flag, and the
+ * message it takes (`null` for none, `undefined` for a version that could not be read).
+ */
 function useFiredFacts(packageId: string, version: string) {
   const detail = usePackageDetail("agent", packageId, { version });
-  return { integrations: detail.data?.dependencies.integrations, ready: !detail.isLoading };
+  return {
+    integrations: detail.data?.dependencies.integrations,
+    message: detail.data?.message,
+    agentName: detail.data?.display_name ?? packageId,
+    ready: !detail.isLoading,
+  };
 }
 
 /**
@@ -264,6 +274,8 @@ function ScheduleSettingsPanel({
       ) {
         delete merged.versionOverride;
       }
+      if (next.message !== undefined && next.message === (schedule.message?.text ?? ""))
+        delete merged.message;
       if (next.actor !== undefined) {
         delete merged.picks;
         if (sameActor(next.actor, stored)) delete merged.actor;
@@ -288,6 +300,14 @@ function ScheduleSettingsPanel({
     declared: facts.integrations?.map((i) => i.id),
   });
   const dirty = Object.keys(body).length > 0;
+  const takes = facts.message === undefined ? formDeps.deps?.message : facts.message;
+  const message = draft.message ?? schedule.message?.text ?? "";
+  // As the server judges it: with a save that changes the message, the parameters or the version.
+  const waits =
+    ("message" in body || "input" in body || "version_override" in body) &&
+    (message.trim()
+      ? takes === null && t("schedule.messageNotTaken")
+      : takes?.required && t("common:apiError.message_required"));
   const discard = () => {
     setEditor({ base: null, draft: {} });
     setConflict(false);
@@ -348,8 +368,26 @@ function ScheduleSettingsPanel({
             version={version ?? null}
             formDeps={formDeps}
             facts={facts}
+            message={message}
+            takes={takes ?? null}
             refusal={refusal}
           />
+          {/* Its own section says it on the field. */}
+          {waits && active.id !== "inputs" && (
+            <div role="alert" className="flex items-center gap-2 text-sm">
+              <span>{waits}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  navigate(scheduleSettingsHref(studio(scheduleRest(schedule.id)), "inputs"))
+                }
+              >
+                {t("schedule.settings.openMessage")}
+              </Button>
+            </div>
+          )}
           {conflict && (
             <div role="alert" className="flex items-center gap-2 text-sm">
               <span>{t("common:apiError.precondition_failed")}</span>
@@ -369,7 +407,7 @@ function ScheduleSettingsPanel({
           )}
           <ManualSave
             dirty={dirty}
-            saveDisabled={!schedule.etag || conflict}
+            saveDisabled={!schedule.etag || conflict || !!waits}
             onSave={save}
             onDiscard={discard}
           />
@@ -384,6 +422,10 @@ function ScheduleSettingsPanel({
 interface BodyProps extends SectionProps {
   formDeps: ReturnType<typeof useScheduleFormDeps>;
   facts: ReturnType<typeof useFiredFacts>;
+  /** The text of its message, as edited. */
+  message: string;
+  /** The message the fires' version takes. */
+  takes: AgentMessageDeclaration | null;
   refusal: Refusal | null;
 }
 
@@ -504,7 +546,15 @@ function AgentBoundSection({
 
 // ─── Entrées ─────────────────────────────────────────────
 
-function InputsSection({ schedule, draft, edit, deps }: BodyProps & { deps: Deps }) {
+function InputsSection({
+  schedule,
+  draft,
+  edit,
+  deps,
+  facts,
+  message,
+  takes,
+}: BodyProps & { deps: Deps }) {
   const { t } = useTranslation(["agents"]);
   const labels = useSchemaFormLabels();
   const upload = useUploadClient();
@@ -517,12 +567,21 @@ function InputsSection({ schedule, draft, edit, deps }: BodyProps & { deps: Deps
   if (deps.hasFileInputs) {
     return <p className="text-muted-foreground text-sm">{t("schedule.fileInputBlocked")}</p>;
   }
-  if (!hasInputFields(wrapper)) {
+  const messageShown = takes !== null || message.trim() !== "";
+  if (!messageShown && !hasInputFields(wrapper)) {
     return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
   }
   const defaults = authorDefaults(wrapper.schema);
   return (
     <div className="flex flex-col gap-4">
+      {messageShown && (
+        <ScheduleMessageField
+          takes={takes}
+          agentName={facts.agentName}
+          text={message}
+          onChange={(next) => edit({ message: next })}
+        />
+      )}
       {getOrderedKeys(wrapper.schema, wrapper.property_order).map((key) => {
         // A field the agent locks is the agent's value at every fire.
         const locked = wrapper.locked_fields.includes(key);

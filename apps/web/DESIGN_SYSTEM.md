@@ -505,11 +505,13 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
   `DetailSectionCard` (`components/detail-section-card.tsx`), each with an icon, a title and, when
   it summarises a settings section, a header arrow that opens it (`headerAction`). A run's, in its
   side panel, is flat `PanelSection`s, a line between two of them, on two columns once the panel is
-  wide enough (`RunSnapshotInspector`). A problem the object carries opens the overview as a
-  `HealthCard` (`components/health-card.tsx`; `tone` `blocking`, `warning` or neutral; rows are
-  `HealthCardItem` with `HealthAction`s, badges `HealthIssueBadge`), with a link to where it is
-  fixed or read. A cancelled run is a neutral one (« Run annulé »: who stopped it as the platform
-  records it, and when), never a fact among the Exécution facts.
+  wide enough (`RunSnapshotInspector`). Both draw what the agent is given with `ToldFacts`
+  (`components/run-detail/run-input-facts.tsx`): the message, then the parameters. A problem the
+  object carries opens the overview as a `HealthCard` (`components/health-card.tsx`; `tone`
+  `blocking`, `warning` or neutral; rows are `HealthCardItem` with `HealthAction`s, badges
+  `HealthIssueBadge`), with a link to where it is fixed or read. A cancelled run is a neutral one
+  (« Run annulé »: who stopped it as the platform records it, and when), never a fact among the
+  Exécution facts.
   - What is known only after the rest is drawn (« Arbre d’exécution », which a run without sub-runs
     lacks) comes last at every width, so its arrival moves nothing. The skeleton holds no place for
     it.
@@ -836,6 +838,13 @@ picks a model uses this component.
   any, its files. A required message says so and holds « Lancer »; an optional one left empty launches.
   A re-run's form is read at the version it launches and opens on what the run was given; what its
   reader did not touch is not sent.
+- **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold
+  the same control over the parameters, as the version it runs declares it: `ScheduleMessageField`
+  (`components/schedule-message-field.tsx`), a text alone, with a sentence saying that no file is
+  sent when the agent takes some. A required message holds « Créer » or « Enregistrer ». The text
+  stays when the agent or the version changes. In Paramètres, one the version no longer takes stays
+  in its box until its person clears it, and a section that cannot show the message says why the save
+  waits, with a button to it.
 - Lists of text tokens use `app-ui/string-list-input.tsx`: auth/scopes commit on blur; metadata
   keywords keep their Enter/comma-only commit and normal typography.
 - Local advanced disclosures use shadcn `Collapsible`; the fields keep their own draft.

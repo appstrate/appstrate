@@ -45,12 +45,19 @@ export type ScheduleCreateBody =
 export type ScheduleUpdateBody =
   paths["/api/schedules/{id}"]["patch"]["requestBody"]["content"]["application/json"];
 
+/** A schedule's message as it is stored: `null` for a blank text, which is none. */
+function storedMessage(text: string): { text: string } | null {
+  const said = text.trim();
+  return said ? { text: said } : null;
+}
+
 /** The body of a schedule create. Every override is omitted when empty, never `null`; no actor is the caller. */
 export function scheduleCreatePayload(
   args: ScheduleOverridesState & {
     name: string;
     cron_expression: string;
     timezone: string;
+    message: string;
     input: Record<string, unknown>;
     versionOverride: string | undefined;
     actor: ActorValue | undefined;
@@ -58,10 +65,12 @@ export function scheduleCreatePayload(
 ): ScheduleCreateBody {
   const overrides = savedScheduleOverrides(args);
   const name = args.name.trim();
+  const message = storedMessage(args.message);
   return {
     ...(name ? { name } : {}),
     cron_expression: args.cron_expression,
     timezone: args.timezone,
+    ...(message ? { message } : {}),
     input: args.input,
     ...(overrides.model_id_override ? { model_id_override: overrides.model_id_override } : {}),
     ...(overrides.generation_config_override
@@ -83,6 +92,8 @@ export interface ScheduleDraft {
   actor?: ActorValue;
   /** `null` inherits the latest published version. */
   versionOverride?: string | null;
+  /** The text of its message; blank for none. */
+  message?: string;
   /** The body of `input`: only what differs from the agent's values. */
   input?: Record<string, unknown>;
   overrides?: RunOverridesValue;
@@ -121,6 +132,7 @@ export function scheduleUpdatePayload(args: {
     ...(draft.timezone ? { timezone: draft.timezone } : {}),
     ...(actorMoves ? { actor: draft.actor } : {}),
     ...(versionMoves ? { version_override: draft.versionOverride } : {}),
+    ...(draft.message !== undefined ? { message: storedMessage(draft.message) } : {}),
     ...(draft.input ? { input: draft.input } : {}),
     ...(draft.overrides ? scheduleExecutionPayload(draft.overrides) : {}),
     ...(actorMoves || versionMoves || draft.picks

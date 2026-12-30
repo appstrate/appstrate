@@ -364,7 +364,7 @@ function ScheduleDetail({
   change: Change<"schedule">;
   card: readonly ProposalChange[];
 }) {
-  const { t } = useTranslation("chat");
+  const { t } = useTranslation(["chat", "agents"]);
   const name = (after ?? before)?.name ?? t("proposal.scheduleUnnamed");
   if (!after) return <Detail title={t("proposal.scheduleRemove", { name })} />;
   const frequency = (schedule: Schedule) => describeSchedule(schedule).text;
@@ -380,7 +380,10 @@ function ScheduleDetail({
           label={t("proposal.frequency")}
           lines={replaced(before ? frequency(before) : undefined, frequency(after))}
         />
-        <Field label={t("proposal.request")} lines={replaced(before?.request, after.request)} />
+        <Field
+          label={t("agents:run.message.name")}
+          lines={replaced(before?.request, after.request)}
+        />
         {/* Said when it changes, or when the schedule would be created off. */}
         {(before ? before.enabled !== after.enabled : !after.enabled) && (
           <Field

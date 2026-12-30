@@ -24,9 +24,9 @@ import { EmptyState } from "../components/page-states";
 import { UnreadableDetail } from "../components/unreadable-detail";
 import { ResourceReadSpace } from "../components/resource-read-space";
 import { ScheduleDetailSkeleton, SettingsSkeleton } from "../components/loading-skeletons";
-import { JsonView } from "../components/json-view";
 import { ActorLabel } from "../components/actor-label";
 import { Badge } from "@appstrate/ui/components/badge";
+import { ParameterFacts, ToldFacts } from "../components/run-detail/run-input-facts";
 import { ScopedRunList } from "../components/scoped-run-list";
 import { NextRunPreview } from "../components/next-run-preview";
 import { useFirstRunsPage } from "../hooks/use-paginated-runs";
@@ -222,7 +222,8 @@ function ScheduleParams({
   const agentPath = studio(packageRest("agent", schedule.packageId));
   const nextRunAt = scheduleNextRunAt(schedule);
   const agentDisplayName = schedule.agent_name;
-  const input = schedule.input;
+  const { message } = schedule;
+  const parameters = Object.entries(schedule.input ?? {});
   const navigate = useNavigate();
   const open = (section: ScheduleSettingsSection) => ({
     label: t("schedule.settings.open"),
@@ -304,8 +305,13 @@ function ScheduleParams({
         className="lg:col-span-2"
       >
         <p className="text-muted-foreground mb-4 text-sm">{t("schedule.inputHint")}</p>
-        {input && Object.keys(input).length > 0 ? (
-          <JsonView data={input} />
+        {message || parameters.length > 0 ? (
+          <FactGrid columns={1}>
+            <ToldFacts
+              message={message}
+              parameters={parameters.length > 0 && <ParameterFacts entries={parameters} />}
+            />
+          </FactGrid>
         ) : (
           <p className="text-muted-foreground text-sm">{t("schedule.noInput")}</p>
         )}

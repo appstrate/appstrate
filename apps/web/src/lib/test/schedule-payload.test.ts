@@ -33,6 +33,7 @@ function create(state: Partial<CreateState>) {
     name: "Daily",
     cron_expression: "0 9 * * *",
     timezone: "UTC",
+    message: "",
     input: {},
     overrides: {},
     declared: undefined,
@@ -44,7 +45,7 @@ function create(state: Partial<CreateState>) {
 
 describe("scheduleCreatePayload", () => {
   it("omits everything empty, including the actor (the caller by default)", () => {
-    expect(create({ name: "  " })).toEqual({
+    expect(create({ name: "  ", message: " \n" })).toEqual({
       cron_expression: "0 9 * * *",
       timezone: "UTC",
       input: {},
@@ -57,12 +58,14 @@ describe("scheduleCreatePayload", () => {
         overrides: { connection_overrides: PICKS, model_id_override: "m1" },
         versionOverride: "draft",
         actor: BOB,
+        message: " Trie mes courriels\n",
         input: { topic: "ai" },
       }),
     ).toEqual({
       name: "Daily",
       cron_expression: "0 9 * * *",
       timezone: "UTC",
+      message: { text: "Trie mes courriels" },
       input: { topic: "ai" },
       model_id_override: "m1",
       connection_overrides: PICKS,
@@ -152,6 +155,11 @@ describe("scheduleUpdatePayload", () => {
       model_id_override: "m1",
       generation_config_override: null,
     });
+  });
+
+  it("sends a message written without what surrounds it, null once emptied", () => {
+    expect(update({ message: " Trie\n" })).toEqual({ message: { text: "Trie" } });
+    expect(update({ message: " " })).toEqual({ message: null });
   });
 
   it("sends the input body as given", () => {
