@@ -160,7 +160,7 @@ An agent that selects the [`run_context`](/features/tools#run-context) tool gets
 
 To find the runs that continue a run, filter a list with `previous_response_id=<run id>` (see [Listing and deleting](/features/runs#listing-and-deleting)).
 
-A run belongs to a conversation when it continues a run, when a run you may read continues it, or when it is a message of your chat, listed with `include_messages`. A run nobody has continued yet belongs to none, even when its agent names a [message field](/features/agents#an-agent-people-talk-to). Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
+A run belongs to a conversation when it continues a run, when a run you may read continues it, when its agent names a [message field](/features/agents#an-agent-people-talk-to), or when it is a message of your chat, listed with `include_messages`. Every run list can keep the runs of one conversation, those of every conversation, or one row per conversation: see [Listing and deleting](/features/runs#listing-and-deleting) (Preview).
 
 The `conversation` field of a run (Preview) describes the whole conversation, whatever the list is filtered on. It covers the runs you may read:
 
@@ -168,8 +168,6 @@ The `conversation` field of a run (Preview) describes the whole conversation, wh
 - `active` and `failed`: those still in progress, and those that failed or timed out.
 - `unread`: whether you have not read one of them (see [Unread runs](/features/notifications#unread-runs)).
 - `cost` and `cost_pricing_status`: what they cost with every run below them, each run counted once.
-- `title`: its name, or `null`. A conversation gets one when you reply to your own run from the web app: the first message you wrote in it. You see it, and so does whoever reads every run of the space with its input (`runs:read-all` and `agents:read`).
-- `id`: what you change it by, `null` for anyone else and until you reply from the web app. `PATCH /api/conversations/{id}` takes a `title` of 1 to 200 characters, and `listed`: `false` takes the conversation off [your chat list](/using-appstrate/chat#conversations-with-agents), `true` puts it back. It works from your signed-in session alone: an API key, the CLI, an MCP client or a run gets `403 dashboard_session_required`.
 
 It is `null` for a run that belongs to no conversation. The runs a chat launched are not messages of it: they are listed with `chat_session_id`.
 
@@ -211,17 +209,13 @@ A role without `agents:read` reads the answers of a saved agent and the words it
 
 A message of your chat opens the chat instead. A run your [personal assistant](/using-appstrate/chat#my-assistant) made without you is continued there, with **Reply** on its page (Preview).
 
-## Find and rename a conversation
+## Discuss a run in the chat
 
-The **Conversations** tab of an agent's page lists your conversations with this agent, one line each (Preview). A conversation starts when you reply to one of your runs, with a message or with the answer to its question. A line shows the name of the conversation, or the agent and the number of the run while it has none, and opens the page of its latest run. The header of that page shows the name before the number of the run, or the name alone where it is narrow.
+**Discuss in the chat**, on the page of a run you may go on with, opens a conversation that starts from what that run did (Preview). It is saved with your first message: leave before, and nothing is kept. One run, such as a scheduled report, can start several conversations, each with its own thread. See [Conversations with agents](/using-appstrate/chat#conversations-with-agents).
 
-The search of the tab also finds a conversation by its name.
+On a run that is a message of one of these conversations, **Open in the chat** leads back to it instead. Launching an agent, or replying on the page of a run, never opens a conversation in the chat; but a reply to the last message of one, or its **Re-run**, moves that conversation to the new run.
 
-To rename a conversation, open the **…** menu of its line and choose **Rename**. Only you can rename yours.
-
-Your conversations with agents are also [in the chat](/using-appstrate/chat#conversations-with-agents), where you can go on with them. **Open in the chat**, on the page of any run of the conversation, leads there, even if you took it off the list. It is shown when your role can read the chat.
-
-If your role lets you read every run of the space, set the **Scope** filter to **All** to list everyone's conversations. The **Trigger** column says whose run each line shows.
+Through the API, a launch and the answer to a question take `agent_conversation_id` for this, from your signed-in session alone: an API key, the CLI, an MCP client or a run gets `403 dashboard_session_required`. A run read by its id says in `agent_conversation_id` which conversation of yours it is a message of. When that conversation ends on another run than the one you continue, nothing is launched (`409 chat_head_moved`).
 
 ## Repeat a run with the same input
 

@@ -43,15 +43,16 @@ The call is fire-and-forget: it answers `201` with the created run resource (the
 
 The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field: a run's `api_call` calls and its sandbox's traffic go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
 
-| Field                  | Meaning                                                                                                                                                                |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `input`                | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                    |
-| `rerun_from`           | A previous run id to replay, under its stored input or under the `input` sent beside it (Preview). The run must belong to the same agent (`409 rerun_agent_mismatch`). |
-| `previous_response_id` | A finished run of the same agent to [continue](/features/continuing-runs) (Preview). `input` is then the new message. Mutually exclusive with `rerun_from`.            |
-| `modelId`              | Model for this run only (system model key or organization model id).                                                                                                   |
-| `generation`           | Per-run `temperature` and `reasoning_level`.                                                                                                                           |
-| `connection_overrides` | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it.   |
-| `dependency_overrides` | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                                |
+| Field                   | Meaning                                                                                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `input`                 | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                               |
+| `rerun_from`            | A previous run id to replay, under its stored input or under the `input` sent beside it (Preview). The run must belong to the same agent (`409 rerun_agent_mismatch`).            |
+| `previous_response_id`  | A finished run of the same agent to [continue](/features/continuing-runs) (Preview). `input` is then the new message. Mutually exclusive with `rerun_from`.                       |
+| `agent_conversation_id` | Beside `previous_response_id`, from your signed-in session: the run is a message of [a conversation of your chat](/features/continuing-runs#discuss-a-run-in-the-chat) (Preview). |
+| `modelId`               | Model for this run only (system model key or organization model id).                                                                                                              |
+| `generation`            | Per-run `temperature` and `reasoning_level`.                                                                                                                                      |
+| `connection_overrides`  | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it.              |
+| `dependency_overrides`  | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                                           |
 
 Query parameter `version` chooses the agent definition: `published` (default, the latest published version), a version, dist-tag or semver range, or `draft` for callers who can write the agent. The run records the definition it used in `version_ref`.
 
@@ -181,15 +182,24 @@ To list every run on one level, child runs included, press **Filters** and set *
 
 A [conversation held with runs](/features/continuing-runs#following-the-conversation) is one line (Preview): its latest message among those the filters keep. The line says how many runs the conversation holds, and how many of them failed or are still going. Its cost is that of the whole conversation, and its red dot means that you have not read one of them.
 
-That line opens the page of its run, on its [Journal](/features/continuing-runs#read-a-conversation), and has no arrow: its child runs are on that page. A run gets such a line once another continues it. The dashboard's recent runs and a schedule's history list one line per conversation too.
+That line opens the page of its run, on its [Journal](/features/continuing-runs#read-a-conversation), and has no arrow: its child runs are on that page. An agent [made to be talked to](/features/agents#an-agent-people-talk-to) gets such a line from its first message on. The dashboard's recent runs and a schedule's history list one line per conversation too.
 
-The **Mode** filter keeps one kind of line (Preview): **Conversations**, or **Tasks**, the runs that belong to none. It is on the **Runs** page and in an agent's runs tab. An agent's page also has a [**Conversations** tab](/features/continuing-runs#find-and-rename-a-conversation), where each line has the name of its conversation (Preview). The **Kind** filter is another one: it tells the runs of saved agents from [inline runs](#inline-runs). The **To do** filter keeps the runs that wait for [your answer](/features/continuing-runs#answer-a-run-that-asked) (Preview).
+The **Mode** filter keeps one kind of line (Preview): **Conversations**, or **Tasks**, the runs that belong to none. It is on the **Runs** page and in an agent's runs tab. The **Kind** filter is another one: it tells the runs of saved agents from [inline runs](#inline-runs). The **To do** filter keeps the runs that wait for [your answer](/features/continuing-runs#answer-a-run-that-asked) (Preview).
 
 A run that waits for an answer is marked **waiting for an answer**, then **question asked** once it was answered (Preview).
 
 ## The run page
 
-Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. The header shows the run status, an **Open the conversation** button when the run is a message of the chat, or **Open in the chat** when it is part of [a conversation you hold with an agent](/using-appstrate/chat#conversations-with-agents) (Preview), and the **Re-run** and **Cancel** buttons. Where the header is narrow, a button is its icon alone. On a run your personal assistant made without you, **Reply** opens a conversation that starts from it (Preview). When the run waits for you, the page opens on [its question](/features/continuing-runs#answer-a-run-that-asked) (Preview).
+Open a run from **Runs**, from an agent's runs tab or from a notification. The same page serves a running and a finished run, and updates live. When the run waits for you, the page opens on [its question](/features/continuing-runs#answer-a-run-that-asked) (Preview).
+
+The header shows the run status, the **Re-run** and **Cancel** buttons, and the way to the chat (Preview):
+
+- **Open the conversation**, when the run is a message of the chat;
+- **Discuss in the chat**, when you may go on with the run;
+- **Open in the chat**, when it is a message of [a conversation you hold with an agent](/using-appstrate/chat#conversations-with-agents);
+- **Reply**, on a run your personal assistant made without you: it opens a conversation that starts from it.
+
+Where the header is narrow, a button is its icon alone.
 
 The page is the run's **Journal**: what the person asked, what the agent did and what it answered, drawn as in the chat (Preview). When the run is part of a conversation, the Journal shows [the runs before and after it](/features/continuing-runs#read-a-conversation) too, and opens at the end, or on this run when others follow it (Preview).
 
@@ -291,7 +301,7 @@ The call returns the updated run, already `cancelled`, once its loop has stopped
 | `user=me`                 | Your own runs.                                                                                                                                  |
 | `kind`                    | `all`, `package` or `inline`.                                                                                                                   |
 | `status`                  | One or several, comma-separated, as in `status=failed,timeout`.                                                                                 |
-| `q`                       | Free text on the agent, the error and the conversation's name (Preview), or the run number.                                                     |
+| `q`                       | Free text on the agent and the error, or the run number.                                                                                        |
 | `start_date`, `end_date`  | A date range.                                                                                                                                   |
 | `chat_session_id`         | The runs one of your chat conversations launched.                                                                                               |
 | `context_chat_session_id` | Those runs and every run of their trees (Preview).                                                                                              |

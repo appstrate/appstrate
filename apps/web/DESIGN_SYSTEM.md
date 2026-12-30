@@ -351,9 +351,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
   package as a whole (version, duplicate, download, export, use in an agent, delete). It launches
   nothing: a run acts in a space, from the Studio page.
 
-  Its **Studio page** (Work shell) holds what it does HERE: an agent's Aperçu · Runs ·
-  Conversations · Mémoire · Configuration (`pages/agent-detail.tsx`), an integration's Aperçu ·
-  Connexions · Utilisation · Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition, whether the space
+  Its **Studio page** (Work shell) holds what it does HERE: an agent's Aperçu · Runs · Mémoire ·
+  Configuration (`pages/agent-detail.tsx`), an integration's Aperçu · Connexions · Utilisation ·
+  Configuration, a skill's Aperçu alone (`pages/skill-detail.tsx`: its definition, whether the space
   runs it and what that offers its chat and MCP clients; one tab still draws its bar). The agents
   declaring a skill are a fact of their definitions, not of a space: the sheet's « Utilisé par »
   lists them, then the other packages declaring it (each to its own sheet), the Studio page does
@@ -396,15 +396,8 @@ leads back to the sheet.
   - A tile stands before the name it draws. The title of a run is its number, so its agent's tile is
     on the agent's crumb (`useAgentCrumb`, `agent` of a `BreadcrumbEntry`): « Agents / [tile] Veille /
     Run #12 ». A sub-run's title and an inline run's name the agent, and keep it.
-  - The title of a run whose conversation has a name is that name, here as in the chat, and in the
-    browser's tab. The run's number follows it in `badge` (« Contrat Dupont · Run #12 »): the name is cut
-    before it. In a header under 768 px the number and the status leave (the row under the run's
-    reply says them), and on a phone the agent's crumb leaves whole, tile included (`leavesNarrow`):
-    the message box names the agent. The space's tile stays. The way to the chat gives up its words
-    first, under 1152 px. The name is what one person wrote: never in a toast.
   - The spaces of the resource follow the title only in « Tous les espaces », where the switcher names
-    none; they are cut before the title, down to their tiles, which stand alone once the header is
-    narrow (`BAR_SPACE`). A row's page (a run, a schedule, a file)
+    none; the header narrow, their tiles alone (`BAR_SPACE`). A row's page (a run, a schedule, a file)
     says the space it reads in there by itself.
   - They come in one order: the page's deed (Lancer, Relancer, Annuler, Activer, Ajouter une
     connexion), then the Actions menu.
@@ -492,8 +485,7 @@ options)` (`hooks/use-query-tab.ts`, the first option leaves the URL, also pushe
   to the tab selected, and a fade marks each edge that hides tabs, nothing when they all fit.
   - **The same tabs for every role** (a package's « Utilisé par » included): what a role may not do
     is said inside the tab (`RoleLimitNotice`), never by removing it. A tab a type of package has no
-    use for is not offered to that type, whatever the role, nor « Conversations » to the reader's
-    assistant, whose conversations are the chat's. The agent's tab ids are `AGENT_TABS` in
+    use for is not offered to that type, whatever the role. The agent's tab ids are `AGENT_TABS` in
     `pages/agent-detail.tsx`, the sheet's `SHEET_TABS` in `lib/addresses.ts`.
 
 ### Overview and configuration
@@ -942,14 +934,11 @@ picks a model uses this component.
   - Every list folds a conversation held with runs into one line (`use-paginated-runs.ts`;
     `everyRun` for a read that counts runs and draws none). The line shows the message the API
     chose, and says of the whole conversation its cost (`lineCost`), its unread dot (`isLineUnread`)
-    and, from two runs on, their number (`ExchangePill`: « 2 runs »). It
+    and, from two runs on, their number (`ExchangePill`: « 2 runs »). From the first run on it
     unfolds nothing and does not count its sub-runs (`isConversationLine`). It opens that run's
     page, or the chat for a message of it (`useRunLineLink`: a list's line goes through it, a link
     that names one run keeps `useRunPageLink`). « Mode » (« Tâches », « Conversations ») is another
     filter than « Type » (agent, inline).
-  - An agent's « Conversations » tab is that same list (`ScopedRunList`, `conversations`): « Mode »
-    fixed, the reader's own runs until who reads every run picks « Tous ». A line goes by the name of
-    its conversation (`conversationName`), and its person's has a « … » menu to rename it.
   - `SubRunsPill` says how many runs are below one, how many failed or still go. It never stands beside
     an `ExchangePill`; both share their drawing (`RunCountPill`). An inline run has a name and no
     number.
@@ -1612,10 +1601,12 @@ The chat uses `@appstrate/ui` primitives and the host's `t` (`chat.json`), it ca
 `apps/web`.
 
 The list holds the conversations with the assistant and those with agents, in one order. An agent's row
-has the agent's icon before its name, then the space's tile and its state, on one line. Its « … » menu
-(`agent-conversation-menu.tsx`) is « Renommer », « Ouvrir dans Runs » and « Retirer de la liste »: nothing
-of an agent is deleted from there. Only the assistant's conversations count in the badge of **Chat**: a
-run left unread is counted by **Runs**.
+has the agent's icon before its name, then the space's tile and its state, on one line. One with no name
+goes by the agent's and its last run's number. Both kinds have the same « … » menu
+(`ConversationActionsMenu`, `thread-list.tsx`): an agent's opens « Ouvrir dans Runs » in place of the
+context panel's views, and says « Retirer du chat » in place of « Supprimer », since its runs stay in
+Runs. Only the assistant's conversations count in the badge of **Chat**: a run left unread is counted by
+**Runs**.
 
 ### The Journal and the chat
 
@@ -1641,15 +1632,21 @@ A conversation with an agent is one thread in two places: the chat page draws it
 (`modules/chat/agent-conversation.tsx`) with the run page's own thread, box and panel, so none of the
 « Chat » lines above holds for it. The place alone changes this:
 
-|                               | In the chat                                              | On the run page                                                         |
-| ----------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                |
-| Sidebar                       | The list of conversations                                | The Studio's                                                            |
-| Opens on                      | Its end, on the branch of the last run its person sent   | Its end, or the run of the address when others follow it                |
-| Ends on                       | The last run of that branch by the same person           | The last run of the branch, whoever sent it                             |
-| Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                            |
-| « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                              |
-| The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat », for its person, once the conversation is named |
+|                               | In the chat                                              | On the run page                                                            |
+| ----------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Address                       | The conversation's, which a message sent leaves as it is | A run's, which follows the last one sent                                   |
+| Sidebar                       | The list of conversations                                | The Studio's                                                               |
+| Opens on                      | Its end                                                  | Its end, or the run of the address when others follow it                   |
+| Ends on                       | Its last message                                         | The last run under the address's, whoever sent it                          |
+| Versions                      | None: it is one branch                                   | « 1 / 2 »                                                                  |
+| Duration, status, « Run #58 » | No                                                       | At the right end of the row under each reply                               |
+| « Trace » under a reply       | Opens that run in the panel, which starts closed         | Same panel; that of another run selects it                                 |
+| The way to the other place    | « Ouvrir dans Runs »                                     | « Ouvrir dans le chat » on a message of it, else « Discuter dans le Chat » |
+
+« Discuter dans le Chat » leads to `chat?run=<id>` (`agent-conversation-start.tsx`): the same page, on the
+branch that ends on that run, titled by the agent's name, with nothing in its « … » but its space. Nothing
+is stored before its first message is accepted; the conversation's own address then takes the place of
+that one, and nothing on screen is drawn again.
 
 ### The thread
 

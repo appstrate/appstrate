@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A conversation with an agent, begun on a run's page and gone on with in the chat, for real: saved
+ * A conversation with an agent, opened from a run and gone on with in the chat, for real: saved
  * agents, a local model and the platform between them.
  */
 
+import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../../fixtures/browser.fixture.ts";
-import { ALL_SPACES, addressesOf, atPath, packageRest, runRest } from "../../helpers/addresses.ts";
+import { ALL_SPACES, addressesOf, atPath, runRest } from "../../helpers/addresses.ts";
 import type { ApiClient } from "../../helpers/api-client.ts";
 import { withLocalChatModel } from "../../helpers/chat-model.ts";
 import { completionFrame } from "../../helpers/completion-stream.ts";
@@ -76,16 +77,20 @@ async function createAgent(
   return `${scope}/contrats`;
 }
 
-/** Sends `message` to `agent`, after the run `previous` when given, and resolves once it is over. */
+/**
+ * Sends `input` to `agent` and resolves once its run is over: after the run `previous` when given, as
+ * a message of the conversation `chat` when given.
+ */
 async function runOnce(
   apiClient: ApiClient,
   agent: string,
   input: Record<string, unknown>,
-  previous?: string,
+  { previous, chat }: { previous?: string; chat?: string } = {},
 ) {
   const launched = await apiClient.post(`/agents/${agent}/run`, {
     input,
     ...(previous && { previous_response_id: previous }),
+    ...(chat && { agent_conversation_id: chat }),
   });
   expect(launched.ok(), await launched.text()).toBe(true);
   const { id } = (await launched.json()) as { id: string };
@@ -94,19 +99,43 @@ async function runOnce(
   return id;
 }
 
-/** One exchange with `agent` of `count` runs, `Demande un` first: their ids, in order. */
+/**
+ * An exchange with `agent` of `count` runs, whose first is « Demande un »: their ids, in order, and
+ * the conversation opened from that one, « Demande deux », the others are the messages of.
+ */
 async function exchange(apiClient: ApiClient, agent: string, count: number) {
-  const ids: string[] = [];
-  for (const asked of ["un", "deux", "trois", "quatre", "cinq", "six"].slice(0, count)) {
-    ids.push(await runOnce(apiClient, agent, { message: `Demande ${asked}` }, ids.at(-1)));
+  const chat = `chs_${randomUUID().replaceAll("-", "")}`;
+  const ids = [await runOnce(apiClient, agent, { message: "Demande un" })];
+  for (const asked of ["deux", "trois", "quatre", "cinq", "six"].slice(0, count - 1)) {
+    const previous = ids.at(-1);
+    ids.push(await runOnce(apiClient, agent, { message: `Demande ${asked}` }, { previous, chat }));
   }
-  return ids as [string, string, ...string[]];
+  return { ids: ids as [string, string, ...string[]], chat };
 }
 
-/** The conversation the exchange of the run `id` is, once it holds two runs. */
-async function conversationOf(apiClient: ApiClient, id: string): Promise<string> {
-  const { conversation } = await (await apiClient.get(`/runs/${id}`)).json();
-  return conversation.id;
+/** A run of `agent` launched by a schedule of the reader's, over, the schedule gone. */
+async function scheduledReport(apiClient: ApiClient, agent: string) {
+  const created = await apiClient.post(`/agents/${agent}/schedules`, {
+    name: "Rapport",
+    cron_expression: "* * * * *",
+    timezone: "UTC",
+    input: { message: "Demande rapport" },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id: schedule } = (await created.json()) as { id: string };
+  let report: { id: string; status: string } | undefined;
+  await expect
+    .poll(
+      async () => {
+        const { data } = await (await apiClient.get(`/schedules/${schedule}/runs`)).json();
+        report = data.at(-1);
+        return report?.status;
+      },
+      { timeout: 120_000, intervals: [1000] },
+    )
+    .toBe("success");
+  await apiClient.delete(`/schedules/${schedule}`);
+  return report!.id;
 }
 
 const parts = (page: Page) => page.getByRole("main").getByRole("article");
@@ -147,59 +176,122 @@ async function expectUnmoved(
   expect(Math.abs((await top(line)) - (await top(threadOf(page))) - at)).toBeLessThanOrEqual(1);
 }
 
-test("replying to a run puts its conversation in the chat, where it goes on at one address", async ({
+test("a scheduled report opens two conversations, each with its own thread", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
 }) => {
-  test.slow();
+  test.setTimeout(240_000);
+  const at = addressesOf(org);
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const report = await scheduledReport(apiClient, agent);
+    const reportPage = at.studio(runRest(agent, report));
+    const toChat = page.getByRole("link", { name: "Discuter dans le Chat", exact: true });
+    const rows = page.locator('[data-sidebar="menu-item"]', { hasText: "Demande" });
+
+    // Left without a message, it stores nothing.
+    await page.goto(reportPage);
+    await toChat.click();
+    await expect(page).toHaveURL(new RegExp(`/chat\\?run=${report}$`));
+    await expect(parts(page)).toHaveCount(1);
+    await expect(parts(page).last()).toContainText("Réponse rapport");
+    await expect(page.getByRole("link", { name: "Ouvrir dans Runs", exact: true })).toBeVisible();
+    await box(page).fill("Demande perdue");
+    await page.goto(at.chat(org.defaultSpaceId));
+    await expect(page.getByText("Aucune conversation pour l’instant")).toBeVisible();
+
+    // Its first message stores it, under an address of its own.
+    await page.goto(reportPage);
+    await toChat.click();
+    await say(page, "Demande retards");
+    await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
+    const late = page.url();
+    await expect(parts(page)).toHaveCount(2);
+    await expect(parts(page).last()).toContainText("Réponse retards");
+    await expect(threadOf(page)).not.toContainText("Run #");
+    await expect(box(page)).toHaveValue("");
+    await expect(box(page)).toBeFocused();
+    await expect(rowOf(page, "Demande retards")).toBeVisible();
+
+    // The report is no message of it: another one starts there.
+    await page.goto(reportPage);
+    await toChat.click();
+    await expect(parts(page)).toHaveCount(1);
+    await say(page, "Demande tresorerie");
+    await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
+    const cash = page.url();
+    expect(cash).not.toBe(late);
+    await expect(parts(page).last()).toContainText("Réponse tresorerie");
+    await expect(rows).toHaveCount(2);
+
+    // Gone on with in the Studio, a conversation follows.
+    await page.getByRole("link", { name: "Ouvrir dans Runs", exact: true }).click();
+    await expect(page).toHaveURL(/\/runs\//);
+    await expect(parts(page).last()).toHaveAttribute("aria-current", "true");
+    await say(page, "Demande janvier");
+    await expect(parts(page).last()).toContainText("Réponse janvier");
+    await page.getByRole("link", { name: "Ouvrir dans le chat", exact: true }).click();
+    await expect(page).toHaveURL(cash);
+    await expect(parts(page)).toHaveCount(3);
+    await expect(parts(page).last()).toContainText("Réponse janvier");
+    await expect(threadOf(page)).not.toContainText("Demande retards");
+
+    // The other one is as it was, and goes on by itself at its address.
+    await rowOf(page, "Demande retards").getByText("Demande retards").click();
+    await expect(page).toHaveURL(late);
+    await expect(parts(page)).toHaveCount(2);
+    await say(page, "Demande relances");
+    await expect(parts(page)).toHaveCount(3);
+    await expect(parts(page).last()).toContainText("Réponse relances");
+    await expect(threadOf(page)).not.toContainText("Demande tresorerie");
+    await expect(page).toHaveURL(late);
+    await expect(rows).toHaveCount(2);
+  });
+});
+
+test("a reply on the page of a run stores nothing in the chat", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
   const at = addressesOf(org);
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
     const first = await runOnce(apiClient, agent, { message: "Demande un" });
     await page.goto(at.studio(runRest(agent, first)));
     await say(page, "Demande deux");
-    await expect(parts(page)).toHaveCount(2);
     await expect(parts(page).last()).toContainText("Réponse deux");
+    await expect(page.getByRole("link", { name: "Discuter dans le Chat" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Ouvrir dans le chat" })).toHaveCount(0);
+    await page.goto(at.chat(ALL_SPACES));
+    await expect(page.getByText("Aucune conversation pour l’instant")).toBeVisible();
+  });
+});
 
-    // The page now leads to the conversation, which the chat lists.
-    await page.getByRole("link", { name: "Ouvrir dans le chat", exact: true }).click();
-    const here = at.chat(org.defaultSpaceId, await conversationOf(apiClient, first));
-    await expect(page).toHaveURL(atPath(here));
-    const row = rowOf(page, "Demande un");
-    await expect(row).toBeVisible();
-    await expect(parts(page)).toHaveCount(2);
-    await expect(parts(page).last()).toContainText("Réponse deux");
-    await expect(page.getByRole("main").getByRole("log")).not.toContainText("Run #");
-
-    await say(page, "Demande trois");
-    await expect(parts(page)).toHaveCount(3);
-    await expect(parts(page).last()).toContainText("Réponse trois");
-    await expect(parts(page).last()).toBeInViewport();
-    await expect(page).toHaveURL(atPath(here));
-    await expect(box(page)).toHaveValue("");
-    await expect(box(page)).toBeFocused();
-
-    // Its Trace is read beside it, at the same address.
+test("the Trace of a reply is read beside the conversation, at the same address", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  await withModel(apiClient, async () => {
+    const agent = await createAgent(apiClient, `@${org.orgSlug}`);
+    const { chat } = await exchange(apiClient, agent, 2);
+    const here = addressesOf(org).chat(org.defaultSpaceId, chat);
+    await page.goto(here);
     await parts(page)
       .last()
       .getByRole("button", { name: /^Trace/ })
       .click();
     const panel = page.getByRole("complementary", { name: "Détails du run" });
-    await expect(panel.getByRole("log")).toContainText("Réponse trois");
+    await expect(panel.getByRole("log")).toContainText("Réponse deux");
     // A line of it opens, and is marked on the way back.
-    await panel.getByText("Réponse trois", { exact: true }).click();
+    await panel.getByText("Réponse deux", { exact: true }).click();
     await panel.getByRole("button", { name: "Retour : Trace" }).click();
     await expect(panel.locator('[data-item-id][aria-current="true"]')).toContainText(
-      "Réponse trois",
+      "Réponse deux",
     );
     await expect(page).toHaveURL(atPath(here));
-
-    // The run its person sent last is one press away.
-    await page.getByRole("link", { name: "Ouvrir dans Runs", exact: true }).click();
-    await expect(page).toHaveURL(/\/runs\//);
-    await expect(parts(page).last()).toContainText("Réponse trois");
-    await expect(parts(page).last()).toHaveAttribute("aria-current", "true");
   });
 });
 
@@ -259,7 +351,7 @@ test("the number of a run stays in place as the run ends, under that of the run 
   );
 });
 
-test("a conversation taken off the list stays with its agent, and a reply brings it back", async ({
+test("a conversation is renamed, then taken out of the chat, its runs staying in Runs", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
@@ -268,41 +360,41 @@ test("a conversation taken off the list stays with its agent, and a reply brings
   const at = addressesOf(org);
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const [first] = await exchange(apiClient, agent, 2);
-    await page.goto(at.chat(ALL_SPACES, await conversationOf(apiClient, first)));
-    const row = rowOf(page, "Demande un");
+    const { ids, chat } = await exchange(apiClient, agent, 2);
+    await page.goto(at.chat(ALL_SPACES, chat));
+    const row = rowOf(page, "Demande deux");
     await expect(row).toBeVisible();
     await expect(parts(page)).toHaveCount(2);
 
-    // Renamed from its row, everywhere it is named.
+    // From its row.
     await row.hover();
-    await row.getByRole("button", { name: "Actions de « Demande un »" }).click();
+    await row.getByRole("button", { name: "Actions de « Demande deux »" }).click();
     await menuItem(page, "Renommer").click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox").fill("Contrat Dupont");
     await dialog.getByRole("button", { name: "Enregistrer" }).click();
     const renamed = rowOf(page, "Contrat Dupont");
     await expect(renamed).toBeVisible();
-    await expect(page.getByRole("link", { name: "Contrat Dupont", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Fil d'Ariane" })).toContainText(
+      "Contrat Dupont",
+    );
 
+    // From its header. It asks first.
     await page.getByTestId("chat-conversation-menu").click();
-    await menuItem(page, "Retirer de la liste").click();
+    await menuItem(page, "Retirer du chat").click();
+    const confirm = page.getByRole("alertdialog");
+    await expect(confirm).toContainText("Ses runs restent dans Runs.");
+    await confirm.getByRole("button", { name: "Retirer du chat", exact: true }).click();
     await expect(page).toHaveURL(atPath(at.chat(ALL_SPACES)));
     await expect(renamed).toHaveCount(0);
+    await page.goto(at.chat(ALL_SPACES, chat));
+    await expect(page.getByText("Conversation introuvable")).toBeVisible();
 
-    // Its agent keeps it.
-    await page.goto(`${at.studio(packageRest("agent", agent))}#conversations`);
-    await page.getByRole("link", { name: /^Contrat Dupont/ }).click();
+    // Its runs are all there, for another conversation to start from.
+    await page.goto(at.studio(runRest(agent, ids[1])));
     await expect(parts(page)).toHaveCount(2);
-    // Opening it in the chat does not put it back.
-    await page.getByRole("link", { name: "Ouvrir dans le chat", exact: true }).click();
-    await expect(page).toHaveURL(/\/chat\//);
-    await expect(parts(page)).toHaveCount(2);
-    await expect(page.getByText("Aucune conversation pour l’instant")).toBeVisible();
-
-    await say(page, "Demande trois");
-    await expect(parts(page).last()).toContainText("Réponse trois");
-    await expect(renamed).toBeVisible();
+    await expect(parts(page).last()).toContainText("Réponse deux");
+    await expect(page.getByRole("link", { name: "Discuter dans le Chat" })).toBeVisible();
   });
 });
 
@@ -315,14 +407,14 @@ test("one opened in the chat is read in Runs too, and stays there once its agent
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
     await exchange(apiClient, agent, 2);
-    const row = rowOf(page, "Demande un");
+    const row = rowOf(page, "Demande deux");
     const dot = row.getByLabel("Réponse non lue");
     const badge = rowOf(page, "Runs").getByLabel("1 run non lu");
     await page.goto(at.studio("agents", ALL_SPACES));
     await expect(badge).toBeVisible();
     await page.goto(at.chat(ALL_SPACES));
     await expect(dot).toBeVisible();
-    await row.getByText("Demande un").click();
+    await row.getByText("Demande deux").click();
     await expect(parts(page)).toHaveCount(2);
     await expect(box(page)).toBeVisible();
     await expect(dot).toHaveCount(0);
@@ -333,7 +425,7 @@ test("one opened in the chat is read in Runs too, and stays there once its agent
     const deleted = await apiClient.delete(`/packages/agents/${agent}`);
     expect(deleted.ok(), await deleted.text()).toBe(true);
     await page.goto(at.chat(ALL_SPACES));
-    await row.getByText("Demande un").click();
+    await row.getByText("Demande deux").click();
     await expect(parts(page).last()).toContainText("Réponse deux");
     // The run is read, which says whether it takes a message.
     await expect(parts(page).last().getByRole("button", { name: "Copier" })).toHaveCount(2);
@@ -364,16 +456,17 @@ test("a file and a required setting go with one message, and the next one starts
       ["periode"],
     );
     const first = await runOnce(apiClient, agent, { message: "Demande un", periode: "T1" });
-    await runOnce(apiClient, agent, { message: "Demande deux", periode: "T2" }, first);
-    await page.goto(at.chat(org.defaultSpaceId, await conversationOf(apiClient, first)));
+    await page.goto(at.studio(runRest(agent, first)));
+    await page.getByRole("link", { name: "Discuter dans le Chat", exact: true }).click();
+    await expect(page).toHaveURL(/\/chat\?run=/);
 
     const form = page.getByTestId("exchange-message");
     const period = form.getByRole("textbox", { name: /^Période/ });
     const send = page.getByRole("button", { name: "Envoyer", exact: true });
     await expect(period).toHaveValue("");
-    await box(page).fill("Demande trois");
+    await box(page).fill("Demande deux");
     await expect(send).toBeDisabled();
-    await period.fill("T3");
+    await period.fill("T2");
     await form.locator('input[type="file"]').setInputFiles({
       name: "contrat.txt",
       mimeType: "text/plain",
@@ -382,23 +475,23 @@ test("a file and a required setting go with one message, and the next one starts
     await expect(form.getByTestId("message-file")).toContainText("contrat.txt");
     await expect(send).toBeEnabled();
     await send.click();
-    await expect(parts(page)).toHaveCount(3);
+    await expect(parts(page)).toHaveCount(2);
     await expect(parts(page).last()).toContainText("contrat.txt");
-    await expect(parts(page).last()).toContainText("Réponse trois");
+    await expect(parts(page).last()).toContainText("Réponse deux");
 
     await expect(form.getByTestId("message-file")).toHaveCount(0);
     await expect(period).toHaveValue("");
-    await box(page).fill("Demande quatre");
+    await box(page).fill("Demande trois");
     await expect(send).toBeDisabled();
-    await period.fill("T4");
+    await period.fill("T3");
     await expect(send).toBeEnabled();
     await send.click();
-    await expect(parts(page).last()).toContainText("Réponse quatre");
+    await expect(parts(page).last()).toContainText("Réponse trois");
     const { data } = await (await apiClient.get(`/runs?conversation_id=${first}`)).json();
     const inputs = (data as { id: string; input: unknown }[]).map(({ input }) => input);
     expect(inputs.slice(0, 2)).toEqual([
-      { message: "Demande quatre", periode: "T4" },
-      { message: "Demande trois", periode: "T3", contrat: expect.stringMatching(/^appfile:/) },
+      { message: "Demande trois", periode: "T3" },
+      { message: "Demande deux", periode: "T2", contrat: expect.stringMatching(/^appfile:/) },
     ]);
   });
 });
@@ -414,10 +507,7 @@ test("a long conversation opens at its end in the chat, and stays where its read
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const ids = await exchange(apiClient, agent, 5);
-      // Off its list, so that the page alone says what it is.
-      const id = await conversationOf(apiClient, ids[0]);
-      await apiClient.patch(`/conversations/${id}`, { listed: false });
+      const { ids, chat: id } = await exchange(apiClient, agent, 5);
       const chatReads: string[] = [];
       page.on("request", (request) => {
         const { pathname } = new URL(request.url());
@@ -429,7 +519,7 @@ test("a long conversation opens at its end in the chat, and stays where its read
         parts(page).last().getByText("Paragraphe 30.", { exact: true }),
       ).toBeInViewport();
       await expectAtEnd(page);
-      // One read says its kind; nothing of the assistant's is asked for it.
+      // Nothing of the assistant's is asked for it.
       expect(chatReads.filter((path) => !path.endsWith(id))).toEqual([]);
 
       // Read from above, the next message leaves the reader where they are until they send it.
@@ -437,8 +527,13 @@ test("a long conversation opens at its end in the chat, and stays where its read
       await page.mouse.wheel(0, -2000);
       await expect(parts(page).last()).not.toBeInViewport();
       const read = await lineRead(page);
-      const last = await runOnce(apiClient, agent, { message: "Demande six" }, ids.at(-1));
-      await expect(rowOf(page, "Demande un")).toBeVisible();
+      const previous = ids.at(-1);
+      const last = await runOnce(
+        apiClient,
+        agent,
+        { message: "Demande six" },
+        { previous, chat: id },
+      );
       await expect(parts(page)).toHaveCount(6);
       await expect(parts(page).last()).toContainText("Paragraphe 30.");
       await expectUnmoved(page, read);
@@ -490,11 +585,11 @@ for (const [screen, viewport] of [
       apiClient,
       async () => {
         const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-        const ids = await exchange(apiClient, agent, 4);
+        const { ids, chat: id } = await exchange(apiClient, agent, 4);
         const at = addressesOf(org);
         const drawn: number[][] = [];
         for (const address of [
-          at.chat(org.defaultSpaceId, await conversationOf(apiClient, ids[0])),
+          at.chat(org.defaultSpaceId, id),
           at.studio(runRest(agent, ids.at(-1)!)),
         ]) {
           await page.goto(address);
@@ -538,7 +633,7 @@ test("a line read stays in place as the runs above it are read, however the read
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const ids = await exchange(apiClient, agent, 4);
+      const { ids, chat } = await exchange(apiClient, agent, 4);
       const above = Promise.withResolvers<void>();
       await page.route(
         ({ pathname }) => ids.slice(0, 2).some((id) => pathname === `/api/runs/${id}/transcript`),
@@ -547,7 +642,7 @@ test("a line read stays in place as the runs above it are read, however the read
           await route.continue();
         },
       );
-      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, ids[0])));
+      await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       const third = parts(page).nth(2).getByText("Paragraphe 2.", { exact: true });
       await expect(third).toBeAttached();
       await expectAtEnd(page);
@@ -580,8 +675,8 @@ test("who leaves the end while an answer is written is not taken back to it", as
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const [first] = await exchange(apiClient, agent, 2);
-      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, first)));
+      const { chat } = await exchange(apiClient, agent, 2);
+      await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
       await expectAtEnd(page);
       await say(page, "Demande trois lentement");
@@ -622,8 +717,8 @@ test("who leaves the end a line at a time while an answer is written leaves it",
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const [first] = await exchange(apiClient, agent, 2);
-      await page.goto(addressesOf(org).chat(ALL_SPACES, await conversationOf(apiClient, first)));
+      const { chat } = await exchange(apiClient, agent, 2);
+      await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       await expect(parts(page).last().getByText("Paragraphe 30.", { exact: true })).toBeVisible();
       await expectAtEnd(page);
       await say(page, "Demande trois lentement");
@@ -658,10 +753,9 @@ test("a thread followed to its end is still there once each answer is written", 
     apiClient,
     async () => {
       const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-      const [first] = await exchange(apiClient, agent, 6);
-      const id = await conversationOf(apiClient, first);
+      const { chat } = await exchange(apiClient, agent, 6);
       await page.setViewportSize({ width: 1211, height: 908 });
-      await page.goto(addressesOf(org).chat(ALL_SPACES, id));
+      await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
       await expect(parts(page).last().getByText("Paragraphe 4.")).toBeVisible();
       await expectAtEnd(page);
       for (const asked of ["sept", "huit", "neuf"]) {
@@ -677,30 +771,27 @@ test("a thread followed to its end is still there once each answer is written", 
   );
 });
 
-test("the header names a long conversation at every width, on its run's page and in the chat", async ({
+test("the header names a long conversation at every width", async ({
   authedPage: page,
   apiClient,
   browserCtx: { org },
 }) => {
-  const at = addressesOf(org);
   const title = "Renégociation du bail commercial des entrepôts de Lyon et de Villeurbanne";
   await withModel(apiClient, async () => {
     const agent = await createAgent(apiClient, `@${org.orgSlug}`);
-    const [first, last] = await exchange(apiClient, agent, 2);
-    const id = await conversationOf(apiClient, first);
-    const named = await apiClient.patch(`/conversations/${id}`, { title });
+    const { chat } = await exchange(apiClient, agent, 2);
+    const named = await apiClient.patch(`/orgs/${org.orgId}/chat/sessions/${chat}`, { title });
     expect(named.ok(), await named.text()).toBe(true);
-    const trail = page.getByRole("navigation", { name: "Fil d'Ariane" });
-    for (const address of [at.studio(runRest(agent, last), ALL_SPACES), at.chat(ALL_SPACES, id)]) {
-      await page.goto(address);
-      const name = trail.getByText(title, { exact: true });
-      for (const width of [360, 640, 896, 1024, 1211, 1440]) {
-        await page.setViewportSize({ width, height: 908 });
-        // Some ten letters.
-        await expect
-          .poll(async () => (await name.boundingBox())?.width ?? 0, { message: `${width} px` })
-          .toBeGreaterThan(80);
-      }
+    await page.goto(addressesOf(org).chat(ALL_SPACES, chat));
+    const name = page
+      .getByRole("navigation", { name: "Fil d'Ariane" })
+      .getByText(title, { exact: true });
+    for (const width of [360, 640, 896, 1024, 1211, 1440]) {
+      await page.setViewportSize({ width, height: 908 });
+      // Some ten letters.
+      await expect
+        .poll(async () => (await name.boundingBox())?.width ?? 0, { message: `${width} px` })
+        .toBeGreaterThan(80);
     }
   });
 });
