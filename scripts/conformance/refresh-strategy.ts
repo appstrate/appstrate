@@ -109,7 +109,6 @@ const REFRESH_DECLARATIONS = new Set(["default", "not_supported"]);
  * hard `fail`, immediately, in the same run.
  */
 export const UNVERIFIED = new Set<string>([
-  "@appstrate/airtable:primary",
   "@appstrate/asana:primary",
   "@appstrate/basecamp:primary",
   "@appstrate/canva-mcp:oauth",
@@ -120,7 +119,6 @@ export const UNVERIFIED = new Set<string>([
   "@appstrate/github-git:oauth",
   "@appstrate/github-mcp:oauth",
   "@appstrate/hubspot:primary",
-  "@appstrate/intercom:primary",
   "@appstrate/linear:primary",
   "@appstrate/linkedin:primary",
   "@appstrate/monday:primary",
@@ -279,11 +277,11 @@ function declaredAuthKeys(entries: SystemPackageEntry[]): Set<string> {
  *
  * The equality is also what makes the remaining hole small enough to police
  * by review. Raising this constant is still just an edit — no gate can stop
- * a determined `= 25` — but it is now the ONLY edit that can turn a grown
+ * a determined `= 23` — but it is now the ONLY edit that can turn a grown
  * list green, it is one line, it is named, and it contradicts the sentence
- * directly above it. A `+1` buried in a 24-line alphabetical list is not.
+ * directly above it. A `+1` buried in a 22-line alphabetical list is not.
  */
-export const UNVERIFIED_CEILING = 24;
+export const UNVERIFIED_CEILING = 22;
 
 /**
  * Fail unless the backlog is exactly its ceiling — in either direction. See

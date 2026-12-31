@@ -426,7 +426,7 @@ test.describe("MCP over a self-service OAuth client (DCR + PKCE)", () => {
     orgContext,
     apiClient,
   }) => {
-    const id = "@appstrate/airtable";
+    const id = "@appstrate/airtable-mcp";
     const offer = await apiClient.put(`/packages/${id}/access`, {
       all_team_spaces: true,
       space_ids: [],

@@ -18,6 +18,7 @@
  *   bun scripts/generate-api-types.ts          # write apps/web/src/api/schema.d.ts
  *   bun scripts/generate-api-types.ts --check  # CI gate: fail if file is stale
  */
+import "./lib/openapi-build-env.ts";
 import { resolve } from "node:path";
 import type { OpenAPI3 } from "openapi-typescript";
 import type { TypeNode } from "typescript/ast";

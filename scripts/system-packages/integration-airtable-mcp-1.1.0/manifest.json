@@ -1,11 +1,11 @@
 {
   "name": "@appstrate/airtable-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Airtable",
   "icon": "logos:airtable",
-  "description": "Airtable's hosted MCP server (mcp.airtable.com): bases, tables, records, comments, interfaces, forms and automations, within the Airtable permissions of the connected user. Two interchangeable auths: OAuth, whose client the platform registers itself and where the user picks the bases to share on Airtable's consent screen, or a personal access token limited to the scopes and bases it was created with. The default selection only reads bases, tables, records and interface pages; the tools that write, delete, comment, submit a form or change a base, an interface or an automation are selected per agent, and OAuth then asks for the scope they need. An automation is only saved as a draft: a person turns it on in Airtable.",
+  "description": "Airtable's hosted MCP server (mcp.airtable.com): bases, tables, records, comments, interfaces, forms and automations, within the Airtable permissions of the connected user. Two interchangeable auths: OAuth, whose client the platform registers itself and where the user picks the bases to share on Airtable's consent screen, or a personal access token limited to the scopes and bases it was created with. The default selection only reads bases, tables, records and interface pages; the tools that write, delete, comment, submit a form or change a base, an interface or an automation are selected per agent, and OAuth then asks for the scope they need. So are `api_call__oauth` and `api_call__pat`, one per auth, which call the Airtable Web API (api.airtable.com) with the same connection for what no tool does, such as filtering by a formula, changing or deleting a comment or, with a token that has `webhook:manage`, webhooks; over OAuth, an agent that writes with it also pins the write scope. An automation is only saved as a draft: a person turns it on in Airtable.",
   "keywords": ["project-management", "database", "collaboration"],
   "license": "Apache-2.0",
   "source": {
@@ -54,7 +54,7 @@
           "description": "Metadata of workspaces, bases, interfaces and views."
         }
       ],
-      "authorized_uris": ["https://mcp.airtable.com/**"],
+      "authorized_uris": ["https://mcp.airtable.com/**", "https://api.airtable.com/**"],
       "delivery": {
         "http": {
           "in": "header",
@@ -75,7 +75,7 @@
     },
     "pat": {
       "type": "api_key",
-      "authorized_uris": ["https://mcp.airtable.com/**"],
+      "authorized_uris": ["https://mcp.airtable.com/**", "https://api.airtable.com/**"],
       "credentials": {
         "schema": {
           "type": "object",
@@ -319,6 +319,12 @@
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/api": {
+      "auths": {
+        "oauth": {},
+        "pat": {}
+      }
     }
   }
 }

@@ -49,7 +49,6 @@ export const AUTH_PROBES: Record<string, AuthProbe> = {
     expectStatus: [200],
     rejectsInvalid: false,
   },
-  "@appstrate/stripe": { url: "https://api.stripe.com/v1/account", expectStatus: [200] },
   "@appstrate/brevo": { url: "https://api.brevo.com/v3/account", expectStatus: [200] },
   "@appstrate/shortcut": { url: "https://api.app.shortcut.com/api/v3/member", expectStatus: [200] },
   // Basic auth over `account_sid:auth_token` — two credential fields, so

@@ -99,17 +99,14 @@ jobs:
             check-${{ runner.os }}-${{ hashFiles('bun.lock', 'oxlint.config.ts',
             '.prettierrc', 'turbo.json', 'tsconfig.base.json') }}-
 
+      # No platform secret here, on purpose: the gate must pass in a checkout
+      # without an `.env` (`scripts/lib/openapi-build-env.ts`).
       - name: Run checks
         run: bun run check
         env:
           # Keep the turbo cache out of node_modules so the cache path above is
           # stable across `bun install`.
           TURBO_CACHE_DIR: .turbo/cache
-          BETTER_AUTH_SECRET: ci-dummy-secret
-          CONNECTION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-          UPLOAD_SIGNING_SECRET: ci-dummy-upload-signing-secret
-          RUN_TOKEN_SECRET: ci-dummy-run-token-secret
-          CONNECT_SESSION_SECRET: ci-dummy-connect-session-secret
 
       # The API changes since the newest `v*` tag (`fetch-tags` above), for the job summary: never
       # fails the job; a release declares each error as a **BREAKING** line of its CHANGELOG.
@@ -123,12 +120,6 @@ jobs:
             cat "$RUNNER_TEMP/release-breaking.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-        env:
-          BETTER_AUTH_SECRET: ci-dummy-secret
-          CONNECTION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
-          UPLOAD_SIGNING_SECRET: ci-dummy-upload-signing-secret
-          RUN_TOKEN_SECRET: ci-dummy-run-token-secret
-          CONNECT_SESSION_SECRET: ci-dummy-connect-session-secret
 
       - name: Save check caches
         if: always()

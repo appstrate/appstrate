@@ -1,11 +1,11 @@
 {
   "name": "@appstrate/stripe-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "integration",
   "schema_version": "0.3",
   "display_name": "Stripe",
   "icon": "logos:stripe",
-  "description": "Stripe's hosted MCP server (mcp.stripe.com): find a Stripe API method, read its parameters and call it, search the documentation, and query analytics, Treasury balances and Atlas. Two interchangeable auths: an agent API key, which Stripe recommends for an agent that works alone, or OAuth, whose client the platform registers itself and whose session ends 14 days after the authorization, whatever its use. The default selection only reads; `stripe_api_write`, which reaches every Stripe API method that writes, and the tools that move money are selected per agent. Stripe asks a person to confirm refunds, transfers, conversions and money sent.",
+  "description": "Stripe's hosted MCP server (mcp.stripe.com): find a Stripe API method, read its parameters and call it, search the documentation, and query analytics, Treasury balances and Atlas. Two interchangeable auths: an agent API key, which Stripe recommends for an agent that works alone, or OAuth, whose client the platform registers itself and whose session ends 14 days after the authorization, whatever its use. The default selection only reads; `stripe_api_write`, which reaches most Stripe API methods that write, and the tools that move money are selected per agent. Stripe asks a person to confirm refunds, transfers, conversions and money sent. `api_call`, selected per agent too, calls the Stripe API (api.stripe.com) for the operations the server does not have, such as deleting a customer or a webhook endpoint, running a report or creating a connected account. It works with an API key only, since the API refuses the OAuth connection, and an agent key keeps its approval rules there.",
   "keywords": ["payments", "finance"],
   "license": "Apache-2.0",
   "source": {
@@ -18,7 +18,7 @@
   "auths": {
     "api_key": {
       "type": "api_key",
-      "authorized_uris": ["https://mcp.stripe.com/**"],
+      "authorized_uris": ["https://mcp.stripe.com/**", "https://api.stripe.com/**"],
       "credentials": {
         "schema": {
           "type": "object",
@@ -110,6 +110,11 @@
   "_meta": {
     "dev.appstrate/package": {
       "author": "Appstrate"
+    },
+    "dev.appstrate/api": {
+      "auths": {
+        "api_key": {}
+      }
     }
   }
 }

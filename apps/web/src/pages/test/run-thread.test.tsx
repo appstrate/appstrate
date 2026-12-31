@@ -1665,12 +1665,12 @@ describe("a run on screen", () => {
       );
       listed(page, goes);
       await page.go(agentPage("run_1"));
-      for (const read of first === "itself"
-        ? (["run", "exchange"] as const)
-        : (["exchange", "run"] as const)) {
+      const order =
+        first === "itself" ? (["run", "exchange"] as const) : (["exchange", "run"] as const);
+      for (const [index, read] of order.entries()) {
         expect(page.propsOf(ThreadSkeleton)).toHaveLength(1);
         reads[read].resolve();
-        await act(() => Bun.sleep(20));
+        await page.settle(1 - index);
         if (read === at) break;
       }
       const scroller = { runId: "run_1", start };
@@ -2321,7 +2321,7 @@ describe("the message box", () => {
       await act(() => queryClient.invalidateQueries(exchange));
       page.runs.push(message(5, 2));
       await act(() => queryClient.invalidateQueries(exchange));
-      await act(() => Bun.sleep(10));
+      await page.settle(1);
       expect(page.said()).toContain("Run #4");
       expect(sending(page)).toBe(false);
       read.resolve();
@@ -2722,7 +2722,7 @@ describe("the message box", () => {
       listed(page, row);
       held[run.id] = answer.promise;
       await page.go(agentPage(run.id));
-      await act(() => Bun.sleep(20));
+      await page.settle(1);
       expect(page.said()).toContain(`Réponse ${run.runNumber}`);
       const read = async () => {
         answer.resolve();
@@ -2779,8 +2779,11 @@ describe("the message box", () => {
 
   describe("whose launch is refused for a connection", () => {
     const integrations = [{ id: "@acme/crm", version: "^1.0.0", tools: ["find"], scopes: [] }];
-    /** The page once a message was refused; its agent's detail at the version refused is `read`. */
-    const refused = async (read: () => unknown) => {
+    /**
+     * The page once a message was refused; its agent's detail at the version refused is `read`, one of
+     * the `held` reads when it does not answer yet.
+     */
+    const refused = async (read: () => unknown, held = 0) => {
       const versions: unknown[] = [];
       const errors = [{ field: "integrations.@acme/crm", code: "not_connected", message: "no" }];
       const page = await view([message(1, null)], {
@@ -2799,7 +2802,7 @@ describe("the message box", () => {
       expect(versions).toEqual([]);
       await page.type("Question 2", page.area());
       await page.submit();
-      await act(() => Bun.sleep(20));
+      await page.settle(held);
       return { ...page, versions };
     };
     /** What offers the connections, and what the dialog shows in its place. */
@@ -2813,7 +2816,7 @@ describe("the message box", () => {
 
     it("offers no connection until its agent says which scopes it takes", async () => {
       const agent = Promise.withResolvers<object>();
-      const page = await refused(() => agent.promise);
+      const page = await refused(() => agent.promise, 1);
       expect(offered(page)).toHaveLength(0);
       expect(shows(page)).toEqual([TextSkeleton]);
       agent.resolve({ dependencies: { skills: [], integrations } });

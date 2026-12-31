@@ -432,14 +432,17 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       mounted
         .elements()
         .filter(({ attributes }) => attributes.get("class")?.includes("animate-pulse")).length;
-    /** Until nothing is read any more; the most skeletons it showed meanwhile. */
-    const settle = async () => {
+    /**
+     * Until nothing is read any more, but the `held` reads whose answer the test keeps; the most
+     * skeletons it showed meanwhile.
+     */
+    const settle = async (held = 0) => {
       let most = 0;
       for (let turn = 0, idle = 0; idle < 5 && turn < 500; turn += 1) {
         await act(() => Bun.sleep(1));
         most = Math.max(most, skeletons());
         if (!shown.near && watched.size > 0) await comeNear(...watched.keys());
-        idle = mounted.queryClient.isFetching() ? 0 : idle + 1;
+        idle = mounted.queryClient.isFetching() > held ? 0 : idle + 1;
       }
       return most;
     };

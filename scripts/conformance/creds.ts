@@ -9,7 +9,7 @@
  * each value is one of:
  *
  *   - a bearer **access token** string (simplest; works while it is valid):
- *       {"@appstrate/notion-mcp":"secret_...","@appstrate/stripe":"sk_test_..."}
+ *       {"@appstrate/notion-mcp":"secret_...","@appstrate/brevo":"xkeysib-..."}
  *
  *   - a **refresh credential** object (self-renewing — for short-lived tokens
  *     like Google's 1h access tokens, so the weekly cron keeps coverage):
