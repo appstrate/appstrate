@@ -3,7 +3,7 @@
 
 import { useRef, useState, useCallback, useEffect, useMemo } from "react";
 import { X } from "lucide-react";
-import type { WidgetProps } from "@rjsf/utils";
+import { errorId, type WidgetProps } from "@rjsf/utils";
 import { formatBytes } from "@appstrate/core/format";
 import { getErrorMessage } from "@appstrate/core/errors";
 import { Button } from "../components/button.tsx";
@@ -78,8 +78,19 @@ const DEFAULT_LABELS: Required<FileWidgetLabels> = {
  * on this URI — the server re-validates when the run is triggered.
  */
 export function FileWidget(props: WidgetProps) {
-  const { id, value, onChange, required, label, schema, disabled, readonly, options, registry } =
-    props;
+  const {
+    id,
+    value,
+    onChange,
+    required,
+    label,
+    schema,
+    disabled,
+    readonly,
+    options,
+    rawErrors,
+    registry,
+  } = props;
   const ctx = (registry?.formContext ?? {}) as SchemaFormContext;
   const labels = useMemo<Required<FileWidgetLabels>>(
     () => ({ ...DEFAULT_LABELS, ...(ctx.labels ?? {}) }),
@@ -211,15 +222,24 @@ export function FileWidget(props: WidgetProps) {
   };
 
   const locked = disabled || readonly || uploading;
+  const labelId = `${id}-label`;
+  const inputId = `${id}-file`;
+  // The hidden input takes no focus: what stands for it has the field's id.
+  const control = {
+    id,
+    "aria-labelledby": `${labelId} ${id}`,
+    "aria-describedby": rawErrors?.length ? errorId(id) : undefined,
+  };
 
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>
+      <Label id={labelId} htmlFor={inputId}>
         {label}
         {required && " *"}
       </Label>
       {attachments.length === 0 ? (
         <div
+          {...control}
           role="button"
           tabIndex={locked ? -1 : 0}
           aria-disabled={locked || undefined}
@@ -282,6 +302,7 @@ export function FileWidget(props: WidgetProps) {
           </div>
           {multiple && (!maxFiles || attachments.length < maxFiles) && (
             <Button
+              {...control}
               type="button"
               variant="outline"
               size="sm"
@@ -296,7 +317,7 @@ export function FileWidget(props: WidgetProps) {
       {error && <p className="text-destructive text-sm">{error}</p>}
       <input
         ref={inputRef}
-        id={id}
+        id={inputId}
         type="file"
         accept={accept}
         multiple={multiple}

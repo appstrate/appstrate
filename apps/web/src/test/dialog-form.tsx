@@ -84,7 +84,7 @@ export async function dialogForm(
       await settle();
     },
     /** The field holds them once the form settles. */
-    pick: (id: string, ...files: File[]) => change(id, { files, value: "" }),
+    pick: (id: string, ...files: File[]) => change(`${id}-file`, { files, value: "" }),
     close: async () => {
       await act(async () => dialog()!.onClose());
       await settle();

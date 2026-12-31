@@ -80,7 +80,7 @@ it.each([
     "root_first-0",
   ],
   ["a list", { type: "array", items: { type: "string" } }, "BUTTON", undefined],
-  ["a file", file, "DIV", undefined],
+  ["a file", file, "DIV", "root_first"],
   ["a group", { type: "object", properties: { in: second } }, "INPUT", "root_first_in"],
 ])("gives the focus to its first field when it is %s", (_, first, tagName, id) => {
   open({ first, second });

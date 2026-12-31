@@ -6,7 +6,7 @@
  * scripted, the assistant's and the agent's apart.
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
@@ -48,7 +48,6 @@ import {
 } from "../../helpers/credential-proxy-fixtures.ts";
 import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
 import type { CompletionAnswer } from "../../../../../e2e/helpers/completion-stream.ts";
 
@@ -71,16 +70,13 @@ describe("a question of an agent the assistant launched", () => {
   let id: string;
   let modelId: string;
   let agentId: string;
-  let uninstall: () => void;
   const script = useChatScript();
 
   beforeEach(async () => {
     ({ ctx, chat, id, modelId } = await seedChat());
-    uninstall = await installRuntimeBoundSystemPackages();
     await defaultModel.setDefault(ctx.orgId, modelId);
     agentId = await seedServedAgent(ctx, "comptable", ASKS);
   });
-  afterEach(() => uninstall());
 
   /**
    * Scripts both models: the agent asks `questions` when its run opens on a task, then says what it

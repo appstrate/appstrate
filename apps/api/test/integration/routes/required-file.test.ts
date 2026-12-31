@@ -75,8 +75,8 @@ describe("a file an agent requires", () => {
   });
 
   /** A published agent of the space. */
-  async function seedAgent(manifest: object = taking(FILE), name = "reader"): Promise<string> {
-    const id = `@${ctx.org.slug}/${name}`;
+  async function seedAgent(manifest: object = taking(FILE)): Promise<string> {
+    const id = `@${ctx.org.slug}/reader`;
     await seedSchedulableAgent({
       id,
       orgId: ctx.orgId,
@@ -104,91 +104,91 @@ describe("a file an agent requires", () => {
     return run;
   }
 
-  /** The refusal of a launch that made no run, no inline agent, and used no upload up. */
-  async function refusal(send: Response | Promise<Response>): Promise<unknown> {
+  /** The refusal of the launch `send` makes, which made no run and no inline agent. */
+  async function refusal(send: () => Response | Promise<Response>): Promise<unknown> {
     const [ran, inline] = [await db.$count(runs), await db.$count(packages)];
-    const response = await send;
+    const response = await send();
     expect(await db.$count(runs)).toBe(ran);
     expect(await db.$count(packages)).toBe(inline);
     return response.json();
   }
 
-  /** The doors that take parameters: what each answers `body`, sent to an agent of `manifest`. */
-  const doors: [string, (manifest: object, body: Body) => Response | Promise<Response>, object][] =
+  type Send = (body: Body) => Response | Promise<Response>;
+  /** The doors that take parameters: each, once its agent of `manifest` is there, sends a body. */
+  const doors: [string, (manifest: object) => Send | Promise<Send>, object][] = [
     [
-      [
-        "the launch of an agent",
-        async (manifest, body) => launch(await seedAgent(manifest), body),
-        REFUSED,
-      ],
-      [
-        "an inline run",
-        async (manifest, body) =>
-          postJson(ctx, "/api/runs/inline", { manifest, prompt: "Read.", ...body }),
-        REFUSED,
-      ],
-      [
-        "the dry run of an inline run",
-        async (manifest, body) =>
-          postJson(ctx, "/api/runs/inline/validate", { manifest, prompt: "Read.", ...body }),
-        REFUSED,
-      ],
-      [
-        "a run of an agent reported from another host",
-        async (manifest, body) =>
-          remote({ kind: "registry", packageId: await seedAgent(manifest) }, body),
-        { status: 400, code: "invalid_input", detail: `document: ${MISSING}` },
-      ],
-      [
-        "an inline run reported from another host",
-        (manifest, body) => remote({ kind: "inline", manifest, prompt: "Read." }, body),
-        REFUSED,
-      ],
-    ];
-  const remote = (source: Body, body: Body) =>
-    postJson(
-      ctx,
-      "/api/runs/remote",
-      { source, spaceId: ctx.defaultSpaceId, ...body },
-      { ...authHeaders(ctx), ...RUNNER_PROTOCOL_HEADERS },
-    );
+      "the launch of an agent",
+      async (manifest) => {
+        const agent = await seedAgent(manifest);
+        return (body) => launch(agent, body);
+      },
+      REFUSED,
+    ],
+    ["an inline run", (manifest) => inline("/api/runs/inline", manifest), REFUSED],
+    [
+      "the dry run of an inline run",
+      (manifest) => inline("/api/runs/inline/validate", manifest),
+      REFUSED,
+    ],
+    [
+      "a run of an agent reported from another host",
+      async (manifest) => remote({ kind: "registry", packageId: await seedAgent(manifest) }),
+      { status: 400, code: "invalid_input", detail: `document: ${MISSING}` },
+    ],
+    [
+      "an inline run reported from another host",
+      (manifest) => remote({ kind: "inline", manifest, prompt: "Read." }),
+      REFUSED,
+    ],
+  ];
+  const inline =
+    (path: string, manifest: object): Send =>
+    (body) =>
+      postJson(ctx, path, { manifest, prompt: "Read.", ...body });
+  const remote =
+    (source: Body): Send =>
+    (body) =>
+      postJson(
+        ctx,
+        "/api/runs/remote",
+        { source, spaceId: ctx.defaultSpaceId, ...body },
+        { ...authHeaders(ctx), ...RUNNER_PROTOCOL_HEADERS },
+      );
 
   /** A launch is taken; a run reported from another host, which nobody ends here, goes. */
-  async function taken(send: Response | Promise<Response>): Promise<void> {
-    const response = await send;
+  async function taken(response: Response): Promise<void> {
     expect(response.ok, await response.clone().text()).toBe(true);
     await db.delete(runs).where(eq(runs.runOrigin, "remote"));
   }
 
-  describe.each(doors)("at the door of %s", (_, send, refused) => {
+  describe.each(doors)("at the door of %s", (_, open, refused) => {
     it.each<[string, object, unknown[], unknown]>([
       ["a file", FILE, [undefined, null, ""], DATA],
       ["a list of files", FILES, [undefined, null, [], [""]], [DATA]],
     ])("is asked for: %s", async (_, field, empty, document) => {
+      const send = await open(taking(field));
       for (const none of empty) {
         const input = none === undefined ? {} : { document: none };
-        expect(await refusal(send(taking(field), { input }))).toMatchObject(refused);
-        await truncatePackages();
+        expect(await refusal(() => send({ input }))).toMatchObject(refused);
       }
-      await taken(send(taking(field), { input: { document } }));
+      await taken(await send({ input: { document } }));
     });
 
     it("is not asked for when it is optional", async () => {
-      await taken(send(taking(FILE, { required: [] }), {}));
+      const send = await open(taking(FILE, { required: [] }));
+      await taken(await send({}));
     });
 
     it("is asked for beside a message", async () => {
-      expect(await refusal(send(taking(FILE), MESSAGE))).toMatchObject(refused);
+      const send = await open(taking(FILE));
+      expect(await refusal(() => send(MESSAGE))).toMatchObject(refused);
     });
   });
-
-  /** Lets the next launch of a case seed its agent again. */
-  const truncatePackages = () => db.delete(packages).where(eq(packages.orgId, ctx.orgId));
 
   it("is never the file attached to the message, which stays there to be sent again", async () => {
     const agent = await seedAgent();
     const attached = { message: { text: "Read it", files: [await upload()] } };
-    expect(await refusal(launch(agent, attached))).toMatchObject(REFUSED);
+    expect(await refusal(() => launch(agent, attached))).toMatchObject(REFUSED);
     expect(await db.select().from(uploads)).toMatchObject([{ consumedAt: null }]);
     const run = await turn(agent, { ...attached, input: { document: await upload() } });
     expect(run).toMatchObject({
@@ -201,13 +201,13 @@ describe("a file an agent requires", () => {
   it("is a parameter no launch can give, once the space locks it empty", async () => {
     const agent = await seedAgent();
     await lockEmpty(agent);
-    expect(await refusal(launch(agent, MESSAGE))).toMatchObject({
+    expect(await refusal(() => launch(agent, MESSAGE))).toMatchObject({
       status: 400,
       code: "agent_requires_parameters",
       param: "input",
       detail: expect.stringContaining("`document`, locked with no value in this space"),
     });
-    expect(await refusal(launch(agent, {}))).toMatchObject(REFUSED);
+    expect(await refusal(() => launch(agent, {}))).toMatchObject(REFUSED);
   });
 
   describe("goes without saying", () => {
@@ -263,13 +263,13 @@ describe("a file an agent requires", () => {
       const other = await turn(agent, { rerun_from: first.id, input });
       expect(other.input).not.toEqual(first.input);
       const emptied = { rerun_from: first.id, input: { document: null } };
-      expect(await refusal(launch(agent, emptied))).toMatchObject(REFUSED);
+      expect(await refusal(() => launch(agent, emptied))).toMatchObject(REFUSED);
     });
 
     it("is asked for when it had none", async () => {
       const agent = await seedAgent();
       const { id } = await seedTurn(ctx, agent);
-      expect(await refusal(launch(agent, { rerun_from: id }))).toMatchObject(REFUSED);
+      expect(await refusal(() => launch(agent, { rerun_from: id }))).toMatchObject(REFUSED);
       const input = { document: await upload() };
       expect(await turn(agent, { rerun_from: id, input })).toMatchObject({
         file_counts: { input: 1 },
@@ -279,7 +279,7 @@ describe("a file an agent requires", () => {
     it("cannot be the one it was sent by its content, of which nothing is kept", async () => {
       const agent = await seedAgent();
       const first = await turn(agent, { input: { document: DATA } });
-      expect(await refusal(launch(agent, { rerun_from: first.id }))).toMatchObject({
+      expect(await refusal(() => launch(agent, { rerun_from: first.id }))).toMatchObject({
         status: 409,
         code: "rerun_inline_input_unavailable",
         param: "input.document",

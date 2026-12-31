@@ -61,4 +61,40 @@ describe("assertLockedFieldsSatisfiable", () => {
   it("accepts locking an optional field with no value", () => {
     expect(() => assertLockedFieldsSatisfiable(SCHEMA, ["folder"], {})).not.toThrow();
   });
+
+  it.each([[""], [null]])("accepts %j as the value of a required field of text", (blank) => {
+    expect(() =>
+      assertLockedFieldsSatisfiable(SCHEMA, ["subject"], { subject: blank }),
+    ).not.toThrow();
+  });
+
+  describe("of a file field", () => {
+    const FILE = { type: "string", format: "uri", contentMediaType: "text/plain" } as const;
+    const FILES = { type: "array", items: FILE } as const;
+    const URI = "appfile://file_1";
+    const lock = (field: object, value: unknown, required = ["doc"]) =>
+      assertLockedFieldsSatisfiable(
+        { type: "object", properties: { doc: field }, required },
+        ["doc"],
+        value === undefined ? {} : { doc: value },
+      );
+
+    it.each([
+      ["a file", FILE, [undefined, null, ""]],
+      ["a list of files", FILES, [undefined, null, [], [""], [null, ""]]],
+      ["a list of files, whose default is empty", { ...FILES, default: [] }, [undefined, []]],
+    ])("refuses a required one locked with no file: %s", (_, field, blanks) => {
+      for (const blank of blanks) {
+        const err = expectApiError(() => lock(field, blank), 400, "locked_required_field_empty");
+        expect(err.param).toBe("locked_fields.doc");
+      }
+    });
+
+    it("accepts one that holds a file, or that no launch has to give", () => {
+      expect(() => lock(FILE, URI)).not.toThrow();
+      expect(() => lock(FILES, ["", URI])).not.toThrow();
+      expect(() => lock({ ...FILE, default: URI }, undefined)).not.toThrow();
+      expect(() => lock(FILES, [], [])).not.toThrow();
+    });
+  });
 });

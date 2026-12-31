@@ -15,7 +15,7 @@ import type {
   MultiSchemaFieldTemplateProps,
 } from "@rjsf/utils";
 import { useState } from "react";
-import { getInputProps } from "@rjsf/utils";
+import { errorId, getInputProps } from "@rjsf/utils";
 import { Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import { cn } from "../cn.ts";
 import { Button } from "../components/button.tsx";
@@ -191,7 +191,7 @@ export function FieldTemplate(props: FieldTemplateProps) {
       {showDescription && <p className="text-muted-foreground text-xs">{rawDescription}</p>}
       {children}
       {rawErrors && rawErrors.length > 0 && (
-        <ul className="flex flex-col gap-0.5">
+        <ul id={errorId(id)} className="flex flex-col gap-0.5">
           {rawErrors.map((err, i) => (
             <li key={i} className="text-destructive text-xs">
               {err}

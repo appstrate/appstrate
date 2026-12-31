@@ -6,7 +6,13 @@
  * `request-resolution.ts`.
  */
 
-import { asJSONSchemaObject, authorDefaults, type JSONSchemaObject } from "@appstrate/core/form";
+import {
+  asJSONSchemaObject,
+  authorDefaults,
+  isFileField,
+  type JSONSchemaObject,
+} from "@appstrate/core/form";
+import { missingRequiredFields } from "@appstrate/core/input-resolution";
 import { ApiError, validationFailed } from "../lib/errors.ts";
 import { validateAgainstSchema, validateInput } from "./schema.ts";
 
@@ -82,20 +88,23 @@ export function imposedInputFits(
  * invisible — every run of the agent would fail schema validation and no user
  * could see why. Refuse the configuration instead of shipping the dead end.
  *
+ * A file field needs a file behind it, as a launch does; the schema of any other says whether `""` or
+ * `null` is a value. The whole document is judged, so a lock stored before is refused with the rest.
+ *
  * Throws `ApiError(400, "locked_required_field_empty")`.
  */
 export function assertLockedFieldsSatisfiable(
-  schema: JSONSchemaObject | undefined,
-  lockedFields: readonly string[],
+  schema: JSONSchemaObject,
+  lockedFields: string[],
   editorValues: Record<string, unknown>,
 ): void {
-  if (lockedFields.length === 0) return;
-  const required = new Set(schema?.required ?? []);
-  const defaults = authorDefaults(schema);
-  for (const field of lockedFields) {
-    if (!required.has(field)) continue;
-    if (editorValues[field] !== undefined) continue;
-    if (defaults[field] !== undefined) continue;
+  const given = { ...authorDefaults(schema), ...editorValues };
+  const { locked } = missingRequiredFields(
+    { schema, locked_fields: lockedFields, in_force: { values: editorValues, sources: {} } },
+    { continuesRun: false },
+  );
+  for (const field of locked) {
+    if (!isFileField(schema.properties?.[field]) && given[field] !== undefined) continue;
     throw new ApiError({
       status: 400,
       code: "locked_required_field_empty",

@@ -23,17 +23,22 @@ const note = {
   buffer: Buffer.from("Contrat Dupont"),
 };
 
-/** An agent that needs a message and a subject, the dialog it is launched from, and what that sends. */
-async function launchable(page: Page, apiClient: ApiClient, org: Org) {
+/** An agent that needs a message and `fields`, the dialog it is launched from, and what that sends. */
+async function launchable(
+  page: Page,
+  apiClient: ApiClient,
+  org: Org,
+  fields: Record<string, object> = { sujet: { type: "string", title: "Sujet" } },
+) {
   await seedModel(apiClient);
   const { id } = await createAgentWithInputSchema(
     apiClient,
     `@${org.orgSlug}`,
     "contrats",
-    { sujet: { type: "string", title: "Sujet" } },
+    fields,
     {
       displayName: "Contrats",
-      required: ["sujet"],
+      required: Object.keys(fields),
       message: { required: true, attachments: true },
     },
   );
@@ -211,4 +216,51 @@ test.describe("on a phone", () => {
     await expect(page).toHaveURL(atPath(at.studio(runRest(agent.id, LAUNCHED))));
     expect(agent.sent).toEqual([{ message: { text: "Compare" }, input: { sujet: "Échéances" } }]);
   });
+});
+
+test("a file its fields lack takes the focus, and says which field it is", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  const agent = await launchable(page, apiClient, org, {
+    pieces: {
+      type: "array",
+      title: "Pièces",
+      minItems: 2,
+      items: { type: "string", format: "uri", contentMediaType: "text/plain" },
+    },
+  });
+  const { dialog, message } = agent;
+  await page.goto(addressesOf(org).studio(packageRest("agent", agent.id)));
+  await agent.open();
+  await message.fill("Compare");
+  await message.press("Enter");
+
+  const pieces = dialog.getByRole("button", { name: "Pièces * + Ajouter un fichier", exact: true });
+  await expect(pieces).toBeFocused();
+  await expect(pieces).toHaveAccessibleDescription(/Ce champ est requis\./);
+
+  let chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await (await chooser).setFiles(note);
+  await expect(dialog.getByText("contrat.txt", { exact: true })).toBeVisible();
+  // The button that adds one stands for the field once it holds some.
+  await message.press("Enter");
+  await expect(pieces).toBeFocused();
+  await expect(pieces).toHaveText("+ Ajouter un fichier");
+  await expect(pieces).toHaveAccessibleDescription("Ajoutez au moins 2 éléments.");
+
+  chooser = page.waitForEvent("filechooser");
+  await dialog.getByText("Pièces *", { exact: true }).click();
+  await (await chooser).setFiles({ ...note, name: "avenant.txt" });
+  await expect(dialog.getByText("avenant.txt", { exact: true })).toBeVisible();
+  await message.press("Enter");
+  await expect(page).toHaveURL(atPath(addressesOf(org).studio(runRest(agent.id, LAUNCHED))));
+  expect(agent.sent).toEqual([
+    {
+      message: { text: "Compare" },
+      input: { pieces: Array(2).fill(expect.stringMatching(/^upload:\/\//)) },
+    },
+  ]);
 });

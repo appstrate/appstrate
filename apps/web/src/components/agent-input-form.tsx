@@ -214,6 +214,11 @@ export function InputFields({
       upload={upload}
       labels={labels}
       customValidate={needsFiles}
+      experimental_defaultFormStateBehavior={{
+        // Padded up to its `minItems`, a list of files is refused on items it does not draw.
+        arrayMinItems: { computeSkipPopulate: (_, schema) => isMultipleFileField(schema) },
+        ...form.experimental_defaultFormStateBehavior,
+      }}
       tagName="div"
       // RJSF names a field, if only as `undefined`, for a person's change alone.
       onChange={(event, ...field) => {

@@ -5,7 +5,7 @@
  * and before its model, whoever sends them. The platform is the real one; only the models are scripted.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { and, desc, eq } from "drizzle-orm";
 import { runs } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
@@ -27,7 +27,6 @@ import { mcpAuthHeaders, mcpRpc } from "../../helpers/mcp.ts";
 import { registerTestPlatformApp } from "../../helpers/platform-app.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
 import { seedUpload } from "../../helpers/seed.ts";
 
@@ -53,13 +52,11 @@ describe("the message of a run", () => {
   let agent: string;
   let named: { scope: string; name: string };
   let read: ModelRequest[];
-  let uninstall: () => void;
   const script = useChatScript();
 
   beforeEach(async () => {
     let modelId: string;
     ({ ctx, chat, id: chatId, modelId } = await seedChat());
-    uninstall = await installRuntimeBoundSystemPackages();
     await defaultModel.setDefault(ctx.orgId, modelId);
     agent = await seedServedAgent(ctx, "reader", {
       display_name: "Reader",
@@ -69,7 +66,6 @@ describe("the message of a run", () => {
     read = [];
     play();
   });
-  afterEach(() => uninstall());
 
   /** The assistant, or a run that launches others, makes `call` first; the agent says it is done. */
   function play(call?: (request: ModelRequest) => Call) {

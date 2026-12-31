@@ -143,7 +143,7 @@ describe("« Lancer » of an agent that takes a message", () => {
     expect(form.launches()).toBe(true);
     await form.submit();
     expect(form.waits()).toBe(true);
-    expect(form.field("root_facture")!.hasAttribute("disabled")).toBe(true);
+    expect(form.field("root_facture")!.getAttribute("aria-disabled")).toBe("true");
     expect(form.sent).toEqual([]);
     uploaded();
     await form.settle();
@@ -253,6 +253,25 @@ describe("« Lancer » of an agent that takes no message", () => {
     expect(form.sent).toEqual([
       { input: { facture: "upload://mars.pdf", pieces: ["upload://mai.pdf"] } },
     ]);
+  });
+
+  it("says how many files a list needs, and asks for none where it may be left empty", async () => {
+    const pieces: JSONSchema7 = { type: "array", items: INVOICE, title: "Pièces", minItems: 2 };
+    const form = await pressed({ input: input({ pieces }, ["pieces"]) });
+    await form.settle();
+    await form.submit();
+    const said = () => form.field("root_pieces__error")?.textContent;
+    expect(said()).toContain("Ce champ est requis.");
+    await form.pick("root_pieces", file("mars.pdf"));
+    await form.settle();
+    await form.submit();
+    expect(said()).toBe("Ajoutez au moins 2 éléments.");
+    expect(form.sent).toEqual([]);
+
+    const free = await pressed({ input: input({ pieces }) });
+    await free.settle();
+    await free.submit();
+    expect(free.sent).toEqual([{}]);
   });
 
   it("asks for nothing when it has none, and launches at once", async () => {
