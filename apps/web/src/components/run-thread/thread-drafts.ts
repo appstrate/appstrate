@@ -4,7 +4,7 @@ import { createContext, useContext, useLayoutEffect, useState, useSyncExternalSt
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { QuestionAnswer } from "@appstrate/core/question";
-import { isWritten } from "@appstrate/ui/composer/drafts";
+import { isWritten, moveAbove } from "@appstrate/ui/composer/drafts";
 import type { Composer } from "@appstrate/ui/composer/use-composer";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
 import type { EnrichedRun } from "@appstrate/shared-types";
@@ -78,9 +78,9 @@ export function useEndMessage() {
   };
 }
 
-/** Keeps the message of `thread` under `draftKey` from now on. */
+/** Keeps the message of `thread` under `draftKey` from now on, above what was begun there. */
 export function moveMessage(thread: ReturnType<typeof createThreadDrafts>, draftKey: string) {
-  drafts.move(thread.getState().draftKey, draftKey);
+  moveAbove(drafts, thread.getState().draftKey, draftKey);
   thread.setState({ draftKey });
 }
 

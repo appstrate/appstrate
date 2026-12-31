@@ -345,6 +345,17 @@ describe("another recipient", () => {
     expect(message()).toEqual([words]);
   });
 
+  it("reads and sends as words those of a message that comes back while its box is open", async () => {
+    const page = await open();
+    await choose(page, "Veille");
+    const skill = serializeDirective({ type: "skill", label: "ton maison", id: "@acme/tone" });
+    await act(async () => drafts.put(NEW, { text: `Relis avec ${skill}` }));
+    expect(page.written()).toEqual(["Relis avec ton maison"]);
+    await page.submit();
+    await page.settle();
+    expect(page.sent).toMatchObject([{ message: { text: "Relis avec ton maison" } }]);
+  });
+
   it("keeps the text and drops the fields from an agent to another, and finds its first again", async () => {
     const page = await open({ asks: { veille: { ton: { type: "string" } } } });
     await choose(page, "Veille");
@@ -481,6 +492,32 @@ describe("the files another recipient is given", () => {
         files: both.map((name) => `upload://${name} spc_b`),
       },
     ]);
+  });
+
+  it("are asked for in another space, there alone, once their message was refused", async () => {
+    const page = await across({ takes: ["veille", "bilan"] });
+    await write("Compare", pdf("mars.pdf"));
+    await page.store();
+    // The assistant's page gives back what it had sent.
+    const mars = { uri: "upload://mars.pdf spc_a", name: "mars.pdf", type: "application/pdf" };
+    await act(async () => {
+      drafts.end(NEW);
+      drafts.put(NEW, { text: "Compare", files: [{ ...mars, size: 0 }] });
+    });
+    await choose(page, "Bilan");
+    expect(box(page).textContent).toContain("Un fichier n’est pas encore dans Studio");
+    // It follows no run: nothing to send after.
+    expect(page.names()).toContain("Envoyer");
+    await page.submit();
+    expect(page.sent).toEqual([]);
+    await choose(page, "Veille");
+    expect(isAdded(page)).toBe(true);
+    await page.submit();
+    await page.settle();
+    expect(page.sent.map(({ message }) => message)).toEqual([
+      { text: "Compare", files: [mars.uri] },
+    ]);
+    expect(page.uploaded()).toEqual(["mars.pdf spc_a"]);
   });
 
   it("fill no field of the next agent, though it has one of the same name", async () => {

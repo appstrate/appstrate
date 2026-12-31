@@ -73,7 +73,7 @@ test("a drop in « Tous les espaces » uploads the file to the personal space", 
           (res) =>
             res.request().method() === "POST" && new URL(res.url()).pathname === "/api/uploads",
         );
-        await dropFile(page, page.getByTestId("chat-dropzone"), "depose.txt");
+        await dropFile(page, page.getByTestId("composer-drop-area"), "depose.txt");
         await expect(page.getByText("depose.txt", { exact: true })).toBeVisible();
         const response = await upload;
         expect(response.ok()).toBe(true);
@@ -115,7 +115,7 @@ test("a drop under a role preview says why nothing is attached", async ({
     await expect(
       page.getByRole("textbox", { name: "Message Appstrate…", exact: true }),
     ).toBeVisible();
-    await dropFile(page, page.getByTestId("chat-dropzone"), "depose.txt");
+    await dropFile(page, page.getByTestId("composer-drop-area"), "depose.txt");
     await expect(page.getByRole("status").filter({ hasText: /Aperçu d’un rôle/ })).toBeVisible();
   } finally {
     await context.close();

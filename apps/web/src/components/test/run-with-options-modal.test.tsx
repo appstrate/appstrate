@@ -49,6 +49,7 @@ const input: AgentDetail["input"] = {
 /** The dialog of an agent whose published versions take the `versions` given, and what it sends. */
 async function opened(versions: Record<string, AgentDetail["message"]>) {
   const sent: { version?: string; body: unknown }[] = [];
+  let latest = "1.0.0";
   /** An agent is read once this settles. */
   let reading: Promise<unknown> | undefined;
   const nothing = {
@@ -68,6 +69,7 @@ async function opened(versions: Record<string, AgentDetail["message"]>) {
               space_ids: ["spc_a"],
               home_space_id: "spc_a",
               active: true,
+              version: latest,
               input,
               message: versions[params?.query?.version ?? "published"] ?? null,
             })
@@ -102,6 +104,11 @@ async function opened(versions: Record<string, AgentDetail["message"]>) {
     ...form,
     sent,
     holdReads: (until?: Promise<unknown>) => (reading = until),
+    publish: async (version: string) => {
+      latest = version;
+      await act(async () => page.queryClient.invalidateQueries({ queryKey: ["packages"] }));
+      await form.settle();
+    },
     pickVersion: async (version: string) => {
       await act(async () => form.propsOf(AgentVersionField)[0]!.onChange(version));
       await form.settle();
@@ -167,6 +174,21 @@ describe("« Lancer avec options… »", () => {
     answered();
     await form.settle();
     expect(form.launches()).toBe(true);
+  });
+
+  it("asks for another press once a version is published while a file goes up", async () => {
+    const form = await opened({ published: TAKES });
+    const upload = Promise.withResolvers<Response>();
+    spyOn(globalThis, "fetch").mockReturnValueOnce(upload.promise);
+    await form.attach(note);
+    await form.submit();
+    await form.publish("2.0.0");
+    upload.resolve(new Response());
+    await form.settle();
+    expect(form.sent).toEqual([]);
+    await form.submit();
+    const message = { files: ["upload://note.pdf"] };
+    expect(form.sent).toEqual([{ version: "published", body: { message } }]);
   });
 
   it("finds there what was written in « Lancer », and the other way round", async () => {

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useAui, useAuiState, useThreadViewportStore } from "@assistant-ui/react";
 import { isWritten } from "@appstrate/ui/composer/drafts";
+import { isInputMethodKey } from "@appstrate/ui/composer/send-key";
 import type { PendingTurn, UserThreadMessage } from "./chat-thread.ts";
 import { focusThreadComposer } from "./focus-composer.ts";
 import { useConversationPath, useMessageLeft } from "./conversation-path.ts";
@@ -72,7 +73,8 @@ export function useEditPlace(refused: PendingTurn | undefined, onClosed: () => v
       aui.composer().cancel();
     },
     onKeyDown: (event: React.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isInputMethodKey(event.nativeEvent))
+        return;
       event.preventDefault();
       cancel();
     },

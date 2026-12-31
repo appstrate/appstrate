@@ -45,17 +45,23 @@ export interface Drafts {
   remove: (key: string, fileId: string) => void;
   /** Uploads there those that are not, nor on their way. */
   addTo: (key: string, spaceId: string, fileIds: readonly string[]) => void;
-  /** Below what is written. */
+  /** Below what is written. A file this page uploaded is that one again, in the space it is in. */
   put: (key: string, given: { text: string; files?: readonly StoredFile[] }) => void;
   /** Puts in `to` all that `from` holds, uploads under way included; `from` is over. */
   move: (from: string, to: string) => void;
   /** Dates again what is written: its person chose to go on from there. */
-  follow: (key: string, after: string) => void;
+  follow: (key: string, after: string | null) => void;
   end: (key: string) => void;
   clear: () => void;
 }
 
 const NOTHING: Draft = { text: "", files: [], after: null };
+
+/** Puts in `to` all that `from` holds, above what is written there. */
+export function moveAbove(drafts: Drafts, from: string, to: string) {
+  drafts.move(to, from);
+  drafts.move(from, to);
+}
 
 const isBlank = (text: string) => text.trim() === "";
 
@@ -74,7 +80,7 @@ const codeOf = (error: unknown) => {
   return typeof code === "string" ? code : "failed";
 };
 
-export function createDrafts({ stage }: Pick<Uploads, "stage">): Drafts {
+export function createDrafts({ stage, fileOf }: Pick<Uploads, "stage" | "fileOf">): Drafts {
   const drafts = new Map<string, Draft>();
   const listeners = new Set<() => void>();
   /** Stops the uploads of a file, by its id. */
@@ -158,12 +164,14 @@ export function createDrafts({ stage }: Pick<Uploads, "stage">): Drafts {
     addTo,
     put: (key, { text, files = [] }) => {
       const draft = get(key);
-      const added = files.map((source): DraftFile => ({
-        id: String(++made),
-        source,
-        place: null,
-        in: {},
-      }));
+      const added = files.map((given): DraftFile => {
+        const own = fileOf(given.uri);
+        const held =
+          own?.spaceId === undefined
+            ? { source: given, in: {} }
+            : { source: own.file, in: { [own.spaceId]: { uri: given.uri } } };
+        return { id: String(++made), place: null, ...held };
+      });
       set(key, { ...draft, text: below(draft.text, text), files: [...draft.files, ...added] });
     },
     move: (from, to) => {

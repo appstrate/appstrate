@@ -471,7 +471,7 @@
   "welcome.spaceNotActing": "L'espace sélectionné n'est pas un espace où le chat peut agir : la conversation agira dans vos autres espaces.",
   "composer.queue.add": "Mettre en file",
   "composer.queue.title": "En file — envoyé à la fin de la réponse",
-  "composer.queue.titleHeld": "En file — la réponse a été arrêtée",
+  "composer.queue.titleHeld": "En file — en pause",
   "composer.queue.sendNow": "Envoyer la file",
   "slash.label": "Compétences et agents",
   "slash.skills": "Compétences",

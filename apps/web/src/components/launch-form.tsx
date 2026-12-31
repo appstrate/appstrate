@@ -28,6 +28,7 @@ export function LaunchForm({
   onClose,
   isPending = false,
   agentName,
+  packageId,
   version,
   spaceId,
   draftKey,
@@ -44,8 +45,9 @@ export function LaunchForm({
   onClose: () => void;
   isPending?: boolean;
   agentName: string;
+  packageId: string;
   /** Of the agent, an opaque id: a press held for one never launches another. */
-  version: string;
+  version: string | undefined;
   /** Where it launches, and where its files go up. */
   spaceId: string;
   draftKey: string;
@@ -71,7 +73,8 @@ export function LaunchForm({
   const composer = useAgentComposer({
     spaceId,
     draftKey: takes ? draftKey : NO_DRAFT,
-    recipient: version,
+    recipient: packageId,
+    version,
     places: filePlaces({ message: takes, parameters: null }),
     needs: takes && needed ? "message" : "nothing",
     // A field shows its own uploads.

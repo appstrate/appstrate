@@ -79,6 +79,17 @@ export interface OrgModelOption {
   maxTokens?: number | null;
 }
 
+/**
+ * The chat model catalog under the shell's typed-client key for `GET /api/models`
+ * (`[method, path, { params: { header } }]`, org-scoped): one cache entry for both sides, so a
+ * catalog change the shell invalidates (model added, credential paired, auto-seed) refetches
+ * the chat's too, and neither fetches what the other holds. The entry holds the raw envelope;
+ * the chat narrows it with `select`.
+ */
+export function modelsQueryKey(orgId: string | undefined) {
+  return ["get", "/api/models", { params: { header: { "X-Org-Id": orgId } } }] as const;
+}
+
 /** `GET /api/models`, whole: the cache entry the shell's `$api` models queries share. */
 export async function fetchModelsEnvelope(request: ChatRequest): Promise<unknown> {
   return (await request("/api/models")).json();

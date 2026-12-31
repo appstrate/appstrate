@@ -471,7 +471,7 @@
   "welcome.spaceNotActing": "The selected space is not one where the chat can act: the conversation will act in your other spaces.",
   "composer.queue.add": "Queue message",
   "composer.queue.title": "Queued — sent when the reply ends",
-  "composer.queue.titleHeld": "Queued — the reply was stopped",
+  "composer.queue.titleHeld": "Queued — paused",
   "composer.queue.sendNow": "Send queue",
   "slash.label": "Skills and agents",
   "slash.skills": "Skills",

@@ -70,7 +70,12 @@ export { NEW_DRAFT_KEY } from "./use-conversation-runtime.ts";
 export { ChatTransportProvider, SelectConversationProvider } from "./runtime-context.ts";
 import { ModelPickerProvider, type ModelPickerProps } from "./model-picker.ts";
 import { modelSizing } from "./model-fit.ts";
-import { fetchModelsEnvelope, selectChatModels, type OrgModelOption } from "./models-data.ts";
+import {
+  fetchModelsEnvelope,
+  modelsQueryKey,
+  selectChatModels,
+  type OrgModelOption,
+} from "./models-data.ts";
 import { assistantOnly, markSessionRead, patchSession, sessionQuery } from "./sessions.ts";
 import { useActiveSession } from "./use-sessions.ts";
 import { conversationTranscriptSource, selectedOriginSpaceId } from "./chat-route.ts";
@@ -100,16 +105,6 @@ const subscribeVisibility = (cb: () => void) => {
 };
 const getVisible = () => document.visibilityState === "visible";
 
-/**
- * The chat model catalog under the shell's typed-client key for `GET /api/models`
- * (`[method, path, { params: { header } }]`, org-scoped): one cache entry for both sides, so a
- * catalog change the shell invalidates (model added, credential paired, auto-seed) refetches
- * the chat's too, and neither fetches what the other holds. The entry holds the raw envelope;
- * the chat narrows it with `select`.
- */
-function modelsQueryKey(orgId: string | undefined) {
-  return ["get", "/api/models", { params: { header: { "X-Org-Id": orgId } } }] as const;
-}
 /** A catalog change (credential added/revoked) is rare; re-entering the chat page is not. */
 const MODELS_STALE_MS = 60_000;
 /** Stable empty list so the composer slot memo below does not miss on `undefined`. */

@@ -21,12 +21,13 @@ import {
   type LexicalCommand,
   type LexicalEditor,
 } from "lexical";
-import { createDrafts, type Drafts } from "@appstrate/ui/composer/drafts";
+import type { Drafts } from "@appstrate/ui/composer/drafts";
 import { markdownDirectiveFormatter } from "@appstrate/shared-types/chat/directives";
 import { installPlainDocument } from "../../ui/test/plain-document.ts";
 import { ComposerDirectiveChip } from "../src/ui/directive-chip.tsx";
 import { DraftComposerScope } from "../src/ui/draft-composer.tsx";
 import { KeepPlace } from "../src/ui/keep-place.tsx";
+import { testDrafts } from "./test-host.ts";
 import { ThreadRuntime } from "./thread-fixture.tsx";
 
 /** What Lexical asks of a node beyond what React does. */
@@ -82,7 +83,7 @@ let printed: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
   root = createRoot(newRoot());
-  drafts = createDrafts({ stage: async () => "upload://upl_1" });
+  drafts = testDrafts().drafts;
   cancelled = 0;
   printed = spyOn(console, "error");
 });

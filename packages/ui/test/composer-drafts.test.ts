@@ -3,7 +3,8 @@
 /** The messages a page writes: what each holds, how long, and where its files are uploaded. */
 
 import { describe, expect, it } from "bun:test";
-import { createDrafts, type StoredFile } from "../src/composer/drafts.ts";
+import { createDrafts, moveAbove, type StoredFile } from "../src/composer/drafts.ts";
+import type { Uploads } from "../src/composer/uploads.ts";
 
 const pdf = (name: string) => new File(["x"], name, { type: "application/pdf" });
 const STORED: StoredFile = {
@@ -13,8 +14,8 @@ const STORED: StoredFile = {
   size: 12,
 };
 
-/** A store whose uploads are answered by hand, by the name of their file. */
-function page() {
+/** A store whose uploads are answered by hand, by the name of their file; `made`: those of before. */
+function page(made: Record<string, ReturnType<Uploads["fileOf"]>> = {}) {
   const under = new Map<string, PromiseWithResolvers<string> & { signal?: AbortSignal }>();
   const asked: string[] = [];
   let told = 0;
@@ -26,6 +27,7 @@ function page() {
       under.set(`${file.name} in ${spaceId}`, { ...answer, signal });
       return answer.promise;
     },
+    fileOf: (uri) => made[uri],
   });
   drafts.subscribe(() => void told++);
   const settled = () => new Promise(setImmediate);
@@ -117,6 +119,28 @@ describe("a draft", () => {
     expect(asked).toEqual([]);
   });
 
+  it("takes back a file of this page as it was, in the space it was uploaded to", () => {
+    const mars = pdf("mars.pdf");
+    const { drafts, asked, where } = page({ "upload://mars": { file: mars, spaceId: "a" } });
+    drafts.put("one", {
+      text: "Compare",
+      files: [{ uri: "upload://mars", name: "mars.pdf", type: "application/pdf", size: 0 }, STORED],
+    });
+    const files = drafts.get("one").files;
+    expect(files[0]!.source).toBe(mars);
+    expect(files[1]!.source).toBe(STORED);
+    expect(where("one")).toEqual([{ a: { uri: "upload://mars" } }, {}]);
+    // There already, and nowhere else.
+    for (const space of ["a", "b"]) {
+      drafts.addTo(
+        "one",
+        space,
+        files.map(({ id }) => id),
+      );
+    }
+    expect(asked).toEqual(["mars.pdf in b"]);
+  });
+
   it("tells no one once they left", () => {
     const { drafts } = page();
     let heard = 0;
@@ -160,6 +184,20 @@ describe("a draft that moves", () => {
     await land("a.pdf in a");
     expect(names("chat_1")).toEqual(["a.pdf"]);
     expect(where("chat_1")).toEqual([{ a: { uri: "upload://a.pdf in a" } }]);
+  });
+
+  it("goes above what is there when it comes back, with its own date", () => {
+    const { drafts, names, choose } = page();
+    drafts.write("sent", "Compare", "run_1");
+    choose("sent", pdf("a.pdf"));
+    drafts.write("chat_1", "Et ceci", "run_2");
+    choose("chat_1", pdf("b.pdf"));
+    moveAbove(drafts, "sent", "chat_1");
+    expect(drafts.get("chat_1")).toMatchObject({ text: "Compare\n\nEt ceci", after: "run_1" });
+    expect([names("chat_1"), names("sent")]).toEqual([["a.pdf", "b.pdf"], []]);
+    const held = drafts.get("chat_1");
+    moveAbove(drafts, "none", "chat_1");
+    expect(drafts.get("chat_1")).toEqual(held);
   });
 
   it("keeps its date where nothing is written, and itself where it already is", () => {

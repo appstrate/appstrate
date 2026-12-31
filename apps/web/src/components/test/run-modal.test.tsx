@@ -3,6 +3,8 @@
 /** What « Lancer » asks for, then sends: the agent's message and, apart, its parameters. */
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { act } from "react";
+import { createStore, useStore } from "zustand";
 import type { JSONSchema7 } from "@appstrate/core/form";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
@@ -83,19 +85,17 @@ async function pressed(over: Partial<AgentDetail>, { answer }: { answer?: () => 
     }) as never),
     spyOn(globalThis, "fetch").mockImplementation((async () => new Response()) as never),
   );
-  const page = await mount(
-    <RunAgentButton
-      packageId="@acme/reporter"
-      detail={reporter({ space_ids: ["spc_a"], home_space_id: "spc_a", ...over })}
-    />,
-    SPACES,
-    "/o/acme/s/spc_a/agents/@acme/reporter",
+  const agent = createStore(() =>
+    reporter({ space_ids: ["spc_a"], home_space_id: "spc_a", ...over }),
   );
+  const Button = () => <RunAgentButton packageId="@acme/reporter" detail={useStore(agent)} />;
+  const page = await mount(<Button />, SPACES, "/o/acme/s/spc_a/agents/@acme/reporter");
   const open = async () => {
     await page.press("Lancer");
     return dialogForm(page, mount, SPACES, composer);
   };
-  return { ...(await open()), sent, held, reopen: open };
+  const publish = (version: string) => act(async () => agent.setState({ version }));
+  return { ...(await open()), sent, held, reopen: open, publish };
 }
 
 const file = (name: string, type = "application/pdf") => new File(["x"], name, { type });
@@ -149,6 +149,21 @@ describe("« Lancer » of an agent that takes a message", () => {
     uploaded();
     await form.settle();
     expect(form.sent).toEqual([{ message: { files: ["upload://photo.png"] } }]);
+  });
+
+  it("asks for another press once a version is published while a file goes up", async () => {
+    const form = await pressed({ message: { required: false, attachments: true } });
+    let uploaded = () => {};
+    form.held["note.pdf"] = new Promise<void>((land) => (uploaded = land));
+    await form.write("Trie");
+    await form.attach(file("note.pdf"));
+    await form.submit();
+    await form.publish("2.0.0");
+    uploaded();
+    await form.settle();
+    expect(form.sent).toEqual([]);
+    await form.submit();
+    expect(form.sent).toEqual([{ message: { text: "Trie", files: ["upload://note.pdf"] } }]);
   });
 
   it("keeps its parameters under it, sent apart once they change, whatever they are called", async () => {

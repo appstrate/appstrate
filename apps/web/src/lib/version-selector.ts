@@ -29,7 +29,7 @@ export function replayVersion(
   return versionRef === VERSION_DRAFT ? defaultRunVersion(homeWritable) : versionRef;
 }
 
-/** The selector of the definition an agent's detail read without one serves: what « Lancer » runs. */
+/** The selector of the definition an agent's detail serves: read without one, what « Lancer » runs. */
 export const servedVersion = ({
   definition,
   version,

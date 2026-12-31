@@ -86,10 +86,13 @@ const startKey = ({ runId }: OpenAgentConversation) =>
 export function AgentConversation(opened: Opened) {
   const { conversation, first } = opened;
   const draftKey = first ? startKey(conversation) : conversation.id;
-  // Begun for the assistant, whose `/` chose the names in it: an agent's box has none.
+  // Begun for the assistant, whose `/` chose the names in it, or come back from it: an agent's box
+  // has none.
   useLayoutEffect(() => {
     if (draftKey !== NEW_DRAFT_KEY) return;
-    drafts.write(draftKey, plainDirectives(drafts.get(draftKey).text), null);
+    const say = () => drafts.write(draftKey, plainDirectives(drafts.get(draftKey).text), null);
+    say();
+    return drafts.subscribe(say);
   }, [draftKey]);
   return (
     <ReadSpaceProvider spaceId={conversation.spaceId}>

@@ -59,7 +59,7 @@ const TOPIC = {
 const OPTIONAL = { required: false, attachments: false };
 const REQUIRED = { required: true, attachments: false };
 
-/** What each agent declares, by version asked (`published` by default). */
+/** What each agent declares, by version asked (`draft` by default, as for its author). */
 let agents: Record<string, (version: string) => Partial<AgentDetail>>;
 let schedule: EnrichedSchedule;
 let sent: unknown[];
@@ -115,7 +115,7 @@ beforeEach(() => {
       );
     }
     if (path === "/api/packages/agents/{scope}/{name}") {
-      const version = params.query?.version ?? "published";
+      const version = params.query?.version ?? "draft";
       return reporter({ id: `@acme/${name}`, display_name: name, ...agents[name]!(version) });
     }
     if (path.endsWith("/versions")) return list([{ id: 1, version: "2.0.0", yanked: false }]);
@@ -147,6 +147,11 @@ async function shown(node: ReactNode, rest = "schedules") {
   const view = await mount(node, SPACES, `/o/acme/s/spc_a/${rest}`);
   const box = () =>
     view.elements().find(({ attributes }) => attributes.get("id") === "schedule-message");
+  /** What the box is read out with, besides its label. */
+  const described = () => {
+    const by = box()!.attributes.get("aria-describedby");
+    return by && view.elements().find(({ attributes }) => attributes.get("id") === by)!.textContent;
+  };
   const pressable = (label: string) =>
     view
       .buttons()
@@ -154,6 +159,7 @@ async function shown(node: ReactNode, rest = "schedules") {
   return {
     ...view,
     box,
+    described,
     pressable,
     write: async (text: string) => {
       await view.type(text, box());
@@ -204,15 +210,16 @@ describe("a new schedule of an agent that takes a message", () => {
   it("waits for one the agent needs, says so, and offers no file while saying none is sent", async () => {
     agents = { reporter: () => ({ message: { required: true, attachments: true } }) };
     const form = await creating();
-    expect(form.text()).toContain("Message à reporter *");
-    expect(form.text()).toContain(NEEDS);
     expect(form.text()).toContain(NO_FILE);
     expect(form.names()).not.toContain("Joindre des fichiers");
-    expect(form.pressable("Créer")).toBe(false);
-    await form.write("  ");
-    expect(form.pressable("Créer")).toBe(false);
-    await form.write("Trie");
-    expect(form.pressable("Créer")).toBe(true);
+    for (const text of ["", "  ", "Trie", ""]) {
+      await form.write(text);
+      const waits = text !== "Trie";
+      expect(form.text()).toContain("Message à reporter *");
+      expect(form.text().includes(NEEDS)).toBe(waits);
+      expect(form.described()).toBe(waits ? NEEDS : undefined);
+      expect(form.pressable("Créer")).toBe(!waits);
+    }
   });
 
   it("asks an agent that takes none for no message", async () => {
@@ -281,7 +288,7 @@ describe("the message in a schedule's settings", () => {
     agents = { reporter: () => ({ message: { ...OPTIONAL, attachments: true }, input: TOPIC }) };
     const page = await settings();
     expect(page.box()!.value).toBe("Trie mes courriels");
-    expect(page.text()).toMatch(/Message à reporter.*Sujet/);
+    expect(page.text()).toMatch(/Message à Rapporteur.*Sujet/);
     expect(page.text()).toContain(NO_FILE);
     expect(page.pressable("Enregistrer")).toBe(false);
     await page.write("Trie");
@@ -290,6 +297,16 @@ describe("the message in a schedule's settings", () => {
     await page.write("Classe mes courriels ");
     await page.press("Enregistrer");
     expect(sent).toEqual([{ message: { text: "Classe mes courriels " } }]);
+  });
+
+  it("names the agent, though the version its fires run cannot be read", async () => {
+    agents = {
+      reporter: (version) => {
+        if (version === "published") throw new ApiError("no_published_version", "", 404);
+        return { message: REQUIRED };
+      },
+    };
+    expect((await settings()).text()).toContain("Message à Rapporteur *");
   });
 
   it("sends an emptied one as none, and says that the agent needs one", async () => {
@@ -301,6 +318,7 @@ describe("the message in a schedule's settings", () => {
 
     agents = { reporter: () => ({ message: REQUIRED }) };
     const needy = await settings();
+    expect(needy.text()).not.toContain(NEEDS);
     await needy.write("");
     expect(needy.text()).toContain(NEEDS);
   });

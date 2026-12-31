@@ -49,9 +49,10 @@ import {
   type QuestionReply,
 } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
+import { draftOf } from "./message-queue.ts";
 import { shownRunOf } from "./run-events.ts";
 import { isNoticeTurn, parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
-import { storedEntryOfTurn } from "./turn-retry.ts";
+import { storedEntryOf } from "./turn-retry.ts";
 
 /** How far a question to the person is: the assistant's, or one of an agent it launched. */
 export interface QuestionState {
@@ -156,13 +157,7 @@ export function isStored(turn: PendingTurn, entries: readonly PublicTranscriptEn
 const cameFirst = (
   { after, userEntryId, parts }: PendingTurn,
   entries: readonly PublicTranscriptEntry[],
-) =>
-  userEntryId === null &&
-  storedEntryOfTurn(
-    entries.filter(({ id }) => Number(id) > Number(after)),
-    parts,
-    new Set(),
-  ) !== null;
+) => userEntryId === null && storedEntryOf(entries, draftOf(parts), after) !== null;
 
 /** The message whose question the assistant waits on. */
 const openQuestion = (messages: readonly ChatThreadMessage[]) =>

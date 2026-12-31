@@ -23,6 +23,11 @@ export interface ComposerGiven extends Pick<TranscriptText, "t" | "locale"> {
    * its fields never fill another's.
    */
   recipient: string;
+  /**
+   * Its version that is read, an opaque id: a press held for one never leaves for another, and the
+   * files stay in its fields. Absent where there is none.
+   */
+  version?: string;
   /** What it would follow now, an opaque id; `null` before anything, absent where nothing is followed. */
   after?: string | null;
   /**
@@ -116,11 +121,12 @@ function weigh(given: ComposerGiven, draft: Draft) {
   return { files, marks, missing, sendable };
 }
 
-/** All a press answers for: another word, file, recipient, space or run is another press. */
+/** All a press answers for: another word, file, recipient, version, space or run is another press. */
 const pressOf = (given: ComposerGiven, { text, files }: Draft) =>
   JSON.stringify([
     given.draftKey,
     given.recipient,
+    given.version,
     given.after,
     spaceOf(given),
     files.map(({ id, place }) => [id, place]),

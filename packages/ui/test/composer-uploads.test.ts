@@ -140,14 +140,17 @@ describe("what is sent with the addresses it holds", () => {
 });
 
 describe("the file of an address", () => {
-  it("is the one that was chosen, under its second address too", async () => {
+  it("is the one that was chosen, in the space it is in, under its second address too", async () => {
     const { uploads, land, staged } = page();
     await staged("upload://1");
     later(20);
     const live = uploads.live("upload://1");
     land("upload://2");
     await live;
-    expect([uploads.fileOf("upload://1"), uploads.fileOf("upload://2")]).toEqual([file, file]);
+    for (const uri of ["upload://1", "upload://2"]) {
+      expect(uploads.fileOf(uri)?.file).toBe(file);
+      expect(uploads.fileOf(uri)?.spaceId).toBe("spc_a");
+    }
     expect(uploads.fileOf("upload://none")).toBeUndefined();
   });
 

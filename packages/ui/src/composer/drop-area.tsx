@@ -21,7 +21,7 @@ export function ComposerDropArea({
 }) {
   const { over, area } = useFileDrop(attach);
   return (
-    <div data-testid="chat-dropzone" {...area} className={cn("relative", className)}>
+    <div data-testid="composer-drop-area" {...area} className={cn("relative", className)}>
       {children}
       {/* The veil keeps the conversation from showing through. */}
       <div

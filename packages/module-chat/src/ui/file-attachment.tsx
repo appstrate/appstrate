@@ -36,7 +36,7 @@ export function DraftFileMedia({
   file: Pick<StoredFile, "uri" | "type">;
 }) {
   const { uploads, attachTarget } = useChatHost();
-  const local = uploads.fileOf(uri);
+  const local = uploads.fileOf(uri)?.file;
   if (local) return <LocalThumbnail file={local} />;
   const id = parseFileUri(uri);
   // Where every file of the composer goes.

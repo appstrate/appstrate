@@ -2,11 +2,11 @@
 
 /** The files of the message being written: where each goes, what keeps it, what its person may do. */
 
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useId, type ReactNode } from "react";
 import { formatBytes } from "@appstrate/core/format";
 import { localPreviewKind } from "@appstrate/core/mime";
-import { cn } from "../cn.ts";
 import { Button } from "../components/button.tsx";
+import { FieldError } from "../components/field.tsx";
 import { FileChip, FileChipRemove, FileThumbnail } from "../components/file-chip.tsx";
 import { Spinner } from "../components/spinner.tsx";
 import type { StoredFile } from "./drafts.ts";
@@ -78,13 +78,9 @@ export function ComposerFiles({
   onGone: () => void;
 }) {
   const { files, places, space, t, locale } = composer;
+  const reasons = useId();
   if (files.length === 0) return null;
   const has = (kind: FileMark["kind"]) => files.some(({ mark }) => mark?.kind === kind);
-  /** A field is named when its files could be somewhere else. */
-  const nameOf = (to: JudgedFile["to"]) => {
-    const place = places.length > 1 && places.find(({ id }) => id === to);
-    return place && place.id !== null ? place.label : undefined;
-  };
   const pictureOf = ({ source }: JudgedFile) => {
     if ("uri" in source) return mediaOf?.(source);
     if (localPreviewKind(source.type) === "image") return <LocalThumbnail file={source} />;
@@ -92,7 +88,9 @@ export function ComposerFiles({
   const chipOf = (file: JudgedFile) => {
     const { id, source, mark } = file;
     const name = source.name || t("file.unnamed");
-    const said = mark ? reasonOf(mark, composer) : noteOf?.(file);
+    const reason = mark && reasonOf(mark, composer);
+    const reasonId = `${reasons}-${id}`;
+    const note = mark ? null : noteOf?.(file);
     return (
       <div
         key={id}
@@ -124,6 +122,7 @@ export function ComposerFiles({
           remove={
             <FileChipRemove
               aria-label={t("composer.removeFile", { name })}
+              aria-describedby={reason ? reasonId : undefined}
               disabled={composer.sending}
               onClick={() => {
                 composer.remove(id);
@@ -132,9 +131,16 @@ export function ComposerFiles({
             />
           }
         />
-        {said && (
-          <span className={cn("max-w-56", mark ? "text-destructive" : "text-muted-foreground")}>
-            {said}
+        {reason && (
+          <FieldError className="max-w-56 md:text-xs">
+            {/* Read out on its own, it says of which file. */}
+            <span className="sr-only">{name}. </span>
+            <span id={reasonId}>{reason}</span>
+          </FieldError>
+        )}
+        {note && (
+          <span role="status" className="text-muted-foreground max-w-56">
+            {note}
           </span>
         )}
       </div>
@@ -157,8 +163,13 @@ export function ComposerFiles({
   };
   return (
     <div className="flex flex-col gap-1.5">
-      {[...new Set(files.map(({ to }) => to))].map((to) => {
-        const name = nameOf(to);
+      {/* In the order of the places: a group that moves has its reasons read out again. */}
+      {[undefined, ...places].map((place) => {
+        const to = place?.id;
+        const held = files.filter((file) => file.to === to);
+        if (held.length === 0) return null;
+        // A field is named when its files could be somewhere else.
+        const name = place && place.id !== null && places.length > 1 ? place.label : undefined;
         return (
           <div
             key={`${typeof to} ${to}`}
@@ -171,7 +182,7 @@ export function ComposerFiles({
                 {name}
               </span>
             )}
-            {files.filter((file) => file.to === to).map(chipOf)}
+            {held.map(chipOf)}
           </div>
         );
       })}

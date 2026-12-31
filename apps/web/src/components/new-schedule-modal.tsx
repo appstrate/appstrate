@@ -16,6 +16,7 @@ import { Field, FieldDescription, FieldGroup } from "@appstrate/ui/components/fi
 import { FormItem } from "@/components/app-ui/form-item";
 import { Input } from "@appstrate/ui/components/input";
 import { Label } from "@appstrate/ui/components/label";
+import { isWritten } from "@appstrate/ui/composer/drafts";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { Modal } from "./modal";
 import { ActorSelect } from "./actor-select";
@@ -207,7 +208,7 @@ export function ScheduleFieldsReady({
   const firedIntegrations = fired.data?.dependencies.integrations;
   // An agent never published: as the draft the form is read from declares it.
   const takes = fired.data ? fired.data.message : deps.message;
-  const written = message.trim() !== "";
+  const written = isWritten({ text: message, files: [] });
   const picks = overrides.connection_overrides ?? {};
   // The connections shared in the space, which a schedule run as another member may name.
   const readiness = useAgentConnectionReadiness(runsAsViewer ? undefined : agentId, firedVersion);

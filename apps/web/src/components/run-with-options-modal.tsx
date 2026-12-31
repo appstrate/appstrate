@@ -118,7 +118,8 @@ function RunWithOptionsForm({
       onClose={onClose}
       isPending={isPending}
       agentName={name}
-      version={`${agent.id} ${version}`}
+      packageId={agent.id}
+      version={deps?.version}
       spaceId={spaceId}
       draftKey={launchDraftKey(agent.id, spaceId)}
       takes={takes}

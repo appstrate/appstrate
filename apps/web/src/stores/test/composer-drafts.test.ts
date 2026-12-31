@@ -37,7 +37,7 @@ async function write() {
 /** What is left of it: its text, where its file stands, and the file its address names. */
 const left = () => {
   const { text, files } = drafts.get(KEY);
-  return [text, files.map((held) => held.in), uploads.fileOf("upload://upl_1")];
+  return [text, files.map((held) => held.in), uploads.fileOf("upload://upl_1")?.file];
 };
 const WRITTEN = ["bonjour", [{ spc_a: { uri: "upload://upl_1" } }], file];
 const NOTHING = ["", [], undefined];

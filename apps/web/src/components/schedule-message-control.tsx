@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { FieldDescription } from "@appstrate/ui/components/field";
 import { Textarea } from "@appstrate/ui/components/textarea";
+import { isWritten } from "@appstrate/ui/composer/drafts";
 import { FormItem } from "@/components/app-ui/form-item";
 
 /** What each run of a schedule is told, over the agent's parameters: a text, never a file. */
@@ -21,12 +22,13 @@ export function ScheduleMessageControl({
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const label = t("run.message.label", { agent: agentName });
+  const missing = takes?.required && !isWritten({ text, files: [] });
   return (
     <div className="flex flex-col gap-2">
       <FormItem
         id="schedule-message"
         label={takes?.required ? `${label} *` : label}
-        hint={takes?.required && t("common:apiError.message_required")}
+        hint={missing && t("common:apiError.message_required")}
         error={!takes && t("schedule.messageNotTaken")}
       >
         <Textarea rows={4} value={text} onChange={(event) => onChange(event.target.value)} />

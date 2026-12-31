@@ -47,8 +47,8 @@ const leavesAlone = (item: QueuedMessage) => item.append !== undefined || namesA
 
 export interface QueueSnapshot {
   readonly items: readonly QueuedMessage[];
-  /** The user pressed Stop during the current turn: its queue is held, not auto-sent. */
-  readonly stopped: boolean;
+  /** A Stop, or a send the server refused: it waits for its person, not for the turn's end. */
+  readonly held: boolean;
 }
 
 /** Queued texts become one message, one paragraph each. */
@@ -71,7 +71,8 @@ export type FlushDecision = "send" | "hold" | "none";
 /**
  * What to do when a render observes the running flag. Only the running → idle
  * edge matters; an error ending the turn still flushes (the user asked for the
- * messages), a Stop does not (they stopped for a reason).
+ * messages), a Stop does not (they stopped for a reason), nor a refused send
+ * (they follow it).
  */
 export function flushDecision(input: {
   wasRunning: boolean;
@@ -79,7 +80,7 @@ export function flushDecision(input: {
   snapshot: QueueSnapshot;
 }): FlushDecision {
   if (!input.wasRunning || input.running || input.snapshot.items.length === 0) return "none";
-  return input.snapshot.stopped ? "hold" : "send";
+  return input.snapshot.held ? "hold" : "send";
 }
 
 export interface MessageQueue {
@@ -90,13 +91,14 @@ export interface MessageQueue {
   putBack: (message: QueuedMessage) => void;
   remove: (index: number) => void;
   take: () => QueuedMessage | undefined;
-  markStopped: () => void;
-  /** The turn ended without the queue being sent: forget the Stop, keep the items. */
-  releaseStop: () => void;
+  /** The turn's end sends nothing. */
+  hold: () => void;
+  /** That turn ended: the next one's end sends the items. */
+  release: () => void;
 }
 
 export function createMessageQueue(): MessageQueue {
-  let snapshot: QueueSnapshot = { items: [], stopped: false };
+  let snapshot: QueueSnapshot = { items: [], held: false };
   const listeners = new Set<() => void>();
   const set = (next: QueueSnapshot) => {
     snapshot = next;
@@ -125,14 +127,14 @@ export function createMessageQueue(): MessageQueue {
       if (!first) return undefined;
       const next = items.findIndex(leavesAlone);
       const count = next === 0 ? 1 : next === -1 ? items.length : next;
-      set({ items: items.slice(count), stopped: false });
+      set({ items: items.slice(count), held: false });
       return count === 1 ? first : { text: joinQueued(items.slice(0, count).map((i) => i.text)) };
     },
-    markStopped: () => {
-      if (!snapshot.stopped) set({ ...snapshot, stopped: true });
+    hold: () => {
+      if (!snapshot.held) set({ ...snapshot, held: true });
     },
-    releaseStop: () => {
-      if (snapshot.stopped) set({ ...snapshot, stopped: false });
+    release: () => {
+      if (snapshot.held) set({ ...snapshot, held: false });
     },
   };
 }

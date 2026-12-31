@@ -940,11 +940,18 @@ describe("a new conversation with an agent, at its address", () => {
     input?: Record<string, unknown>;
   }
 
-  /** The page at the agent's address; `launch` answers a message, the first run by default. */
+  /**
+   * The page at the agent's address; `launch` answers a message, the first run by default, and
+   * `stored` a file that goes up, at once by default.
+   */
   const open = async ({
     launch,
+    stored = async () => new Response(),
     ...over
-  }: Start & { launch?: (sent: Sent, nth: number) => unknown } = {}) => {
+  }: Start & {
+    launch?: (sent: Sent, nth: number) => unknown;
+    stored?: () => Promise<Response>;
+  } = {}) => {
     const runs: EnrichedRun[] = [];
     const list: ReturnType<typeof chatOn>[] = [];
     const sent: Sent[] = [];
@@ -978,7 +985,7 @@ describe("a new conversation with an agent, at its address", () => {
     });
     const { fetch } = globalThis;
     globalThis.fetch = ((url: string, init?: RequestInit) =>
-      url === STORAGE ? Promise.resolve(new Response()) : fetch(url, init)) as typeof fetch;
+      url === STORAGE ? stored() : fetch(url, init)) as typeof fetch;
     const send = async (words?: string) => {
       if (words !== undefined) await page.type(words, page.area());
       await page.submit();
@@ -1124,6 +1131,33 @@ describe("a new conversation with an agent, at its address", () => {
     expect(fieldsFocused()).toEqual([page.area()!]);
     await page.send("Question 1");
     expect(fieldsFocused()).toEqual([page.area()!]);
+  });
+
+  it("asks for another click when the published version changes during upload", async () => {
+    let version = "1.2.0";
+    const upload = Promise.withResolvers<Response>();
+    const page = await open({
+      agent: () =>
+        agentWith(
+          { properties: { facture: { ...PDF, title: "Facture" } } },
+          { definition: "published", home_writable: false, version },
+        ),
+      stored: () => upload.promise,
+    });
+    await pick(page, "Facture", "mars.pdf");
+    await page.send("Question 1");
+    version = "2.0.0";
+    await act(async () => page.queryClient.invalidateQueries());
+    await page.settle();
+    upload.resolve(new Response());
+    await page.settle();
+    expect(page.sent).toEqual([]);
+    expect(page.written()).toEqual(["Question 1"]);
+    expect(says(page)).toContain("mars.pdf");
+    await page.send();
+    expect(page.sent).toMatchObject([
+      { version, message: { text: "Question 1" }, input: { facture: "upload://mars.pdf" } },
+    ]);
   });
 
   it("asks for the file it must have, once, and not after a run", async () => {
@@ -1333,7 +1367,7 @@ describe("a new conversation with an agent, at its address", () => {
       expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
     });
 
-    it("goes back to the new conversation when it is refused, below what was begun there since", async () => {
+    it("goes back to the new conversation when it is refused, above what was begun there since", async () => {
       const page = await sending();
       await page.go("/o/acme/s/spc_a/chat");
       await page.settle();
@@ -1343,7 +1377,7 @@ describe("a new conversation with an agent, at its address", () => {
       await page.type("Autre chose", page.area());
       await page.lose();
       expect(page.address()).toBe("PUSH chat");
-      expect(page.written()).toEqual(["Autre chose\n\nQuestion 1"]);
+      expect(page.written()).toEqual(["Question 1\n\nAutre chose"]);
       expect(page.sent).toHaveLength(1);
     });
 

@@ -16,7 +16,8 @@ export interface Uploads {
    * space once its time is over. One this page did not make comes back as it is.
    */
   live: (uri: string) => Promise<string>;
-  fileOf: (uri: string) => File | undefined;
+  /** The file this page made an address of, and the space it is in. */
+  fileOf: (uri: string) => { file: File; spaceId: string | undefined } | undefined;
   /** Forgets them all, and stops what is under way. */
   clear: () => void;
 }
@@ -73,7 +74,7 @@ export function createUploads({ upload, lifeMs }: { upload: Upload; lifeMs: numb
   return {
     stage,
     live: (uri) => liveAt(Date.now(), uri),
-    fileOf: (uri) => staged.get(uri)?.file,
+    fileOf: (uri) => staged.get(uri),
     clear: () => {
       ending.abort();
       ending = new AbortController();

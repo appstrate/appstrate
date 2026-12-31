@@ -78,6 +78,9 @@ const asks = inTurn(
 const refuse = (status: number, code: string) => () => {
   throw Object.assign(new Error(code), { status, code });
 };
+const cut = () => {
+  throw new TypeError("network error");
+};
 const accepted =
   (entry = "100") =>
   () =>
@@ -271,13 +274,7 @@ describe("editing a message", () => {
 
   it.each([
     ["the head moved in another tab", refuse(409, "chat_head_moved"), 1],
-    [
-      "the network was cut",
-      () => {
-        throw new TypeError("network error");
-      },
-      0,
-    ],
+    ["the network was cut", cut, 0],
     ["the chat is full", refuse(429, "chat_capacity"), 0],
   ])("keeps the thread and what was typed when %s", async (_, refusal, reloads) => {
     const c = await open([...first, ...second], refusal);
@@ -318,16 +315,30 @@ describe("editing a message", () => {
 });
 
 describe("the draft of a message that left the thread", () => {
-  it("is kept whole when what took its place holds another file", async () => {
+  it.each([
+    ["another file", ["devis.pdf"]],
+    ["fewer files", ["contrat.pdf", "devis.pdf"]],
+  ])("is kept whole when what took its place holds %s", async (_, names) => {
     const c = await open(first);
-    await c.act(() => c.drafts.put("edit:gone", { text: "lis-le", files: [PICKED] }));
+    const files = names.map((name) => ({ ...PICKED, name }));
+    await c.act(() => c.drafts.put("edit:gone", { text: "lis-le", files }));
     await c.act(() => c.page.path.keepDraft({ from: "edit:gone" }));
-    expect(c.written()).toEqual(["lis-le", "devis.pdf"]);
+    expect(c.written()).toEqual(["lis-le", ...names]);
   });
 
-  it("is dropped when this very text and file took its place", async () => {
+  it("is kept when it swaps a file alone, a message before it tried again", async () => {
+    const asked = userEntry("4", [{ type: "text", content: "et ?" }, FILE_PART]);
+    const c = await open([...first, ...inTurn("trn_2", asked, turnEndEntry("6"))]);
+    await c.act(() => c.editor("trn_2").open());
+    await c.act(() => c.editor("trn_2").remove(0));
+    await c.act(() => c.editor("trn_2").attach());
+    await c.act(() => c.page.path.tryAgain("trn_1"));
+    expect(c.written()).toEqual(["et ?", "devis.pdf"]);
+  });
+
+  it("is dropped when this very text and file took its place, as the server named it", async () => {
     const c = await open(first);
-    const same = { ...PICKED, name: "contrat.pdf" };
+    const same = { ...PICKED, name: "contrat..pdf" };
     await c.act(() => c.drafts.put("edit:gone", { text: "lis-le", files: [same] }));
     await c.act(() => c.page.path.keepDraft({ from: "edit:gone" }));
     expect(c.written()).toEqual([""]);
@@ -337,9 +348,6 @@ describe("the draft of a message that left the thread", () => {
 });
 
 describe("the form of an edited message", () => {
-  const cut = () => {
-    throw new TypeError("network error");
-  };
   const twoFiles = inTurn(
     "trn_1",
     userEntry("1", [
@@ -401,6 +409,23 @@ describe("the form of an edited message", () => {
     await back.act(() => back.editor("trn_1").cancel());
     await back.act(() => back.editor("trn_1").open());
     expect(back.editor("trn_1")).toMatchObject({ text: "lis-le", files: ["contrat.pdf"] });
+  });
+
+  it("is left by Escape, not by the one that closes a composition", async () => {
+    const c = await open(first);
+    await c.act(() => c.editor("trn_1").open());
+    const escape = (nativeEvent: object) =>
+      c.act(() =>
+        propsOf(
+          elementsOf(c.at).find((node) => node.attributes.get("data-testid") === "message-edit")!,
+        ).onKeyDown({ key: "Escape", preventDefault() {}, nativeEvent }),
+      );
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      await escape(composing);
+      expect(c.editor("trn_1").isEditing).toBe(true);
+    }
+    await escape({});
+    expect(c.editor("trn_1").isEditing).toBe(false);
   });
 
   it("opens on a version refused once its conversation was left", async () => {
@@ -602,6 +627,47 @@ describe.each([
     await c.act(() => c.page.path.answer(given(word)));
     expect(shown(c)).toEqual({ reply: undefined, phase: "closed" });
     expect(c.written()[0]).toBe("en couleur");
+  });
+
+  it.each([
+    ["refused for good", refuse(409, "chat_question_closed")],
+    ["refused for now", refuse(429, "chat_capacity")],
+    ["never answered", cut],
+    ["given in another tab", () => Response.json({ turn_id: "trn_a", answered: pdf })],
+  ])("%s once its reader left, keeps its words, unless the organization ended", async (_, says) => {
+    for (const ended of [false, true]) {
+      const server = Promise.withResolvers<void>();
+      const c = await open(asking, () => server.promise.then(says));
+      await c.act(() => c.page.path.answer(given(word)));
+      await c.leave();
+      if (ended) await c.act(() => c.drafts.clear());
+      await c.act(() => server.resolve());
+      expect(c.written()).toEqual([ended ? "" : "en couleur"]);
+    }
+  });
+
+  it.each([
+    ["the chat is full", refuse(429, "chat_capacity")],
+    ["the quota is spent", refuse(402, "quota_exceeded")],
+    ["the network was cut", cut],
+  ])("refused for now, stays on its card alone until its reader leaves: %s", async (_, says) => {
+    for (const changed of [undefined, "trn_a"]) {
+      const c = await open(changed ? [...asking, ...replied] : asking, says, says);
+      for (let refusals = 1; refusals <= 2; refusals++) {
+        await c.act(() => c.page.path.answer(given(word), changed));
+        expect(c.written()).toEqual([""]);
+      }
+      expect(shown(c).phase).toBe(changed ? "answered" : "open");
+      await c.leave();
+      expect(c.written()).toEqual(["en couleur"]);
+    }
+  });
+
+  it("refused for now, is over once given again", async () => {
+    const c = await open(asking, refuse(429, "chat_capacity"));
+    for (const reply of [word, pdf]) await c.act(() => c.page.path.answer(given(reply)));
+    await c.leave();
+    expect(c.written()).toEqual([""]);
   });
 });
 

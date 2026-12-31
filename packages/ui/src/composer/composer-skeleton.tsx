@@ -26,9 +26,12 @@ export const COMPOSER_FIELD_CLASS =
 export const COMPOSER_TEXT_CLASS =
   "min-h-11 py-2.5 text-base desktop-pointer:min-h-8 desktop-pointer:py-1.5 desktop-pointer:text-sm @md/composer:py-1 @md/composer:desktop-pointer:min-h-9 @md/composer:desktop-pointer:py-1";
 
-/** Padded for the focus rings of its fields, which it would cut. */
+/**
+ * Padded for the focus rings of its fields, which it would cut. Its basis adds its margins back:
+ * `basis-full` would leave the row's gap free, where a part whose basis is 0 fits.
+ */
 export const COMPOSER_PARAMETERS_CLASS =
-  "order-1 -mx-1 max-h-60 grow basis-full overflow-y-auto p-1 empty:hidden @md/composer:order-2 @md/composer:md-short:order-3";
+  "order-1 -mx-1 max-h-60 basis-[calc(100%+0.5rem)] overflow-y-auto p-1 empty:hidden @md/composer:order-2 @md/composer:md-short:order-3";
 
 export const COMPOSER_TOOLS_CLASS =
   "order-2 flex min-w-0 items-center gap-1.5 empty:hidden @md/composer:order-3 @md/composer:flex-1 @md/composer:md-short:order-4 @md/composer:md-short:basis-full";

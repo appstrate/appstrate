@@ -188,7 +188,7 @@ describe("the message box takes what the agent declares", () => {
     await page.settle();
     expect(page.staged).toEqual([]);
     // The picker is given the whole list, the person reads the extension.
-    expect(files(page)).toEqual(["photo.png Formats acceptés : .pdf"]);
+    expect(files(page)).toEqual(["photo.png photo.png. Formats acceptés : .pdf"]);
   });
 
   it("nothing besides the message: a text alone", async () => {
@@ -227,7 +227,7 @@ describe("the message box takes what the agent declares", () => {
     await pick(page, "Relevé CSV", file("mars.csv", "text/csv"));
     await pick(page, "Factures PDF", file("1.pdf"), file("2.pdf"));
     await page.settle();
-    expect(boxOf(page).textContent).toMatch(/Relevé CSV.*mars\.csv.*Factures PDF.*1\.pdf.*2\.pdf/);
+    expect(boxOf(page).textContent).toMatch(/Factures PDF.*1\.pdf.*2\.pdf.*Relevé CSV.*mars\.csv/);
     await page.type("Et là ?", text(page));
     await page.submit();
     expect(page.sent).toEqual([
@@ -416,7 +416,7 @@ describe("the files of a message", () => {
   it("are the ones dropped on its conversation, or pasted in its box", async () => {
     const page = await opened(input({ releve: STATEMENT }, { message: ATTACHES }));
     await dropOn(
-      page.byTestId("part-content")[0] ?? page.byTestId("chat-dropzone")[0]!,
+      page.byTestId("part-content")[0] ?? page.byTestId("composer-drop-area")[0]!,
       file("1.pdf"),
     );
     await fire(text(page), "onPasteCapture", { clipboardData: { files: [file("2.pdf")] } });
@@ -427,7 +427,7 @@ describe("the files of a message", () => {
 
   it("are not taken by the conversation of an agent that takes none", async () => {
     const page = await opened(input({}));
-    const dropped = await dropOn(page.byTestId("chat-dropzone")[0]!, file("1.pdf"));
+    const dropped = await dropOn(page.byTestId("composer-drop-area")[0]!, file("1.pdf"));
     // The browser would open it in place of the page.
     expect(dropped).toEqual({ prevented: true, effect: "none" });
     expect(files(page)).toEqual([]);
@@ -486,7 +486,12 @@ describe("while a question waits for its reader", () => {
 
   it.each<[string, AgentMessageDeclaration, string[], object]>([
     ["goes with", { attachments: true, required: true }, [], { files: ["upload://mars.csv"] }],
-    ["keeps", { attachments: false, required: true }, ["mars.csv Ne peut pas être joint ici"], {}],
+    [
+      "keeps",
+      { attachments: false, required: true },
+      ["mars.csv mars.csv. Ne peut pas être joint ici"],
+      {},
+    ],
   ])(
     "no parameter goes, and a file of one %s the answer, as the agent takes some or none",
     async (_what, takes, marked, sent) => {
@@ -742,7 +747,7 @@ describe("what was prepared for what the agent no longer takes", () => {
         input({ releve: STATEMENT }, { message: { attachments: true } }),
       );
       await page.type("Et là ?", text(page));
-      expect(files(page)).toEqual(["mars.csv Ne peut pas être joint ici"]);
+      expect(files(page)).toEqual(["mars.csv mars.csv. Ne peut pas être joint ici"]);
       expect(sending(page)).toBe(false);
       await page.press("Retirer mars.csv");
       await page.submit();

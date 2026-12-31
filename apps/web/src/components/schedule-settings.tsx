@@ -15,10 +15,11 @@ import { Link, useNavigate } from "react-router";
 import { ArrowRight, Lock, Pause, Play, Trash2, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
-import type { ScheduleWireDto } from "@appstrate/shared-types";
+import type { EnrichedSchedule } from "@appstrate/shared-types";
 import { ApiError } from "../api/errors";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
+import { isWritten } from "@appstrate/ui/composer/drafts";
 import { PageActionsMenu } from "./page-actions-menu";
 import { toastScheduleConnectionChoice } from "../lib/mutation-error";
 import { SettingsHeading } from "./settings/settings-heading";
@@ -83,7 +84,7 @@ const SECTION_IDS: readonly string[] = SECTIONS.map((section) => section.id);
 /** What changing a schedule asks of the role. */
 const SCHEDULES_WRITE = ["schedules:write"];
 
-type Schedule = ScheduleWireDto & { etag?: string | null };
+type Schedule = EnrichedSchedule & { etag?: string | null };
 type Deps = NonNullable<ReturnType<typeof useScheduleFormDeps>["deps"]>;
 
 /** Who the schedule runs as, as stored. */
@@ -110,7 +111,6 @@ function useFiredFacts(packageId: string, version: string) {
   return {
     integrations: detail.data?.dependencies.integrations,
     message: detail.data?.message,
-    agentName: detail.data?.display_name ?? packageId,
     ready: !detail.isLoading,
   };
 }
@@ -529,7 +529,6 @@ function InputsSection({
   draft,
   edit,
   deps,
-  facts,
   message,
   takes,
 }: BodyProps & { deps: Deps }) {
@@ -545,7 +544,7 @@ function InputsSection({
   if (deps.hasFileInputs) {
     return <p className="text-muted-foreground text-sm">{t("schedule.fileInputBlocked")}</p>;
   }
-  const messageShown = takes !== null || message.trim() !== "";
+  const messageShown = takes !== null || isWritten({ text: message, files: [] });
   if (!messageShown && !hasInputFields(wrapper)) {
     return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
   }
@@ -555,7 +554,7 @@ function InputsSection({
       {messageShown && (
         <ScheduleMessageControl
           takes={takes}
-          agentName={facts.agentName}
+          agentName={schedule.agent_name}
           text={message}
           onChange={(next) => edit({ message: next })}
         />

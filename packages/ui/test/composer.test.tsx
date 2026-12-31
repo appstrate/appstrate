@@ -64,6 +64,7 @@ const GIVEN = {
   studio: {
     draftKey: "launch:comparator:sales",
     recipient: "comparator",
+    version: "1.0.0",
     places: [MESSAGE],
     space: SALES,
     needs: "message",
@@ -72,6 +73,7 @@ const GIVEN = {
   runs: {
     draftKey: "exchange:run_1",
     recipient: "comparator",
+    version: "1.0.0",
     after: "run_1",
     places: [MESSAGE, CONTRACT, STATEMENTS],
     space: SALES,
@@ -80,6 +82,7 @@ const GIVEN = {
   agent: {
     draftKey: "new",
     recipient: "comparator",
+    version: "1.0.0",
     after: null,
     places: [MESSAGE, CONTRACT, STATEMENTS],
     space: SALES,
@@ -269,6 +272,20 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     all().filter(({ attributes }) => attributes.get(attribute) === value);
   const said = (attribute: string, value: string) =>
     by(attribute, value).map(({ textContent }) => textContent);
+  /** What is read out at once from now on: each alert as it enters the page, or is moved in it. */
+  const listen = () => {
+    const heard: string[] = [];
+    const node = Object.getPrototypeOf(at) as Node;
+    const { insertBefore } = node;
+    node.insertBefore = function (this: Node, child, before) {
+      const entered = [child as unknown as Drawn, ...elementsOf(child as unknown as HTMLElement)];
+      const alerts = entered.filter(({ attributes }) => attributes.get("role") === "alert");
+      if (at.contains(this)) heard.push(...alerts.map(nameOf));
+      return insertBefore.call(this, child, before) as typeof child;
+    };
+    mounted.push(async () => void (node.insertBefore = insertBefore));
+    return heard;
+  };
   const controls = () =>
     all().filter(
       ({ tagName, attributes }) =>
@@ -308,6 +325,7 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     sent,
     show,
     leave,
+    listen,
     by,
     controls,
     control,
@@ -462,7 +480,7 @@ describe("a file keeps the message", () => {
     await box.attach(IN_MESSAGE, file("gros.pdf", 101), file("a.pdf"));
     await box.land(0);
     expect(box.uploads()).toEqual([`a.pdf in ${GIVEN[surface].space.id}`]);
-    expect(box.chips()).toEqual(["gros.pdf101 ocomposer.file.size 100 o", "a.pdf1 o"]);
+    expect(box.chips()).toEqual(["gros.pdf101 ogros.pdf. composer.file.size 100 o", "a.pdf1 o"]);
     expect(box.says()).toEqual(["composer.files.remove 1"]);
     expect(box.ready()).toBe(false);
     await box.key("Enter");
@@ -478,13 +496,13 @@ describe("a file keeps the message", () => {
     await box.write("Relis");
     await box.attach(IN_MESSAGE, file("a.pdf"));
     await box.refuse(0, "storage_limit_exceeded");
-    expect(box.chips()).toEqual(["a.pdf1 oupload.storageLimit"]);
+    expect(box.chips()).toEqual(["a.pdf1 oa.pdf. upload.storageLimit"]);
     expect(box.says()).toEqual(["composer.files.retry 1"]);
     expect(box.ready()).toBe(false);
     await box.press("common:btn.retry");
     expect(box.control("common:btn.retry")).toBeUndefined();
     await box.refuse(1);
-    expect(box.chips()).toEqual(["a.pdf1 oupload.failed"]);
+    expect(box.chips()).toEqual(["a.pdf1 oa.pdf. upload.failed"]);
     await box.press("common:btn.retry");
     await box.land(2);
     await box.submit();
@@ -499,9 +517,9 @@ describe("a file keeps the message", () => {
     await box.land(1);
     expect(box.uploads()).toEqual(["b.pdf in sales", "c.pdf in sales"]);
     expect(box.chips()).toEqual([
-      "a.csv1 ocomposer.file.type .pdf",
+      "a.csv1 oa.csv. composer.file.type .pdf",
       "b.pdf1 o",
-      "c.pdf1 osettings:file.maxFiles 1",
+      "c.pdf1 oc.pdf. settings:file.maxFiles 1",
     ]);
     expect(box.says()).toEqual(["composer.files.remove 2"]);
     expect(box.ready()).toBe(false);
@@ -521,11 +539,11 @@ describe("a file keeps the message", () => {
     await box.land(0);
     await box.land(1);
     await box.show({ places: [{ id: null, limits: { multiple: true, maxFiles: 1 } }] });
-    expect(box.chips()).toEqual(["a.pdf1 o", "b.pdf1 osettings:file.maxFiles 1"]);
+    expect(box.chips()).toEqual(["a.pdf1 o", "b.pdf1 ob.pdf. settings:file.maxFiles 1"]);
     expect(box.ready()).toBe(false);
     await box.show({ places: [] });
-    const untaken = "1 ocomposer.file.untaken";
-    expect(box.chips()).toEqual([`a.pdf${untaken}`, `b.pdf${untaken}`]);
+    const untaken = (name: string) => `${name}1 o${name}. composer.file.untaken`;
+    expect(box.chips()).toEqual(["a.pdf", "b.pdf"].map(untaken));
     expect(box.says()).toEqual(["composer.files.remove 2"]);
     await box.submit();
     expect(box.sent).toEqual([]);
@@ -533,6 +551,28 @@ describe("a file keeps the message", () => {
     await box.press("composer.removeFile b.pdf");
     await box.submit();
     expect(box.sent).toEqual([{ message: { text: "Relis", files: [] }, fields: {} }]);
+  });
+
+  it.each(THREADS)("for a reason read out once, whatever else changes: %s", async (surface) => {
+    const box = await open(surface);
+    const heard = box.listen();
+    await box.attach(IN_MESSAGE, file("a.pdf"));
+    await box.attach("Contrat", file("b.pdf"));
+    await box.attach(IN_MESSAGE, file("gros.pdf", 101));
+    expect(heard).toEqual(["gros.pdf. composer.file.size 100 o"]);
+    await box.write("Relis");
+    await box.press("composer.removeFile a.pdf");
+    await box.refuse(1);
+    expect(heard).toEqual(["gros.pdf. composer.file.size 100 o", "b.pdf. upload.failed"]);
+  });
+
+  it("for a reason that describes the button that removes it", async () => {
+    const box = await open("studio");
+    await box.attach(IN_MESSAGE, file("a.pdf"), file("gros.pdf", 101));
+    const reasonOf = (name: string) =>
+      box.control(`composer.removeFile ${name}`)!.attributes.get("aria-describedby");
+    expect(reasonOf("a.pdf")).toBeUndefined();
+    expect(box.by("id", reasonOf("gros.pdf")!).map(nameOf)).toEqual(["composer.file.size 100 o"]);
   });
 
   it.each(THREADS)("missing in a field, which no attachment fills: %s", async (surface) => {
@@ -604,6 +644,22 @@ describe("pressed while a file goes up", () => {
     await box.land(0);
     expect(box.sent).toEqual([]);
     expect(box.ready()).toBe(true);
+  });
+
+  it.each(THREADS)("it stays for another version, its files in place: %s", async (surface) => {
+    const box = await open(surface);
+    await box.write("Relis");
+    await box.attach("Contrat", file("a.pdf"));
+    await box.submit();
+    await box.show({ version: "2.0.0" });
+    expect(box.readOnly()).toBe(false);
+    await box.land(0);
+    expect(box.sent).toEqual([]);
+    expect([box.text(), box.chips()]).toEqual(["Relis", ["a.pdf1 o"]]);
+    expect(box.by("role", "group").map(nameOf)).toEqual(["Contrat"]);
+    await box.submit();
+    const message = { text: "Relis", files: [] };
+    expect(box.sent).toEqual([{ message, fields: { contract: ["upload://0"] } }]);
   });
 
   it("it stays when the space changes, though its files go up in both", async () => {
@@ -764,7 +820,9 @@ describe("a file goes", () => {
     expect(box.ready()).toBe(true);
     await box.drop(file("a.pdf"));
     expect(box.uploads()).toEqual([]);
+    // Once: not under the file too.
     expect(box.says()).toEqual(["Pas d’espace personnel"]);
+    expect(box.by("role", "alert").map(nameOf)).toEqual([]);
     expect(box.ready()).toBe(false);
     await box.show({ space: MINE });
     await box.press("composer.addHere Mon espace");
@@ -860,8 +918,8 @@ describe("for another recipient", () => {
     await box.attach(IN_MESSAGE, file("a.pdf"), file("b.pdf"));
     await box.land(0);
     await box.show(elsewhere);
-    const notThere = "1 ocomposer.file.elsewhere Comptabilité";
-    expect(box.chips()).toEqual([`a.pdf${notThere}`, `b.pdf${notThere}`]);
+    const notThere = (name: string) => `${name}1 o${name}. composer.file.elsewhere Comptabilité`;
+    expect(box.chips()).toEqual(["a.pdf", "b.pdf"].map(notThere));
     expect(box.says()).toEqual(["composer.files.add 2 Comptabilité"]);
     expect(box.ready()).toBe(false);
     await box.key("Enter");
@@ -1144,6 +1202,13 @@ describe("what the box says", () => {
     ]);
     await box.land(0);
     expect(box.chips()[1]).toBe("a.pdf1 oa.pdf n’est pas lu.");
+    await box.attach(IN_MESSAGE, file("gros.pdf", 101));
+    expect(box.says()).toEqual([
+      "bilan.pdf n’est pas lu.",
+      "a.pdf n’est pas lu.",
+      "composer.files.remove 1",
+    ]);
+    expect(box.by("role", "alert").map(nameOf)).toEqual(["gros.pdf. composer.file.size 100 o"]);
     expect(box.by("alt", STORED.uri)).toHaveLength(1);
     await box.press("file.previewOf a.pdf");
     expect(opened).toEqual(["a.pdf"]);

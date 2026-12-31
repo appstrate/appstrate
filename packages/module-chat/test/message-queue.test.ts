@@ -27,19 +27,15 @@ describe("joinQueued", () => {
 });
 
 describe("flushDecision", () => {
-  const queued = { items: [{ text: "a" }], stopped: false };
+  const queued = { items: [{ text: "a" }], held: false };
 
   it("sends when the turn ends with a queue", () => {
     expect(flushDecision({ wasRunning: true, running: false, snapshot: queued })).toBe("send");
   });
 
-  it("holds when the user stopped the turn", () => {
+  it("holds what is held", () => {
     expect(
-      flushDecision({
-        wasRunning: true,
-        running: false,
-        snapshot: { ...queued, stopped: true },
-      }),
+      flushDecision({ wasRunning: true, running: false, snapshot: { ...queued, held: true } }),
     ).toBe("hold");
   });
 
@@ -50,7 +46,7 @@ describe("flushDecision", () => {
       flushDecision({
         wasRunning: true,
         running: false,
-        snapshot: { items: [], stopped: true },
+        snapshot: { items: [], held: true },
       }),
     ).toBe("none");
   });
@@ -79,15 +75,16 @@ describe("createMessageQueue", () => {
     expect(calls).toBe(1);
   });
 
-  it("take empties the queue and forgets a Stop; releaseStop keeps the items", () => {
+  it("holds its items until they are released, or taken", () => {
     const q = createMessageQueue();
     q.add("a");
-    q.markStopped();
-    q.releaseStop();
-    expect(q.getSnapshot()).toEqual({ items: [{ text: "a" }], stopped: false });
-    q.markStopped();
+    q.hold();
+    expect(q.getSnapshot()).toEqual({ items: [{ text: "a" }], held: true });
+    q.release();
+    expect(q.getSnapshot()).toEqual({ items: [{ text: "a" }], held: false });
+    q.hold();
     expect(q.take()).toEqual({ text: "a" });
-    expect(q.getSnapshot()).toEqual({ items: [], stopped: false });
+    expect(q.getSnapshot()).toEqual({ items: [], held: false });
     expect(q.take()).toBeUndefined();
   });
 

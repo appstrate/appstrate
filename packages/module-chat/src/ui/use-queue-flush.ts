@@ -11,9 +11,9 @@ export function sendQueued(aui: ReturnType<typeof useAui>, queue: MessageQueue) 
 }
 
 /**
- * Sends the queue when a turn ends (error included). A turn the user stopped
- * keeps its queue: the composer offers a manual send instead. Lives in `Thread`,
- * which outlives both composers (welcome and footer).
+ * Sends the queue when a turn ends (error included). Held, it stays: the composer
+ * offers a manual send instead. Lives in `Thread`, which outlives both composers
+ * (welcome and footer).
  */
 export function useQueueFlush(queue: MessageQueue) {
   const aui = useAui();
@@ -28,7 +28,6 @@ export function useQueueFlush(queue: MessageQueue) {
     const ended = wasRunning.current && !running;
     wasRunning.current = running;
     if (decision === "send") sendQueued(aui, queue);
-    // A Stop only holds the queue for the turn it stopped.
-    else if (ended) queue.releaseStop();
+    else if (ended) queue.release();
   }, [running, aui, queue]);
 }
