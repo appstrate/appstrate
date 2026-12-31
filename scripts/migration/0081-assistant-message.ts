@@ -36,7 +36,6 @@
 
 import { parseArgs } from "node:util";
 import { sql, type SQL } from "drizzle-orm";
-import { AGENT_MESSAGE_MAX_BYTES, REPORTED_MESSAGE_WEIGHT } from "@appstrate/core/agent-message";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 import { reasonOf } from "./lib/failure-reason.ts";
 import { table } from "./lib/report-table.ts";
@@ -62,21 +61,12 @@ export interface AssistantMessageReport {
   assistants: { orgId: string; id: string; settings: string[] }[];
   /** Assistants in neither form, which take no message: left as they are. */
   takeNone: number;
-  schedules: { texts: number; blank: number; stored: number; keepOther: number };
+  schedules: { texts: number; blank: number; stored: number };
   /** Every schedule of an assistant that lacks the message it requires. */
   silent: { orgId: string; id: string; enabled: boolean }[];
-  runs: {
-    total: number;
-    texts: number;
-    authored: number;
-    blank: number;
-    histories: number;
-    ofDeleted: number;
-    /** Over what a launch takes: run again, they are refused with `message_too_large`. */
-    tooLarge: number;
-  };
-  /** Runs whose history stays in their input, and the lines that are no message. */
-  keptHistories: { runs: number; lines: number };
+  runs: { total: number; texts: number; authored: number; histories: number };
+  /** Runs whose history stays in their input. */
+  keptHistories: number;
 }
 
 /** `null` when the conversion is behind this instance. */
@@ -90,12 +80,10 @@ export async function runAssistantMessage(options: {
   // The boot guard's own predicates: what it counts is exactly what this script changes.
   const { ASSISTANT_MESSAGE } =
     await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
-  const { definitions, schedules, runs, history, historyLine, required } = ASSISTANT_MESSAGE;
+  const { definitions, schedules, runs, history, required } = ASSISTANT_MESSAGE;
   out(await describeDatabaseTarget());
 
   const text = sql`(r.input -> 'message')`;
-  const lines = sql`jsonb_array_elements(CASE jsonb_typeof(r.input -> 'history')
-    WHEN 'array' THEN r.input -> 'history' END)`;
   const authored = sql`COALESCE('message' = ANY(r.authored_fields), false)`;
   const moved = sql`array_remove(ARRAY[
     CASE jsonb_typeof(${text}) WHEN 'string' THEN 'message' END,
@@ -113,39 +101,28 @@ export async function runAssistantMessage(options: {
       );
       if (!awaited) return;
 
-      const changedRuns = await row<AssistantMessageReport["runs"]>(sql`SELECT
-          count(*)::int AS total,
-          count(*) FILTER (WHERE said)::int AS texts,
-          count(*) FILTER (WHERE said AND authored)::int AS authored,
-          count(*) FILTER (WHERE NOT said AND has_text)::int AS blank,
-          count(*) FILTER (WHERE lines > 0)::int AS histories,
-          count(*) FILTER (WHERE of_deleted)::int AS "ofDeleted",
-          count(*) FILTER (WHERE bytes > ${AGENT_MESSAGE_MAX_BYTES}::int)::int AS "tooLarge"
-        FROM (SELECT ${says(text)} AS said, jsonb_typeof(${text}) = 'string' AS has_text,
-            ${authored} AS authored, told.lines,
-            COALESCE(octet_length(r.input ->> 'message'), 0) + told.bytes AS bytes,
-            NOT EXISTS (SELECT 1 FROM spaces s WHERE s.assistant_package_id = r.package_id)
-              AS of_deleted
-          FROM runs r
-          CROSS JOIN LATERAL (SELECT count(*) AS lines,
-              COALESCE(sum(octet_length(line ->> 'text') + ${REPORTED_MESSAGE_WEIGHT}::int), 0) AS bytes
-            FROM ${lines} line WHERE ${history}) told
-          WHERE ${runs}) changed`);
-      await tx.execute(sql`UPDATE runs r SET
-          message = CASE WHEN ${says(text)}
-            THEN jsonb_build_object('text', ${text}, 'files', '[]'::jsonb) END,
-          message_authored = CASE WHEN ${says(text)} THEN ${authored} END,
-          reported_history = CASE WHEN ${history} THEN (SELECT jsonb_agg(
-              jsonb_build_object('role', line -> 'role', 'content', line -> 'text') ORDER BY n)
-            FROM ${lines} WITH ORDINALITY told(line, n)) END,
-          input = NULLIF(r.input - ${moved}, '{}'),
-          authored_fields = CASE WHEN r.authored_fields IS NOT NULL THEN
-            ARRAY(SELECT field FROM unnest(r.authored_fields) WITH ORDINALITY given(field, n)
-              WHERE field <> ALL (${moved}) ORDER BY n) END
-        WHERE ${runs}`);
-      const keptHistories = await row<AssistantMessageReport["keptHistories"]>(sql`SELECT
-          count(*)::int AS runs,
-          COALESCE(sum((SELECT count(*) FROM ${lines} line WHERE NOT ${historyLine})), 0)::int AS lines
+      const changedRuns = await row<AssistantMessageReport["runs"]>(sql`WITH changed AS (
+          UPDATE runs r SET
+            message = CASE WHEN ${says(text)}
+              THEN jsonb_build_object('text', ${text}, 'files', '[]'::jsonb) END,
+            message_authored = CASE WHEN ${says(text)} THEN ${authored} END,
+            reported_history = CASE WHEN ${history} THEN (SELECT jsonb_agg(
+                jsonb_build_object('role', line -> 'role', 'content', line -> 'text') ORDER BY n)
+              FROM jsonb_array_elements(r.input -> 'history') WITH ORDINALITY told(line, n)) END,
+            input = NULLIF(r.input - ${moved}, '{}'),
+            authored_fields = CASE WHEN r.authored_fields IS NOT NULL THEN
+              ARRAY(SELECT field FROM unnest(r.authored_fields) WITH ORDINALITY given(field, n)
+                WHERE field <> ALL (${moved}) ORDER BY n) END
+          WHERE ${runs}
+          RETURNING r.message IS NOT NULL AS said, r.message_authored AS authored,
+            r.reported_history IS NOT NULL AS reported
+        )
+        SELECT count(*)::int AS total, count(*) FILTER (WHERE said)::int AS texts,
+          count(*) FILTER (WHERE authored)::int AS authored,
+          count(*) FILTER (WHERE reported)::int AS histories
+        FROM changed`);
+      const { keptHistories } = await row<{ keptHistories: number }>(sql`SELECT
+          count(*)::int AS "keptHistories"
         FROM runs r
         WHERE r.of_assistant AND r.message_session_id IS NULL AND r.input ? 'history'`);
 
@@ -164,12 +141,12 @@ export async function runAssistantMessage(options: {
         WHERE ps.package_id = given.id
           AND NOT COALESCE(ps.input ? 'message', false) AND ${says(sql`given.text`)}
         RETURNING ps.id`);
-      const texts = await rows<{ said: boolean; other: boolean }>(sql`UPDATE package_schedules ps
+      const texts = await rows<{ said: boolean }>(sql`UPDATE package_schedules ps
         SET updated_at = now(), input = ps.input - 'message',
           message = CASE WHEN ${says(sql`(ps.input -> 'message')`)}
             THEN jsonb_build_object('text', ps.input -> 'message') END
         WHERE ${schedules}
-        RETURNING ps.message IS NOT NULL AS said, ps.input <> '{}' AS other`);
+        RETURNING ps.message IS NOT NULL AS said`);
 
       const settings = await rows<{ id: string; level: string }>(sql`WITH space AS (
           UPDATE space_packages sp SET updated_at = now(), input_settings = jsonb_set(
@@ -228,7 +205,6 @@ export async function runAssistantMessage(options: {
           texts: texts.filter(({ said }) => said).length,
           blank: texts.filter(({ said }) => !said).length,
           stored: stored.length,
-          keepOther: texts.filter(({ other }) => other).length,
         },
         silent,
         runs: changedRuns,
@@ -261,17 +237,14 @@ const describe = (r: AssistantMessageReport): string[] => [
   ),
   `assistants: ${r.assistants.length} converted, ${r.takeNone} that take no message left as they are`,
   `schedules: ${r.schedules.texts} texts moved, ${r.schedules.stored} given the stored value, ` +
-    `${r.schedules.blank} blank texts dropped, ${r.schedules.keepOther} with other values, kept`,
+    `${r.schedules.blank} blank texts dropped`,
   ...table(
     ["organization", "schedule without a message", "state"],
     r.silent.map(({ orgId, id, enabled }) => [orgId, id, enabled ? "on, its runs fail" : "off"]),
   ),
-  `runs: ${r.runs.total} changed, ${r.runs.ofDeleted} of a deleted assistant`,
-  `  ${r.runs.texts} texts moved, ${r.runs.authored} written by the person; ` +
-    `${r.runs.blank} blank texts dropped; ${r.runs.histories} histories moved`,
-  `  ${r.runs.tooLarge} larger than a launch takes: moved whole, refused if run again`,
-  `runs whose history stays in their input: ${r.keptHistories.runs}, ` +
-    `for ${r.keptHistories.lines} lines that are no message`,
+  `runs: ${r.runs.total} changed, ${r.runs.texts} texts moved, ${r.runs.authored} written by the ` +
+    `person, ${r.runs.histories} histories moved`,
+  `runs whose history stays in their input: ${r.keptHistories}`,
 ];
 
 if (import.meta.main) {

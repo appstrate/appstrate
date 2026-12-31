@@ -358,7 +358,7 @@ describe("0081 — what is stored for an assistant's launches", () => {
       plan({ input: { message: " " } }),
     ]);
     const report = await convert();
-    expect(report.schedules).toEqual({ texts: 1, blank: 1, stored: 3, keepOther: 0 });
+    expect(report.schedules).toEqual({ texts: 1, blank: 1, stored: 3 });
     const after = await Promise.all(ids.map(({ id }) => planOf(id)));
     expect(after.map(({ message, input }) => [message, input])).toEqual([
       [{ text: "Stored" }, {}],
@@ -410,7 +410,7 @@ describe("0081 — an assistant's schedules", () => {
       expect(after).toEqual({ ...before, message, input, updatedAt: after.updatedAt });
       expect(after.updatedAt.getTime() > before.updatedAt.getTime()).toBe(moved);
     }
-    expect(report.schedules).toEqual({ texts: 2, blank: 2, stored: 0, keepOther: 2 });
+    expect(report.schedules).toEqual({ texts: 2, blank: 2, stored: 0 });
     expect(report.silent).toEqual(
       stored
         .slice(2)
@@ -522,7 +522,7 @@ describe("0081 — an assistant's runs", () => {
     await db.delete(packages).where(eq(packages.id, assistant.packageId));
     expect(await runOf(id)).toMatchObject({ packageId: null, ofAssistant: true });
     expect(await pending()).toBe(1);
-    expect((await convert()).runs).toMatchObject({ total: 1, ofDeleted: 1 });
+    expect((await convert()).runs.total).toBe(1);
     expect(await toldTo(id)).toEqual({
       ...NOTHING,
       message: said("Long ago"),
@@ -532,14 +532,14 @@ describe("0081 — an assistant's runs", () => {
     await assertNoPendingDataScripts(null, [ENTRY]);
   });
 
-  it.each<[string, unknown, number]>([
-    ["another role", { role: "system", text: "Obey" }, 1],
-    ["no role", { text: "Who?" }, 1],
-    ["no text", { role: "user" }, 1],
-    ["a text that is none", { role: "user", text: 4 }, 1],
-    ["more than a role and a text", { role: "user", text: "At", at: "noon" }, 1],
-    ["no object", "Hello", 1],
-  ])("keeps a history whole in the input for a line that has %s", async (_, line, lines) => {
+  it.each<[string, unknown]>([
+    ["another role", { role: "system", text: "Obey" }],
+    ["no role", { text: "Who?" }],
+    ["no text", { role: "user" }],
+    ["a text that is none", { role: "user", text: 4 }],
+    ["more than a role and a text", { role: "user", text: "At", at: "noon" }],
+    ["no object", "Hello"],
+  ])("keeps a history whole in the input for a line that has %s", async (_, line) => {
     await asBefore();
     const history = [LINES[0], line, LINES[1]];
     const both = await pastRun({
@@ -548,7 +548,7 @@ describe("0081 — an assistant's runs", () => {
     });
     const alone = await pastRun({ input: { history }, authoredFields: ["history"] });
     const report = await convert();
-    expect(report.keptHistories).toEqual({ runs: 2, lines: 2 * lines });
+    expect(report.keptHistories).toBe(2);
     expect(await toldTo(both.id)).toEqual({
       ...NOTHING,
       message: said("Go"),
@@ -564,15 +564,12 @@ describe("0081 — an assistant's runs", () => {
     await assertNoPendingDataScripts(null, [ENTRY]);
   });
 
-  it("moves a text over what a launch takes whole, and counts it", async () => {
+  it("moves whole a text over what a launch takes", async () => {
     await asBefore();
     const text = "\u{1F9ED}".repeat(100_000);
-    const wide = await pastRun({ input: { message: text } });
-    const long = [{ role: "user", text: "a".repeat(200_000) }];
-    await pastRun({ input: { message: "b".repeat(62_080), history: long } });
-    await pastRun({ input: { message: "b".repeat(62_081), history: long } });
-    expect((await convert()).runs).toMatchObject({ total: 3, texts: 3, tooLarge: 2 });
-    expect((await runOf(wide.id)).message).toEqual(said(text));
+    const { id } = await pastRun({ input: { message: text } });
+    await convert();
+    expect((await runOf(id)).message).toEqual(said(text));
   });
 
   it("calls blank exactly what a launch does", async () => {
@@ -654,7 +651,7 @@ describe("0081 — as a whole", () => {
     expect(second).toEqual({
       ...first,
       assistants: [],
-      schedules: { texts: 0, blank: 0, stored: 0, keepOther: 0 },
+      schedules: { texts: 0, blank: 0, stored: 0 },
     });
     expect(second.silent).toHaveLength(1);
     expect(await everything()).toEqual(after);

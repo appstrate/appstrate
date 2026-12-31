@@ -31,10 +31,6 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0080`](#0080-the-retired-api-integrations)                         | Retired integrations to their organizations  | Release after `beta.77`, after `0079`     | Yes               |
 | [`0081`](#0081-the-message-of-an-assistant)                          | An assistant's text becomes its message      | Release after `beta.77`, after `0080`     | Yes               |
 
-One script here has no number, since it changes nothing:
-[`required-file-fields`](#required-file-fields-what-a-required-file-will-refuse) reads a database before
-an upgrade.
-
 ## The upgrade floor
 
 The upgrade floor is `v1.0.0-beta.75` with its data scripts run. A deployment below it upgrades to
@@ -126,9 +122,9 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
 [the section above](#upgrading-to-v100-beta77) run in the same window: `0073` before step 2, then
 `0071`, `0074` and `0075` before `0076`.
 
-1. While the app still serves, list what the release will refuse for want of a file
-   ([`required-file-fields`](#required-file-fields-what-a-required-file-will-refuse)). Then stop the
-   app and `pg_dump` the database: drizzle `0140` is one-way.
+1. While the app still serves, list
+   [what a required file will refuse](#before-the-upgrade-what-a-required-file-will-refuse). Then stop
+   the app and `pg_dump` the database: drizzle `0140` is one-way.
 2. Migrate. `0140` refuses, changing nothing and saying what to do, while the database holds a
    `package_shares` row (script `0048`, at tag `v1.0.0-beta.75`), a model connection or organization
    model without `config_id` (script `0062`, same tag), a yanked package version, or a webhook delivery
@@ -999,7 +995,7 @@ Outside the chat, a build of `main` gave a personal assistant what it was told a
 
 The runs of a deleted assistant are converted too. A blank text is no message. A history that holds a
 line other than `{ role: user or assistant, text }` stays whole in the input, and the report counts
-these lines. An assistant whose owner removed or changed both fields takes no message: it is left as it
+these runs. An assistant whose owner removed or changed both fields takes no message: it is left as it
 is, with its schedules and runs, and counted. No other agent is touched, nor its versions, schedules or
 runs: their fields keep the text they hold, and they run as before.
 
@@ -1018,38 +1014,57 @@ that is on fails with `message_required`: its owner writes the message, or turns
 
 Rollback: restore the `pg_dump`. An older build reads none of the columns the script writes.
 
-## `required-file-fields`: what a required file will refuse
+## Before the upgrade: what a required file will refuse
 
-**Reads only, so run it before the upgrade, while the previous release serves** (an embedded database
-is the exception: [stop the platform](#embedded-database-tier-0-no-database_url)). The release refuses
-a launch that leaves a required file field without a file, where the one before started the agent
-without it (#2964).
+The release refuses a launch that leaves a required file field without a file, where
+`v1.0.0-beta.77` started the agent without it (#2964). This query only reads: run it on the database of
+`v1.0.0-beta.77`, before any migration, while the app serves (an embedded database is the exception:
+[stop the platform](#embedded-database-tier-0-no-database_url)).
 
-```sh
-bun scripts/migration/required-file-fields.ts
+```sql
+WITH definition AS (
+  SELECT id, org_id, ephemeral, 'draft' AS version, draft_manifest #> '{input,schema}' AS schema
+  FROM packages WHERE type = 'agent'
+  UNION ALL
+  SELECT p.id, p.org_id, false, v.version, v.manifest #> '{input,schema}'
+  FROM packages p JOIN package_versions v ON v.package_id = p.id WHERE p.type = 'agent'
+), required AS (
+  SELECT d.*, name, schema -> 'properties' -> name AS field
+  FROM definition d, jsonb_array_elements_text(
+    CASE jsonb_typeof(schema -> 'required') WHEN 'array' THEN schema -> 'required' END) name
+), file_field AS ( -- a `uri` that has a media type, alone or as the items of a list
+  SELECT id, org_id, ephemeral, version, name
+  FROM required, LATERAL (VALUES (field), (CASE
+    WHEN 'array' IN (field ->> 'type', field -> 'type' ->> 0)
+    THEN COALESCE(field -> 'items' -> 0, field -> 'items') END)) form(node)
+  WHERE node ->> 'format' = 'uri'
+    AND COALESCE(node -> 'contentMediaType', 'null') NOT IN ('null', 'false')
+)
+SELECT f.org_id, CASE WHEN f.ephemeral THEN 'inline runs' ELSE f.id END AS agent, f.version,
+  array_agg(DISTINCT f.name) AS required_files,
+  array_agg(DISTINCT s.id) FILTER (WHERE s.enabled) AS schedules_on,
+  array_agg(DISTINCT s.id) FILTER (WHERE NOT s.enabled) AS schedules_off,
+  count(DISTINCT r.id) AS runs_without_a_file
+FROM file_field f
+LEFT JOIN package_schedules s ON s.package_id = f.id
+LEFT JOIN runs r ON r.package_id = f.id AND r.version_ref = f.version
+  AND r.started_at >= now() - interval '90 days'
+  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(r.input -> f.name)
+    WHEN 'array' THEN r.input -> f.name ELSE jsonb_build_array(r.input -> f.name) END) file
+    WHERE file NOT IN ('null', '""'))
+GROUP BY 1, 2, 3 ORDER BY runs_without_a_file DESC, agent, version;
 ```
 
-It takes no option, writes nothing (its transaction is read-only) and reads the database as the release
-before left it, no migration applied. It prints, for the whole database:
+One row per definition, the draft or a published version, that requires a file:
 
-- each agent whose draft or a published version requires a file field, where, and the fields;
-- each schedule on one of them, with the version it names. It cannot give a file: its runs will fail
-  with the reason, and it stays on;
-- the runs of the last 90 days that continue no other, by agent and by door: how many, and how many
-  began without the file. These are the launches the release refuses.
+- `runs_without_a_file` counts its runs of the last 90 days that began without one: the launches the
+  release refuses. A run of a draft is judged on the draft as it is today; a run whose definition is
+  gone (a deleted agent or version, an inline run past its retention) is not counted.
+- The schedules are the agent's, whatever version each runs. A schedule cannot give a file: its runs
+  will fail with the reason, and it stays on.
 
-A run of a draft is judged on the draft as it is today. A run whose definition is gone (a deleted agent
-or version, an inline run past its retention) is counted apart. It prints no content of a run.
-
-What to do with the list: tell the owner of each agent whose runs began without the file. They publish
-a version where the field is optional when the agent can work without it, or their callers send the file.
-
-On `deploy/` it runs as any script ([Where each command runs](#where-each-command-runs)), with the
-environment of the application container, which still runs: leave out what the previous image baked, as
-[for `v1.0.0-beta.77`](#upgrading-to-v100-beta77), and name the release's own images.
-
-It reads every agent definition, and the runs of 90 days once: 200,000 runs and 200 agents, half of
-which require a file, took 0.3 s on PostgreSQL 17.
+Tell the owner of each agent listed. They publish a version where the field is optional when the agent
+can work without it, or their callers send the file.
 
 ## Drizzle `0132` to `0134` (no data script)
 

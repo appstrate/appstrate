@@ -264,7 +264,6 @@ export const ASSISTANT_MESSAGE = {
     + (SELECT count(*) FROM package_schedules ps WHERE ${ASSISTANT_SCHEDULES})
     + (SELECT count(*) FROM runs r WHERE ${ASSISTANT_RUNS}))::int`,
   history: HISTORY,
-  historyLine: HISTORY_LINE,
   required: MESSAGE_REQUIRED,
 };
 
