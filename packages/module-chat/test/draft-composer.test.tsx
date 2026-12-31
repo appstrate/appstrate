@@ -3,11 +3,11 @@
 /** The library's Lexical field over the page's drafts, mounted with what the composer gives it. */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { act, useEffect } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useAui } from "@assistant-ui/react";
 import { LexicalComposerInput } from "@assistant-ui/react-lexical";
-import { createEmptyHistoryState, registerHistory } from "@lexical/history";
+import { HistoryExtension } from "@lexical/history";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
   $getRoot,
@@ -17,6 +17,7 @@ import {
   KEY_ESCAPE_COMMAND,
   SKIP_DOM_SELECTION_TAG,
   UNDO_COMMAND,
+  configExtension,
   type LexicalCommand,
   type LexicalEditor,
 } from "lexical";
@@ -92,12 +93,13 @@ afterEach(async () => {
   expect(errors).toEqual([]);
 });
 
+/** The library's own undo, which it leaves out when it is loaded with no window. */
+const EXTENSIONS = [configExtension(HistoryExtension, { disabled: false })];
+
 function InField() {
   const [held] = useLexicalComposerContext();
   editor = held;
   field = useAui();
-  // The field's own undo, which the library leaves out when it is loaded with no window.
-  useEffect(() => registerHistory(held, createEmptyHistoryState(), 1000), [held]);
   return null;
 }
 function OnPage() {
@@ -124,6 +126,7 @@ const show = (at: string, { canCancel = false } = {}) =>
             submitMode="none"
             formatter={markdownDirectiveFormatter}
             directiveChip={ComposerDirectiveChip}
+            extensions={EXTENSIONS}
           >
             <KeepPlace />
             <InField />
@@ -283,6 +286,19 @@ describe("the field over a draft of the page", () => {
       () => composer.setQuote(undefined),
     ])
       expect(call).toThrow("the page's draft holds this");
+  });
+
+  it("undoes what the page writes later, and never the text it opened on", async () => {
+    for (const opened of ["", "bon", `à ${CHIP}`]) {
+      drafts.write(opened, opened, null);
+      await show(opened);
+      await act(async () => press(UNDO_COMMAND, undefined));
+      expect([drafts.get(opened).text, shown()]).toEqual([opened, opened]);
+      await act(async () => drafts.put(opened, { text: "suite" }));
+      expect(shown()).toBe(opened ? `${opened}\n\nsuite` : "suite");
+      await act(async () => press(UNDO_COMMAND, undefined));
+      expect([drafts.get(opened).text, shown()]).toEqual([opened, opened]);
+    }
   });
 
   it("never gives back another draft's text by undo", async () => {

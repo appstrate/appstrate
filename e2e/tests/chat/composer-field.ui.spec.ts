@@ -166,6 +166,8 @@ test("Escape closes the menu of an edited message, then its edit, and stops no r
   await button(page, "Modifier le message").click();
   const edit = page.getByRole("textbox", { name: "Votre message", exact: true });
   await expect(edit).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(edit).toHaveText("Bonjour");
   await composer(page).fill("Et ceci");
   await page.keyboard.press("Enter");
   await expect(button(page, "Arrêter")).toBeVisible();
@@ -200,6 +202,9 @@ test("undo never brings back what another conversation holds", async ({
   await page.keyboard.press("ControlOrMeta+z");
   await expect(composer(page)).toHaveText("");
   await page.getByRole("button", { name: /^Factures/ }).click();
+  await expect(composer(page)).toHaveText("à garder ici");
+  await composer(page).click();
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(composer(page)).toHaveText("à garder ici");
 });
 

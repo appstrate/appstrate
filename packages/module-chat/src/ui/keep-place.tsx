@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
@@ -9,6 +9,7 @@ import {
   $isElementNode,
   $isRangeSelection,
   $isTextNode,
+  HISTORY_MERGE_TAG,
   SKIP_DOM_SELECTION_TAG,
   type LexicalNode,
   type PointType,
@@ -49,12 +50,16 @@ function $caretTo(offset: number): void {
 
 /**
  * A child of the library's field. The library draws a text written from outside by filling the
- * field again: the caret goes to its end, and the focus to the field.
+ * field again: the caret goes to its end, the focus to the field, and undo empties a field that
+ * opened on a text.
  */
 export function KeepPlace() {
   const [editor] = useLexicalComposerContext();
   const text = useAuiState((s) => s.composer.text);
+  const opening = useRef(true);
   useEffect(() => {
+    const opens = opening.current;
+    opening.current = false;
     // What is on screen: the library's update of this same effect pass is not committed yet.
     const { shown, caret } = editor.getEditorState().read(() => {
       const selection = $getSelection();
@@ -66,13 +71,15 @@ export function KeepPlace() {
       };
     });
     if (shown === text) return;
-    const focused = editor.getRootElement() === document.activeElement;
+    // They join those of the library's update, which is committed with this one.
+    const tags = opens ? [HISTORY_MERGE_TAG] : [];
+    if (editor.getRootElement() !== document.activeElement) tags.push(SKIP_DOM_SELECTION_TAG);
     editor.update(
       () => {
         // In an empty field it stands before nothing: after what comes.
         if (shown && caret !== null && text.startsWith(shown.slice(0, caret))) $caretTo(caret);
       },
-      { tag: focused ? [] : SKIP_DOM_SELECTION_TAG },
+      { tag: tags },
     );
   }, [editor, text]);
   return null;
