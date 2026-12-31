@@ -12,7 +12,6 @@ import { zipSync } from "fflate";
 import { packages, packageVersions, runs } from "@appstrate/db/schema";
 import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
-import type { AgentManifest } from "../../../src/types/index.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import {
   authHeaders,
@@ -20,7 +19,6 @@ import {
   createTestOrg,
   type TestContext,
 } from "../../helpers/auth.ts";
-import { seedAskingTurn } from "../../helpers/conversation-fixtures.ts";
 import { db, truncateAll } from "../../helpers/db.ts";
 import { etagVersion, ifMatch } from "../../helpers/etag.ts";
 import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
@@ -31,7 +29,7 @@ import {
   scriptModel,
   seedScriptedModel,
 } from "../../helpers/scripted-model.ts";
-import { seedAgent, seedInlineAgent, seedPublishedVersion } from "../../helpers/seed.ts";
+import { seedAgent, seedPublishedVersion } from "../../helpers/seed.ts";
 
 const app = getTestApp();
 const ID = "@msgorg/writer";
@@ -321,20 +319,6 @@ describe("the members of an agent's interaction extension", () => {
         expect(errors[0]!.message).toContain(names);
       }
       expect((await validate({ message: { required: "yes" } })).status).toBe(400);
-    });
-
-    it("of an inline run bring nothing with an answer, which goes on with what it recorded", async () => {
-      const shadow = await seedInlineAgent({
-        orgId: ctx.orgId,
-        createdBy: ctx.user.id,
-        manifest: inline({ message: { require: true }, tone: "formal" }) as AgentManifest,
-        prompt: "Write.",
-      });
-      const asked = await seedAskingTurn(ctx, shadow);
-      const answered = await send("POST", `/api/runs/${asked.id}/answer`, {
-        answers: [{ choices: ["Monthly"] }],
-      });
-      expect(answered.status, await answered.text()).toBe(201);
     });
   });
 });

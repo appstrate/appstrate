@@ -218,8 +218,7 @@ describe("the message of a schedule", () => {
       const unsaid = {
         code: "message_required",
         param: "message",
-        // No `files`, which a schedule does not take.
-        detail: `Agent '${needing}' needs a message to start, with a text.`,
+        detail: `Agent '${needing}' needs a message to start.`,
       };
       for (const [agent, body, problem] of [
         [silent, { message: HELLO }, { code: "agent_takes_no_message", param: "message" }],

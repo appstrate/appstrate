@@ -234,7 +234,6 @@ const answeredBy = (runId: string, by: string) =>
 /** All that a launch which answers a run brings. */
 interface SentAnswer {
   message?: RecordedMessage | null;
-  input: Record<string, unknown> | null;
   /** The responses to the calls that run handed over, the one to its question among them. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
 }
@@ -242,38 +241,32 @@ interface SentAnswer {
 /**
  * Refuse, once a run that asked is held, a request that comes again and is not the first one: a
  * failure takes back neither the answer nor what came with it. Two are the same when they give the
- * same responses, the same message and the same parameters, whatever the options. A file is its name
- * and its address.
+ * same responses and the same message, whatever the options. A file is its name and its address.
  */
 export async function assertSameRequest(
   tx: Tx,
   scope: OrgScope,
   runId: string,
-  { message = null, input, openingEntries = [] }: SentAnswer,
+  { message = null, openingEntries = [] }: SentAnswer,
 ): Promise<void> {
   const [first] = await tx
-    .select({ id: runs.id, message: runs.message, input: runs.input })
+    .select({ id: runs.id, message: runs.message })
     .from(runs)
     .where(and(eq(runs.previousRunId, runId), eq(runs.orgId, scope.orgId)))
     .orderBy(asc(runs.startedAt), asc(runs.id))
     .limit(1);
   if (!first) return;
-  const request = (
-    entries: readonly TranscriptEntryBody[],
-    said: RecordedMessage | null,
-    parameters: unknown,
-  ) => ({
+  const request = (entries: readonly TranscriptEntryBody[], said: RecordedMessage | null) => ({
     // An outcome, whatever the words it was given to the model in.
     responses: entries.map((entry) => recordedOutcome(entry) ?? entry),
     text: said?.text,
     files: said?.files.map(({ name, uri }) => ({ name, uri })),
-    parameters,
   });
   const responses = await openingResponses(scope, first.id, openingEntries.length, tx);
   // As stored, both.
   const same = Bun.deepEquals(
-    request(responses, first.message, first.input),
-    toPgSafe(request(openingEntries, message, input)),
+    request(responses, first.message),
+    toPgSafe(request(openingEntries, message)),
   );
   if (!same) throw answeredBy(runId, first.id);
 }

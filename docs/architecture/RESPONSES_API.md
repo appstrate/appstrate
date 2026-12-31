@@ -46,8 +46,8 @@ credential bound to a space, an API key or an end user's token, needs no header;
     judges as at any launch. Any other text is refused (`agent_takes_no_message`).
 
   `messageRefusal` (`services/message-refusal.ts`) judges both, as for every door. This one only tells
-  it what it cannot send, `sendsFiles` and `sendsParameters`, and gives its refusals the `param` of its
-  own format: `input`.
+  it when it can send no parameter (`sendsParameters`), and gives its refusals the `param` of its own
+  format: `input`.
 
   The history is recorded on the run apart from the message (`runs.reported_history`) and shown to the
   model in the task, before the message, as what the application reports. It never gains authority: no

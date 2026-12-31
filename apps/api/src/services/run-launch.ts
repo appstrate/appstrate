@@ -7,7 +7,6 @@
  * is hosted elsewhere (`run-creation.ts`): neither comes here.
  */
 
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { prefixedId } from "@appstrate/db/ids";
@@ -17,7 +16,7 @@ import type { LoadedPackage } from "../types/index.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
 import type { ContextAuditInput } from "./audit.ts";
 import { runInlinePreflight } from "./inline-run-preflight.ts";
-import { assertPromptFilesCoveredByInput } from "./inline-run.ts";
+import { assertPromptFilesGiven } from "./inline-run.ts";
 import {
   deleteOrphanShadowPackage,
   insertShadowPackage,
@@ -176,7 +175,6 @@ export async function launchRun(
   const { launchedBy, clientTools, loopLimits, conversation, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
   if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
-  const inputSchema = agent.manifest.input?.schema;
 
   // Minted before the request is resolved: its files stream straight into the run's storage.
   const runId = prefixedId("run");
@@ -188,8 +186,7 @@ export async function launchRun(
     const consumedFileIds = resolved.consumedFiles?.map((file) => file.id);
     const givenBackFileIds = resolved.givenBackFiles?.map((file) => file.id);
     if (inline) {
-      const schema = inputSchema && asJSONSchemaObject(inputSchema);
-      assertPromptFilesCoveredByInput(agent.prompt, resolved.input, schema, [
+      assertPromptFilesGiven(agent.prompt, [
         ...(consumedFileIds ?? []),
         ...(givenBackFileIds ?? []),
       ]);
@@ -199,6 +196,8 @@ export async function launchRun(
     runWarnings = await prepareAndExecuteRun({
       ...recorded,
       ...launched,
+      ...resolved,
+      files: resolved.uploadedFiles,
       launchedBy,
       clientTools,
       loopLimits,
@@ -207,20 +206,8 @@ export async function launchRun(
       orgId,
       spaceId,
       actor,
-      message: resolved.message,
-      messageAuthored: resolved.messageAuthored,
-      reportedHistory: resolved.reportedHistory,
-      input: resolved.input ?? null,
-      authoredFields: resolved.authoredFields,
-      contextFiles: resolved.contextFiles,
-      files: resolved.uploadedFiles,
-      pendingFiles: resolved.pendingFiles,
       consumedFileIds,
       givenBackFileIds,
-      leftOutFiles: resolved.leftOutFiles,
-      continuation: resolved.continuation,
-      answer: resolved.answer,
-      openingEntries: resolved.openingEntries,
     });
   } catch (err) {
     await deleteRunWorkspace(runId);

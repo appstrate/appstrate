@@ -67,7 +67,7 @@ app, and each caller says whether the launch continues a run. Refused with `vali
 `input.<field>`, or with `agent_requires_parameters` when a message is sent and nobody can give the file.
 
 One function says every refusal, at every door (`messageRefusal`, `services/message-refusal.ts`): a door
-only tells it what it cannot send.
+only tells it when it can send no parameter.
 
 ## Who reads what
 

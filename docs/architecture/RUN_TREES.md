@@ -679,10 +679,9 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   (`run-abandon.ts`), which ends it `cancelled` under `QUESTION_ABANDONED`. A replay of the run that
   answered continues it again, and so does an application that sends the same request again
   (`assertSameRequest`), when its answer started a run that did not succeed and that nothing continues
-  (`AnswerDoor.resends`). Two requests are the same when they give the same results, the same answer,
-  the same message and the same parameters, whatever the options. A file is compared by its name and its
-  address. Any other is refused (`409 run_already_answered`): a failure takes nothing of the first one
-  back.
+  (`AnswerDoor.resends`). Two requests are the same when they give the same results, the same answer
+  and the same message, whatever the options. A file is compared by its name and its address. Any other
+  is refused (`409 run_already_answered`): a failure takes nothing of the first one back.
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
   it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
   good: once the message that answered is taken back, or deleted with its conversation, the run waits

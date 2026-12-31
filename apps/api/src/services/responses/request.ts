@@ -319,7 +319,6 @@ export function toAgentRequest(
     : {
         message: { text: message },
         reportedHistory: earlier,
-        sendsFiles: false,
         sendsParameters: false,
       };
 }

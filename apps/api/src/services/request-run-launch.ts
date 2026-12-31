@@ -108,7 +108,7 @@ interface RunRequestBody {
 
 /** What a launch asks of its agent, and what its door cannot send. */
 export type AskedOfAgent = Partial<
-  Pick<LaunchRequest, "message" | "reportedHistory" | "input" | "sendsFiles" | "sendsParameters">
+  Pick<LaunchRequest, "message" | "reportedHistory" | "input" | "sendsParameters">
 >;
 
 interface AgentRunLaunch {
@@ -212,7 +212,7 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     agent,
     version,
   );
-  const { message, input, reportedHistory, sendsFiles, sendsParameters }: AskedOfAgent = requestFor
+  const { message, input, reportedHistory, sendsParameters }: AskedOfAgent = requestFor
     ? requestFor(effectiveAgent)
     : body;
 
@@ -276,7 +276,6 @@ export async function launchAgentRun(c: Context<AppEnv>, launch: AgentRunLaunch)
     message,
     reportedHistory,
     input,
-    sendsFiles,
     sendsParameters,
     replayed,
     continuation,

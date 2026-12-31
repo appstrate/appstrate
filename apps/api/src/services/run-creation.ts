@@ -250,7 +250,6 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
       packageId: agent.id,
       actor,
       message,
-      messageAuthored: message ? false : null,
       input: runInput ?? null,
       apiKeyId,
       agentScope: agentDenorm.scope,

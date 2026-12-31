@@ -15,7 +15,7 @@ import { missingRequiredFields } from "@appstrate/core/input-resolution";
 import { ApiError } from "../lib/errors.ts";
 import { presentOrUndefined } from "../lib/launch-schemas.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
-import type { RequestedAgent } from "./request-resolution.ts";
+import type { LaunchRequest, RequestedAgent } from "./request-resolution.ts";
 
 const nameOf = ({ id }: RequestedAgent["agent"]): string =>
   isInlineShadowPackageId(id) ? "The inline agent" : `Agent '${id}'`;
@@ -32,14 +32,10 @@ function openFields(requested: RequestedAgent, kept: (field: JSONSchema7) => boo
   );
 }
 
-/** A door that takes no file, or no parameter, says so: no refusal then asks its caller for one. */
-export interface DoorLimits {
-  sendsFiles?: boolean | undefined;
-  sendsParameters?: boolean | undefined;
-}
-
-interface Said extends DoorLimits, Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
-  input?: Record<string, unknown> | undefined;
+interface Said
+  extends
+    Partial<Pick<LaunchRequest, "input" | "sendsParameters">>,
+    Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
   /** It goes on with a run, whose files the agent is given back. */
   continuesRun: boolean;
 }
@@ -52,7 +48,7 @@ interface Said extends DoorLimits, Omit<Parameters<typeof judgeMessage>[0], "dec
  */
 export function messageRefusal(
   requested: RequestedAgent,
-  { input, continuesRun, sendsFiles = true, sendsParameters = true, ...said }: Said,
+  { input, continuesRun, sendsParameters = true, ...said }: Said,
 ): ApiError | null {
   const declaration = readAgentMessage(requested.agent.manifest);
   const agent = nameOf(requested.agent);
@@ -97,9 +93,7 @@ export function messageRefusal(
         status: 400,
         code: "message_required",
         title: "Message Required",
-        detail:
-          `${agent} needs a message to start, with ` +
-          (declaration?.attachments && sendsFiles ? "a text, files or both." : "a text."),
+        detail: `${agent} needs a message to start.`,
         param: "message",
       });
     case "message_too_large":

@@ -1234,7 +1234,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
 
     it.each<[string, object | null, object, string, string | undefined]>([
       ["agent_takes_no_message", null, { message: { text: "Go" } }, "message", "`topic`"],
-      ["message_required", { required: true, attachments: true }, {}, "message", "with a text."],
+      ["message_required", { required: true, attachments: true }, {}, "message", "to start."],
       ["message_required", { required: true }, { message: { text: " " } }, "message", undefined],
       [
         "message_too_large",

@@ -402,7 +402,7 @@ describe("what the Responses API refuses", () => {
       for (const input of ["", " ", [...history, { role: "user" as const, content: "\n" }]]) {
         expect(await createOn(api.agent, input)).toEqual({
           code: "message_required",
-          message: `Agent '${api.agent}' needs a message to start, with a text.`,
+          message: `Agent '${api.agent}' needs a message to start.`,
         });
       }
     });

@@ -8,7 +8,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@appstrate/db/client";
 import { packages, runs } from "@appstrate/db/schema";
-import { readAgentMessage } from "@appstrate/core/agent-message";
 import {
   collectOverridableDependencyIds,
   parseManifestIntegrations,
@@ -16,8 +15,6 @@ import {
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import { canComposeInline } from "@appstrate/core/permissions";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
-import { asRecord } from "@appstrate/core/safe-json";
-import { AGENT_INTERACTION_META_KEY } from "@appstrate/core/validation";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
 import type { Actor } from "../lib/actor.ts";
 import { runNamed } from "../lib/db-helpers.ts";
@@ -62,11 +59,8 @@ export async function readAskedRun(scope: SpaceScope, runId: string) {
  * It takes no input, and a message as that one did.
  */
 export function continuedManifest(composed: Record<string, unknown>): Record<string, unknown> {
-  const { input: _taken, _meta, ...manifest } = composed;
-  const { [AGENT_INTERACTION_META_KEY]: _interaction, ...meta } = asRecord(_meta);
-  const message = readAgentMessage(composed);
-  if (message) meta[AGENT_INTERACTION_META_KEY] = { message };
-  return Object.keys(meta).length > 0 ? { ...manifest, _meta: meta } : manifest;
+  const { input: _taken, ...manifest } = composed;
+  return manifest;
 }
 
 /** The version a launch that answers `run` names: a system agent ships its definition, it has none. */

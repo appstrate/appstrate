@@ -303,7 +303,7 @@ describe("the message of a launch", () => {
           status: 400,
           code: "message_required",
           param: "message",
-          detail: `Agent '${agent}' needs a message to start, with a text.`,
+          detail: `Agent '${agent}' needs a message to start.`,
         });
       }
     });
@@ -528,16 +528,20 @@ describe("the message of a launch", () => {
       expect(recorded).toMatchObject({ message: run.message, messageAuthored: true });
     });
 
-    it("may bring the file its prompt names, which its text cannot", async () => {
+    it("may name in its prompt a file it is given, not one that a text holds alone", async () => {
       const uri = await storedFile();
-      const prompt = `Summarize ${uri}.`;
-      const by = (message: Record<string, unknown>) =>
-        postJson(ctx, "/api/runs/inline", inline(TAKES, { prompt, message }));
-      expect((await by({ files: [uri] })).status).toBe(201);
-      expect(await (await by({ text: uri })).json()).toMatchObject({
-        status: 400,
-        errors: [{ field: "prompt", code: "file_uri_in_prompt" }],
-      });
+      const takes = { message: { attachments: true }, properties: { document: FILE, note: TEXT } };
+      const by = (body: Record<string, unknown>) =>
+        postJson(ctx, "/api/runs/inline", inline(takes, { prompt: `Summarize ${uri}.`, ...body }));
+      for (const body of [{ message: { files: [uri] } }, { input: { document: uri } }]) {
+        expect((await by(body)).status).toBe(201);
+      }
+      for (const body of [{ message: { text: uri } }, { input: { note: uri } }]) {
+        expect(await (await by(body)).json()).toMatchObject({
+          status: 400,
+          errors: [{ field: "prompt", code: "file_uri_in_prompt" }],
+        });
+      }
     });
 
     it("is judged alike by its dry run, which reads no file", async () => {

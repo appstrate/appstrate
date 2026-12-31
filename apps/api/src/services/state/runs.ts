@@ -784,7 +784,7 @@ export interface CreateRunParams {
   packageId: string;
   actor: Actor | null;
   message?: RecordedMessage | null;
-  messageAuthored?: boolean | null;
+  messageAuthored?: boolean;
   reportedHistory?: readonly ReportedMessage[] | null;
   input: Record<string, unknown> | null;
   /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
@@ -1000,7 +1000,7 @@ async function holdContinuation(
     actor,
     launchOrigin,
     ...sent
-  }: Pick<CreateRunParams, "actor" | "launchOrigin" | "message" | "input" | "openingEntries">,
+  }: Pick<CreateRunParams, "actor" | "launchOrigin" | "message" | "openingEntries">,
   continuation: RunContinuation,
   chatSessionId: string | null,
 ): Promise<void> {
@@ -1189,7 +1189,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       status: "pending",
       toolCallCount: 0,
       message: params.message ?? null,
-      messageAuthored: params.messageAuthored ?? null,
+      messageAuthored: params.message ? (params.messageAuthored ?? false) : null,
       reportedHistory: params.reportedHistory ? [...params.reportedHistory] : null,
       input,
       authoredFields: params.authoredFields ?? null,

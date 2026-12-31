@@ -11,7 +11,7 @@ import {
   type RecordedMessage,
   type ReportedMessage,
 } from "@appstrate/core/agent-message";
-import { isFileUri, isUploadUri, parseFileUri } from "@appstrate/core/file-uri";
+import { isFileUri, isUploadUri } from "@appstrate/core/file-uri";
 import {
   asJSONSchemaObject,
   isFileField,
@@ -36,7 +36,7 @@ import {
 } from "../lib/errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
-import { answerRequired, messageRefusal, type DoorLimits } from "./message-refusal.ts";
+import { answerRequired, messageRefusal } from "./message-refusal.ts";
 import type { PackageSettingsInForce } from "./package-settings.ts";
 import type { ReplayedRun } from "./replayed-run.ts";
 import {
@@ -214,23 +214,6 @@ export function collectFileRefs(
   return refs;
 }
 
-/** The stored files `input` gives a run: an `appfile://` outside the file fields gives none. */
-export function collectMountedFileIds(
-  inputSchema: JSONSchemaObject | undefined,
-  input: unknown,
-): Set<string> {
-  const ids = new Set<string>();
-  if (!inputSchema || input === null || typeof input !== "object" || Array.isArray(input)) {
-    return ids;
-  }
-  for (const ref of collectFileRefs(inputSchema, input as Record<string, unknown>)) {
-    if (ref.kind !== "file") continue;
-    const id = parseFileUri(ref.uri);
-    if (id) ids.add(id);
-  }
-  return ids;
-}
-
 /** `input` with, in the place of each of `refs`, the address to record of the file it became. */
 function withAddresses(
   input: Record<string, unknown>,
@@ -245,11 +228,13 @@ function withAddresses(
   return recorded;
 }
 
-export interface LaunchRequest extends DoorLimits {
+export interface LaunchRequest {
   message?: LaunchMessage | undefined;
   /** What was said before, as the application that launches it reports it, oldest first. */
   reportedHistory?: readonly ReportedMessage[] | undefined;
   input: Record<string, unknown> | undefined;
+  /** False at a door that has no place for `input`: no refusal then asks its caller for one. */
+  sendsParameters?: boolean | undefined;
   /** The `appfile://` addresses of the files an inline run is given for context, once each. */
   contextFiles?: readonly string[] | undefined;
   /** The run it replays, whose message, history and input each stand for the one that is not sent. */
@@ -314,8 +299,8 @@ async function answerOf(
 export interface ResolvedRequest
   extends RequestFiles, Pick<LaunchRequest, "continuation" | "answer"> {
   message: RecordedMessage | null;
-  /** The person the run acts for wrote it from the dashboard; `null` without a message. */
-  messageAuthored: boolean | null;
+  /** The person the run acts for wrote it from the dashboard. */
+  messageAuthored: boolean;
   reportedHistory: readonly ReportedMessage[] | null;
   /** Its parameters, each file under the address to record; `undefined` when there are none. */
   input: Record<string, unknown> | undefined;
@@ -355,7 +340,6 @@ export async function resolveRequest(
     input,
     newRequest: !answers,
     continuesRun,
-    sendsFiles: request.sendsFiles,
     sendsParameters: request.sendsParameters,
   });
   if (refusal) throw refusal;
@@ -364,11 +348,7 @@ export async function resolveRequest(
   const inputSchema = agent.manifest.input?.schema;
   const overlay: InputOverlay = { origin: "input", values: input };
   const parameters: ResolvedParameters = answers
-    ? // None of its own; run again, those its record holds, as they are.
-      {
-        input: replayed?.input ?? {},
-        authoredFields: [...(replayed?.authoredFields ?? [])],
-      }
+    ? { input: {}, authoredFields: [] }
     : resolveParameters({ ...layers, inputSchema, overlay, replayed, continuesRun });
   if (parameters.errors) throw validationFailed(inputFieldErrors(parameters.errors));
 
@@ -388,7 +368,7 @@ export async function resolveRequest(
   return {
     ...files,
     message: message ? { text: message.text, files: attached } : null,
-    messageAuthored: message?.authored ?? null,
+    messageAuthored: !!message?.authored,
     reportedHistory: history.length > 0 ? history : null,
     // `{}` says no more than no input at all: one form for both in the record.
     input: Object.keys(recordedInput).length > 0 ? recordedInput : undefined,

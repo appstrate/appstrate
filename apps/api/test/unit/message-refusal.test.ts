@@ -109,15 +109,6 @@ describe("messageRefusal", () => {
     );
   });
 
-  it("asks for a message in the forms the agent and the door take", () => {
-    const NEEDS = "Agent '@acme/agent' needs a message to start, with";
-    const { agent } = requiring({}, { required: true, attachments: true });
-    expect(messageRefusal({ agent }, OPENS)?.message).toBe(`${NEEDS} a text, files or both.`);
-    expect(messageRefusal({ agent }, { ...OPENS, sendsFiles: false })?.message).toBe(
-      `${NEEDS} a text.`,
-    );
-  });
-
   it("refuses to start an agent that takes no message by a door that sends nothing else", () => {
     const silent = requiring({ topic: TEXT });
     const blank = { ...OPENS, message: { text: " " } };

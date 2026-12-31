@@ -109,7 +109,7 @@ export interface RunPipelineParams {
   payerUserId: string | null;
   message?: RecordedMessage | null;
   /** See `ResolvedRequest.messageAuthored`. */
-  messageAuthored?: boolean | null;
+  messageAuthored?: boolean;
   /** See `LaunchRequest.reportedHistory`. */
   reportedHistory?: readonly ReportedMessage[] | null;
   input?: Record<string, unknown> | null;

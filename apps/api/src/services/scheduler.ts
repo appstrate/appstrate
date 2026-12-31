@@ -404,12 +404,7 @@ export function resolveScheduledRequest(
 ) {
   const refusal = messageRefusal(
     { agent, settings },
-    {
-      message: message ?? undefined,
-      newRequest: true,
-      continuesRun: false,
-      sendsFiles: false,
-    },
+    { message: message ?? undefined, newRequest: true, continuesRun: false },
   );
   if (refusal) throw refusal;
   return resolveParameters({
@@ -690,7 +685,6 @@ export async function triggerScheduledRun(
         // A schedule never spends a personal credential: organization credentials only.
         payerUserId: null,
         message: message && { text: message.text, files: [] },
-        messageAuthored: message ? false : null,
         input: resolvedInput,
         modelIds: finalModelIds,
         generationConfig: packageSettings.generationConfig,

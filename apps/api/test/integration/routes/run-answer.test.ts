@@ -467,8 +467,7 @@ describe("a question a run asked", () => {
           ...inlineAgentManifest(),
           input: { schema: { type: "object", properties: { request: { type: "string" } } } },
           _meta: {
-            "dev.appstrate/interaction": { tone: "formal", message: {} },
-            "dev.appstrate/ui": { color: "blue" },
+            "dev.appstrate/interaction": { message: {} },
           },
         } as unknown as AgentManifest,
         prompt: "List the invoices.",
@@ -487,8 +486,7 @@ describe("a question a run asked", () => {
       expect({ input, _meta }).toEqual({
         input: undefined,
         _meta: {
-          "dev.appstrate/interaction": { message: { required: false, attachments: false } },
-          "dev.appstrate/ui": { color: "blue" },
+          "dev.appstrate/interaction": { message: {} },
         },
       });
 

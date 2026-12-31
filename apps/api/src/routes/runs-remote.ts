@@ -259,15 +259,9 @@ function assertNoPlatformFileRefs(
 /** The message its run records, judged as on every door that launches one. */
 function judgedMessage(
   requested: RequestedAgent,
-  { message, input }: Pick<z.infer<typeof CreateRemoteRunBodySchema>, "message" | "input">,
+  { message }: Pick<z.infer<typeof CreateRemoteRunBodySchema>, "message">,
 ): RecordedMessage | null {
-  const refusal = messageRefusal(requested, {
-    message,
-    input,
-    newRequest: true,
-    continuesRun: false,
-    sendsFiles: false,
-  });
+  const refusal = messageRefusal(requested, { message, newRequest: true, continuesRun: false });
   if (refusal) throw refusal;
   return message?.text && !isBlankMessage(message) ? { text: message.text, files: [] } : null;
 }
