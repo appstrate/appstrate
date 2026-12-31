@@ -326,7 +326,7 @@ export interface paths {
          *
          *     `values` are checked against the input schema of the definition the caller sees: the draft for a caller who may write the agent, else the latest published version. `required` is not checked, since an empty field is asked at launch. A key that matches no property of the schema is dropped.
          *
-         *     Locking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`.
+         *     Locking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`. `""`, `null` and a file list without a file are no value.
          *
          *     A locked field is also removed from the stored input of this agent's schedules in the space.
          */
@@ -8751,7 +8751,7 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
-            /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
+            /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`; `""`, `null` and a file list without a file are none) — otherwise the write is refused with 400 `locked_required_field_empty`. */
             locked_fields: string[];
         };
         AgentListItem: {
@@ -14421,7 +14421,7 @@ export interface operations {
                     values: {
                         [key: string]: unknown;
                     };
-                    /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
+                    /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`; `""`, `null` and a file list without a file are none) — otherwise the write is refused with 400 `locked_required_field_empty`. */
                     locked_fields: string[];
                 };
             };

@@ -86,7 +86,6 @@ export interface AgentLaunchView {
   /** The human name of the agent. */
   title: string;
   description: string;
-  /** The message the agent takes; `null`, none. */
   message: AgentMessageDeclaration | null;
   input: Partial<SchemaWrapper> & AgentInputSettings;
 }
@@ -113,7 +112,6 @@ const fileStep = (places: readonly string[], space: string | undefined): string 
 
 const code = (warningCode: string): string => `\`${warningCode}\``;
 
-/** How the request becomes the message of an agent that takes one. */
 function messageLines({ required, attachments }: AgentMessageDeclaration): string[] {
   const asked = required ? "ask for it, the agent does not start without one" : "send none";
   return [

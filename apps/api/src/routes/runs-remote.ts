@@ -126,7 +126,6 @@ async function assertSandboxEgressEnforceable(
  */
 const CONTEXT_SNAPSHOT_MAX_BYTES = 16 * 1024;
 
-/** Why the platform's files never reach a remote run. */
 const NOT_PROVISIONED =
   "the run executes on the caller's host, whose workspace the platform does not provision";
 
@@ -256,7 +255,6 @@ function assertNoPlatformFileRefs(
   }
 }
 
-/** The message its run records, judged as on every door that launches one. */
 function judgedMessage(
   requested: RequestedAgent,
   { message }: Pick<z.infer<typeof CreateRemoteRunBodySchema>, "message">,

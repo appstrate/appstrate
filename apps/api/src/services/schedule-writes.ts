@@ -479,7 +479,6 @@ export async function prepareScheduleUpdate(
     );
   }
 
-  // Who it acts for, then what it asks.
   assertMayGovern(c, selectedActor(data.actor), "name");
   const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : undefined;
   // `package_schedules_exactly_one_actor` guarantees exactly one of the two ids.

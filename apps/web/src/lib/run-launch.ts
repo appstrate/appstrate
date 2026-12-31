@@ -140,7 +140,6 @@ export function retryLaunch<L extends Pick<RunLaunch, "connectionOverrides">>(
   return { ...launch, connectionOverrides: Object.keys(picks).length > 0 ? picks : undefined };
 }
 
-/** What is said to the agent and, apart, its parameters: each is there for what it holds alone. */
 export type LaunchContent = Pick<RunLaunch, "message" | "input">;
 
 const launchContent = (
@@ -151,7 +150,6 @@ const launchContent = (
   ...(Object.keys(input).length > 0 ? { input } : {}),
 });
 
-/** What is written to an agent. */
 interface Said {
   text: string;
   files: readonly { uri: string }[];
@@ -167,7 +165,6 @@ function launchMessage({ text, files }: Said): LaunchMessage | undefined {
   };
 }
 
-/** What a message to an agent launches: what it says and, apart, the `parameters` that go with it. */
 export const launchFromMessage = (
   parameters: MessageParameters | null,
   message: Said,
@@ -175,14 +172,12 @@ export const launchFromMessage = (
 ): LaunchContent =>
   launchContent(launchMessage(message), parameters ? messageInputValues(parameters, given) : {});
 
-/** What a launch form sends: the message written in it, and the parameters it changes. */
 export const launchFromForm = (
   { wrapper, settings }: { wrapper: SchemaWrapper; settings: AgentInputSettings },
   { message, values }: { message: Said; values: Record<string, unknown> },
 ): LaunchContent =>
   launchContent(launchMessage(message), changedInputValues(wrapper, settings, values));
 
-/** What was said to `run`, for a form to say it again. */
 export function saidAgain(run: EnrichedRun): { text: string; files: StoredFile[] } {
   const said = runSaid(run);
   return {
@@ -208,7 +203,6 @@ export function changedFromRun(
 export const launchDraftKey = (packageId: string, spaceId: string | null) =>
   `launch:${packageId}:${spaceId}`;
 
-/** That of the message `runId` is launched again with. */
 export const rerunDraftKey = (runId: string) => `rerun:${runId}`;
 
 /** Whether `run` answered a question: launched again, it gives the same answer, never another. */

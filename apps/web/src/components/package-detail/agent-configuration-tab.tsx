@@ -23,12 +23,7 @@ import { usePackageDetail } from "../../hooks/use-packages";
 import { useSaveInputSettings } from "../../hooks/use-mutations";
 import { useSettingDraft } from "../../hooks/use-setting-draft";
 import { ManualSave } from "../settings/manual-save";
-import {
-  authorDefaults,
-  getOrderedKeys,
-  isFileField,
-  type SchemaWrapper,
-} from "@appstrate/core/form";
+import { authorDefaults, getOrderedKeys, type SchemaWrapper } from "@appstrate/core/form";
 import { missingRequiredFields } from "@appstrate/core/input-resolution";
 import {
   formatInputValue,
@@ -132,15 +127,15 @@ function InputSettingsSection({
 
   const defaults = authorDefaults(wrapper.schema);
   const keys = getOrderedKeys(wrapper.schema, wrapper.property_order);
-  // A required field locks with a value, a file for a file field (400 `locked_required_field_empty`).
-  const given = { ...defaults, ...inherited, ...values };
+  // Those a lock would leave with no value (400 `locked_required_field_empty`).
   const { open: missing } = missingRequiredFields(
-    { ...wrapper, locked_fields: [], in_force: { values: given, sources: {} } },
+    {
+      ...wrapper,
+      locked_fields: [],
+      in_force: { values: { ...inherited, ...values }, sources: {} },
+    },
     { continuesRun: false },
   );
-  const isLockable = (key: string) =>
-    !missing.includes(key) ||
-    (!isFileField(wrapper.schema.properties[key]) && given[key] !== undefined);
 
   const setFieldValue = (key: string, next: unknown) => {
     draft.set((previous) => {
@@ -181,7 +176,7 @@ function InputSettingsSection({
               pending,
             })}
             locked={atOrg ? undefined : locked.includes(key)}
-            lockable={isLockable(key)}
+            lockable={!missing.includes(key)}
             disabled={!canWrite || pending}
             labels={labels}
             upload={upload}

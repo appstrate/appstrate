@@ -245,10 +245,7 @@ export function missingRequiredFields(
   };
 }
 
-/**
- * The {@link missingRequiredFields} that take a file, for a run whose `input` is resolved and that
- * continues none.
- */
+/** Of a run that continues none, whose `input` is resolved. */
 export function missingFileFields(
   schema: JSONSchemaObject,
   input: Record<string, unknown>,

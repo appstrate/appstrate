@@ -358,7 +358,7 @@ describe("locking a space's input", () => {
     }
   });
 
-  it("needs a file in a file field, where any other keeps what its schema takes", () => {
+  it("needs a value in a required field, a file in a file field", () => {
     const file = { type: "string", format: "uri", contentMediaType: "text/csv" };
     const files = { type: "array", items: file };
     const offered = (field: object, city: unknown) =>
@@ -368,16 +368,16 @@ describe("locking a space's input", () => {
       })
         .match(LOCK)![0]
         .includes(' disabled=""');
-    for (const nothing of [[], [""], "", null]) {
-      expect([nothing, offered(files, nothing), offered(file, nothing)]).toEqual([
-        nothing,
-        false,
-        false,
-      ]);
+    for (const [field, nothing] of [
+      [{ type: "string" }, ["", null]],
+      [file, ["", null]],
+      [files, ["", null, [], [""]]],
+    ] as const) {
+      for (const city of nothing)
+        expect([field, city, offered(field, city)]).toEqual([field, city, false]);
     }
     expect(offered(files, ["", "upload://mars.csv"])).toBe(true);
     expect(offered(file, "upload://mars.csv")).toBe(true);
-    expect(offered({ type: "string" }, "")).toBe(true);
   });
 
   it("stays offered on a field already locked, to unlock it", () => {

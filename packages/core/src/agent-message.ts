@@ -53,7 +53,6 @@ export function findInvalidInteractionMeta(
     }));
 }
 
-/** A member of the extension, or of its `message`, that this version does not read. */
 export interface UnknownInteractionMember {
   path: string[];
   value: unknown;

@@ -289,7 +289,6 @@ async function planStart(
   return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo };
 }
 
-/** What an agent is launched with: the message it takes and its input, as its space sets it. */
 interface AgentTakes {
   message: AgentMessageDeclaration | null;
   input: AgentLaunchInput;
@@ -343,10 +342,8 @@ const messageOf = (text: string | undefined, files: AttachedFiles): LaunchMessag
 });
 
 /**
- * The launch of an inline run that goes on from another, composed as that one was. What the message
- * says is the run's message when it takes one, under the same prompt, else its prompt; the files go
- * with it, read beside the prompt when its message takes none. What it took as input the exchange
- * holds. An answer the user reads as it is is a text: no `output` schema then.
+ * The launch of an inline run that goes on from another, composed as that one was. What it took as
+ * input the exchange holds. An answer the user reads as it is is a text: no `output` schema then.
  */
 function inlineLaunch(
   { inlineRunModel }: RunToolsContext,
@@ -373,10 +370,7 @@ function inlineLaunch(
   };
 }
 
-/**
- * The refusal of an agent whose parameters lack a value, if they do: this tool sends none, and only
- * goes on with a run.
- */
+/** This tool sends no parameters, and only goes on with a run. */
 function parametersRefusal(input: AgentLaunchInput, withStartRun: Payload): Payload | undefined {
   const { open, locked } = missingRequiredFields(input, { continuesRun: true });
   const named = (fields: string[]) => fields.map((name) => `\`${name}\``).join(", ");
@@ -548,7 +542,8 @@ async function planContinue(
         kind: "answer",
         previous_response_id: run.id,
         answer: reply,
-        ...(files.length > 0 ? { message: messageOf(undefined, files) } : {}),
+        // Without an `answer`, what was written is the reply itself.
+        message: messageOf(answer && written, files),
         ...picked,
       },
       at,

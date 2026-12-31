@@ -159,7 +159,7 @@ const CONNECTION_PINNED_KEYS: Record<string, string> = {
 };
 
 /** Where a launch names its files: not found there, one is gone or is not its reader's. */
-const LAUNCH_FILES = /^(message\.files$|input\.|context_files$)/;
+const LAUNCH_FILES = /^(message\.files$|input\.)/;
 
 /** The translated sentence for a failure, or `null` when it carries no code this SPA knows. */
 function translated(err: unknown): string | null {

@@ -36,15 +36,13 @@ interface Said
   extends
     Partial<Pick<LaunchRequest, "input" | "sendsParameters">>,
     Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
-  /** It goes on with a run, whose files the agent is given back. */
   continuesRun: boolean;
 }
 
 /**
- * Why an agent cannot be given what a launch says, if it cannot. One that takes no message is not
- * started by a door that sends nothing else, even a blank one. A required parameter without a value
- * is refused here when this launch could not give it: one its caller can still send is refused with
- * the rest of the parameters.
+ * An agent that takes no message is not started by a door that sends nothing else, even a blank
+ * one. A required parameter without a value is refused here when this launch could not give it: one
+ * its caller can still send is refused with the rest of the parameters.
  */
 export function messageRefusal(
   requested: RequestedAgent,

@@ -231,7 +231,6 @@ const answeredBy = (runId: string, by: string) =>
     { answered_by_run_id: by },
   );
 
-/** All that a launch which answers a run brings. */
 interface SentAnswer {
   message?: RecordedMessage | null;
   /** The responses to the calls that run handed over, the one to its question among them. */

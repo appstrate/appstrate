@@ -356,6 +356,15 @@ describe("0081 — what is stored for an assistant's launches", () => {
     expect(org!.inputValues).toEqual({ tone: "warm" });
   });
 
+  it("stays as it is at a level that holds neither field", async () => {
+    await asBefore();
+    await settle({ tone: "dry" }, ["tone"], { tone: "warm" });
+    const levels = async () => (await everything()).slice(2, 4);
+    const before = await levels();
+    expect((await convert()).assistants[0]!.settings).toEqual([]);
+    expect(await levels()).toEqual(before);
+  });
+
   it("says what a schedule without a text of its own was sent", async () => {
     await asBefore();
     await settle({ message: "Stored" }, ["message"], { message: "Of the organization" });

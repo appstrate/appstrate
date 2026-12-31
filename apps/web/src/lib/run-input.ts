@@ -4,7 +4,6 @@ import type { AgentDetail } from "@appstrate/shared-types";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
 import { hasInputFields } from "./agent-input";
 
-/** Whether « Lancer » asks for something first: a message, or a parameter. */
 export const hasLaunchForm = (agent: Pick<AgentDetail, "message" | "input">): boolean =>
   !!agent.message || hasInputFields(agent.input);
 

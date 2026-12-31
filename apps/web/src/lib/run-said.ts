@@ -24,7 +24,6 @@ export interface FieldFiles {
   inlineNames: string[];
 }
 
-/** The files `run` was given in its input, by field, then for context. */
 function fieldFiles(run: Pick<EnrichedRun, "input" | "context_files">): FieldFiles[] {
   const input = asRecord(run.input);
   // A parameter may bear that name too.

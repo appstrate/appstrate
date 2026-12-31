@@ -942,6 +942,54 @@ describe("a question of an agent the assistant launched", () => {
       expect(await launched()).toHaveLength(1);
     });
 
+    /** A question of an agent whose message takes `takes`, which the model then answers with `over`. */
+    async function askedBy(
+      kind: string,
+      name: string,
+      takes: { attachments?: boolean } | null,
+      over: Record<string, unknown>,
+    ) {
+      if (kind === "saved") await seedServedAgent(ctx, name, { ...ASKS, message: takes });
+      const _meta = takes && { "dev.appstrate/interaction": { message: takes } };
+      const models = converse(
+        [PERIOD],
+        kind === "saved"
+          ? start("user", { name, message: undefined })
+          : inline("Fais le bilan", { display_name: name, ...(_meta ? { _meta } : {}) }),
+        goOn({ agent: name, ...over }),
+      );
+      await chat.say(id, "fais le bilan");
+      return models;
+    }
+
+    it.each(["saved", "inline"])(
+      "is given what the model wrote in `message` beside its `answer`, or neither, agent %s",
+      async (kind) => {
+        const both = { answer: "par mois", message: "Garde la mise en page de mai." };
+        const sent = async () => {
+          const file = { name: "releve.txt", text: "x" };
+          await chat.open(id, { message: (await fileMessage(ctx, "voici", file)).message });
+        };
+        const { agent } = await askedBy(kind, "lecteur", { attachments: true }, both);
+        await sent();
+        const [asking, answering] = await ofChat();
+        expect(answering).toMatchObject({
+          previousRunId: asking!.id,
+          status: "success",
+          message: { text: both.message, files: [{ name: "releve.txt" }] },
+        });
+        expect(readByAgent(agent)).toEndWith("Written: par mois");
+        expect(textOf(agent.at(-1)!.messages.at(-1))).toContain(both.message);
+
+        const { assistant } = await askedBy(kind, "muet", null, both);
+        await sent();
+        expect((await ofChat()).slice(2)).toMatchObject([{ status: "input_required" }]);
+        const told = textOf(assistant.at(-1)!.messages.at(-1));
+        expect(told).toContain("agent_takes_no_message");
+        expect(told).toContain("Answer it by a reply alone");
+      },
+    );
+
     it.each(["saved", "inline"])(
       "is given the model's `answer`, with the files of the message when it takes some, agent %s",
       async (kind) => {
@@ -951,16 +999,7 @@ describe("a question of an agent the assistant launched", () => {
           ["texte", {}, "the agent's message takes a text only"],
           ["muet", null, "the agent takes no message"],
         ] as const) {
-          if (kind === "saved") await seedServedAgent(ctx, name, { ...ASKS, message: takes });
-          const _meta = takes && { "dev.appstrate/interaction": { message: takes } };
-          const { agent } = converse(
-            [PERIOD],
-            kind === "saved"
-              ? start("user", { name, message: undefined })
-              : inline("Fais le bilan", { display_name: name, ...(_meta ? { _meta } : {}) }),
-            goOn({ agent: name, answer: "par mois" }),
-          );
-          await chat.say(id, "fais le bilan");
+          const { agent } = await askedBy(kind, name, takes, { answer: "par mois" });
           const { message } = await fileMessage(ctx, "par mois, voici le relevé", {
             name: "releve.txt",
             text: "x",

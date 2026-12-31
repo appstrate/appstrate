@@ -40,7 +40,6 @@ export function presentOrUndefined<T extends object>(value: T | undefined): T | 
   return value && Object.keys(value).length > 0 ? value : undefined;
 }
 
-/** What is said to the agent, its text made storable. */
 export const runMessageSchema = launchMessageSchema.extend({
   text: z.string().overwrite(toPgSafe).optional(),
 });

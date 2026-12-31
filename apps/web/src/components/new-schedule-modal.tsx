@@ -10,13 +10,13 @@ import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import { isBlankMessage } from "@appstrate/core/agent-message";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
 import { Field, FieldDescription, FieldGroup } from "@appstrate/ui/components/field";
 import { FormItem } from "@/components/app-ui/form-item";
 import { Input } from "@appstrate/ui/components/input";
 import { Label } from "@appstrate/ui/components/label";
-import { isWritten } from "@appstrate/ui/composer/drafts";
 import { OptionSelect } from "@/components/app-ui/option-select";
 import { Modal } from "./modal";
 import { ActorSelect } from "./actor-select";
@@ -148,7 +148,6 @@ function NewScheduleForm({
 interface ScheduleFieldsProps {
   agentId: string;
   agentName: string;
-  /** The text of its message. */
   message: string;
   onMessageChange: (next: string) => void;
   onCreated: (schedule: ScheduleWireDto) => void;
@@ -208,7 +207,7 @@ export function ScheduleFieldsReady({
   const firedIntegrations = fired.data?.dependencies.integrations;
   // An agent never published: as the draft the form is read from declares it.
   const takes = fired.data ? fired.data.message : deps.message;
-  const written = isWritten({ text: message, files: [] });
+  const written = !isBlankMessage({ text: message });
   const picks = overrides.connection_overrides ?? {};
   // The connections shared in the space, which a schedule run as another member may name.
   const readiness = useAgentConnectionReadiness(runsAsViewer ? undefined : agentId, firedVersion);

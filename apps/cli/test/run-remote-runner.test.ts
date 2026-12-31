@@ -1051,13 +1051,13 @@ describe("runRemote — attached files", () => {
   });
 
   for (const route of ["POST /api/uploads", `PUT ${STORAGE}`]) {
-    for (const { name, refusal, waits } of [
-      { name: "refused without a time to come back, at once", refusal: tooMany(), waits: false },
-      { name: "delayed too many times in a row", refusal: tooMany("0.01"), waits: true },
+    for (const { name, refusal, tries } of [
+      { name: "refused without a time to come back, at once", refusal: tooMany(), tries: 1 },
+      { name: "delayed too many times in a row", refusal: tooMany("0.01"), tries: 5 },
       {
         name: "refused by an instance that is stopping, at once",
         refusal: { ...tooMany("0.01"), status: 503 },
-        waits: false,
+        tries: 1,
       },
     ]) {
       it(`does not launch on a file ${name}: ${route}`, async () => {
@@ -1072,8 +1072,7 @@ describe("runRemote — attached files", () => {
           ),
           hint: "Too many requests. Please try again shortly.",
         });
-        const tries = sent(calls).filter((call, _, all) => call === all.at(-1)).length;
-        expect(tries > 1).toBe(waits);
+        expect(sent(calls).filter((call, _, all) => call === all.at(-1))).toHaveLength(tries);
         expect(writers.stderr).toHaveLength(tries - 1);
         expect(launches(calls)).toEqual([]);
       });

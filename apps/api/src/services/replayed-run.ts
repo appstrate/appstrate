@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The run a launch request replays (`rerun_from`). */
-
 import type { Context } from "hono";
 import type { RecordedMessage, ReportedMessage } from "@appstrate/core/agent-message";
 import type { QuestionOutcome } from "@appstrate/core/question";

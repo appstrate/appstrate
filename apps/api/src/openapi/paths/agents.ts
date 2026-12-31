@@ -373,7 +373,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Save agent input settings",
       description:
-        "Stores the input values and field locks of the agent for this space. Requires `agents:configure`. Both members replace what was stored.\n\n`values` are checked against the input schema of the definition the caller sees: the draft for a caller who may write the agent, else the latest published version. `required` is not checked, since an empty field is asked at launch. A key that matches no property of the schema is dropped.\n\nLocking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`.\n\nA locked field is also removed from the stored input of this agent's schedules in the space.",
+        'Stores the input values and field locks of the agent for this space. Requires `agents:configure`. Both members replace what was stored.\n\n`values` are checked against the input schema of the definition the caller sees: the draft for a caller who may write the agent, else the latest published version. `required` is not checked, since an empty field is asked at launch. A key that matches no property of the schema is dropped.\n\nLocking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`. `""`, `null` and a file list without a file are no value.\n\nA locked field is also removed from the stored input of this agent\'s schedules in the space.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

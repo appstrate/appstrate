@@ -8,9 +8,6 @@ import { invalidRequest, validationFailed } from "../lib/errors.ts";
 /**
  * Refuses an inline run whose model-authored `prompt` names `appfile://` files the run is not
  * given: an address in a text mounts nothing, and the run would silently see no file.
- *
- * `given`: the stored files the request names (in a file field, with its message, for its context),
- * and those it is given back from the run it continues.
  */
 export function assertPromptFilesGiven(prompt: string, given: readonly string[]): void {
   const missing = extractFileIdsFromText(prompt).filter((id) => !given.includes(id));

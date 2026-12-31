@@ -167,11 +167,9 @@ function parametersOf(input: MessageInput, continuesRun: boolean): MessageParame
 export const messageParameters = (input: MessageInput): MessageParameters =>
   parametersOf(input, true);
 
-/** Of a first message to an agent. */
 export const firstMessageParameters = (input: MessageInput): MessageParameters =>
   parametersOf(input, false);
 
-/** What the next message to an agent may hold. */
 export interface MessageTakes {
   /** `null`: the agent takes no message, which the launch says. */
   message: AgentMessageDeclaration | null;
@@ -179,7 +177,6 @@ export interface MessageTakes {
   parameters: MessageParameters | null;
 }
 
-/** Where the files of a message may go: with the message itself, and to each file field. */
 export const filePlaces = ({ message, parameters }: MessageTakes): FilePlace[] => [
   ...(message?.attachments
     ? [{ id: null, limits: { multiple: true, maxSize: UPLOAD_MAX_BYTES } } as const]

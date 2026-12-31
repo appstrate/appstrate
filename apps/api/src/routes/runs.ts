@@ -103,7 +103,7 @@ const agentConversationIdSchema = z
  * malformed body becomes `{}` — a 201 for a run executing with parameters nobody
  * asked for. That is the failure `assertFieldsUnlocked` states as a rule
  * (`@appstrate/core/input-resolution`). `POST /runs/remote` and the schedule
- * bodies (`routes/schedules.ts`) are `.strict()` too: the four launch surfaces
+ * bodies (`services/schedule-writes.ts`) are `.strict()` too: the four launch surfaces
  * agree.
  *
  * Deep semantics stay downstream in `launchAgentRun` (does the agent declare

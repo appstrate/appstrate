@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * What a launch asks, resolved: the parameters, for every origin of a run ({@link resolveParameters}),
- * and the whole request of a run hosted here for a caller ({@link resolveRequest}).
- */
+/** What a launch asks, resolved: its parameters for any run, all of it for one hosted here. */
 
 import {
   isBlankMessage,
@@ -56,7 +53,6 @@ import type { FileOrigin } from "./run-launcher/types.ts";
 import { openingResponse, questionOf } from "./run-question.ts";
 import { validateInput } from "./schema.ts";
 
-/** What the parameters of a launch resolve through, beside what the launch gives. */
 export interface ParameterLayers {
   /** The manifest's `input.schema`; without one any value is taken, and none names a file. */
   inputSchema: unknown;
@@ -74,7 +70,6 @@ type SchemaErrors = SchemaValidationResult["errors"];
 type ResolvedParameters =
   | {
       input: Record<string, unknown>;
-      /** The fields of `input` that are the caller's own. */
       authoredFields: string[];
       errors?: undefined;
     }
@@ -90,10 +85,7 @@ function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
   });
 }
 
-/**
- * The parameters a run executes with, or the errors of its schema, which each origin answers its own
- * way. What a file field names is not judged here: {@link collectFileRefs}.
- */
+/** What a file field names is not judged here, but by {@link collectFileRefs}. */
 export function resolveParameters({
   inputSchema,
   settings,
@@ -142,7 +134,6 @@ export function resolveParameters({
   return { input, authoredFields };
 }
 
-/** {@link resolveParameters}' errors, as the 400 of a door that takes the parameters as `input`. */
 export function inputFieldErrors(errors: SchemaErrors): ValidationFieldError[] {
   return errors.map(({ field, message }) => ({
     field: field ? `input.${field}` : "input",
@@ -247,7 +238,6 @@ export interface LaunchRequest {
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
 }
 
-/** The message a caller sends: a blank one is none. */
 export const sentMessage = (message: LaunchMessage | undefined): LaunchMessage | undefined =>
   message && !isBlankMessage(message) ? message : undefined;
 
@@ -263,10 +253,7 @@ function messageOf({ message, replayed, fromDashboard }: LaunchRequest) {
 const refsOf = (kind: "message" | "context", uris: readonly string[] = []): RequestFileRef[] =>
   uris.map((uri, index) => toFileRef({ origin: { kind }, index }, uri));
 
-/**
- * Whether a launch answers the run it continues or makes a new request, told by what that run waits
- * for and never by the caller; `response`: what it opens on for the question that run asked.
- */
+/** Whether a launch answers is told by what the run it continues waits for, never by the caller. */
 async function answerOf(
   orgId: string,
   requested: RequestedAgent,
@@ -304,10 +291,7 @@ export interface ResolvedRequest
   openingEntries: TranscriptEntryBody[];
 }
 
-/**
- * Resolve what `request` brings run `runId`, its files streamed into the run's storage. The message
- * and the parameters are judged apart, before any file is read; a refusal leaves nothing behind.
- */
+/** Message and parameters are judged before any file is read; a refusal leaves nothing behind. */
 export async function resolveRequest(
   caller: RunInputCaller,
   request: LaunchRequest,

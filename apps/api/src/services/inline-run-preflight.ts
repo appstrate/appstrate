@@ -89,7 +89,6 @@ export async function runInlinePreflight(params: {
   actor: Actor;
   body: InlineRunBody;
   mode?: Mode;
-  /** The conversation the run joins. */
   continuation?: RunContinuation | undefined;
   /** The transport must authorize caller-selected sources before readiness reads their metadata. */
   authorizeDependencies: (manifest: AgentManifest) => Promise<void>;

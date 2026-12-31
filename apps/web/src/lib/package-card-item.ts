@@ -39,7 +39,6 @@ export interface CardItem {
   meta?: ReactNode;
 }
 
-/** Whether an agent is made to be talked to: people may say something to it. */
 export const isConversationAgent = (agent: Pick<AgentListItem, "message">): boolean =>
   !!agent.message;
 

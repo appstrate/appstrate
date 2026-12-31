@@ -295,7 +295,6 @@ export function readInput(
   return { results, message: said.map(({ content }) => content).join("\n\n"), earlier };
 }
 
-/** The JSON object `text` holds, if it holds one, read as the `input` of a launch. */
 function readParameters(text: string): Record<string, unknown> | undefined {
   try {
     return runInputSchema.safeParse(JSON.parse(text)).data;
@@ -304,10 +303,7 @@ function readParameters(text: string): Record<string, unknown> | undefined {
   }
 }
 
-/**
- * What `agent` is asked by a conversation that ends on `message`. What it declares decides, never the
- * text: an agent that takes a message is given it as it is, any other the parameters it holds.
- */
+/** What the agent declares decides, never the text, whether it is given a message or parameters. */
 export function toAgentRequest(
   agent: LoadedPackage,
   { message, earlier }: ConversationInput,

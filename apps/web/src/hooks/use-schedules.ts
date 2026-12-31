@@ -194,7 +194,6 @@ export function useDeleteSchedule() {
 interface ScheduleFormDeps {
   /** Which definition all of it is read from. */
   version: string | undefined;
-  /** The message the agent takes; `null` for none. */
   message: AgentDetail["message"];
   /** Full input wrapper (schema + ui_hints + …) for `<SchemaForm>`; also carries the stored layers as a launch reads them (`launchInput`: `values` + `locked_fields`). */
   inputWrapper: AgentDetail["input"];

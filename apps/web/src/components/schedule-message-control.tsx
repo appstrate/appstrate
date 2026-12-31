@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useTranslation } from "react-i18next";
-import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
+import { isBlankMessage, type AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { FieldDescription } from "@appstrate/ui/components/field";
 import { Textarea } from "@appstrate/ui/components/textarea";
-import { isWritten } from "@appstrate/ui/composer/drafts";
 import { FormItem } from "@/components/app-ui/form-item";
 
 /** What each run of a schedule is told, over the agent's parameters: a text, never a file. */
@@ -22,7 +21,7 @@ export function ScheduleMessageControl({
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const label = t("run.message.label", { agent: agentName });
-  const missing = takes?.required && !isWritten({ text, files: [] });
+  const missing = takes?.required && isBlankMessage({ text });
   return (
     <div className="flex flex-col gap-2">
       <FormItem

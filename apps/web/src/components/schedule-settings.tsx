@@ -14,12 +14,11 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowRight, Lock, Pause, Play, Trash2, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
+import { isBlankMessage, type AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { EnrichedSchedule } from "@appstrate/shared-types";
 import { ApiError } from "../api/errors";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
-import { isWritten } from "@appstrate/ui/composer/drafts";
 import { PageActionsMenu } from "./page-actions-menu";
 import { toastScheduleConnectionChoice } from "../lib/mutation-error";
 import { SettingsHeading } from "./settings/settings-heading";
@@ -400,9 +399,7 @@ function ScheduleSettingsPanel({
 interface BodyProps extends SectionProps {
   formDeps: ReturnType<typeof useScheduleFormDeps>;
   facts: ReturnType<typeof useFiredFacts>;
-  /** The text of its message, as edited. */
   message: string;
-  /** The message the fires' version takes. */
   takes: AgentMessageDeclaration | null;
   refusal: Refusal | null;
 }
@@ -544,7 +541,7 @@ function InputsSection({
   if (deps.hasFileInputs) {
     return <p className="text-muted-foreground text-sm">{t("schedule.fileInputBlocked")}</p>;
   }
-  const messageShown = takes !== null || isWritten({ text: message, files: [] });
+  const messageShown = takes !== null || !isBlankMessage({ text: message });
   if (!messageShown && !hasInputFields(wrapper)) {
     return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
   }

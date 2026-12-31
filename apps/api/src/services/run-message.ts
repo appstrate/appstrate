@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Whether an agent can be written to, and whether the caller of a run's read may go on by a message. */
-
 import type { Context } from "hono";
 import { readAgentMessage } from "@appstrate/core/agent-message";
 import { TERMINAL_RUN_STATUSES } from "@appstrate/db/run-status";
@@ -21,10 +19,7 @@ import { isContextWhole } from "./run-continuation.ts";
 /** For what the person has yet to write: every text is judged alike, but for its size. */
 const A_TEXT = { text: "?" };
 
-/**
- * Whether a launch would take a text for an agent. What else a new request requires, the caller can
- * give, but nobody what the space locks empty.
- */
+/** What else a new request requires, its caller can give, but nobody what the space locks empty. */
 export const agentTakesMessage = (
   requested: RequestedAgent,
   how: { newRequest: boolean; continuesRun: boolean },

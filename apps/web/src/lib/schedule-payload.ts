@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { isBlankMessage } from "@appstrate/core/agent-message";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { paths } from "../api/schema";
 import { withDeclaredConnections } from "./connection-set";
@@ -46,7 +47,7 @@ export type ScheduleUpdateBody =
   paths["/api/schedules/{id}"]["patch"]["requestBody"]["content"]["application/json"];
 
 /** A schedule's message as it is stored, word for word: `null` for a blank text, which is none. */
-const storedMessage = (text: string) => (text.trim() ? { text } : null);
+const storedMessage = (text: string) => (isBlankMessage({ text }) ? null : { text });
 
 /** The body of a schedule create. Every override is omitted when empty, never `null`; no actor is the caller. */
 export function scheduleCreatePayload(

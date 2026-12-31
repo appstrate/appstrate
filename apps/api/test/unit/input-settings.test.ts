@@ -62,13 +62,7 @@ describe("assertLockedFieldsSatisfiable", () => {
     expect(() => assertLockedFieldsSatisfiable(SCHEMA, ["folder"], {})).not.toThrow();
   });
 
-  it.each([[""], [null]])("accepts %j as the value of a required field of text", (blank) => {
-    expect(() =>
-      assertLockedFieldsSatisfiable(SCHEMA, ["subject"], { subject: blank }),
-    ).not.toThrow();
-  });
-
-  describe("of a file field", () => {
+  describe("of a required field", () => {
     const FILE = { type: "string", format: "uri", contentMediaType: "text/plain" } as const;
     const FILES = { type: "array", items: FILE } as const;
     const URI = "appfile://file_1";
@@ -80,10 +74,11 @@ describe("assertLockedFieldsSatisfiable", () => {
       );
 
     it.each([
+      ["a text", { type: "string" }, [null, ""]],
       ["a file", FILE, [undefined, null, ""]],
       ["a list of files", FILES, [undefined, null, [], [""], [null, ""]]],
       ["a list of files, whose default is empty", { ...FILES, default: [] }, [undefined, []]],
-    ])("refuses a required one locked with no file: %s", (_, field, blanks) => {
+    ])("refuses one locked on an empty value: %s", (_, field, blanks) => {
       for (const blank of blanks) {
         const err = expectApiError(() => lock(field, blank), 400, "locked_required_field_empty");
         expect(err.param).toBe("locked_fields.doc");

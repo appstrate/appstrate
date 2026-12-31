@@ -87,7 +87,6 @@ export interface RequestFileRef<Origin extends FileOrigin = FileOrigin> {
   kind: "upload" | "data" | "file";
 }
 
-/** The place of a request that names the files of `origin`, as a refusal gives it. */
 export function paramOf(origin: FileOrigin): string {
   switch (origin.kind) {
     case "message":

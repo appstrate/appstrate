@@ -392,11 +392,7 @@ export async function shutdownScheduleWorker(): Promise<void> {
 // Run trigger
 // ---------------------------------------------------------------------------
 
-/**
- * What a schedule holds, judged as the new request each of its fires makes: at its write, then at
- * each fire. Answers the parameters resolved, or the errors of their schema; any other refusal is
- * thrown.
- */
+/** Judged at its write, then at each fire, as the new request a fire makes. */
 export function resolveScheduledRequest(
   agent: LoadedPackage,
   settings: PackageSettingsInForce,

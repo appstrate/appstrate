@@ -57,7 +57,6 @@ export interface RunDefinition extends Pick<
   agent: LoadedPackage;
   /** Shared by the preflight and the pipeline: one read per integration, of one version. */
   manifestCache: IntegrationManifestCache;
-  /** The agent's settings in force, which its input resolves through; an inline run has none. */
   settings?: RequestedAgent["settings"];
   warnings: ResolutionFieldError[];
 }
