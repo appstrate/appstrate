@@ -43,6 +43,7 @@
  *
  * Usage: bun scripts/verify-openapi.ts
  */
+import "./lib/placeholder-secrets.ts";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
 import { lintFromString, createConfig } from "@redocly/openapi-core";
