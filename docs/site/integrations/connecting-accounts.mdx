@@ -20,7 +20,7 @@ Over the API there are three routes, under `/api/integrations/{scope}/{name}/aut
 The `connect_url` is valid for ten minutes by default (`CONNECT_SESSION_TTL_MS`). Opening it sends the person to the provider's sign-in screen, or to a hosted form for keys and custom fields. The secret is typed on the platform's page and never passes through the caller, the model or a chat transcript.
 
 ```bash
-appstrate api POST /api/integrations/@appstrate/stripe/auths/primary/connect/session
+appstrate api POST /api/integrations/@appstrate/stripe-mcp/auths/api_key/connect/session
 # { "connect_url": "https://.../api/integrations/connect/start?token=...", "expiresAt": "..." }
 ```
 
