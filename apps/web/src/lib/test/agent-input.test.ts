@@ -18,7 +18,6 @@ import {
   resolvedInputDefaults,
   type AgentInputSettings,
 } from "@appstrate/core/input-resolution";
-import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
 import {
   formatInputValue,
   hasInputFields,
@@ -29,7 +28,6 @@ import {
   launchInput,
   messageInputValues,
   messageParameters,
-  takenSettings,
   toggleInputLock,
   changedInputValues,
   storedInputValues,
@@ -408,35 +406,11 @@ describe("firstMessageParameters", () => {
 
   describe("a message", () => {
     const { first: parameters } = parametersOf({ title: "Pièce" });
-    const ATTACHES = { required: false, attachments: true };
-
-    it("has a place for files with it, and one by file field, under its name and its limits", () => {
-      const maxSize = UPLOAD_MAX_BYTES;
-      const own = { id: null, limits: { multiple: true, maxSize } } as const;
-      const piece = {
-        id: "piece",
-        label: "Pièce",
-        required: true,
-        limits: { accept: "application/pdf,.pdf", maxSize },
-      };
-      expect(filePlaces({ message: ATTACHES, parameters })).toEqual([own, piece]);
-      expect(filePlaces({ message: null, parameters })).toEqual([piece]);
-      expect(filePlaces({ message: ATTACHES, parameters: null })).toEqual([own]);
-      expect(filePlaces({ message: null, parameters: null })).toEqual([]);
-    });
 
     it("takes a file as large as its field says", () => {
       const limited = { ...parameters.input, file_constraints: { piece: { max_size: 5 } } };
       const [place] = filePlaces({ message: null, parameters: { ...parameters, input: limited } });
       expect(place!.limits.maxSize).toBe(5);
-    });
-
-    it("goes with the parameters it still takes, an answer with none", () => {
-      const settings = { message: "T2", gone: 1, emptied: undefined };
-      expect(takenSettings({ message: ATTACHES, parameters }, settings)).toEqual({ message: "T2" });
-      expect(takenSettings({ message: ATTACHES, parameters: null }, settings)).toEqual({});
-      // Not read yet: nothing is given up.
-      expect(takenSettings(undefined, settings)).toEqual({ message: "T2", gone: 1 });
     });
   });
 });

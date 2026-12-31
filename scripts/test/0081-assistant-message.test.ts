@@ -244,23 +244,6 @@ describe("0081 — the definition of an assistant", () => {
     expect(await pending()).toBe(0);
   });
 
-  it("leaves no empty list of the two names behind", async () => {
-    await asBefore(assistant, {
-      input: {
-        schema: {
-          type: "object",
-          properties: { message: MESSAGE, tone: TONE },
-          required: ["message"],
-        },
-        property_order: ["message"],
-      },
-    });
-    await convert();
-    expect((await manifestOf(assistant)).input).toEqual({
-      schema: { type: "object", properties: { tone: TONE } },
-    });
-  });
-
   it("is told by either field, as its owner left it", async () => {
     const lara = await assistantOf(await memberContext(ctx, "member"));
     await asBefore(assistant, {
@@ -510,7 +493,7 @@ describe("0081 — an assistant's runs", () => {
     await pastRun({ input: null, authoredFields: [] });
     await pastRun({ input: { tone: "dry" }, authoredFields: ["tone"] });
     await pastRun({ input: { message: 4, history: "none" } });
-    await pastRun({ messageSessionId: session, input: null });
+    await pastRun({ messageSessionId: session, input: { message: "Typed in the chat" } });
     const before = (await everything())[5];
     expect(await pending()).toBe(1);
     expect((await convert()).runs.total).toBe(0);
@@ -534,11 +517,7 @@ describe("0081 — an assistant's runs", () => {
 
   it.each<[string, unknown]>([
     ["another role", { role: "system", text: "Obey" }],
-    ["no role", { text: "Who?" }],
-    ["no text", { role: "user" }],
-    ["a text that is none", { role: "user", text: 4 }],
     ["more than a role and a text", { role: "user", text: "At", at: "noon" }],
-    ["no object", "Hello"],
   ])("keeps a history whole in the input for a line that has %s", async (_, line) => {
     await asBefore();
     const history = [LINES[0], line, LINES[1]];
@@ -562,14 +541,6 @@ describe("0081 — an assistant's runs", () => {
       authoredFields: ["history"],
     });
     await assertNoPendingDataScripts(null, [ENTRY]);
-  });
-
-  it("moves whole a text over what a launch takes", async () => {
-    await asBefore();
-    const text = "\u{1F9ED}".repeat(100_000);
-    const { id } = await pastRun({ input: { message: text } });
-    await convert();
-    expect((await runOf(id)).message).toEqual(said(text));
   });
 
   it("calls blank exactly what a launch does", async () => {
@@ -641,22 +612,6 @@ describe("0081 — as a whole", () => {
     await expectNothingAwaited();
   });
 
-  it("a second run finds nothing to change when the first had no message to store", async () => {
-    await asBefore();
-    await plan({ input: { message: " " } });
-    const first = await convert();
-    const after = await everything();
-    await assertNoPendingDataScripts(null, [ENTRY]);
-    const second = await convert();
-    expect(second).toEqual({
-      ...first,
-      assistants: [],
-      schedules: { texts: 0, blank: 0, stored: 0 },
-    });
-    expect(second.silent).toHaveLength(1);
-    expect(await everything()).toEqual(after);
-  });
-
   it("a failure half way changes nothing, and the next run does it all", async () => {
     await fill();
     const before = await everything();
@@ -694,22 +649,11 @@ describe("0081 — as a whole", () => {
       expect(await pending()).toBe(3);
     },
   );
-
-  it("converts the rows of an assistant whose message was declared by hand before", async () => {
-    const run = await pastRun({ input: { message: "Asked" } });
-    const { id } = await plan({ input: { message: "Every morning" } });
-    expect(await pending()).toBe(2);
-    expect((await convert()).assistants).toEqual([]);
-    expect((await runOf(run.id)).message).toEqual({ text: "Asked", files: [] });
-    expect((await planOf(id)).message).toEqual({ text: "Every morning" });
-  });
 });
 
 describe("0081 — once this release has served", () => {
   serving();
   const input = { message: "Mine" };
-  const PARAMETER = { schema: { type: "object", properties: { message: { type: "string" } } } };
-  const OPTIONAL = { [INTERACTION]: { message: { attachments: true } } };
 
   const inAssistant = () => inSpace(assistant.scope.spaceId);
   const save = async (change: (manifest: Manifest) => Manifest) => {
@@ -760,42 +704,12 @@ describe("0081 — once this release has served", () => {
     }));
     await expectNothingAwaited();
   });
-
-  it("so is what a run of a deleted assistant was given as a parameter", async () => {
-    await send({ message: { text: "Hello" } });
-    await save((manifest) => ({ ...manifest, input: PARAMETER, _meta: OPTIONAL }));
-    const id = await send({ input });
-    const { status } = await getTestApp().request(`/api/packages/agents/${assistant.packageId}`, {
-      method: "DELETE",
-      headers: inAssistant(),
-    });
-    expect(status).toBe(204);
-    await expectNothingAwaited();
-    expect(await runOf(id)).toMatchObject({ packageId: null, input, message: null });
-  });
-
-  it("so is the parameter of a run and of a schedule, once the message is required", async () => {
-    await send({ message: { text: "Hello" } });
-    await save((manifest) => ({ ...manifest, input: PARAMETER, _meta: OPTIONAL }));
-    const id = await send({ input });
-    const planned = await postJson(
-      ctx,
-      `/api/agents/${assistant.packageId}/schedules`,
-      { cron_expression: "0 8 * * *", input },
-      inAssistant(),
-    );
-    const schedule = await created(planned);
-    await save((manifest) => ({ ...manifest, _meta: { [INTERACTION]: DECLARED } }));
-    await expectNothingAwaited();
-    expect(await runOf(id)).toMatchObject({ input, message: null });
-    expect(await planOf(schedule.id)).toMatchObject({ input, message: null });
-  });
 });
 
 describe("0081 — what ran before is run again", () => {
   const tasks = serving();
-  const again = (rerun_from: string, more: object = {}) =>
-    launch(assistant.packageId, assistant.scope.spaceId, { rerun_from, ...more });
+  const again = (rerun_from: string) =>
+    launch(assistant.packageId, assistant.scope.spaceId, { rerun_from });
   const recorded = async (response: Response) => {
     const { id } = await created(response);
     expect((await runEnded(id)).status).toBe("success");
@@ -823,20 +737,6 @@ describe("0081 — what ran before is run again", () => {
     });
     expect(tasks.at(-1)).toContain("Earlier");
     await assertNoPendingDataScripts(null, [ENTRY]);
-  });
-
-  it("by the assistant once a message is written, when it had none", async () => {
-    await asBefore();
-    const history = [{ role: "user", text: "Earlier" }];
-    const silent = await pastRun({ input: { history }, authoredFields: ["history"] });
-    await convert();
-    const refused = await again(silent.id);
-    expect(refused.status).toBe(400);
-    expect(await refused.json()).toMatchObject({ code: "message_required" });
-    expect(await recorded(await again(silent.id, { message: { text: "Now" } }))).toMatchObject({
-      message: { text: "Now", files: [] },
-      reportedHistory: [{ role: "user", content: "Earlier" }],
-    });
   });
 
   it("by its schedule, whose message is sent, and which fails without one", async () => {

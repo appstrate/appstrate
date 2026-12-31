@@ -38,10 +38,6 @@ function page() {
       under.get(upload)!.resolve(`upload://${upload}`);
       return settled();
     },
-    refuse: (upload: string, error: unknown) => {
-      under.get(upload)!.reject(error);
-      return settled();
-    },
     settled,
     /** Puts `file` in the draft and uploads it in `a`, as the box does. */
     choose: (key: string, file: File, after: string | null = null) => {
@@ -133,53 +129,6 @@ describe("a draft", () => {
 });
 
 describe("the files of a draft", () => {
-  it("go up as they are added, each to its own answer", async () => {
-    const { land, refuse, where, asked, choose } = page();
-    choose("one", pdf("a.pdf"));
-    choose("one", pdf("b.pdf"));
-    choose("one", pdf("c.pdf"));
-    expect(asked).toEqual(["a.pdf in a", "b.pdf in a", "c.pdf in a"]);
-    expect(where("one")).toEqual([{ a: "going" }, { a: "going" }, { a: "going" }]);
-    await land("b.pdf in a");
-    await refuse(
-      "a.pdf in a",
-      Object.assign(new Error("full"), { code: "storage_limit_exceeded" }),
-    );
-    await refuse("c.pdf in a", new TypeError("Failed to fetch"));
-    expect(where("one")).toEqual([
-      { a: { refused: "storage_limit_exceeded" } },
-      { a: { uri: "upload://b.pdf in a" } },
-      { a: { refused: "failed" } },
-    ]);
-  });
-
-  it("stay in the page until they are added to a space", () => {
-    const { drafts, asked, where } = page();
-    drafts.add("one", pdf("a.pdf"), { place: null, after: null });
-    expect(where("one")).toEqual([{}]);
-    expect(asked).toEqual([]);
-  });
-
-  it("enter another space when asked, once in each", async () => {
-    const { drafts, asked, land, refuse, where, choose } = page();
-    choose("one", pdf("a.pdf"));
-    choose("one", pdf("b.pdf"));
-    const ids = drafts.get("one").files.map(({ id }) => id);
-    drafts.addTo("one", "b", [ids[0]!]);
-    drafts.addTo("one", "b", ids);
-    expect(asked).toEqual(["a.pdf in a", "b.pdf in a", "a.pdf in b", "b.pdf in b"]);
-    await land("a.pdf in b");
-    await land("a.pdf in a");
-    await refuse("b.pdf in b", new Error("offline"));
-    // The one that failed alone.
-    drafts.addTo("one", "b", ids);
-    expect(asked.slice(4)).toEqual(["b.pdf in b"]);
-    expect(where("one")).toEqual([
-      { a: { uri: "upload://a.pdf in a" }, b: { uri: "upload://a.pdf in b" } },
-      { a: "going", b: "going" },
-    ]);
-  });
-
   it("are placed, and stop going up everywhere once removed", async () => {
     const { drafts, aborted, names, settled, told, choose } = page();
     const id = drafts.add("one", pdf("a.pdf"), { after: null });

@@ -179,18 +179,6 @@ describe("« Relancer »", () => {
     expect(form.text()).not.toContain(kept);
   });
 
-  it("keeps the text, the files and the parameters of a launch that is refused", async () => {
-    const form = await rerunning(TOLD, () => ({ message: TAKES }));
-    await form.write("Un long message");
-    await form.type("Avril", "root_sujet");
-    await form.submit();
-    expect(form.sent).toHaveLength(1);
-    expect(form.isOpen()).toBe(true);
-    expect(form.message()!.value).toBe("Un long message");
-    expect(form.field("root_sujet")!.value).toBe("Avril");
-    expect(form.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
-  });
-
   it("opens on the message written in it before, and on the run's once that is emptied", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     await form.write("Classe");

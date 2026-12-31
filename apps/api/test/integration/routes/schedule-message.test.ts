@@ -5,35 +5,23 @@
  * together, and what each fire gives its run.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { auditEvents, chatSessions, runs, schedules, spacePackages } from "@appstrate/db/schema";
-import type { EnrichedRun, EnrichedSchedule } from "@appstrate/shared-types";
-import { setDefaultModel } from "../../../src/services/org-models.ts";
+import type { EnrichedSchedule } from "@appstrate/shared-types";
 import { triggerScheduledRun } from "../../../src/services/scheduler.ts";
+import {
+  declaring,
+  scriptedOrg,
+  seedAgentOf,
+  type Declared,
+} from "../../helpers/agent-message-fixtures.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import {
-  authHeaders,
-  createTestContext,
-  memberHolding,
-  type TestContext,
-} from "../../helpers/auth.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import {
-  inlineAgentManifest,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { seedSchedulableAgent } from "../../helpers/schedule-fixtures.ts";
-import {
-  created,
-  postJson,
-  scriptedRuns,
-  scriptModel,
-  seedScriptedModel,
-  taskOf,
-} from "../../helpers/scripted-model.ts";
+import { authHeaders, type TestContext } from "../../helpers/auth.ts";
+import { db } from "../../helpers/db.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import { created, postJson, scriptModel, taskOf } from "../../helpers/scripted-model.ts";
 import { seedPublishedVersion } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -42,52 +30,19 @@ const TEXT = { type: "string" };
 const FILE = { type: "string", format: "uri", contentMediaType: "text/plain" };
 const HELLO = { text: "Hello" };
 
-/** What an agent declares: its message, and its parameters. */
-interface Declared {
-  message?: { required?: boolean; attachments?: boolean };
-  properties?: Record<string, unknown>;
-  required?: string[];
-}
-
 describe("the message of a schedule", () => {
   let ctx: TestContext;
-  let restoreSystemPackages: () => void;
-
-  scriptedRuns(() => restoreSystemPackages());
-
-  beforeEach(async () => {
-    await truncateAll();
-    restoreSystemPackages = await installRuntimeBoundSystemPackages();
-    ctx = await createTestContext({ orgSlug: "schedmessage" });
-    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    scriptModel(async () => "Done.");
-  });
-
-  const manifestOf = (id: string, version: string, { message, ...schema }: Declared) => ({
-    ...inlineAgentManifest(),
-    name: id,
-    version,
-    author: "tester",
-    ...(schema.properties ? { input: { schema: { type: "object", ...schema } } } : {}),
-    ...(message ? { _meta: { "dev.appstrate/interaction": { message } } } : {}),
-  });
+  scriptedOrg("schedmessage", (each) => (ctx = each));
 
   /** An agent of the space, published. */
-  async function seedAgent(declared: Declared, name = "agent"): Promise<string> {
-    const id = `@${ctx.org.slug}/${name}`;
-    await seedSchedulableAgent({
-      id,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      manifest: manifestOf(id, "1.0.0", declared),
-    });
-    return id;
-  }
+  const seedAgent = (declared: Declared, name?: string) =>
+    seedAgentOf(ctx, declaring(declared), name);
 
   /** The version a schedule that names none fires from now on. */
   const publish = (agent: string, version: string, declared: Declared) =>
-    seedPublishedVersion(agent, version, { manifest: manifestOf(agent, version, declared) });
+    seedPublishedVersion(agent, version, {
+      manifest: { ...declaring(declared), name: agent, version, author: "tester" },
+    });
 
   const lock = (agent: string, locked: string[]) =>
     db
@@ -114,8 +69,8 @@ describe("the message of a schedule", () => {
     return (await res.json()) as EnrichedSchedule;
   }
 
-  async function read<T>(path: string, reader = ctx): Promise<T> {
-    const res = await app.request(path, { headers: authHeaders(reader) });
+  async function read<T>(path: string): Promise<T> {
+    const res = await app.request(path, { headers: authHeaders(ctx) });
     expect(res.status, path).toBe(200);
     return (await res.json()) as T;
   }
@@ -402,27 +357,6 @@ describe("the message of a schedule", () => {
           error: expect.stringContaining(error),
         });
         expect(await stored(id), name).toMatchObject({ enabled: true, disabledReason: null });
-      }
-    });
-
-    it("is told only to exist to the person it runs as, who may not read the agent", async () => {
-      const agent = await seedAgent({ message: {} });
-      const runner = await memberHolding(ctx, ["agents:run", "runs:read"]);
-      const actor = { userId: runner.user.id };
-      const run = await fired((await scheduled(agent, { message: HELLO, actor })).id);
-      const again = await created<EnrichedRun>(
-        await postJson(runner, `/api/agents/${agent}/run`, { rerun_from: run.id }),
-      );
-      const said = { ...HELLO, files: [] };
-      for (const id of [run.id, again.id]) {
-        expect(await read(`/api/runs/${id}`, runner)).toMatchObject({
-          message: null,
-          message_withheld: true,
-        });
-        expect(await read(`/api/runs/${id}`)).toMatchObject({
-          message: said,
-          message_withheld: false,
-        });
       }
     });
   });

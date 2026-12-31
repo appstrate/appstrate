@@ -6,7 +6,7 @@
  * `run-message-readers.test.ts`.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   AGENT_MESSAGE_MAX_BYTES,
@@ -19,33 +19,20 @@ import { fileLinks, files, runs, spacePackages, uploads } from "@appstrate/db/sc
 import { listObjects } from "@appstrate/db/storage";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { createFileFromStream } from "../../../src/services/files.ts";
-import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { RUN_WORKSPACE_BUCKET } from "../../../src/services/run-workspace-manifest.ts";
 import { processStorageDeletionJobs } from "../../../src/services/storage-deletion.ts";
+import {
+  declaring,
+  scriptedOrg,
+  seedAgentOf,
+  type Declared,
+} from "../../helpers/agent-message-fixtures.ts";
 import { getTestApp } from "../../helpers/app.ts";
-import {
-  authHeaders,
-  createTestContext,
-  memberContext,
-  type TestContext,
-} from "../../helpers/auth.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
+import { authHeaders, memberContext, type TestContext } from "../../helpers/auth.ts";
+import { db } from "../../helpers/db.ts";
 import { withEnv } from "../../helpers/env.ts";
-import {
-  inlineAgentManifest,
-  waitForRunPipelineSettled,
-} from "../../helpers/run-connection-fixtures.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { seedSchedulableAgent } from "../../helpers/schedule-fixtures.ts";
-import {
-  created,
-  postJson,
-  runEnded,
-  scriptedRuns,
-  scriptModel,
-  seedScriptedModel,
-  taskOf,
-} from "../../helpers/scripted-model.ts";
+import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
+import { created, postJson, runEnded, scriptModel, taskOf } from "../../helpers/scripted-model.ts";
 import { seedPublishedVersion, seedRun, seedUpload } from "../../helpers/seed.ts";
 import { getDiscoveredModules, withModules } from "../../helpers/test-modules.ts";
 
@@ -62,52 +49,13 @@ type Problem = {
   errors?: { field: string; code: string; message: string }[];
 };
 
-/** What an agent declares: its message, and its parameters. */
-interface Declared {
-  message?: { required?: boolean; attachments?: boolean };
-  properties?: Record<string, unknown>;
-  required?: string[];
-}
-
-const declaring = ({ message, properties, required = [] }: Declared) => ({
-  ...(properties ? { input: { schema: { type: "object", properties, required } } } : {}),
-  ...(message ? { _meta: { "dev.appstrate/interaction": { message } } } : {}),
-});
-
 describe("the message of a launch", () => {
   let ctx: TestContext;
-  let restoreSystemPackages: () => void;
-
-  scriptedRuns(() => restoreSystemPackages());
-
-  beforeEach(async () => {
-    await truncateAll();
-    restoreSystemPackages = await installRuntimeBoundSystemPackages();
-    ctx = await createTestContext({ orgSlug: "runmessage" });
-    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    scriptModel(async () => "Done.");
-  });
-
-  const manifestOf = (id: string, version: string, declared: Declared) => ({
-    ...inlineAgentManifest(),
-    name: id,
-    version,
-    author: "tester",
-    ...declaring(declared),
-  });
+  scriptedOrg("runmessage", (each) => (ctx = each));
 
   /** An agent of the space, published. */
-  async function seedAgent(declared: Declared, name = "agent"): Promise<string> {
-    const id = `@${ctx.org.slug}/${name}`;
-    await seedSchedulableAgent({
-      id,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      manifest: manifestOf(id, "1.0.0", declared),
-    });
-    return id;
-  }
+  const seedAgent = (declared: Declared, name?: string) =>
+    seedAgentOf(ctx, declaring(declared), name);
 
   const upload = (name = "notes.txt", text = "My notes") => seedUpload(ctx, { name, text });
 
@@ -487,10 +435,15 @@ describe("the message of a launch", () => {
       const { id } = await launched(agent, { input: { folder: "inbox" } });
       await waitForRunPipelineSettled();
       await seedPublishedVersion(agent, "2.0.0", {
-        manifest: manifestOf(agent, "2.0.0", {
-          message: { required: true },
-          properties: FOLDER,
-        }),
+        manifest: {
+          ...declaring({
+            message: { required: true },
+            properties: FOLDER,
+          }),
+          name: agent,
+          version: "2.0.0",
+          author: "tester",
+        },
       });
       const refused = await launch(agent, { rerun_from: id });
       expect(await refused.json()).toMatchObject({ status: 400, code: "message_required" });
@@ -503,7 +456,7 @@ describe("the message of a launch", () => {
 
   describe("of an inline run", () => {
     const inline = (declared: Declared, body: Record<string, unknown> = {}) => ({
-      manifest: { ...inlineAgentManifest(), ...declaring(declared) },
+      manifest: declaring(declared),
       prompt: "Answer the message.",
       ...body,
     });

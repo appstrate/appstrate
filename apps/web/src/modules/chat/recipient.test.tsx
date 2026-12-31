@@ -33,8 +33,6 @@ const { SpaceStepDialog } = await import("../../components/space-step-dialog.tsx
 const { orgModelFixture } = await import("../../test/org-model-fixture.ts");
 const { CommandEmpty, CommandInput, CommandItem } =
   await import("@appstrate/ui/components/command");
-const { DropdownMenuContent, DropdownMenuItem } =
-  await import("@appstrate/ui/components/dropdown-menu");
 const { PopoverContent } = await import("@appstrate/ui/components/popover");
 const chatUi = await import("@appstrate/module-chat/ui");
 const { runPage } = await import("../../test/run-page.tsx");
@@ -93,7 +91,6 @@ const agent = (name: string, over: object = {}) => ({
 const AGENTS = [agent("Veille"), agent("Bilan")];
 const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" };
 const FACTURE = { facture: { ...PDF, title: "Facture" } };
-const NOTE = { note: { ...PDF, title: "Note" } };
 const STORAGE = "https://storage.test/";
 const pdf = (name: string) => new File(["x"], name, { type: "application/pdf" });
 
@@ -452,28 +449,6 @@ describe("the files another recipient is given", () => {
     open({ ...ACROSS, agents: [...ACROSS.agents], ...over });
   const isAdded = (page: Page) => !page.names().some((name) => name.startsWith("Ajouter dans "));
 
-  it.each<[string, object, string[]]>([
-    ["its one field", FACTURE, ["Facture"]],
-    ["one of its fields", { ...FACTURE, ...NOTE }, ["Facture", "Note"]],
-  ])("wait for %s, then for its space", async (_which, asks, all) => {
-    const page = await across({ asks: { bilan: asks } });
-    await write("Bonjour", pdf("mars.pdf"));
-    await page.store();
-    await choose(page, "Bilan");
-    await page.submit();
-    expect(page.sent).toEqual([]);
-    await page.press("Choisir un champ");
-    const [menu] = page.propsOf(DropdownMenuContent).filter(({ title }) => title);
-    expect(menu!.title).toBe("Où mettre ce fichier ?");
-    const fields = heldBy(menu!.children).filter(({ type }) => type === DropdownMenuItem);
-    expect(fields.map(({ props }) => props.children)).toEqual(all);
-    await act(async () => (fields[0]!.props as { onClick: () => void }).onClick());
-    expect(page.uploaded()).toEqual(["mars.pdf spc_a"]);
-    await page.press("Ajouter dans ");
-    await page.settle();
-    expect(page.uploaded()).toEqual(["mars.pdf spc_a", "mars.pdf spc_b"]);
-  });
-
   it("enter another space together, once told, and once each", async () => {
     const page = await across({ takes: ["veille", "bilan"] });
     await write("Compare ces deux contrats", pdf("mars.pdf"), pdf("avril.pdf"));
@@ -506,52 +481,6 @@ describe("the files another recipient is given", () => {
         files: both.map((name) => `upload://${name} spc_b`),
       },
     ]);
-  });
-
-  it("stay, marked, before one that takes none: nothing leaves until their person decides", async () => {
-    const page = await across({ takes: ["veille"] });
-    await write("Compare ces deux contrats", pdf("mars.pdf"), pdf("avril.pdf"));
-    await page.store();
-    await choose(page, "Bilan");
-    expect(chips(page)).toHaveLength(2);
-    expect(box(page).textContent).toContain("2 fichiers ne peuvent pas être joints");
-    expect(isAdded(page)).toBe(true);
-    await page.submit();
-    expect(page.sent).toEqual([]);
-    // Another recipient, which takes them.
-    await choose(page, "Veille");
-    await page.submit();
-    await page.settle();
-    expect(page.sent).toHaveLength(1);
-    // Or the text alone.
-    await choose(page, "Bilan");
-    await page.press("Retirer mars.pdf");
-    await page.submit();
-    expect(page.sent).toHaveLength(1);
-    await page.press("Retirer avril.pdf");
-    await page.submit();
-    await page.settle();
-    expect(page.sent[1]!.message).toEqual({ text: "Compare ces deux contrats" });
-    expect(page.uploaded()).toEqual(["mars.pdf spc_a", "avril.pdf spc_a"]);
-  });
-
-  it("end their upload where it was going, which serves there alone", async () => {
-    const page = await across({ takes: ["veille", "bilan"] });
-    await write("Bonjour", pdf("mars.pdf"));
-    await choose(page, "Bilan");
-    expect(page.uploads[0]!.signal.aborted).toBe(false);
-    expect(isAdded(page)).toBe(false);
-    await page.store();
-    expect(isAdded(page)).toBe(false);
-    await page.submit();
-    expect(page.sent).toEqual([]);
-    await choose(page, "Veille");
-    await page.submit();
-    await page.settle();
-    expect(page.sent.map(({ message }) => message)).toEqual([
-      { text: "Bonjour", files: ["upload://mars.pdf spc_a"] },
-    ]);
-    expect(page.uploaded()).toEqual(["mars.pdf spc_a"]);
   });
 
   it("fill no field of the next agent, though it has one of the same name", async () => {

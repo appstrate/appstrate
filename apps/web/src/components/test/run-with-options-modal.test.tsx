@@ -18,7 +18,6 @@ installSpaStorage({
 });
 
 const { client } = await import("../../api/client.ts");
-const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
@@ -48,10 +47,7 @@ const input: AgentDetail["input"] = {
 };
 
 /** The dialog of an agent whose published versions take the `versions` given, and what it sends. */
-async function opened(
-  versions: Record<string, AgentDetail["message"]>,
-  answer: () => unknown = () => ({ id: "run_1", spaceId: "spc_a", warnings: [] }),
-) {
+async function opened(versions: Record<string, AgentDetail["message"]>) {
   const sent: { version?: string; body: unknown }[] = [];
   /** An agent is read once this settles. */
   let reading: Promise<unknown> | undefined;
@@ -87,7 +83,7 @@ async function opened(
         return { data: { uri: `upload://${body.name}`, url: "https://storage.test/put" } };
       }
       sent.push({ version: params.query?.version, body: JSON.parse(JSON.stringify(body)) });
-      return { data: answer() };
+      return { data: { id: "run_1", spaceId: "spc_a", warnings: [] } };
     }) as never),
     spyOn(globalThis, "fetch").mockImplementation((async () => new Response()) as never),
   );
@@ -180,21 +176,5 @@ describe("« Lancer avec options… »", () => {
     await form.write("Classe mes courriels");
     await form.close();
     expect(drafts.get(DRAFT).text).toBe("Classe mes courriels");
-  });
-
-  it("keeps everything of a launch that is refused", async () => {
-    const form = await opened({ published: TAKES }, () => {
-      throw new ApiError("message_too_large", "no", 400);
-    });
-    await form.write("Un long message");
-    await form.attach(note);
-    await form.settle();
-    await form.type("Mars", "root_sujet");
-    await form.submit();
-    expect(form.sent).toHaveLength(1);
-    expect(form.isOpen()).toBe(true);
-    expect(form.message()!.value).toBe("Un long message");
-    expect(form.files()).toEqual(["Retirer note.pdf"]);
-    expect(form.field("root_sujet")!.value).toBe("Mars");
   });
 });

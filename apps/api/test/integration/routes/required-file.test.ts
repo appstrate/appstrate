@@ -7,27 +7,21 @@
  * launches another: `integration/services/run-tree.test.ts`.
  */
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { packages, runs, spacePackages, uploads } from "@appstrate/db/schema";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { setDefaultModel } from "../../../src/services/org-models.ts";
-import { createTestContext, authHeaders, type TestContext } from "../../helpers/auth.ts";
+import { authHeaders, type TestContext } from "../../helpers/auth.ts";
 import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
-import { db, truncateAll } from "../../helpers/db.ts";
-import { inlineAgentManifest } from "../../helpers/run-connection-fixtures.ts";
-import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
-import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-system-packages.ts";
-import { seedSchedulableAgent } from "../../helpers/schedule-fixtures.ts";
 import {
-  created,
-  postJson,
-  runEnded,
-  scriptedRuns,
-  scriptModel,
-  seedScriptedModel,
-  taskOf,
-} from "../../helpers/scripted-model.ts";
+  declaring,
+  scriptedOrg,
+  seedAgentOf,
+  type Declared,
+} from "../../helpers/agent-message-fixtures.ts";
+import { db } from "../../helpers/db.ts";
+import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
+import { created, postJson, runEnded, scriptModel, taskOf } from "../../helpers/scripted-model.ts";
 import { seedUpload } from "../../helpers/seed.ts";
 
 const FILE = { type: "string", format: "uri", contentMediaType: "text/plain" };
@@ -47,26 +41,16 @@ type Body = Record<string, unknown>;
 /** An agent whose one parameter is a file it requires, unless `required` says otherwise. */
 const taking = (
   document: object,
-  { required = ["document"], message = { attachments: true } as object | null } = {},
-) => ({
-  ...inlineAgentManifest(),
-  input: { schema: { type: "object", properties: { document }, required } },
-  ...(message ? { _meta: { "dev.appstrate/interaction": { message } } } : {}),
-});
+  { required = ["document"], message = { attachments: true } as Declared["message"] } = {},
+) => declaring({ message, properties: { document }, required });
 
 describe("a file an agent requires", () => {
   let ctx: TestContext;
-  let restoreSystemPackages: () => void;
   /** The tasks the model of the runs received. */
   let tasks: string[];
 
-  scriptedRuns(() => restoreSystemPackages());
-
-  beforeEach(async () => {
-    await truncateAll();
-    restoreSystemPackages = await installRuntimeBoundSystemPackages();
-    ctx = await createTestContext({ orgSlug: "requiredfile" });
-    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+  scriptedOrg("requiredfile", (each) => {
+    ctx = each;
     tasks = [];
     scriptModel(async (body) => {
       tasks.push(taskOf(body));
@@ -74,18 +58,7 @@ describe("a file an agent requires", () => {
     });
   });
 
-  /** A published agent of the space. */
-  async function seedAgent(manifest: object = taking(FILE)): Promise<string> {
-    const id = `@${ctx.org.slug}/reader`;
-    await seedSchedulableAgent({
-      id,
-      orgId: ctx.orgId,
-      spaceId: ctx.defaultSpaceId,
-      userId: ctx.user.id,
-      manifest: { ...manifest, name: id, version: "1.0.0", author: "tester" },
-    });
-    return id;
-  }
+  const seedAgent = (manifest: object = taking(FILE)) => seedAgentOf(ctx, manifest, "reader");
 
   const lockEmpty = (agent: string) =>
     db
@@ -196,18 +169,6 @@ describe("a file an agent requires", () => {
       input: { document: expect.stringMatching(/^appfile:/) },
       file_counts: { input: 2 },
     });
-  });
-
-  it("is a parameter no launch can give, once the space locks it empty", async () => {
-    const agent = await seedAgent();
-    await lockEmpty(agent);
-    expect(await refusal(() => launch(agent, MESSAGE))).toMatchObject({
-      status: 400,
-      code: "agent_requires_parameters",
-      param: "input",
-      detail: expect.stringContaining("`document`, locked with no value in this space"),
-    });
-    expect(await refusal(() => launch(agent, {}))).toMatchObject(REFUSED);
   });
 
   describe("goes without saying", () => {

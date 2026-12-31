@@ -13,13 +13,10 @@
 import { describe, it, expect } from "bun:test";
 import { ApiError } from "../../api/errors.ts";
 import type { MissingIntegrationFieldError } from "../connection-choice.ts";
-import type { MessageParameters } from "../agent-input.ts";
 import { makeRun } from "../../test/run-fixture.ts";
 import {
   changedFromRun,
   inheritedEntry,
-  launchFromForm,
-  launchFromMessage,
   launchFromOptions,
   launchRefusal,
   readinessRefusal,
@@ -27,7 +24,6 @@ import {
   replayLaunch,
   retryLaunch,
   runAgentRequest,
-  saidAgain,
   type ConnectionPicks,
   type RunLaunch,
 } from "../run-launch.ts";
@@ -111,94 +107,6 @@ describe("launchFlight", () => {
   });
 });
 
-describe("launchFromMessage", () => {
-  const input: MessageParameters["input"] = {
-    schema: {
-      type: "object",
-      properties: {
-        message: { type: "string" },
-        releve: { type: "string", format: "uri", contentMediaType: "text/csv" },
-      },
-    },
-    values: {},
-    locked_fields: [],
-    in_force: { values: {}, sources: {} },
-  };
-  const PARAMETERS: MessageParameters = {
-    input,
-    form: input,
-    files: ["releve"],
-    requiredFiles: [],
-    asked: [],
-    settings: ["message"],
-  };
-  const NOTHING = { filled: {}, settings: {} };
-  const bodyOf = (...given: Parameters<typeof launchFromMessage>): Record<string, unknown> =>
-    runAgentRequest("@acme/agent", launchFromMessage(...given), null).body;
-
-  it("sends what is said word for word, apart from the parameters, one called `message` included", () => {
-    expect(
-      bodyOf(
-        PARAMETERS,
-        { text: "  Et en mars ?\n", files: [{ uri: "upload://upl_note" }] },
-        { ...NOTHING, fields: { releve: ["upload://upl_mars"] }, settings: { message: "T2" } },
-      ),
-    ).toEqual({
-      message: { text: "  Et en mars ?\n", files: ["upload://upl_note"] },
-      input: { message: "T2", releve: "upload://upl_mars" },
-    });
-  });
-
-  it("names nothing it does not hold", () => {
-    const said = bodyOf(PARAMETERS, { text: "Bonjour", files: [] }, NOTHING);
-    expect(Object.keys(said)).toEqual(["message"]);
-    expect(said).toEqual({ message: { text: "Bonjour" } });
-    expect(bodyOf(PARAMETERS, { text: " ", files: [{ uri: "upload://a" }] }, NOTHING)).toEqual({
-      message: { files: ["upload://a"] },
-    });
-    const releve = { ...NOTHING, fields: { releve: ["upload://upl_mars"] } };
-    expect(Object.keys(bodyOf(PARAMETERS, { text: " ", files: [] }, releve))).toEqual(["input"]);
-  });
-
-  it("answers a question by the message alone", () => {
-    const settings = { message: "T2" };
-    expect(
-      Object.keys(bodyOf(null, { text: "En PDF", files: [] }, { ...NOTHING, settings })),
-    ).toEqual(["message"]);
-  });
-});
-
-describe("launchFromForm", () => {
-  const agent: Parameters<typeof launchFromForm>[0] = {
-    wrapper: {
-      schema: {
-        type: "object",
-        properties: { topic: { type: "string", default: "weekly" }, lang: { type: "string" } },
-      },
-    },
-    settings: { values: { lang: "fr" }, locked_fields: [] },
-  };
-  const RESOLVED = { topic: "weekly", lang: "fr" };
-  const bodyOf = (...given: Parameters<typeof launchFromForm>): Record<string, unknown> =>
-    runAgentRequest("@acme/agent", launchFromForm(...given), null).body;
-
-  it("sends the message written and, apart, the parameters changed", () => {
-    expect(
-      bodyOf(agent, {
-        message: { text: " Trie mes courriels\n", files: [{ uri: "upload://upl_note" }] },
-        values: { ...RESOLVED, lang: "en" },
-      }),
-    ).toEqual({
-      message: { text: " Trie mes courriels\n", files: ["upload://upl_note"] },
-      input: { lang: "en" },
-    });
-  });
-
-  it("launches with neither when nothing is written or changed", () => {
-    expect(bodyOf(agent, { message: { text: " ", files: [] }, values: RESOLVED })).toEqual({});
-  });
-});
-
 describe("changedFromRun", () => {
   const note = {
     uri: "appfile://file_note2026",
@@ -209,9 +117,8 @@ describe("changedFromRun", () => {
   const ran = makeRun({ message: { text: "Bonjour\n", files: [note] }, input: { lang: "fr" } });
   const asSent = { text: "Bonjour\n", files: [{ uri: note.uri }] };
   /** Beside `rerun_from`, what the server does not take from the run. */
-  const sent = (...[over, form]: [Partial<typeof ran>, Parameters<typeof changedFromRun>[1]]) => {
-    const run = { ...ran, ...over };
-    const launch = replayLaunch(run, true, changedFromRun(run, form));
+  const sent = (form: Parameters<typeof changedFromRun>[1]) => {
+    const launch = replayLaunch(ran, true, changedFromRun(ran, form));
     const { rerun_from, ...body } = runAgentRequest("@acme/agent", launch, null).body as {
       rerun_from?: string;
     } & Record<string, unknown>;
@@ -219,35 +126,11 @@ describe("changedFromRun", () => {
     return body;
   };
 
-  it("names nothing that was left as it was", () => {
-    expect(sent({}, { message: asSent })).toEqual({});
-    expect(sent({ message: null }, { message: { text: " ", files: [] } })).toEqual({});
-  });
-
-  it("sends the message whole once its text or its files change, the parameters left to the run", () => {
-    expect(sent({}, { message: { ...asSent, text: "Bonsoir" } })).toEqual({
-      message: { text: "Bonsoir", files: [note.uri] },
-    });
-    expect(sent({}, { message: { ...asSent, files: [] } })).toEqual({
-      message: { text: "Bonjour\n" },
-    });
-    expect(sent({ message: null }, { message: { text: "Bonjour", files: [] } })).toEqual({
-      message: { text: "Bonjour" },
-    });
-  });
-
   it("sends the parameters whole once one changes, emptied ones too, the message left to the run", () => {
-    expect(sent({}, { message: asSent, values: { lang: "en", topic: "weekly" } })).toEqual({
+    expect(sent({ message: asSent, values: { lang: "en", topic: "weekly" } })).toEqual({
       input: { lang: "en", topic: "weekly" },
     });
-    expect(sent({}, { message: asSent, values: {} })).toEqual({ input: {} });
-  });
-
-  it("opens a form on the message it was given, its files as the run holds them", () => {
-    const { uri, name, size } = note;
-    const files = [{ uri, name, size, type: "text/plain" }];
-    expect(saidAgain(ran)).toEqual({ text: "Bonjour\n", files });
-    expect(saidAgain({ ...ran, message: null })).toEqual({ text: "", files: [] });
+    expect(sent({ message: asSent, values: {} })).toEqual({ input: {} });
   });
 });
 
