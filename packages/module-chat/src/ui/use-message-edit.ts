@@ -25,9 +25,8 @@ export function useMessageEdit(said: UserThreadMessage | undefined) {
   const refusedEdit = said?.refused?.again ? undefined : said?.refused;
   const key = said?.turnId ? editDraftKey(said.turnId) : null;
   const open = ({ parts }: Pick<PendingTurn, "parts">) => {
-    // It ends with its editing: one written is being edited.
-    if (key === null || isWritten(drafts.get(key))) return;
-    drafts.put(key, draftOf(parts));
+    if (key === null) return;
+    if (!isWritten(drafts.get(key))) drafts.put(key, draftOf(parts));
     const composer = aui.composer();
     if (!composer.getState().isEditing) composer.beginEdit();
   };
@@ -35,10 +34,8 @@ export function useMessageEdit(said: UserThreadMessage | undefined) {
   React.useEffect(() => {
     if (refusedEdit) openRefused(refusedEdit);
   }, [refusedEdit]);
-  useMessageLeft((gone) => {
-    if (key === null) return;
-    if (gone) keepDraft({ from: key });
-    else drafts.end(key);
+  useMessageLeft(() => {
+    if (editing && key !== null) keepDraft({ from: key });
   });
   return { editing, refusedEdit, open: () => said && open(said) };
 }

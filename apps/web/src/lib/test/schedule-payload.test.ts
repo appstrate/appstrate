@@ -65,7 +65,7 @@ describe("scheduleCreatePayload", () => {
       name: "Daily",
       cron_expression: "0 9 * * *",
       timezone: "UTC",
-      message: { text: "Trie mes courriels" },
+      message: { text: " Trie mes courriels\n" },
       input: { topic: "ai" },
       model_id_override: "m1",
       connection_overrides: PICKS,
@@ -157,8 +157,8 @@ describe("scheduleUpdatePayload", () => {
     });
   });
 
-  it("sends a message written without what surrounds it, null once emptied", () => {
-    expect(update({ message: " Trie\n" })).toEqual({ message: { text: "Trie" } });
+  it("sends a message word for word, null once emptied", () => {
+    expect(update({ message: " Trie\n" })).toEqual({ message: { text: " Trie\n" } });
     expect(update({ message: " " })).toEqual({ message: null });
   });
 

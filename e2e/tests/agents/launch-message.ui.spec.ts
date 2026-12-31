@@ -185,6 +185,13 @@ test("« Relancer » opens on the message of its run, its file with it, and send
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 
+  // Closed, it keeps what was written; emptied, it is the run's again.
+  await again.click();
+  await expect(message).toHaveValue("Autre chose");
+  await expect(file).toContainText("contrat.txt");
+  await message.fill("");
+  await dialog.getByRole("button", { name: /^Retirer contrat\.txt/ }).click();
+  await dialog.getByRole("button", { name: "Annuler", exact: true }).click();
   await again.click();
   await expect(message).toHaveValue("Compare");
   await message.fill("Compare de nouveau");

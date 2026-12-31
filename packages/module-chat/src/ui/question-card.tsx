@@ -84,8 +84,8 @@ export function QuestionCard({
     card.current?.focus({ preventScroll: true });
     if (words) focusThreadComposer(card.current);
   }, [asks, getWords, keepDraft]);
-  useMessageLeft((gone) => {
-    if (gone && asks) keepDraft({ text: ownWords(drafts) });
+  useMessageLeft(() => {
+    if (asks) keepDraft({ text: ownWords(drafts) });
   });
 
   // A thread at its bottom shows the question it now ends on from its head.

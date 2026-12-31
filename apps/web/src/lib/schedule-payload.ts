@@ -45,11 +45,8 @@ export type ScheduleCreateBody =
 export type ScheduleUpdateBody =
   paths["/api/schedules/{id}"]["patch"]["requestBody"]["content"]["application/json"];
 
-/** A schedule's message as it is stored: `null` for a blank text, which is none. */
-function storedMessage(text: string): { text: string } | null {
-  const said = text.trim();
-  return said ? { text: said } : null;
-}
+/** A schedule's message as it is stored, word for word: `null` for a blank text, which is none. */
+const storedMessage = (text: string) => (text.trim() ? { text } : null);
 
 /** The body of a schedule create. Every override is omitted when empty, never `null`; no actor is the caller. */
 export function scheduleCreatePayload(

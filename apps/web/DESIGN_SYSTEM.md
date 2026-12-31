@@ -859,7 +859,7 @@ one alone has goes in a slot.
 - **Its own width shapes it** (`@md/composer:`, in its slots too): narrow, one line; wide, the text over
   the buttons. It waits as `ComposerSkeleton`.
 - **`＋`** opens the file picker, or a menu when there are several places: « Joindre au message », then the
-  file fields. A file dropped on the conversation or pasted goes with the message when it takes any, else
+  file fields. Its `hint` is the surface's to give (the assistant's says where a file is saved). A file dropped on the conversation or pasted goes with the message when it takes any, else
   to the only field, else the menu asks.
 - **A file goes up as it is chosen**, in the message's space. One that cannot go stays, with the reason
   under it, and holds the message.
@@ -869,9 +869,12 @@ one alone has goes in a slot.
 - **Its field takes the focus** where the surface asks (`autoFocus`), never on a touch screen nor from the
   side panel (`composer-focus.ts`).
 - **A draft is the page's** (`stores/composer-drafts.ts`), never a component's: it outlives its box, until
-  sent, emptied, or the organization or the page is left. Keys: `new`, then the conversation's id;
-  `from:<run>`, `exchange:<first run>`, `launch:<agent>:<space>`; `rerun:<run>` and `edit:<turn>`, which
-  end as they close.
+  sent, emptied, or the organization or the page is left; an edit's « Annuler » ends it too. Keys: `new`,
+  then the conversation's id; `from:<run>`, `exchange:<first run>`, `launch:<agent>:<space>`;
+  `rerun:<run>` and `edit:<turn>`, which open on the message sent when nothing is held; `sent:<id>`, on
+  its way to the assistant.
+- **A refused message is not lost**: it goes back in its box when a retry cannot help, else as its reader
+  leaves, and only in a box that holds nothing.
 
 ## 7. Collections
 

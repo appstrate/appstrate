@@ -137,7 +137,7 @@ describe("launchFromMessage", () => {
   const bodyOf = (...given: Parameters<typeof launchFromMessage>): Record<string, unknown> =>
     runAgentRequest("@acme/agent", launchFromMessage(...given), null).body;
 
-  it("sends what is said apart from the parameters, one called `message` included", () => {
+  it("sends what is said word for word, apart from the parameters, one called `message` included", () => {
     expect(
       bodyOf(
         PARAMETERS,
@@ -145,7 +145,7 @@ describe("launchFromMessage", () => {
         { ...NOTHING, fields: { releve: ["upload://upl_mars"] }, settings: { message: "T2" } },
       ),
     ).toEqual({
-      message: { text: "Et en mars ?", files: ["upload://upl_note"] },
+      message: { text: "  Et en mars ?\n", files: ["upload://upl_note"] },
       input: { message: "T2", releve: "upload://upl_mars" },
     });
   });
@@ -190,7 +190,7 @@ describe("launchFromForm", () => {
         values: { ...RESOLVED, lang: "en" },
       }),
     ).toEqual({
-      message: { text: "Trie mes courriels", files: ["upload://upl_note"] },
+      message: { text: " Trie mes courriels\n", files: ["upload://upl_note"] },
       input: { lang: "en" },
     });
   });
@@ -208,7 +208,7 @@ describe("changedFromRun", () => {
     size: 3,
   };
   const ran = makeRun({ message: { text: "Bonjour\n", files: [note] }, input: { lang: "fr" } });
-  const asSent = { text: "Bonjour", files: [{ uri: note.uri }] };
+  const asSent = { text: "Bonjour\n", files: [{ uri: note.uri }] };
   /** Beside `rerun_from`, what the server does not take from the run. */
   const sent = (...[over, form]: [Partial<typeof ran>, Parameters<typeof changedFromRun>[1]]) => {
     const run = { ...ran, ...over };
@@ -230,7 +230,7 @@ describe("changedFromRun", () => {
       message: { text: "Bonsoir", files: [note.uri] },
     });
     expect(sent({}, { message: { ...asSent, files: [] } })).toEqual({
-      message: { text: "Bonjour" },
+      message: { text: "Bonjour\n" },
     });
     expect(sent({ message: null }, { message: { text: "Bonjour", files: [] } })).toEqual({
       message: { text: "Bonjour" },

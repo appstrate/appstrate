@@ -127,7 +127,8 @@ describe("« Lancer » of an agent that takes a message", () => {
     await form.enter({ isComposing: true });
     expect(form.sent).toEqual([]);
     await form.enter();
-    expect(form.sent).toEqual([{ message: { text: "Trie mes courriels" } }]);
+    // Word for word: what it is told may be laid out.
+    expect(form.sent).toEqual([{ message: { text: " Trie mes courriels\n" } }]);
   });
 
   it("joins files to the message, one alone being a message, and leaves by itself once they are up", async () => {

@@ -45,19 +45,20 @@ export function createUploads({ upload, lifeMs }: { upload: Upload; lifeMs: numb
     return uri;
   };
 
-  const live = async (uri: string): Promise<string> => {
+  /** Judged at `asked`, never as an upload lands: one that takes longer than it serves is not made again. */
+  const liveAt = async (asked: number, uri: string): Promise<string> => {
     const made = staged.get(uri);
-    if (!made || Date.now() - made.since < lifeMs - MARGIN_MS) return uri;
+    if (!made || asked - made.since < lifeMs - MARGIN_MS) return uri;
     made.next ??= stage(made.file, made.spaceId).catch((error: unknown) => {
       made.next = undefined;
       throw error;
     });
-    return live(await made.next);
+    return liveAt(asked, await made.next);
   };
 
   return {
     stage,
-    live,
+    live: (uri) => liveAt(Date.now(), uri),
     fileOf: (uri) => staged.get(uri)?.file,
     clear: () => {
       ending.abort();

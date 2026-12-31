@@ -55,12 +55,13 @@ const TOLD: Partial<EnrichedRun> = {
 };
 
 /**
- * The form « Relancer » opens on `run`, whose agent is `agent` at the version it is asked at. Each of
- * its launches is refused.
+ * The form « Relancer » opens on `run`, whose agent is `agent` at the version it is asked at. Its
+ * launches are refused, unless `answer` says otherwise.
  */
 async function rerunning(
   run: Partial<EnrichedRun>,
   agent: (version?: string) => { message?: object | null; schema?: object },
+  answer?: "accepted",
 ) {
   const sent: unknown[] = [];
   const page = await view([message(1, null, run)], {
@@ -81,6 +82,7 @@ async function rerunning(
     ],
     post: (_path, { params, body }) => {
       sent.push({ ...params.query, ...body });
+      if (answer) return { id: "run_2", spaceId: "spc_a", warnings: [] };
       throw new ApiError("message_too_large", "no", 400);
     },
   });
@@ -189,17 +191,53 @@ describe("« Relancer »", () => {
     expect(form.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
   });
 
-  it("starts again from the run each time it opens, and leaves nothing written behind", async () => {
+  it("opens on the message written in it before, and on the run's once that is emptied", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     await form.write("Classe");
     await form.press("Retirer note.txt");
     await form.close();
-    expect(drafts.get("rerun:run_1")).toMatchObject({ text: "", files: [] });
     const again = await form.reopen();
-    expect(again.message()!.value).toBe("Trie mes courriels");
-    expect(again.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
-    form.page.unmount();
+    expect(again.message()!.value).toBe("Classe");
+    // The parameters start again from the run.
+    expect(again.files()).toEqual(["Retirer mars.pdf"]);
+
+    // Left with the form open.
+    await form.page.go("/o/acme/s/spc_a/chat");
+    expect(again.isOpen()).toBe(false);
+    await form.page.go(-1);
+    await form.page.settle();
+    const back = await form.reopen();
+    expect(back.message()!.value).toBe("Classe");
+    await back.write("");
+    await back.close();
+    const last = await form.reopen();
+    expect(last.message()!.value).toBe("Trie mes courriels");
+    expect(last.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
+  });
+
+  it("is over once it launches", async () => {
+    const form = await rerunning(TOLD, () => ({ message: TAKES }), "accepted");
+    await form.write("Classe");
+    await form.submit();
+    expect(form.sent).toHaveLength(1);
+    expect(form.isOpen()).toBe(false);
     expect(drafts.get("rerun:run_1")).toMatchObject({ text: "", files: [] });
+  });
+
+  it("launches no message its agent takes no more, and says what to do", async () => {
+    const refused = "que cet agent ne reçoit plus : lancez un nouveau run.";
+    const form = await rerunning(TOLD, () => ({ message: null }));
+    expect(form.message()).toBeUndefined();
+    expect(form.text()).toContain(refused);
+    expect(form.launches()).toBe(false);
+    await form.submit();
+    expect(form.sent).toEqual([]);
+    form.unmount();
+    form.page.unmount();
+
+    const without = await rerunning({ ...TOLD, message: null }, () => ({ message: null }));
+    expect(without.text()).not.toContain(refused);
+    expect(without.launches()).toBe(true);
   });
 
   it("holds its button, focus kept, while it reads what to ask, and opens nothing on a failure", async () => {

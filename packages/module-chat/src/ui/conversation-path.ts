@@ -72,20 +72,17 @@ export const ConversationPathProvider = PathContext.Provider;
 
 export const useConversationPath = () => useContext(PathContext);
 
-/** Runs `ended` when what is drawn in a message goes: `gone`, the thread left that message. */
-export function useMessageLeft(ended: (gone: boolean) => void) {
+/** Runs `onLeft` when what is drawn in a message goes because the thread left that message. */
+export function useMessageLeft(onLeft: () => void) {
   const aui = useAui();
-  const getEnded = useLatest(ended);
+  const getOnLeft = useLatest(onLeft);
   const messageId = useAuiState((s) => s.message.id);
   useEffect(
-    () => () =>
-      getEnded()(
-        !aui
-          .thread()
-          .getState()
-          .messages.some(({ id }) => id === messageId),
-      ),
-    [aui, messageId, getEnded],
+    () => () => {
+      const { messages } = aui.thread().getState();
+      if (!messages.some(({ id }) => id === messageId)) getOnLeft()();
+    },
+    [aui, messageId, getOnLeft],
   );
 }
 

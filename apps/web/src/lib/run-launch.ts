@@ -188,12 +188,14 @@ interface Said {
   files: readonly { uri: string }[];
 }
 
-/** `said` as a launch brings it: none when nothing is written and no file comes with it. */
-function launchMessage(said: Said): LaunchMessage | undefined {
-  const text = said.text.trim();
-  const files = said.files.map(({ uri }) => uri);
-  if (!text && files.length === 0) return undefined;
-  return { ...(text ? { text } : {}), ...(files.length > 0 ? { files } : {}) };
+/** `said` as a launch brings it, word for word: none when it is blank and no file comes with it. */
+function launchMessage({ text, files }: Said): LaunchMessage | undefined {
+  const written = text.trim() !== "";
+  if (!written && files.length === 0) return undefined;
+  return {
+    ...(written ? { text } : {}),
+    ...(files.length > 0 ? { files: files.map(({ uri }) => uri) } : {}),
+  };
 }
 
 /** What a message to an agent launches: what it says and, apart, the `parameters` that go with it. */
@@ -237,7 +239,7 @@ export function changedFromRun(
 export const launchDraftKey = (packageId: string, spaceId: string | null) =>
   `launch:${packageId}:${spaceId}`;
 
-/** That of the message `runId` is launched again with, for as long as its dialog is open. */
+/** That of the message `runId` is launched again with. */
 export const rerunDraftKey = (runId: string) => `rerun:${runId}`;
 
 /** Whether `run` answered a question: launched again, it gives the same answer, never another. */

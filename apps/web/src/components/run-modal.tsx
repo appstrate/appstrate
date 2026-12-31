@@ -89,7 +89,10 @@ function RunModalForm({
       draftKey={replayed ? rerunDraftKey(replayed.id) : launchDraftKey(agent.id, spaceId)}
       takes={agent.message}
       // Without another, the run launched again gives its own.
-      kept={!!replayed?.message && t("run.message.rerunKeeps")}
+      kept={
+        !!replayed?.message &&
+        t(agent.message ? "run.message.rerunKeeps" : "run.message.rerunNotTaken")
+      }
       parameters={{
         wrapper: asked,
         settings: input,

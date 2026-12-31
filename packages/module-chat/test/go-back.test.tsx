@@ -11,8 +11,9 @@ import { ThreadPrimitive, useAuiState } from "@assistant-ui/react";
 import { QueryClient } from "@tanstack/react-query";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
+import { AttachButton } from "@appstrate/ui/composer/attach-button";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
-import { elementsOf, propsOf } from "../../ui/test/plain-document.ts";
+import { elementsOf, givenTo, propsOf } from "../../ui/test/plain-document.ts";
 import {
   answerIn,
   chatSourceOf,
@@ -159,6 +160,8 @@ async function openAs(
         attach: () => drafts.put(key, { text: "", files: [PICKED] }),
         remove: (index: number) => drafts.remove(key, files[index]!.id),
         send: () => propsOf(form()!).onSubmit({ preventDefault() {} }),
+        cancel: () =>
+          propsOf(drawn().find((node) => node.textContent === "common:btn.cancel")!).onClick(),
       };
     },
     detail: () => queryClient.getQueryData<Record<string, unknown>>(key),
@@ -255,6 +258,8 @@ describe("editing a message", () => {
   it("removes a file and adds one", async () => {
     const c = await open(first);
     await c.act(() => c.editor("trn_1").open());
+    // Where it goes is said there too.
+    expect(givenTo(c.at, AttachButton).map(({ hint }) => hint)).toEqual(["composer.attachHint"]);
     await c.act(() => c.editor("trn_1").remove(0));
     await c.act(() => c.editor("trn_1").attach());
     await c.act(() => c.editor("trn_1").send());
@@ -377,6 +382,47 @@ describe("the form of an edited message", () => {
       ["annexe.pdf", "devis.pdf"],
       ["annexe.pdf", "devis.pdf"],
     ]);
+  });
+
+  it("opens on what was written when its conversation was left, until « Annuler »", async () => {
+    const c = await open(first);
+    await c.act(() => c.editor("trn_1").open());
+    await c.act(() => c.editor("trn_1").write("relis-le"));
+    await c.act(() => c.editor("trn_1").attach());
+    await c.leave();
+
+    const back = await openAs({ drafts: c.drafts }, first);
+    expect(back.editor("trn_1").isEditing).toBe(false);
+    await back.act(() => back.editor("trn_1").open());
+    expect(back.editor("trn_1")).toMatchObject({
+      text: "relis-le",
+      files: ["contrat.pdf", "devis.pdf"],
+    });
+    await back.act(() => back.editor("trn_1").cancel());
+    await back.act(() => back.editor("trn_1").open());
+    expect(back.editor("trn_1")).toMatchObject({ text: "lis-le", files: ["contrat.pdf"] });
+  });
+
+  it("opens on a version refused once its conversation was left", async () => {
+    const answer = Promise.withResolvers<Response>();
+    const c = await open(first, () => answer.promise);
+    await edit(c, "trn_1", "relis-le");
+    await c.leave();
+    await c.act(() => answer.reject(new TypeError("network error")));
+    const back = await openAs({ drafts: c.drafts }, first);
+    await back.act(() => back.editor("trn_1").open());
+    expect(back.editor("trn_1").text).toBe("relis-le");
+  });
+
+  it("left with its conversation, stays out of the composer when its message leaves the thread", async () => {
+    const c = await open([...first, ...second]);
+    await c.act(() => c.editor("trn_2").open());
+    await c.act(() => c.editor("trn_2").write("et donc ?"));
+    await c.leave();
+    const back = await openAs({ drafts: c.drafts }, [...first, ...second]);
+    await back.show(first);
+    expect(back.written()).toEqual([""]);
+    expect(c.drafts.get(editDraftKey("trn_2")).text).toBe("et donc ?");
   });
 
   it("has no file for the agent the message launches, before and after a refusal", async () => {

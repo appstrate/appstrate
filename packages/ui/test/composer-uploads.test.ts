@@ -86,6 +86,19 @@ describe("the address of an upload", () => {
     expect(asked).toHaveLength(3);
   });
 
+  it("is that of the second upload, however long it took", async () => {
+    const { uploads, asked, land, staged } = page();
+    await staged("upload://1");
+    later(20);
+    const live = uploads.live("upload://1");
+    later(15);
+    land("upload://2");
+    // A third one is asked by then, or never.
+    await Bun.sleep(1);
+    expect(asked).toHaveLength(2);
+    expect(await live).toBe("upload://2");
+  });
+
   it("stays as it is when this page did not make it", async () => {
     const { uploads, asked } = page();
     expect(await uploads.live("appstrate://files/file_1")).toBe("appstrate://files/file_1");

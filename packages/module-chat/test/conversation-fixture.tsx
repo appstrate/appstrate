@@ -147,6 +147,8 @@ export function conversationHarness() {
       running: () => page.aui.thread().getState().isRunning,
       act: settled,
       show,
+      /** Its reader goes to another page. */
+      leave: () => settled(() => root.unmount()),
       receive: (...more: PublicTranscriptEntry[]) => show([...entries, ...more]),
     };
   };

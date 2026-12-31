@@ -3,6 +3,7 @@
 import { useReducer, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
+import { FieldError } from "@appstrate/ui/components/field";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
 import { isWritten, type StoredFile } from "@appstrate/ui/composer/drafts";
@@ -52,7 +53,7 @@ export function LaunchForm({
   takes: AgentMessageDeclaration | null;
   /** Until then nothing leaves. */
   isRead?: boolean;
-  /** Why one is needed though the agent can go without. */
+  /** Why one is needed though the agent can go without, or takes none: nothing leaves then. */
   kept?: string | false;
   parameters: Pick<
     AgentInputFormProps,
@@ -74,7 +75,7 @@ export function LaunchForm({
     places: filePlaces({ message: takes, parameters: null }),
     needs: takes && needed ? "message" : "nothing",
     // A field shows its own uploads.
-    blocked: !isRead || uploads > 0,
+    blocked: !isRead || uploads > 0 || (!takes && !!kept),
     parameters: { missing: [], check: () => form.current?.validate() ?? true },
     sending: isPending,
     send: onLaunch,
@@ -96,7 +97,7 @@ export function LaunchForm({
       formProps={{ noValidate: true }}
     >
       {head}
-      {takes && (
+      {takes ? (
         <ComposerBox
           data-testid="launch-message"
           composer={composer}
@@ -104,6 +105,8 @@ export function LaunchForm({
           autoFocus={autoFocus}
           note={!isWritten(composer) && needed}
         />
+      ) : (
+        <FieldError>{kept}</FieldError>
       )}
       <AgentInputForm
         {...parameters}

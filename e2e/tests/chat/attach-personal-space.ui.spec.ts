@@ -62,9 +62,12 @@ test("a drop in « Tous les espaces » uploads the file to the personal space", 
         const message = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
         await expect(message).toBeVisible();
         // The attach button is usable at once: no space to choose.
+        const attach = page.getByRole("button", { name: "Joindre des fichiers", exact: true });
+        await expect(attach).toBeEnabled();
+        await attach.hover();
         await expect(
-          page.getByRole("button", { name: "Joindre des fichiers", exact: true }),
-        ).toBeEnabled();
+          page.getByText(/^Les fichiers sont enregistrés dans « Mon espace »/),
+        ).toBeVisible();
 
         const upload = page.waitForResponse(
           (res) =>

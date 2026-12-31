@@ -147,7 +147,7 @@ function NewScheduleForm({
 interface ScheduleFieldsProps {
   agentId: string;
   agentName: string;
-  /** The text of its message, sent when the agent takes one. */
+  /** The text of its message. */
   message: string;
   onMessageChange: (next: string) => void;
   onCreated: (schedule: ScheduleWireDto) => void;
@@ -207,6 +207,7 @@ export function ScheduleFieldsReady({
   const firedIntegrations = fired.data?.dependencies.integrations;
   // An agent never published: as the draft the form is read from declares it.
   const takes = fired.data ? fired.data.message : deps.message;
+  const written = message.trim() !== "";
   const picks = overrides.connection_overrides ?? {};
   // The connections shared in the space, which a schedule run as another member may name.
   const readiness = useAgentConnectionReadiness(runsAsViewer ? undefined : agentId, firedVersion);
@@ -248,7 +249,7 @@ export function ScheduleFieldsReady({
         name,
         cron_expression: cron,
         timezone,
-        message: takes ? message : "",
+        message,
         input: changedInputValues(wrapper, wrapper, values),
         versionOverride,
         actor,
@@ -284,7 +285,7 @@ export function ScheduleFieldsReady({
         onChange={setCron}
         onTimezoneChange={setTimezone}
       />
-      {takes && (
+      {(takes || written) && (
         <ScheduleMessageControl
           takes={takes}
           agentName={agentName}
@@ -376,7 +377,7 @@ export function ScheduleFieldsReady({
           type="submit"
           pending={create.isPending}
           // Until the version is read, whether it takes the text is not known.
-          disabled={!cron || fired.isLoading || (takes?.required && !message.trim())}
+          disabled={!cron || fired.isLoading || (takes ? takes.required && !written : written)}
         >
           {t("btn.create")}
         </PendingButton>

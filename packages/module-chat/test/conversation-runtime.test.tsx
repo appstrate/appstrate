@@ -50,16 +50,18 @@ function Flush({ page }: { page: Page }) {
 
 const ANSWERED = [userEntry("1", "lance"), assistantEntry("2", "lancé"), turnEndEntry("3")];
 
+type Answer = string | undefined | Promise<string | undefined>;
+
 /** The open conversation, after one answered turn; `refusals` answer its first sends, `undefined` for one accepted. */
-const open = (...refusals: (string | undefined)[]) => openAs({ entries: ANSWERED }, ...refusals);
+const open = (...refusals: Answer[]) => openAs({ entries: ANSWERED }, ...refusals);
 
 async function openAs(
   given: Pick<Parameters<typeof openConversation>[0], "entries" | "isNew" | "host">,
-  ...refusals: (string | undefined)[]
+  ...refusals: Answer[]
 ) {
   const sent: { text: string; files: unknown[]; metadata: unknown; agents: unknown[] }[] = [];
   const stops: string[] = [];
-  const answer = (path: string, init: RequestInit | undefined) => {
+  const answer = async (path: string, init: RequestInit | undefined) => {
     if (path.endsWith("/stop")) {
       stops.push(path);
       return new Response(null, { status: 204 });
@@ -76,7 +78,7 @@ async function openAs(
         .map((part) => part.data),
       metadata: message.metadata,
     });
-    const code = refusals.shift();
+    const code = await refusals.shift();
     if (code === LOST) throw new TypeError("network error");
     if (code) throw new Refused(code);
     return Response.json({ user_entry_id: "100", uploads: [] }, { status: 202 });
@@ -253,27 +255,135 @@ describe("sending a refused message again", () => {
   });
 });
 
-describe("a message too long to leave", () => {
-  it("goes back to the box, below what was written since, until a shorter one replaces it", async () => {
-    const c = await open("message_too_large");
-    await c.act(() => c.drafts.write(SESSION, "et ceci", null));
-    await c.send({ ...text("trop long"), attachments: [FILE] });
+describe("a refused message", () => {
+  const message = { ...text("compare-les"), attachments: [FILE] };
+  const WRITTEN = ["compare-les", "contrat.pdf"];
+  /** What the box holds of the conversation, opened again on what its page kept. */
+  const again = async ({ drafts }: Awaited<ReturnType<typeof open>>, entries = ANSWERED) =>
+    (await openAs({ entries, host: { drafts } })).written();
+
+  it.each([
+    "quota_exceeded",
+    "subscription_blocked",
+    "needs_reconnection",
+    "model_credential_required",
+    "message_too_large",
+    "org_deleting",
+    "chat_turn_scope_changed",
+  ])("goes back to its box when no retry is offered: %s", async (code) => {
+    const c = await open(code);
+    await c.send(message);
     expect(c.showsRefusal()).toBe(true);
-    expect(c.page.path.draftKept).toBe(false);
-    const { text: written, files } = c.drafts.get(SESSION);
-    expect(written).toBe("et ceci\n\ntrop long");
-    expect(files.map(({ source }) => source)).toMatchObject([
-      { uri: c.sent[0]!.files[0], name: "contrat.pdf" },
-    ]);
-    await c.send(text("court"));
-    expect(c.showsRefusal()).toBe(false);
+    expect(c.written()).toEqual(WRITTEN);
+    expect(c.drafts.get(SESSION).files[0]!.source).toMatchObject({ uri: c.sent[0]!.files[0] });
+    await c.leave();
+    expect(await again(c)).toEqual(WRITTEN);
   });
 
-  it("stays in the thread alone when it is refused for anything else", async () => {
-    const c = await open("chat_capacity");
-    await c.send(text("bonjour"));
-    expect(c.showsRefusal()).toBe(true);
-    expect(c.drafts.get(SESSION).text).toBe("");
+  it.each(["chat_capacity", LOST])(
+    "stays in the thread with its retry, and in its box once its reader left: « %s »",
+    async (code) => {
+      const c = await open(code);
+      await c.send(message);
+      expect([c.showsRefusal(), c.written()]).toEqual([true, [""]]);
+      await c.leave();
+      expect(await again(c)).toEqual(WRITTEN);
+    },
+  );
+
+  it.each([IN_FLIGHT, "chat_capacity"])(
+    "goes back to its box though its reader left before the refusal: %s",
+    async (code) => {
+      const answer = Promise.withResolvers<string>();
+      const c = await open(answer.promise);
+      await c.send(message);
+      await c.leave();
+      expect(c.written()).toEqual([""]);
+      await c.act(() => answer.resolve(code));
+      expect(await again(c)).toEqual(WRITTEN);
+    },
+  );
+
+  it.each(["quota_exceeded", "chat_capacity"])(
+    "never joins what was written since: %s",
+    async (code) => {
+      const c = await open(code);
+      await c.act(() => c.drafts.write(SESSION, "et ceci", null));
+      await c.send(message);
+      expect(c.showsRefusal()).toBe(true);
+      expect(c.written()).toEqual(["et ceci"]);
+      await c.leave();
+      expect(await again(c)).toEqual(["et ceci"]);
+    },
+  );
+
+  it("is over once its person empties the box, sends another or sends it again", async () => {
+    const emptied = await open("quota_exceeded");
+    await emptied.send(message);
+    await emptied.act(() => emptied.drafts.end(SESSION));
+    await emptied.leave();
+    expect(await again(emptied)).toEqual([""]);
+
+    const replaced = await open("chat_capacity");
+    await replaced.send(message);
+    await replaced.send(text("autre"));
+    expect(replaced.showsRefusal()).toBe(false);
+    await replaced.leave();
+    expect(await again(replaced)).toEqual([""]);
+
+    const accepted = await open("chat_capacity");
+    await accepted.send(message);
+    await resend(accepted);
+    await accepted.leave();
+    expect(await again(accepted)).toEqual([""]);
+  });
+
+  it("is not in the box once the transcript says the server had stored it", async () => {
+    const c = await open(LOST);
+    await c.send(message);
+    await c.leave();
+    const parts = [
+      { type: "text" as const, content: "compare-les" },
+      {
+        type: "file" as const,
+        uri: "appfile://file_1",
+        name: "contrat.pdf",
+        mime_type: "application/pdf",
+      },
+    ];
+    expect(await again(c, [userEntry("0", parts), ...ANSWERED])).toEqual(WRITTEN);
+    expect(await again(c, [...ANSWERED, userEntry("4", parts)])).toEqual([""]);
+  });
+
+  it.each([
+    ["quota_exceeded", WRITTEN],
+    [LOST, [""]],
+  ])(
+    "is in the box of a new conversation when it was the first of one never begun: « %s »",
+    async (code, meanwhile) => {
+      const answer = Promise.withResolvers<string>();
+      const c = await openAs({ entries: [], isNew: true }, answer.promise);
+      await c.send(message);
+      expect(c.page.draftKey).toBe(SESSION);
+      await c.act(() => answer.resolve(code));
+      expect(c.written()).toEqual(meanwhile);
+      await c.leave();
+      const next = await openAs({ entries: [], isNew: true, host: { drafts: c.drafts } });
+      expect(next.page.draftKey).toBe(NEW_DRAFT_KEY);
+      expect(next.written()).toEqual(WRITTEN);
+      expect(c.drafts.get(SESSION).text).toBe("");
+    },
+  );
+
+  it("ends with the organization, on the page or on its way", async () => {
+    const answer = Promise.withResolvers<string>();
+    for (const c of [await open("chat_capacity"), await open(answer.promise)]) {
+      await c.send(message);
+      await c.act(() => c.drafts.clear());
+      await c.leave();
+      await c.act(() => answer.resolve("quota_exceeded"));
+      expect(await again(c)).toEqual([""]);
+    }
   });
 });
 

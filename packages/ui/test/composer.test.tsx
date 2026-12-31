@@ -17,6 +17,7 @@ import {
 import { createRoot } from "react-dom/client";
 import { SendHorizontalIcon } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent } from "../src/components/dropdown-menu.tsx";
+import { TooltipContent } from "../src/components/tooltip.tsx";
 import { AttachButton } from "../src/composer/attach-button.tsx";
 import { ComposerBox } from "../src/composer/composer-box.tsx";
 import { ComposerDropArea } from "../src/composer/drop-area.tsx";
@@ -156,7 +157,7 @@ const DRAWN: Record<Surface, (composer: Composer, slots: Slots) => ReactNode> = 
       attach={<></>}
       tools={
         <>
-          <AttachButton composer={composer} />
+          <AttachButton composer={composer} hint="Dans « Mon espace »" />
           <button type="button" disabled={!composer.pick} onClick={() => composer.pick?.()}>
             Joindre
           </button>
@@ -317,6 +318,8 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     press,
     choose,
     text: () => on.drafts.get(given.draftKey).text,
+    /** What is said on hover of its controls. */
+    hints: () => givenTo(at, TooltipContent).map(({ children }) => children),
     /** The files on screen, each with all that is said of it. */
     chips: () => said("data-testid", "message-file"),
     says: () => said("role", "status"),
@@ -628,21 +631,30 @@ describe("pressed while a file goes up", () => {
 });
 
 describe("a message the server refuses", () => {
-  it.each(AGENTS)("is still there, and the same press sends it again: %s", async (surface) => {
+  it.each(ALL)("is there, and the same press sends it again: %s", async (surface) => {
     const box = await open(surface);
     await box.write("Relis");
     await box.attach(IN_MESSAGE, file("a.pdf"));
     await box.land(0);
     await box.submit();
-    await box.show({ sending: true });
-    // On its way, it does not change and does not leave twice.
-    expect(box.readOnly()).toBe(true);
-    expect([box.isOff("composer.attach"), box.isOff("composer.removeFile")]).toEqual([true, true]);
-    // `disabled`, the box's own action would lose the focus.
-    if (surface !== "studio") expect(box.isOff("Envoyer")).toBe(false);
-    await box.submit();
-    await box.key("Enter");
-    expect(box.sent).toHaveLength(1);
+    if (surface === "assistant") {
+      // Its thread shows it from the press on, and gives it back.
+      const { message } = box.sent[0]!;
+      await act(async () => box.drafts.end(box.draftKey));
+      expect([box.text(), box.chips(), box.ready()]).toEqual(["", [], false]);
+      await act(async () => box.drafts.put(box.draftKey, message));
+    } else {
+      await box.show({ sending: true });
+      // On its way, it does not change and does not leave twice.
+      expect(box.readOnly()).toBe(true);
+      const files = ["composer.attach", "composer.removeFile"];
+      expect(files.map(box.isOff)).toEqual([true, true]);
+      // `disabled`, the box's own action would lose the focus.
+      if (surface !== "studio") expect(box.isOff("Envoyer")).toBe(false);
+      await box.submit();
+      await box.key("Enter");
+      expect(box.sent).toHaveLength(1);
+    }
     await box.show({ sending: false }, { refusal: "Trop de runs" });
     expect(box.by("role", "alert").map(nameOf)).toEqual(["Trop de runs"]);
     expect([box.text(), box.chips()]).toEqual(["Relis", ["a.pdf1 o"]]);
@@ -738,11 +750,17 @@ describe("a file goes", () => {
     expect(box.sent[0]!.fields).toEqual({ contract: ["upload://0"], statements: ["upload://1"] });
   });
 
+  it("where its surface says, on hover of the button, and says nothing without", async () => {
+    expect((await open("assistant")).hints()).toEqual(["Dans « Mon espace »"]);
+    expect((await open("studio")).hints()).toEqual([]);
+  });
+
   it("nowhere yet while it has no space, which is said", async () => {
     const box = await open("assistant", { space: { unavailable: "Pas d’espace personnel" } });
     expect([box.isOff("composer.attach"), box.isOff("Joindre")]).toEqual([true, true]);
     const said = nameOf(box.control("composer.attach")!.parentNode as Drawn);
     expect(said).toBe("Pas d’espace personnel");
+    expect(box.hints()).toEqual(["Pas d’espace personnel"]);
     await box.write("Relis");
     expect(box.ready()).toBe(true);
     await box.drop(file("a.pdf"));

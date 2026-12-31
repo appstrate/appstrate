@@ -192,7 +192,7 @@ describe("a new schedule of an agent that takes a message", () => {
     await form.submit();
     expect(sent.map((body) => (body as { message?: unknown }).message)).toEqual([
       undefined,
-      { text: "Trie mes courriels" },
+      { text: " Trie mes courriels\n" },
     ]);
   });
 
@@ -217,28 +217,38 @@ describe("a new schedule of an agent that takes a message", () => {
     expect(form.text()).toContain("Sujet");
   });
 
-  it("keeps the text for another agent, or another version, that takes one, and sends it to no other", async () => {
+  it("keeps the text for another agent or version, one that takes none waiting for it to be cleared", async () => {
     agents = {
       reporter: (version) => ({ message: version === "2.0.0" ? null : OPTIONAL }),
       sorter: () => ({ message: REQUIRED }),
       clerk: () => ({ message: null }),
     };
     const form = await creating();
+    /** The text it holds, whether it is said not to be taken, and whether « Créer » creates. */
+    const stands = () => [
+      form.box()?.value,
+      form.text().includes(NOT_TAKEN),
+      form.pressable("Créer"),
+    ];
     await form.write("Trie mes courriels");
     await form.pick("sorter");
-    expect(form.box()!.value).toBe("Trie mes courriels");
+    expect(stands()).toEqual(["Trie mes courriels", false, true]);
     await form.pick("clerk");
-    expect(form.box()).toBeUndefined();
-    await form.submit();
+    expect(stands()).toEqual(["Trie mes courriels", true, false]);
     await form.pick("reporter");
-    expect(form.box()!.value).toBe("Trie mes courriels");
+    expect(stands()).toEqual(["Trie mes courriels", false, true]);
     await form.press("Identité, version et modèle");
     await form.version("2.0.0");
-    expect(form.box()).toBeUndefined();
-    await form.submit();
+    expect(stands()).toEqual(["Trie mes courriels", true, false]);
     await form.version(VERSION_INHERIT);
-    expect(form.box()!.value).toBe("Trie mes courriels");
-    expect(sent.map((body) => "message" in (body as object))).toEqual([false, false]);
+    expect(stands()).toEqual(["Trie mes courriels", false, true]);
+
+    await form.pick("clerk");
+    await form.write("");
+    expect(stands()).toEqual([undefined, false, true]);
+    await form.submit();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty("message");
   });
 
   it("waits for a version just picked to be read, which may take none", async () => {
@@ -274,7 +284,7 @@ describe("the message in a schedule's settings", () => {
     expect(page.pressable("Enregistrer")).toBe(false);
     await page.write("Classe mes courriels ");
     await page.press("Enregistrer");
-    expect(sent).toEqual([{ message: { text: "Classe mes courriels" } }]);
+    expect(sent).toEqual([{ message: { text: "Classe mes courriels " } }]);
   });
 
   it("sends an emptied one as none, and holds the save of one the agent needs", async () => {

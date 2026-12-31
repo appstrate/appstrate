@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
+import { isWritten } from "@appstrate/ui/composer/drafts";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
 import { packageDetailQueryOptions } from "../../hooks/use-packages";
@@ -55,14 +55,11 @@ export function RunActions({
         ),
       ),
   });
-  // What is written in the form is of its opening alone.
   const draftKey = rerunDraftKey(run.id);
-  useEffect(() => () => drafts.end(draftKey), [draftKey]);
-  const closeForm = () => {
+  const launcher = useRunLauncher(packageId, () => {
     drafts.end(draftKey);
     review.reset();
-  };
-  const launcher = useRunLauncher(packageId, closeForm);
+  });
   const { mayRerun, refusal: rerunRefusal, rerun } = useRerun(run, agent, launcher);
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
@@ -88,7 +85,11 @@ export function RunActions({
   const reviewsInput = can("agents:read") && !gaveAnswer(run);
   const canRerun = mayRerun && !!agent;
   const openForm = () =>
-    review.mutate(undefined, { onSuccess: () => drafts.put(draftKey, saidAgain(run)) });
+    review.mutate(undefined, {
+      onSuccess: () => {
+        if (!isWritten(drafts.get(draftKey))) drafts.put(draftKey, saidAgain(run));
+      },
+    });
 
   return (
     <>
@@ -115,7 +116,7 @@ export function RunActions({
       {review.data && (
         <RunModal
           open={reviewsInput && canRerun && !rerunRefusal}
-          onClose={closeForm}
+          onClose={review.reset}
           agent={review.data}
           spaceId={run.spaceId}
           replayed={run}

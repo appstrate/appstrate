@@ -37,8 +37,8 @@ export function AnswerEdit({
   );
   const { root, cancel, leave, onKeyDown } = useEditPlace(refused, onClosed);
   const sent = React.useRef(false);
-  useMessageLeft((gone) => {
-    if (gone && !sent.current && drafts !== opened) keepDraft({ text: ownWords(drafts) });
+  useMessageLeft(() => {
+    if (!sent.current && drafts !== opened) keepDraft({ text: ownWords(drafts) });
   });
   // The button that opened it is gone.
   React.useLayoutEffect(() => root.current?.focus({ preventScroll: true }), [root]);

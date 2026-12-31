@@ -602,6 +602,7 @@
   "run.message.label": "Message à {{agent}}",
   "run.message.answerOnCard": "Répondez à la question ci-dessus : ce run ne prend pas de message.",
   "run.message.rerunKeeps": "Relancer reprend le message du run : écrivez-en un autre, ou lancez un nouveau run pour partir sans message.",
+  "run.message.rerunNotTaken": "Relancer reprend le message du run, que cet agent ne reçoit plus : lancez un nouveau run.",
   "run.message.wait": "L’agent travaille : vous pourrez envoyer à la fin de ce run.",
   "run.message.closed": "Ce run ne prend plus de message. Votre texte reste ici.",
   "run.message.draft": "L’agent travaille sur son brouillon actuel.",
