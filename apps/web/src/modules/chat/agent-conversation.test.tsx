@@ -1039,6 +1039,22 @@ describe("a new conversation with an agent, at its address", () => {
     expect(says(page)).not.toContain(version === "draft" ? "1.2.0" : "brouillon");
   });
 
+  it("sends nothing while nothing is written, though its agent may be launched without a message", async () => {
+    const page = await open();
+    const send = () => page.buttons().find((button) => nameOf(button) === "Envoyer")!;
+    const holds = async () => {
+      expect(send().hasAttribute("disabled")).toBe(true);
+      await enter(page);
+      await page.submit();
+      await page.settle();
+    };
+    await holds();
+    expect(page.sent).toEqual([]);
+    await page.send("Question 1");
+    await holds();
+    expect(page.sent).toHaveLength(1);
+  });
+
   it("says it works on its draft only where the run is recorded as such", async () => {
     // Published as it is, the draft is the version: the run is recorded at it.
     const page = await open({ agent: agentWith({}, { has_unarchived_changes: false }) });

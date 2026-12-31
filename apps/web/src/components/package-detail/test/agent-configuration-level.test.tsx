@@ -86,6 +86,8 @@ function renderSection(
     /** The agent's input in the space: its `city` field, or none. */
     input?: {
       none?: boolean;
+      /** What `city` is, a text otherwise. */
+      field?: object;
       required?: boolean;
       authorDefault?: string;
       values?: Record<string, unknown>;
@@ -177,7 +179,7 @@ function renderSection(
             ? {}
             : {
                 city: {
-                  type: "string",
+                  ...(input.field ?? { type: "string" }),
                   ...(input.authorDefault ? { default: input.authorDefault } : {}),
                 },
               },
@@ -354,6 +356,28 @@ describe("locking a space's input", () => {
       const html = renderSection("inputs", { spanning: false, input });
       expect(html.match(LOCK)?.[0]).not.toContain(' disabled=""');
     }
+  });
+
+  it("needs a file in a file field, where any other keeps what its schema takes", () => {
+    const file = { type: "string", format: "uri", contentMediaType: "text/csv" };
+    const files = { type: "array", items: file };
+    const offered = (field: object, city: unknown) =>
+      !renderSection("inputs", {
+        spanning: false,
+        input: { field, required: true, values: { city } },
+      })
+        .match(LOCK)![0]
+        .includes(' disabled=""');
+    for (const nothing of [[], [""], "", null]) {
+      expect([nothing, offered(files, nothing), offered(file, nothing)]).toEqual([
+        nothing,
+        false,
+        false,
+      ]);
+    }
+    expect(offered(files, ["", "upload://mars.csv"])).toBe(true);
+    expect(offered(file, "upload://mars.csv")).toBe(true);
+    expect(offered({ type: "string" }, "")).toBe(true);
   });
 
   it("stays offered on a field already locked, to unlock it", () => {

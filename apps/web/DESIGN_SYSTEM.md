@@ -859,8 +859,9 @@ one alone has goes in a slot.
 - **Its own width shapes it** (`@md/composer:`, in its slots too): narrow, one line; wide, the text over
   the buttons. It waits as `ComposerSkeleton`.
 - **`＋`** opens the file picker, or a menu when there are several places: « Joindre au message », then the
-  file fields. Its `hint` is the surface's to give (the assistant's says where a file is saved). A file dropped on the conversation or pasted goes with the message when it takes any, else
-  to the only field, else the menu asks.
+  file fields. Its `hint` is the surface's to give (the assistant's says where a file is saved). A file
+  dropped on the conversation or pasted goes with the message when it takes any, else to the only field,
+  else the menu asks.
 - **A file goes up as it is chosen**, in the message's space. One that cannot go stays, with the reason
   under it, and holds the message.
 - **One line says what holds the message**, in place of the surface's `note`. Sent while a file goes up, it
