@@ -812,7 +812,7 @@ Rollback: restore the `pg_dump`; the previous release reads only `run_and_wait`.
 ## `0078`: chat messages as runs
 
 **Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after its migrations (drizzle
-`0155`) and after `0076`: the release refuses to boot while a conversation is left to convert (the
+`0156`) and after `0076`: the release refuses to boot while a conversation is left to convert (the
 `0078` entry of `PENDING_DATA_SCRIPTS`). An instance with no conversation boots without it.** Staging
 applies it unattended.
 
@@ -995,11 +995,16 @@ Outside the chat, a build of `main` gave a personal assistant what it was told a
 | Its schedules  | `input.message`                     | `package_schedules.message`; whatever else the input holds stays |
 | Its runs       | `input.message`, `input.history`    | `runs.message`, `runs.message_authored`, `runs.reported_history` |
 
+Each of the two fields is told by the form the platform gave it, and converted on its own. A parameter
+of either name in another form is its owner's: it stays, with its values, its lock and what schedules
+and runs hold under that name. An assistant whose owner removed or changed both fields takes no message:
+it is left as it is, with its schedules and runs, and counted. No other agent is touched, nor its
+versions, schedules or runs: their fields keep the text they hold, and they run as before.
+
 The runs of a deleted assistant are converted too. A blank text is no message. A history that holds a
 line other than `{ role: user or assistant, text }` stays whole in the input, and the report counts
-these runs. An assistant whose owner removed or changed both fields takes no message: it is left as it
-is, with its schedules and runs, and counted. No other agent is touched, nor its versions, schedules or
-runs: their fields keep the text they hold, and they run as before.
+these runs. A run whose text and history exceed together the 256 KiB they now share is converted, and
+can no longer be run again as it is.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0081-assistant-message.ts [--apply]`; under
 PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one transaction and prints
@@ -1012,9 +1017,12 @@ a field of the former form has the next boot refused too: run the script again, 
 the assistant's message.
 
 **To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
-that is on fails with `message_required`: its owner writes the message, or turns it off. An inline run
-that waits for an answer, and whose manifest names `message_field`, can no longer be answered
-(`400 invalid_inline_manifest`): its person cancels it, and launches it again without that member.
+that is on fails with `message_required`: its owner writes the message, or turns it off. A run of another
+agent that answered a question with words in a parameter, as a build of `main` took them, starts without
+them when it is run again, and nothing says so: its person gives them again in a run that continues it.
+An inline run that waits for an answer, and whose manifest names `message_field`, can no longer be
+answered (`400 invalid_inline_manifest`): its person cancels it, and launches it again without that
+member.
 
 Rollback: restore the `pg_dump`. An older build reads none of the columns the script writes.
 
@@ -1061,11 +1069,13 @@ GROUP BY 1, 2, 3 ORDER BY runs_without_a_file DESC, agent, version;
 
 One row per draft or published version that requires a file, one per organization for its inline runs:
 
-- `runs_without_a_file` counts its runs of the last 90 days that began without one: the launches the
-  release refuses. A run of a draft is judged on the draft as it is today; a run whose definition is
-  gone (a deleted agent or version, an inline run past its retention) is not counted.
+- `runs_without_a_file` counts its runs of the last 90 days that began without one: launches the
+  release would refuse. A run of a draft is judged on the draft as it is today, even if the draft it
+  ran required no file; a run whose definition is gone (a deleted agent or version, an inline run past its
+  retention) is not counted.
 - `schedules` are the agent's, each with the version it names, or `latest`, the last published, if none.
-  Those that run the row's version will fail with the reason, and stay on: they cannot give a file.
+  They cannot give a file: those that run the row's version will fail with the reason, and stay on,
+  unless the space or the organization stores a value for the field, which the query does not read.
 
 Tell the owner of each agent listed. They publish a version where the field is optional when the agent
 can work without it, or their callers send the file.

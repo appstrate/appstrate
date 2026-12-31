@@ -222,7 +222,7 @@ appstrate run ./triage-1.2.0.afps-bundle --integrations local --creds-file ./cre
 - With `--local`, the CLI downloads the bundle and runs it in its own process instead (a **remote run**).
 - A **`.afps` or `.afps-bundle` path** runs the same way, with your shell, filesystem and environment. A path cannot be combined with `--remote`.
 
-When the agent [takes a message](/features/agents#message), say what you want with `--message <text>` (Preview). `--attach <path>`, once for each file, sends files with the text, or files alone (Preview). A remote run refuses it: a file the instance stores cannot reach your host.
+When the agent [takes a message](/features/agents#message), say what you want with `--message <text>` (Preview). `--attach <path>`, once for each file, sends files with the text, or files alone (Preview). Past the number of uploads the instance takes in a minute, the command waits, then goes on. A remote run refuses `--attach`: a file the instance stores cannot reach your host.
 
 Pass parameters with `--input <json>` or `--input-file <path>`. A platform run sends them as is and the instance validates them. Other useful flags:
 

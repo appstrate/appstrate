@@ -51,7 +51,7 @@ The agent's input schema marks a field as a file (`format: "uri"` with a `conten
 
 A **required** file field needs one file at least, a list included: a launch without it creates no run and answers `400 validation_failed`, naming the field (Preview). A file attached to the [message](#files-sent-with-a-message) does not stand for it. A run that [continues another](/features/continuing-runs) is not asked for the file again, since the agent still has those of the earlier runs, and a rerun gives the files of the run it repeats.
 
-A refused reference names its place in the request in `param`: `input.<field>`, `message.files` or `context_files` (Preview).
+A refused reference names its place in the request in `param`: `input.<field>`, `message.files` or `context_files` (Preview). In `message.files`, one that is neither an `upload://` nor an `appfile://` address is a `validation_failed`, named in `errors[0].field`.
 
 The byte count must match the declared `size`, and binary types are checked by magic-byte sniffing. Add `sha256` to the reservation to have the checksum enforced end to end. Each caller can hold 50 unused uploads at once (`UPLOAD_MAX_ACTIVE_PER_ACTOR`, then `429 upload_staging_limit_exceeded`), and an organization 2 GiB of staged uploads (`UPLOAD_STAGING_MAX_BYTES_PER_ORG`, then `403 storage_limit_exceeded`). An API key that stages uploads needs `agents:run`.
 
@@ -70,7 +70,7 @@ An agent whose [message](/features/agents#message) takes attachments receives fi
 }
 ```
 
-They are uploads or stored files you may read; a data URI is refused. They never fill a file field of the input, and count with its files in the [limits](#limits-and-retention) of the run. The list the agent reads says which files came with the message, and which in a field. The run returns them in its `message`.
+They are uploads or stored files you may read; a data URI is refused. They never fill a file field of the input, and count with its files in the [limits](#limits-and-retention) of the run. A file named in several places is copied to each, and counts at each. The list the agent reads says which files came with the message, and which in a field. The run returns them in its `message`.
 
 ### What the model sees
 

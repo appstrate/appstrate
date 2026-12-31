@@ -111,8 +111,8 @@ export const uploadsPaths = {
               },
               example: {
                 object: "upload",
-                id: "upl_abc123",
-                uri: "upload://upl_abc123",
+                id: "upl_3f9c2a7b5d14",
+                uri: "upload://upl_3f9c2a7b5d14",
                 url: "https://app.example.com/api/uploads/_content?token=eyJrIjoi...",
                 method: "PUT",
                 headers: { "Content-Type": "application/pdf" },

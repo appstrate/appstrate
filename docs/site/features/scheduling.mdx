@@ -57,7 +57,7 @@ It stays disabled until it is enabled again, after that member pins a connection
 
 A schedule has no proxy of its own: its runs use the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), like every run, for their `api_call` calls and their sandbox's traffic. A site-specific need, such as a geolocation or a fixed IP a site allow-lists, is set on the service that visits the page, for example Firecrawl's proxy or location setting.
 
-An agent whose input schema declares **file fields cannot be scheduled**. One whose message takes attachments can be, with a text (Preview). When an agent comes to require a file after it was scheduled, each run of the schedule fails and names the field, and the schedule stays on (Preview).
+An agent whose input schema declares **file fields cannot be scheduled**. One whose message takes attachments can be, with a text (Preview). When an agent gains an optional file field after it was scheduled, its schedule keeps running without a file, and can be paused and enabled again. A new message (Preview), a new input or a version that has the field is refused. When an agent comes to require a file after it was scheduled, each run of the schedule fails and names the field, and the schedule stays on (Preview).
 
 The input is validated against the definition the schedule will actually fire (the published version unless you chose `draft`), not against the editor's working copy. The message is judged with it, by the same rules as a launch, when you create the schedule, when you change either of them or the version, and when you enable the schedule again (Preview).
 
@@ -72,7 +72,7 @@ A schedule runs as an **actor**: a member or an [end-user](/features/end-users).
 
 ## When a schedule disables itself
 
-A schedule never keeps firing into a failure it caused itself. When the platform finds the schedule can no longer run as configured, it disables the schedule and sets `disabled_reason`, which is `null` when a person paused it. Re-enabling clears it, and goes through the same checks as writing the schedule.
+A schedule never keeps firing into a failure it caused itself. When the platform finds the schedule can no longer run as configured, it disables the schedule and sets `disabled_reason`, which is `null` when a person paused it. Re-enabling clears it, and checks again the actor, the connections, the model and what the schedule launches (Preview).
 
 | `disabled_reason`                | Cause                                                                                                                                                                                                                                                                                              |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -361,7 +361,8 @@ agent, `inlineDefinition` for an inline run), then `launchRun`, which resolves t
 as not ready, or on its parameters, has read no input file. A schedule's fire
 (`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own,
 and judge their parameters by the same function (`resolveParameters`). A schedule's message is judged
-with them, when it is written as at each fire (`resolveScheduledRequest`).
+with them, when it is written or the schedule turned back on, as at each fire
+(`resolveScheduledRequest`).
 
 The actor, payer and API key are the parent's, and the space too unless the call names another; the
 actor's permissions in the space are re-read (`actorPermissions`): they must hold

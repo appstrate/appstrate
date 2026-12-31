@@ -839,8 +839,8 @@ picks a model uses this component.
 - **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold a text
   over the parameters, as the version it runs declares it: `ScheduleMessageControl`, a field and not the
   box (Enter breaks a line), which says that no file is sent when the agent takes some. A required message
-  holds « Créer » or « Enregistrer ». The text stays when the agent or the version changes, until its
-  person clears it when that one takes none.
+  left blank holds « Créer »; « Enregistrer » sends it, and the server refuses it. The text stays when the
+  agent or the version changes, until its person clears it when that one takes none.
 - Lists of text tokens use `app-ui/string-list-input.tsx`: auth/scopes commit on blur; metadata
   keywords keep their Enter/comma-only commit and normal typography.
 - Local advanced disclosures use shadcn `Collapsible`; the fields keep their own draft.
@@ -863,19 +863,22 @@ one alone has goes in a slot.
   dropped on the conversation or pasted goes with the message when it takes any, else to the only field,
   else the menu asks.
 - **A file goes up as it is chosen**, in the message's space. One that cannot go stays, with the reason
-  under it, and holds the message.
+  under it, read out as it appears, and holds the message.
 - **One line says what holds the message**, in place of the surface's `note`. Sent while a file goes up, it
-  leaves by itself.
+  leaves by itself, unless its words, its files, whom it is for (the version included), what it follows or
+  its space changed meanwhile.
 - **Enter sends**, on a phone too; Shift+Enter breaks a line (`isSendKey`).
-- **Its field takes the focus** where the surface asks (`autoFocus`), never on a touch screen nor from the
-  side panel (`composer-focus.ts`).
+- **Its field takes the focus** where the surface asks (`autoFocus`), never from the side panel, and on a
+  touch screen only when its person just asked to write (`composer-focus.ts`): a sent message being edited
+  (`message-edit.tsx`), a queued one taken back.
 - **A draft is the page's** (`stores/composer-drafts.ts`), never a component's: it outlives its box, until
   sent, emptied, or the organization or the page is left; an edit's « Annuler » ends it too. Keys: `new`,
   then the conversation's id; `from:<run>`, `exchange:<first run>`, `launch:<agent>:<space>`;
   `rerun:<run>` and `edit:<turn>`, which open on the message sent when nothing is held; `sent:<id>`, on
-  its way to the assistant.
-- **A refused message is not lost**: it goes back in its box when a retry cannot help, else as its reader
-  leaves, and only in a box that holds nothing.
+  its way to the assistant, and `queue:<conversation>`, waiting to leave for it.
+- **A message the assistant did not take is not lost**: it goes back to its box, above what was written
+  since. At once when it was an edit or a retry cannot help, if that box holds nothing; else as another
+  one leaves, or as its reader does. What is queued goes back under it as its reader leaves.
 
 ## 7. Collections
 
@@ -1842,11 +1845,10 @@ Under one's own message stand « Copier », « Modifier le message », « Relanc
 versions, the switch « 1 / 2 » (`MessageVersions`), the same under an answer
 (`own-message-actions.tsx`); none of the last three while a message runs, nor under what was asked of
 a run the conversation replies to, which is no message of its own. An edit takes the bubble's place,
-in the message box, focused on a phone too (`message-edit.tsx`). « Ce qui a déjà été fait depuis reste
-fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a tool
-acted, an agent was launched or a file was published after the message. A version shown keeps the
-message where it was on screen and the focus on the switch. On screen it is a « version », never a
-branch.
+in the message box. « Ce qui a déjà été fait depuis reste fait. » shows before sending, and
+« Relancer » then asks to confirm in place, only once a tool acted, an agent was launched or a file was
+published after the message. A version shown keeps the message where it was on screen and the focus on
+the switch. On screen it is a « version », never a branch.
 
 An external tool, one the caller of the run executes, never joins an activity: its call, and the
 result that opens the next run, are each a frame of their own (`ExternalToolBlock`, led by a plug),

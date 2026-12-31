@@ -78,8 +78,9 @@ export function imposedInputFits(
  * Refuses a required field locked with neither an author `default` nor an editor value: absent from
  * the launch form, it would fail every run of the agent, and no user could see why.
  *
- * A file field needs a file behind it, as a launch does; the schema of any other says whether `""` or
- * `null` is a value. The whole document is judged, so a lock stored before is refused with the rest.
+ * A file field needs a file behind it, as a launch does. Any other passes on a stored `""` or `null`,
+ * which a launch takes for no value. The whole document is judged, so a lock stored before is refused
+ * with the rest.
  */
 export function assertLockedFieldsSatisfiable(
   schema: JSONSchemaObject,

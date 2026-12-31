@@ -1622,7 +1622,7 @@ export interface paths {
          *
          *     The caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).
          *
-         *     A file given to a run of its own space, in its input, in its `context_files` or with its message, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.
+         *     A file given to a run of its own space, in its input, in its `context_files` or with its message, or given back to it from the run it continues, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.
          *
          *     **Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:
          *
@@ -15507,7 +15507,7 @@ export interface operations {
                     cron_expression: string;
                     /** @default UTC */
                     timezone?: string;
-                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
+                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when the version the schedule runs (`version_override`, else the latest published) declares it: the `message` of its manifest. It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
                     message?: {
                         /** @description At most 256 KiB in UTF-8. */
                         text: string;
@@ -15649,7 +15649,7 @@ export interface operations {
              *     On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).
              */
             403: components["responses"]["Forbidden"];
-            /** @description `no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override`. */
+            /** @description `no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override` or a `version_override` that names no version. */
             404: components["responses"]["NoPublishedVersion"];
             /**
              * @description Something a fire needs is not settled; nothing was written.
@@ -19731,7 +19731,7 @@ export interface operations {
                             object: "file";
                             /** @description Opaque file id (`file_…`). */
                             id: string;
-                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`. */
+                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                             uri: string;
                             /** @enum {string} */
                             purpose: "user_upload" | "agent_output";
@@ -19820,7 +19820,7 @@ export interface operations {
                         object: "file";
                         /** @description Opaque file id (`file_…`). */
                         id: string;
-                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`. */
+                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                         uri: string;
                         /** @enum {string} */
                         purpose: "user_upload" | "agent_output";
@@ -20009,7 +20009,7 @@ export interface operations {
                         object: "file";
                         /** @description Opaque file id (`file_…`). */
                         id: string;
-                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`. */
+                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                         uri: string;
                         /** @enum {string} */
                         purpose: "user_upload" | "agent_output";
@@ -33984,7 +33984,7 @@ export interface operations {
                             object: "file";
                             /** @description Opaque file id (`file_…`). */
                             id: string;
-                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`. */
+                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                             uri: string;
                             /** @enum {string} */
                             purpose: "user_upload" | "agent_output";
@@ -34069,7 +34069,7 @@ export interface operations {
                         object: "file";
                         /** @description Opaque file id (`file_…`). */
                         id: string;
-                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`. */
+                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                         uri: string;
                         /** @enum {string} */
                         purpose: "user_upload" | "agent_output";
@@ -40908,6 +40908,7 @@ export interface operations {
             /**
              * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
              *     - `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.
+             *     - `run_answer_not_yours`: see `previous_response_id`.
              *
              *     Any other 403 is an insufficient permission or a draft the caller cannot write.
              */
@@ -41047,6 +41048,7 @@ export interface operations {
             /**
              * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
              *     - `run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.
+             *     - `run_answer_not_yours`: see `previous_response_id`.
              *
              *     Any other 403 is an insufficient permission or a draft the caller cannot write.
              */
@@ -41060,7 +41062,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`). */
+            /** @description As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -42588,7 +42590,7 @@ export interface operations {
                     cron_expression?: string;
                     timezone?: string;
                     enabled?: boolean;
-                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
+                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when the version the schedule runs (`version_override`, else the latest published) declares it: the `message` of its manifest. It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
                     message?: {
                         /** @description At most 256 KiB in UTF-8. */
                         text: string;
@@ -42670,7 +42672,7 @@ export interface operations {
              *     On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).
              */
             403: components["responses"]["Forbidden"];
-            /** @description The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`. */
+            /** @description The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override` or a `version_override` that names no version. */
             404: components["responses"]["NoPublishedVersion"];
             /**
              * @description Something a fire needs is not settled; nothing was written.
@@ -44228,8 +44230,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "object": "upload",
-                     *       "id": "upl_abc123",
-                     *       "uri": "upload://upl_abc123",
+                     *       "id": "upl_3f9c2a7b5d14",
+                     *       "uri": "upload://upl_3f9c2a7b5d14",
                      *       "url": "https://app.example.com/api/uploads/_content?token=eyJrIjoi...",
                      *       "method": "PUT",
                      *       "headers": {

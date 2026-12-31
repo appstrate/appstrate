@@ -9,7 +9,7 @@
  * `(values, schema)` pair. In this workspace {@link validateAgainstSchema} has
  * two importers: `apps/api/src/services/schema.ts`, which re-exports it alongside the
  * server-only `validateInput` / `validateOutput`, and the CLI's
- * `validateLocalInput` (`apps/cli/src/commands/run.ts`), which gates a
+ * `validateLocalInput` (`apps/cli/src/commands/run/input.ts`), which gates a
  * local `appstrate run` on the verdict the server would have reached.
  *
  * Owns the process's ONE Ajv2020 instance and the ONE compiled-validator

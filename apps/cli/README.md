@@ -545,7 +545,7 @@ Some agents [take a message](https://docs.appstrate.com/features/agents#message)
 - `--message <text>` is sent as you write it. A remote run registered on the instance sends it with the registration too.
 - `--attach <path>` sends a file with the message. Without `--message`, the files are the message. A remote run refuses it: a file the instance stores cannot reach your host.
 
-The CLI checks every path, uploads the files one by one, then launches the run with them, in the order given. A wrong path stops the command before anything is sent, and a refused upload stops it before the launch. Repeating the command uploads the files again, so a `--run-id` already used is refused with `422 idempotency_conflict` and replays nothing.
+The CLI checks every path, uploads the files one by one, then launches the run with them, in the order given. Past the number of uploads the instance takes in a minute, it waits, then goes on. A wrong path stops the command before anything is sent, and a refused upload stops it before the launch. Repeating the command uploads the files again, so a `--run-id` already used is refused with `422 idempotency_conflict` and replays nothing.
 
 #### Input and stored configuration
 
@@ -559,7 +559,7 @@ The input of a remote run is built from three layers, each overriding the one ab
 2. The values stored on the space (what the dashboard's agent settings hold). Only for a package id, and not under `--no-inherit`.
 3. `--input` or `--input-file`, including an explicit `null` or `""`. Only an absent key falls through.
 
-The result is validated against the agent's `input` schema before anything executes. A missing required field or a wrong type stops the command and names the field.
+The result is validated against the agent's `input` schema before anything executes. A missing required field or a wrong type stops the command and names the field. A required list of files needs one at least.
 
 - A field the editor **locked** cannot be set at launch: naming it fails with `Field '<name>' is locked on this agent and cannot be set at launch`.
 - A remote run registered on the instance also sends your input with the registration, which resolves it as for a platform run. Under `--no-inherit` the run page shows stored values the run did not use, and naming a locked field refuses the registration.

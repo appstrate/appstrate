@@ -3468,7 +3468,7 @@
             }
           },
           "403": {
-            "description": "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n- `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.\n\nAny other 403 is an insufficient permission or a draft the caller cannot write.",
+            "description": "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n- `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.\n- `run_answer_not_yours`: see `previous_response_id`.\n\nAny other 403 is an insufficient permission or a draft the caller cannot write.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3718,7 +3718,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "description": "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n- `run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.\n\nAny other 403 is an insufficient permission or a draft the caller cannot write.",
+            "description": "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n- `run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.\n- `run_answer_not_yours`: see `previous_response_id`.\n\nAny other 403 is an insufficient permission or a draft the caller cannot write.",
             "headers": {
               "Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -3743,7 +3743,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
+            "description": "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9056,7 +9056,7 @@
                   },
                   "message": {
                     "type": ["object", "null"],
-                    "description": "What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing.",
+                    "description": "What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when the version the schedule runs (`version_override`, else the latest published) declares it: the `message` of its manifest. It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing.",
                     "required": ["text"],
                     "properties": {
                       "text": {
@@ -9228,7 +9228,7 @@
           },
           "404": {
             "$ref": "#/components/responses/NoPublishedVersion",
-            "description": "`no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override`."
+            "description": "`no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override` or a `version_override` that names no version."
           },
           "409": {
             "description": "Something a fire needs is not settled; nothing was written.\n\n`missing_integration_connection`: nothing names the connections a fire binds for an integration (no `connection_overrides` entry, no admin pin, no pin of the actor for this agent, no org default), and its actor holds one or several, or only connections other members share. An unattended run cannot ask. It is judged while the schedule is, or stays, enabled, for the actor, against the definition it fires.\n\nA caller writing for itself is not refused over one own connection: the server stores it in `connection_overrides`. A write for another member is never refused `must_choose_connection`, whatever that member holds.\n\n`errors[]` carries one item per integration (`field: integrations.<id>`):\n\n- `must_choose_connection`: name one of `candidate_connections` in `connection_overrides`.\n- `override_connection_unavailable`: the set names a connection the actor cannot reach (deleted, unshared, or another identity's). Only a new pick clears it.\n- `override_outranked`: the set names a connection outside the one an admin pin or enforced org default imposes, and no additions are allowed.\n- `auth_serves_no_selected_tool`: a connection of the set is on an auth exposing none of the agent's selected tools.\n- `required_integration_unbound`: the set is `[]` on a `required` integration and nothing imposes a set.\n- `connection_set_too_large`: the additions take the imposed set past the cap.\n\nWhen the actor is another member, the caller binds only what both reach. On every write, enabled or not, a set naming an unshared connection is refused as `override_connection_unavailable`, the same answer whatever the id. A set is exempt only when the write changes neither the actor nor that set. For an end-user actor the caller picks among all of its connections.\n\nOther connection problems (not connected, needs reconnection, missing scopes, inactive integration) are accepted here: they are repaired without editing the schedule, and a fire they block records a failed run. A fire refused over one of the items above records a failed run and disables the schedule (`disabled_reason: connection_choice_invalid`).\n\nOr `model_credential_required`: the model a fire would use (`model_id_override`, else the agent's model in the space, else the organization default) is served only by each member's own credential, and a schedule spends organization credentials only.\n\nOr `schedule_governance_changed`: a pin or org default the connections were judged under changed before the write. Reload and retry.",
@@ -9405,7 +9405,7 @@
                   },
                   "message": {
                     "type": ["object", "null"],
-                    "description": "What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when its manifest declares it (its `message`). It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing.",
+                    "description": "What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when the version the schedule runs (`version_override`, else the latest published) declares it: the `message` of its manifest. It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing.",
                     "required": ["text"],
                     "properties": {
                       "text": {
@@ -9548,7 +9548,7 @@
           },
           "404": {
             "$ref": "#/components/responses/NoPublishedVersion",
-            "description": "The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`."
+            "description": "The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override` or a `version_override` that names no version."
           },
           "409": {
             "description": "Something a fire needs is not settled; nothing was written.\n\n`missing_integration_connection`: nothing names the connections a fire binds for an integration (no `connection_overrides` entry, no admin pin, no pin of the actor for this agent, no org default), and its actor holds one or several, or only connections other members share. An unattended run cannot ask. It is judged while the schedule is, or stays, enabled, for the actor, against the definition it fires.\n\nA caller writing for itself is not refused over one own connection: the server stores it in `connection_overrides`. A write for another member is never refused `must_choose_connection`, whatever that member holds.\n\n`errors[]` carries one item per integration (`field: integrations.<id>`):\n\n- `must_choose_connection`: name one of `candidate_connections` in `connection_overrides`.\n- `override_connection_unavailable`: the set names a connection the actor cannot reach (deleted, unshared, or another identity's). Only a new pick clears it.\n- `override_outranked`: the set names a connection outside the one an admin pin or enforced org default imposes, and no additions are allowed.\n- `auth_serves_no_selected_tool`: a connection of the set is on an auth exposing none of the agent's selected tools.\n- `required_integration_unbound`: the set is `[]` on a `required` integration and nothing imposes a set.\n- `connection_set_too_large`: the additions take the imposed set past the cap.\n\nWhen the actor is another member, the caller binds only what both reach. On every write, enabled or not, a set naming an unshared connection is refused as `override_connection_unavailable`, the same answer whatever the id. A set is exempt only when the write changes neither the actor nor that set. For an end-user actor the caller picks among all of its connections.\n\nOther connection problems (not connected, needs reconnection, missing scopes, inactive integration) are accepted here: they are repaired without editing the schedule, and a fire they block records a failed run. A fire refused over one of the items above records a failed run and disables the schedule (`disabled_reason: connection_choice_invalid`).\n\nOr `model_credential_required`: the model a fire would use (`model_id_override`, else the agent's model in the space, else the organization default) is served only by each member's own credential, and a schedule spends organization credentials only.\n\nOr `schedule_governance_changed`: a pin or org default the connections were judged under changed before the write. Reload and retry.\n\nOr `schedule_modified_concurrently`: the schedule was written since this patch read it (another patch, a connection deleted or unshared, the removal of a pin or org default, a fire disabling it, the actor leaving the organization, or a field lock). Nothing was written; reload and retry.",
@@ -41676,8 +41676,8 @@
                 },
                 "example": {
                   "object": "upload",
-                  "id": "upl_abc123",
-                  "uri": "upload://upl_abc123",
+                  "id": "upl_3f9c2a7b5d14",
+                  "uri": "upload://upl_3f9c2a7b5d14",
                   "url": "https://app.example.com/api/uploads/_content?token=eyJrIjoi...",
                   "method": "PUT",
                   "headers": {
@@ -41968,7 +41968,7 @@
                           },
                           "uri": {
                             "type": "string",
-                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
+                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run."
                           },
                           "purpose": {
                             "type": "string",
@@ -42231,7 +42231,7 @@
                           },
                           "uri": {
                             "type": "string",
-                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
+                            "description": "Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run."
                           },
                           "purpose": {
                             "type": "string",
@@ -42409,7 +42409,7 @@
                     },
                     "uri": {
                       "type": "string",
-                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
+                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run."
                     },
                     "purpose": {
                       "type": "string",
@@ -42585,7 +42585,7 @@
                     },
                     "uri": {
                       "type": "string",
-                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
+                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run."
                     },
                     "purpose": {
                       "type": "string",
@@ -42698,7 +42698,7 @@
         "operationId": "deleteFile",
         "tags": ["Files"],
         "summary": "Delete a file",
-        "description": "Deletes a file and gives its size back to the storage quota.\n\n**Who may do this.** A caller with `files:delete` in the file's space, or the person who created the file. An API key or a token whose scopes leave `files:delete` out may not, even for its creator's files.\n\nThe caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).\n\nA file given to a run of its own space, in its input, in its `context_files` or with its message, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.\n\n**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n- A session or an organization-wide token reaches every space where it holds a role.\n- An API key or a token bound to one space reaches that space.\n- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\nAny other file answers the same `404` as an unknown id.",
+        "description": "Deletes a file and gives its size back to the storage quota.\n\n**Who may do this.** A caller with `files:delete` in the file's space, or the person who created the file. An API key or a token whose scopes leave `files:delete` out may not, even for its creator's files.\n\nThe caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).\n\nA file given to a run of its own space, in its input, in its `context_files` or with its message, or given back to it from the run it continues, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.\n\n**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n- A session or an organization-wide token reaches every space where it holds a role.\n- An API key or a token bound to one space reaches that space.\n- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\nAny other file answers the same `404` as an unknown id.",
         "parameters": [
           {
             "$ref": "#/components/parameters/XOrgId"
@@ -42826,7 +42826,7 @@
                     },
                     "uri": {
                       "type": "string",
-                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, or in its `message.files`."
+                      "description": "Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run."
                     },
                     "purpose": {
                       "type": "string",

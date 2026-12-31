@@ -97,7 +97,8 @@ const ASKING_REFUSALS =
 /** The 403 of an inline run; `held` names the codes of one asked by a run or a message. */
 const inlineRunForbidden = (held: string) =>
   "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n" +
-  `- ${held}\n\n` +
+  `- ${held}\n` +
+  "- `run_answer_not_yours`: see `previous_response_id`.\n\n" +
   "Any other 403 is an insufficient permission or a draft the caller cannot write.";
 
 /** Refusals of the run-sink HMAC guard (`middleware/verify-run-signature.ts`), one per route behind it. */
@@ -1251,7 +1252,7 @@ const canonicalRunsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
+            "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

@@ -2,18 +2,20 @@
 
 /**
  * Wire-shape rules shared by every surface that can launch a run: the agent run,
- * the inline run (+ validate), the remote run and schedule create/update. A
- * surface that accepts a map imports its rule from here.
+ * the answer to a run that asked, the inline run (+ validate), the remote run and
+ * schedule create/update. A surface that accepts a map imports its rule from here.
  *
- *   - `connection_overrides`: all four take {@link connectionOverridesSchema}
+ *   - `connection_overrides`: all five take {@link connectionOverridesSchema}
  *     and refuse an undeclared key through {@link connectionOverrideRefusals}.
  *     The remote surface adds a rule of its own in `run-creation.ts`: a remote
  *     run binds one connection per integration (`remote_binds_one_connection`).
  *   - `dependency_overrides`: the agent run, the remote run and schedules take
  *     {@link dependencyOverridesSchema}; an inline run declares none, its
- *     manifest stating its own versions.
- *   - `message`: the agent run and the inline run take {@link runMessageSchema};
- *     a schedule and the remote run, which send no file, take a text alone.
+ *     manifest stating its own versions, nor does an answer, which keeps those
+ *     of the run that asked.
+ *   - `message`: the agent run, the answer and the inline run take
+ *     {@link runMessageSchema}; a schedule and the remote run, which send no
+ *     file, take a text alone.
  *   - `input`: the agent run, the inline run and the remote run take
  *     {@link runInputSchema}; the Responses API reads with it the JSON text sent to an agent that
  *     takes no message.

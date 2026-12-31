@@ -23,7 +23,8 @@ A door is any way to launch a run: the web app, the API, the CLI, the chat, a sc
   task.
 - **An attachment is not a file field.** Both go through the same uploads, rights and limits
   ([FILES.md](./FILES.md)), and neither stands for the other. The files an inline run is given for
-  context (`context_files` of its launch) go through them too, and are neither.
+  context (`context_files` of its launch) go through them too, and are neither. A file named in
+  several places is copied to each, and counts at each in those limits.
 - **What an agent declares decides, never what a text looks like** nor how many fields the agent has. An
   agent that takes no message is launched by its parameters, and refuses a message
   (`400 agent_takes_no_message`).
@@ -53,21 +54,32 @@ How they are written for the model is in [RUN_TREES.md](./RUN_TREES.md#what-its-
 The run it continues says what the launch is, never its caller (`resolveRequest`,
 `services/request-resolution.ts`):
 
-| The launch                                                                        | Message                             | Parameters                                       |
-| --------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------ |
-| A new request: it continues no run, or one that waits for nothing                 | Required when the agent says so     | Resolved in full, and judged                     |
-| An answer: a reply to a question, a message to a run that asked, results of calls | Optional                            | None: an `input` is refused                      |
-| A re-run (`rerun_from`)                                                           | The replayed run's, or the one sent | The same; for a new request, under today's locks |
+| The launch                                                                        | Message                                | Parameters                    |
+| --------------------------------------------------------------------------------- | -------------------------------------- | ----------------------------- |
+| A new request: it continues no run, or one that waits for nothing                 | Required when the agent says so        | Resolved in full, and judged  |
+| An answer: a reply to a question, a message to a run that asked, results of calls | Optional: a text, files, or both       | None: an `input` is refused   |
+| A re-run (`rerun_from`) of a new request                                          | The replayed run's, or the one sent    | The same, under today's locks |
+| A re-run of an answer                                                             | The replayed run's: another is refused | None: an `input` is refused   |
 
 **A required file field needs a file like any parameter needs its value**: one at least, a list
 included, and never an attachment of the message. A launch that continues a run is the exception, a new
 request or an answer: the agent is given back the files of the runs before it. `missingRequiredFields`
 (`@appstrate/core/input-resolution`) is that judgement for the API, the tools of the chat and the web
-app, and each caller says whether the launch continues a run. Refused with `validation_failed` on
-`input.<field>`, or with `agent_requires_parameters` when a message is sent and nobody can give the file.
+app, and for the CLI by `missingFileFields`; each caller says whether the launch continues a run.
+Refused with `validation_failed` on `input.<field>`, or with `agent_requires_parameters` when a message
+is sent and nobody can give the file. For a saved agent executed elsewhere (`POST /api/runs/remote`),
+the first is `invalid_input`, and its text names the field.
 
-One function says every refusal, at every door (`messageRefusal`, `services/message-refusal.ts`): a door
-only tells it when it can send no parameter.
+A schedule is judged as the new request of its next run (`resolveScheduledRequest`,
+`services/scheduler.ts`): when its message, its input or its version is written, when it is turned back
+on, then at each run.
+
+One function judges a message, `judgeMessage`. `messageRefusal` (`services/message-refusal.ts`) words its
+verdict for every launch the API judges: a door only tells it when it can send no parameter. The CLI
+words it itself for a run it executes (`commands/run/input.ts`). Three doors refuse ahead of it, in words
+of their own: `continue_run`, to the model (`chat-messages/run-tools.ts`), a launch that names an agent
+conversation (`services/request-run-launch.ts`), and a message to the assistant, judged on its size alone
+(`chat-messages/send.ts`).
 
 ## Who reads what
 
