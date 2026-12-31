@@ -15,6 +15,7 @@ This file is the catalogue. Paths below are relative to `apps/web/src/` unless t
 | Build a detail page (header, actions, tabs)          | § 3 Page anatomy                        |
 | Add a setting                                        | § 4 Settings, § 5 Choosing a value      |
 | Build a form                                         | § 6 Forms                               |
+| Let someone write a message                          | § 6 « The message box »                 |
 | Build a list or a table                              | § 7 Collections                         |
 | Show a status, an identity, a figure                 | § 8 Cards, badges, atoms                |
 | Open a dialog or create an object                    | § 9 Dialogs and creation                |
@@ -335,11 +336,9 @@ rounded-lg border`, with no shadow (shadows are for what floats: popovers, menus
     sub-menu is a group of rows under its trigger's words; `sheetTitle` on a `DropdownMenuContent`
     names the panel in its heading. Never choose the container by hand (`useIsMobile` + a `Sheet`):
     use the primitive.
-  - The chat composer is one line for good on a phone: "+" (attach, skills, model, space limit, the
-    context of every space, the assistant's settings, the disclaimer), the field, send; the model is
-    named in the field's placeholder and chosen from the "+" panel's "Modèle" row, so no chip or tool button stays beside
-    the field. A dot on the "+" says a setting is off its default (never the space limit, which is
-    on whenever the address names a space).
+  - The assistant's message box (§6) has all its tools behind its "+" there, and the model, which the
+    field's placeholder names: no chip or tool button stays beside the field. A dot on the "+" says a
+    setting is off its default (never the space limit, which is on whenever the address names a space).
   - The model panel has no tabs: one icon at the end of each model that has settings picks it and
     opens them, with a back arrow; the panel itself has a back arrow to the "+" panel it was opened
     from, and picking a model closes it.
@@ -833,18 +832,15 @@ picks a model uses this component.
   `@appstrate/ui/schema-form`, imported through `LazySchemaForm` (`components/lazy-schema-form.tsx`)
   so RJSF and AJV stay out of the entry chunk. Labels come from `useSchemaFormLabels`, file fields
   from `useUploadClient`; an agent's input form is `components/agent-input-form.tsx`.
-- **A form that launches an agent that takes a message** opens on the message, over the parameters:
-  `LaunchMessageControl` (`components/launch-message-control.tsx`), its text and, when the agent takes
-  any, its files. A required message says so and holds « Lancer »; an optional one left empty launches.
-  A re-run's form is read at the version it launches and opens on what the run was given; what its
-  reader did not touch is not sent.
-- **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold
-  the same control over the parameters, as the version it runs declares it: `ScheduleMessageControl`
-  (`components/schedule-message-control.tsx`), a text alone, with a sentence saying that no file is
-  sent when the agent takes some. A required message holds « Créer » or « Enregistrer ». The text
-  stays when the agent or the version changes. In Paramètres, one the version no longer takes stays
-  in its box until its person clears it, and a section that cannot show the message says why the save
-  waits, with a button to it.
+- **A form that launches an agent** (`components/launch-form.tsx`) opens on the message box when the agent
+  takes a message, over the parameters: « Lancer » sends both. A required message holds it and says so. A
+  re-run's form is read at the version it launches and opens on what the run was given; what its reader
+  did not touch is not sent.
+- **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold a text
+  over the parameters, as the version it runs declares it: `ScheduleMessageControl`, a field and not the
+  box (Enter breaks a line), which says that no file is sent when the agent takes some. A required message
+  holds « Créer » or « Enregistrer ». The text stays when the agent or the version changes, until its
+  person clears it when that one takes none.
 - Lists of text tokens use `app-ui/string-list-input.tsx`: auth/scopes commit on blur; metadata
   keywords keep their Enter/comma-only commit and normal typography.
 - Local advanced disclosures use shadcn `Collapsible`; the fields keep their own draft.
@@ -853,6 +849,29 @@ picks a model uses this component.
   or a styled `<p>`. A legend is not a flex item of its fieldset, so `FieldLegend`'s own `mb-3` is
   the only space below it: never override it (`mb-0`, `mb-2`); `sr-only` is the one allowed
   className.
+
+### The message box
+
+Every message is written in one box, `ComposerBox` over `useComposer` (`packages/ui/src/composer/`), by
+`LaunchForm`, `MessageForm` for an agent (§7, §13) and `AssistantComposer` for the assistant (§13). What
+one alone has goes in a slot.
+
+- **Its own width shapes it** (`@md/composer:`, in its slots too): narrow, one line; wide, the text over
+  the buttons. It waits as `ComposerSkeleton`.
+- **`＋`** opens the file picker, or a menu when there are several places: « Joindre au message », then the
+  file fields. A file dropped on the conversation or pasted goes with the message when it takes any, else
+  to the only field, else the menu asks.
+- **A file goes up as it is chosen**, in the message's space. One that cannot go stays, with the reason
+  under it, and holds the message.
+- **One line says what holds the message**, in place of the surface's `note`. Sent while a file goes up, it
+  leaves by itself.
+- **Enter sends**, on a phone too; Shift+Enter breaks a line (`isSendKey`).
+- **Its field takes the focus** where the surface asks (`autoFocus`), never on a touch screen nor from the
+  side panel (`composer-focus.ts`).
+- **A draft is the page's** (`stores/composer-drafts.ts`), never a component's: it outlives its box, until
+  sent, emptied, or the organization or the page is left. Keys: `new`, then the conversation's id;
+  `from:<run>`, `exchange:<first run>`, `launch:<agent>:<space>`; `rerun:<run>` and `edit:<turn>`, which
+  end as they close.
 
 ## 7. Collections
 
@@ -1051,25 +1070,18 @@ picks a model uses this component.
     `RunningBand`) says how many, the title's own number for that run, on the message box or alone where
     there is none. The thread always keeps the room for it at its end (`ThreadColumn`) and the band lies
     over it: it comes and goes without moving a line.
-  - `MessageBox` stands under the scrolling thread, as the chat's composer, where the reader can go on
-    with an exchange of theirs, whichever of its runs the page is of: the message follows the last one.
-    Its note has its row, said or not. A question that waits takes the message as its answer, without
-    parameters: neither they nor the file fields show. Where the agent takes no message, a sentence in
-    the box's place leads to the card. A question answered by a run that is not in the thread has the
-    note link to that run. The page then moves to the new run: what is drawn stays.
-    - It takes what the agent declares at that run's version (`MessageTakes`). `＋` names each place a
-      file can go, « Joindre au message » first, then the file fields; with one place it opens the
-      file picker. A file dropped or pasted goes with the message when the agent takes any, else to
-      its only file field, else the menu asks. « Paramètres » holds the other fields as the launch
-      form draws them, and a required one without a value stands in the box, a file apart: the agent
-      still has the files of the earlier messages. An agent that takes a text alone has neither button.
-    - Its last row is as tall with its buttons as without: they come once the agent is read.
-    - Everything not sent yet is one draft (`thread-drafts.ts`): text, files, uploads, settings. A
-      refusal keeps it whole, and it ends once sent. It is written for one run: once the thread ends on
-      another that neither the reader chose nor this page launched, the note says so, the button names
-      that run and Enter sends nothing.
-    - While the agent's fields cannot be read, nothing leaves and the draft stays: the error stands under
-      the box, with « Réessayer » (`RetryAlert`).
+  - `MessageBox` stands under the scrolling thread where the reader can go on with an exchange of
+    theirs, whichever of its runs the page is of, and leads to the new run. A question that waits takes
+    it as its answer, without parameters nor file fields; where the agent takes no message, a sentence
+    in the box's place leads to the card. When the run takes none any more, a box that holds one stays
+    and says so.
+    - It takes what the agent declares at that run's version (`MessageTakes`). « Paramètres » holds the
+      fields, and a required one without a value stands in the box, a file apart: the agent still has the
+      files of the earlier messages.
+    - A refusal is said in the box and keeps all of it; once that box is gone, it is a toast. Once the
+      thread ends on a run that neither the reader chose nor this page launched, the note says so, the
+      button names that run and Enter sends nothing.
+    - While the agent's fields cannot be read, nothing leaves: a `RetryAlert` under the box says so.
     - Under it, in a shared space, « Visible par les membres autorisés de l'espace X »
       (`SpaceReadersNote`), whose icon stands in the header too from 896 px (`SpaceReadersIcon`): those
       whose role reads everyone's runs there may read what is written. Nothing in a personal space.
@@ -1483,7 +1495,7 @@ Check this table before writing one of these again. Paths without a prefix are i
 - **Closing a form modal abandons its input**, whichever way (Annuler, a click outside, Escape,
   Back): the form is mounted only while the modal is open (`{open && <Form />}`), so it reopens
   empty on a creation and on the stored values on an edition. Never keep a draft in a component that
-  stays mounted while the modal is closed.
+  stays mounted while the modal is closed. A message is the exception (§6).
 - Destructive acts: `ConfirmModal` (`components/confirm-modal.tsx`). Its title names the act («
   Supprimer la planification ? »), its body says what changes, its button repeats the verb through
   `confirmLabel` (« Supprimer »), never « Confirmer ». It closes itself on a refusal;
@@ -1685,32 +1697,30 @@ takes the place of that one, and nothing on screen is drawn again.
 reword it, the reader goes through « Ouvrir dans Runs ». Refused, it is disabled with the reason, in the
 words of the run's page (`useRerun`).
 
-**A new conversation has a recipient**, on the line « À : » at the head of its box (`recipient-line.tsx`):
-« Mon assistant », or an agent with its icon. It opens a searched list, the assistant first, then the
-agents by name; in « Tous les espaces » each has the tiles of its spaces, and the line names the space of
-the agent chosen. With no agent to offer, there is no line; when the agents could not be read, it stays, and
-the list says so with « Réessayer » (`RetryAlert`).
+**A new conversation has a recipient**, until its first message is accepted, on the line « À : » at the
+head of its box (`recipient-line.tsx`): « Mon assistant », or an agent with its icon. It opens a
+searched list, the assistant first, then the agents by name; in « Tous les espaces » each has the tiles
+of its spaces, and the line names the space of the agent chosen. With no agent to offer, there is no
+line; when the agents could not be read, it stays, and the list says so with « Réessayer »
+(`RetryAlert`).
 
 - Choosing one changes the address (`chat?agent=<id>`, with `&space=<id>` in « Tous les espaces »), which a
-  reload keeps. An agent offered in several spaces asks for one first (`useMessageSpace`, §9), in the words
-  « Discuter avec “…” dans quel espace ? »; the step closed without an answer changes nothing.
+  reload keeps. An agent offered in several spaces asks for one first (`useMessageSpace`, §9).
 - The text and the files go along, the fields of the agent left do not. What was named with `/` becomes its
-  plain name. A file goes with the message when the agent takes any; else it stays in the box, said not
-  to be sent, until it has a field that takes it.
+  plain name. A file uploaded in the space of the one left waits for « Ajouter dans X ».
 - Before the first message, the agent's icon, name and description stand over the box, laid out as the
-  assistant's greeting (`AgentWelcomeFrame`), and the readers' line under it. The box asks for the
-  files of the required fields too, since no message gave them before: one joined to the message fills
-  none of them. It has no `/`, tools nor model.
+  assistant's greeting (`AgentWelcomeFrame`), and the readers' line under it. The box asks for the files
+  of the required fields too; one joined to the message fills none of them. It has no `/`, tools nor
+  model.
 - An agent its reader cannot write to there is said not to be available, with « Nouvelle conversation » in
   place of the box: the page never falls back on the assistant.
-- The line goes once the first message is accepted: a conversation keeps its agent.
 
 The « Actions » menu of an agent's page has « Discuter dans le Chat » too (`use-agent-actions.tsx`), after
 « Lancer avec options… »: the address a choice in the line gives, the space asked in the same step.
 It is absent where the agent cannot be written to. « Lancer » stays the page's one button.
 
-In the chat, the box takes the focus as the assistant's does, once, when a conversation opens or starts.
-The thread goes to its end for what its reader sends; a run that comes from elsewhere moves nothing.
+In the chat, the box asks for the focus; on a run's page it does not. The thread goes to its end for
+what its reader sends; a run that comes from elsewhere moves nothing.
 
 ### The thread
 
@@ -1828,7 +1838,7 @@ Under one's own message stand « Copier », « Modifier le message », « Relanc
 versions, the switch « 1 / 2 » (`MessageVersions`), the same under an answer
 (`own-message-actions.tsx`); none of the last three while a message runs, nor under what was asked of
 a run the conversation replies to, which is no message of its own. An edit takes the bubble's place,
-over the composer's own field and files (`message-edit.tsx`). « Ce qui a déjà été fait depuis reste
+in the message box, focused on a phone too (`message-edit.tsx`). « Ce qui a déjà été fait depuis reste
 fait. » shows before sending, and « Relancer » then asks to confirm in place, only once a tool
 acted, an agent was launched or a file was published after the message. A version shown keeps the
 message where it was on screen and the focus on the switch. On screen it is a « version », never a
@@ -1878,7 +1888,7 @@ Lancement interrompu »; a run the reader cannot read says so and opens nothing.
 muted, on the column's edge: the run's files, as they are published (the Journal's `file_published`
 steps announce each one).
 
-### Composer, surfaces and running agents
+### Surfaces and running agents
 
 The model picker is `model-select.tsx`, whose list is the shared `ModelPickerList` (section 5).
 
@@ -1919,8 +1929,7 @@ and its state, never a frame of its own.
 - **On a phone** the same content is a sheet, whose band ends on Close alone. It slides in when it
   is opened, never when the page arrives with it open.
 - **Its button** (`SidePanelToggle`) is in the header only while the panel is closed. The focus goes
-  to the panel as it opens from it, and back to the button as the panel closes. A composer that
-  mounts while the focus is in the panel, docked or a sheet, leaves it there (`isFocusInSidePanel`).
+  to the panel as it opens from it, and back to the button as the panel closes.
 - **From the panel to the page** (`reachPage`): what a control of the panel does in the page waits
   for the page to be in reach, the panel back to its normal size or the sheet closed.
 

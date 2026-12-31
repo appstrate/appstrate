@@ -26,6 +26,7 @@ import {
   COMPOSER_BOX_CLASS,
   COMPOSER_FIELD_CLASS,
   COMPOSER_PARAMETERS_CLASS,
+  COMPOSER_RECIPIENT_CLASS,
   COMPOSER_ROW_CLASS,
   COMPOSER_TEXT_CLASS,
   COMPOSER_TOOLS_CLASS,
@@ -38,11 +39,12 @@ type Field =
   | {
       /** The name of its field. */
       label: string;
+      /** Its name, by default. */
       placeholder?: string;
       field?: undefined;
     }
   | {
-      /** In place of `MessageField`, over the same `composer`: read-only while it is `sending` or `waiting`. */
+      /** In place of `MessageField`, over the same `composer`: read-only while it is `leaving`. */
       field: ReactNode;
       label?: undefined;
       placeholder?: undefined;
@@ -53,6 +55,7 @@ export function ComposerBox({
   label,
   placeholder,
   field,
+  recipient,
   head,
   attach,
   parameters,
@@ -70,6 +73,8 @@ export function ComposerBox({
 }: Field &
   FileSlots & {
     composer: Composer;
+    /** Whom it is for: a control that pads its text, which the field does not. */
+    recipient?: ReactNode;
     head?: ReactNode;
     /** In place of `AttachButton`. */
     attach?: ReactNode;
@@ -93,8 +98,7 @@ export function ComposerBox({
     autoFocus?: boolean | "if-free";
     "data-testid"?: string;
   }) {
-  const { sending, waiting, moved, submit, says } = composer;
-  const pending = sending || waiting;
+  const { leaving, moved, submit, says } = composer;
   const cell = useRef<HTMLDivElement>(null);
   const saysId = useId();
   const { over, area } = useFileDrop(composer.attach);
@@ -145,6 +149,7 @@ export function ComposerBox({
   };
   const content = (
     <>
+      <div className={COMPOSER_RECIPIENT_CLASS}>{recipient}</div>
       {head}
       <ComposerFiles
         composer={composer}
@@ -158,9 +163,9 @@ export function ComposerBox({
           {field ?? (
             <MessageField
               aria-label={label}
-              placeholder={placeholder}
+              placeholder={placeholder ?? label}
               value={composer.text}
-              readOnly={pending}
+              readOnly={leaving}
               className={cn(
                 "field-sizing-content max-h-40 resize-none border-0 bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0",
                 "placeholder-shown:overflow-hidden placeholder-shown:whitespace-nowrap md:text-base",
@@ -198,9 +203,9 @@ export function ComposerBox({
               variant={action.variant}
               size={action.icon ? "icon-sm" : "sm"}
               // Never `disabled` while it is under way: that drops the focus.
-              disabled={!composer.sendable && !pending}
-              aria-disabled={pending || undefined}
-              aria-busy={pending || undefined}
+              disabled={!composer.sendable && !leaving}
+              aria-disabled={leaving || undefined}
+              aria-busy={leaving || undefined}
               aria-label={action.icon ? action.label : undefined}
               aria-describedby={says ? saysId : undefined}
               className={cn(
@@ -213,7 +218,7 @@ export function ComposerBox({
                   giveFocusBack();
               }}
             >
-              {pending ? <Spinner /> : action.icon}
+              {leaving ? <Spinner /> : action.icon}
               {!action.icon && action.label}
             </Button>
           )}

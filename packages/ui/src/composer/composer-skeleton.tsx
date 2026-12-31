@@ -14,8 +14,7 @@ import { COMPOSER_FRAME_CLASS } from "../transcript/turn.tsx";
 
 export const COMPOSER_BOX_CLASS = `${COMPOSER_FRAME_CLASS} @container/composer relative gap-1`;
 
-/** Around a control at its head that pads its text by 2, which the field does not; hidden while empty. */
-export const COMPOSER_HEAD_CLASS = "-ml-2 flex flex-col empty:hidden";
+export const COMPOSER_RECIPIENT_CLASS = "-ml-2 flex flex-col empty:hidden";
 
 export const COMPOSER_ROW_CLASS =
   "flex flex-wrap items-end gap-x-2 gap-y-1 @md/composer:items-center";
@@ -43,12 +42,12 @@ export function ComposerButtonSkeleton() {
 }
 
 export function ComposerSkeleton({
-  head,
+  recipient,
   placeholder,
   attaches = true,
   tools,
 }: {
-  head?: ReactNode;
+  recipient?: ReactNode;
   placeholder: ReactNode;
   /** It takes files for sure: `＋` is there. */
   attaches?: boolean;
@@ -57,7 +56,7 @@ export function ComposerSkeleton({
 }) {
   return (
     <div aria-hidden className={COMPOSER_BOX_CLASS}>
-      {head}
+      <div className={COMPOSER_RECIPIENT_CLASS}>{recipient}</div>
       <div className={COMPOSER_ROW_CLASS}>
         <div className={COMPOSER_FIELD_CLASS}>
           <div className={cn(COMPOSER_TEXT_CLASS, "text-muted-foreground truncate")}>

@@ -40,7 +40,7 @@ export function ThreadDraftProvider({
     <ThreadDraftContext value={draft}>
       <ComposerDropArea
         attach={draft.composer.attach}
-        label={t("composer.dropzone")}
+        label={t("composer.dropHere")}
         className="h-full min-h-0"
       >
         {children}

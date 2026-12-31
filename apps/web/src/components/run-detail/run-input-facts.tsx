@@ -181,11 +181,11 @@ export function ToldFacts({
   /** Their facts; nothing without any. */
   parameters: ReactNode;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "chat"]);
   if (!message) return parameters;
   return (
     <>
-      <Fact label={t("run.message.name")}>
+      <Fact label={t("chat:composer.message")}>
         <div className="flex flex-col gap-2">
           {message.text.trim() && <p>{message.text}</p>}
           {files}

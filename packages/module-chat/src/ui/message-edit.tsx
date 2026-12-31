@@ -54,7 +54,6 @@ export function MessageEdit({
         composer={composer}
         message={message}
         label={t("version.editField")}
-        placeholder={t("version.editField")}
         // The person just asked for this field, on a phone too.
         autofocus
         actions={

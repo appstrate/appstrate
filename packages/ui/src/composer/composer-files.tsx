@@ -25,7 +25,7 @@ export interface FileSlots {
 /** The sentence of an upload's refusal, by its code. */
 const REFUSALS: ReadonlyMap<string, string> = new Map([
   ["storage_limit_exceeded", "upload.storageLimit"],
-  ["upload_staging_limit_exceeded", "upload.stagingLimit"],
+  ["upload_staging_limit_exceeded", "common:apiError.upload_staging_limit_exceeded"],
   ["rate_limited", "common:apiError.rate_limited"],
 ]);
 

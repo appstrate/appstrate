@@ -75,6 +75,8 @@ export interface Composer extends Pick<ComposerGiven, "space" | "t" | "locale"> 
   sending: boolean;
   /** Pressed while a file goes up: it leaves by itself. */
   waiting: boolean;
+  /** Either: what is written stands as it is. */
+  leaving: boolean;
   /** Written after something else than what it would follow. */
   moved: boolean;
   /** What keeps it, in one sentence. */
@@ -213,7 +215,8 @@ export function useComposer(given: ComposerGiven): Composer {
     );
   };
   const own = places.find(({ id }) => id === null) ?? (places.length === 1 ? places[0] : undefined);
-  const takesFiles = places.length > 0 && !given.sending && !waiting;
+  const leaving = !!given.sending || waiting;
+  const takesFiles = places.length > 0 && !leaving;
   const attach = (chosen: readonly File[], id = own?.id) => {
     const place = id === undefined ? undefined : placeFor(recipient, id);
     const added = chosen.map((file) => drafts.add(draftKey, file, { place, after }));
@@ -250,6 +253,7 @@ export function useComposer(given: ComposerGiven): Composer {
     sendable,
     sending: !!given.sending,
     waiting,
+    leaving,
     moved: given.after !== undefined && isWritten(draft) && draft.after !== given.after,
     says:
       (given.blocked !== true && given.blocked) ||

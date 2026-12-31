@@ -60,7 +60,8 @@ const NOTHING: Draft = { text: "", files: [], after: null };
 const isBlank = (text: string) => text.trim() === "";
 
 /** Whether it holds something: a blank is no message yet. */
-export const isWritten = ({ text, files }: Draft) => !isBlank(text) || files.length > 0;
+export const isWritten = ({ text, files }: Pick<Draft, "text" | "files">) =>
+  !isBlank(text) || files.length > 0;
 
 const below = (above: string, text: string) => {
   if (isBlank(above)) return text;

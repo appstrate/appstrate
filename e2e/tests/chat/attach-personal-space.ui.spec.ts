@@ -23,16 +23,15 @@ interface SpaceDto {
   access: "member" | "none";
 }
 
-/** A real drop on the thread: a DataTransfer carrying the file, dispatched on the dropzone. */
-async function dropFile(page: Page, dropzone: Locator, name: string): Promise<void> {
+/** Drops a file on the conversation. */
+async function dropFile(page: Page, conversation: Locator, name: string): Promise<void> {
   const transfer = await page.evaluateHandle((fileName) => {
     const data = new DataTransfer();
     data.items.add(new File(["Bonjour"], fileName, { type: "text/plain" }));
     return data;
   }, name);
-  await dropzone.dispatchEvent("dragenter", { dataTransfer: transfer });
-  await dropzone.dispatchEvent("dragover", { dataTransfer: transfer });
-  await dropzone.dispatchEvent("drop", { dataTransfer: transfer });
+  await conversation.dispatchEvent("dragover", { dataTransfer: transfer });
+  await conversation.dispatchEvent("drop", { dataTransfer: transfer });
 }
 
 test("a drop in « Tous les espaces » uploads the file to the personal space", async ({

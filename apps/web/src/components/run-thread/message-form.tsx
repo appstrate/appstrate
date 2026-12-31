@@ -10,11 +10,8 @@ import { Badge } from "@appstrate/ui/components/badge";
 import { Button } from "@appstrate/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@appstrate/ui/components/popover";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
-import { COMPOSER_HEAD_CLASS } from "@appstrate/ui/composer/composer-skeleton";
-import { useComposer } from "@appstrate/ui/composer/use-composer";
+import { useAgentComposer } from "../../hooks/use-agent-composer";
 import type { useSendMessage } from "../../hooks/use-mutations";
-import { useTranscriptWords } from "../../hooks/use-run-transcript";
-import { useSpaceLabelOf } from "../../hooks/use-spaces";
 import {
   fieldTitle,
   filePlaces,
@@ -25,7 +22,6 @@ import {
 } from "../../lib/agent-input";
 import { errorMessage } from "../../lib/mutation-error";
 import { launchFromMessage } from "../../lib/run-launch";
-import { drafts } from "../../stores/composer-drafts";
 import { InputFields, LockedFields } from "../agent-input-form";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useSettings } from "./message-fields";
@@ -46,7 +42,7 @@ export function MessageForm({
   blocked,
   note,
   placeholder,
-  head,
+  recipient,
   autoFocus,
 }: {
   agentName: string;
@@ -57,13 +53,9 @@ export function MessageForm({
   sender: ReturnType<typeof useSendMessage>;
   /** The run it would follow: `null` before the first one, `undefined` until that is known. */
   after: { id: string; runNumber: number | null } | null | undefined;
-  /** Its name, by default. */
-  placeholder?: string;
-} & Pick<ComponentProps<typeof ComposerBox>, "note" | "head" | "autoFocus"> &
-  Pick<Parameters<typeof useComposer>[0], "blocked">) {
+} & Pick<ComponentProps<typeof ComposerBox>, "placeholder" | "note" | "recipient" | "autoFocus"> &
+  Pick<Parameters<typeof useAgentComposer>[0], "blocked">) {
   const { t } = useTranslation(["agents", "chat"]);
-  const words = useTranscriptWords();
-  const spaceLabel = useSpaceLabelOf();
   const draftKey = useStore(useThreadDrafts(), (held) => held.draftKey);
   const parameters = takes?.parameters;
   const { settings, filled, values, set, refill } = useSettings(parameters?.input);
@@ -74,14 +66,12 @@ export function MessageForm({
   const { isPending } = launcher;
   // The run it launches may be drawn before its launch is answered.
   const follows = isPending ? undefined : after;
-  const composer = useComposer({
-    ...words,
-    drafts,
+  const composer = useAgentComposer({
+    spaceId,
     draftKey,
     recipient: packageId ?? "",
     after: follows && follows.id,
     places: takes && filePlaces(takes),
-    space: { id: spaceId, name: spaceLabel(spaceId) ?? "" },
     needs: takes?.message?.required ? "message" : "something",
     blocked,
     parameters: parameters
@@ -108,13 +98,12 @@ export function MessageForm({
   });
   useTakesDrops(composer.attach);
 
-  const label = t("run.message.label", { agent: agentName });
   const { moved } = composer;
   const drawn = {
     wrapper: parameters?.form,
     value: values,
     onChange: set,
-    disabled: isPending || composer.waiting,
+    disabled: composer.leaving,
     // A re-run's form may ask for the same fields on the same page.
     idPrefix: "message",
     // An empty list no one chose is no value.
@@ -125,10 +114,10 @@ export function MessageForm({
       <ComposerBox
         data-testid="exchange-message"
         composer={composer}
-        label={label}
-        placeholder={placeholder ?? label}
+        label={t("run.message.label", { agent: agentName })}
+        placeholder={placeholder}
         autoFocus={autoFocus}
-        head={head && <div className={COMPOSER_HEAD_CLASS}>{head}</div>}
+        recipient={recipient}
         parameters={
           parameters &&
           parameters.asked.length > 0 && (

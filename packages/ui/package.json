@@ -20,7 +20,6 @@
     "./composer/drafts": "./src/composer/drafts.ts",
     "./composer/files": "./src/composer/files.ts",
     "./composer/use-composer": "./src/composer/use-composer.ts",
-    "./composer/use-file-drop": "./src/composer/use-file-drop.ts",
     "./composer/send-key": "./src/composer/send-key.ts",
     "./composer/composer-focus": "./src/composer/composer-focus.ts",
     "./composer/*": "./src/composer/*.tsx",

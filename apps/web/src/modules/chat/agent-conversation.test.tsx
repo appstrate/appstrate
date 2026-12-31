@@ -1259,10 +1259,12 @@ describe("a new conversation with an agent, at its address", () => {
         await act(async () => settle());
         await page.settle();
       };
+      const refused = (why: Error, nth = 0) => settled(() => launches[nth]!.reject(why));
       return {
         ...page,
         answer: (nth = 0) => settled(() => launches[nth]!.resolve(page.accept(page.sent[nth]!))),
-        lose: (nth = 0) => settled(() => launches[nth]!.reject(new TypeError("Failed to fetch"))),
+        lose: (nth = 0) => refused(new TypeError("Failed to fetch"), nth),
+        refused,
       };
     };
     const waits = (page: Page) =>
@@ -1334,6 +1336,48 @@ describe("a new conversation with an agent, at its address", () => {
       await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1");
       await page.lose();
       expect(drafts.get("new").text).toBe("Question 1");
+    });
+
+    describe("and it is refused", () => {
+      const REFUSALS: [string, Error, string][] = [
+        [
+          "a limit",
+          new ApiError("rate_limited", "slow down", 429),
+          "Trop de requêtes. Patientez un instant avant de réessayer.",
+        ],
+        [
+          "a right lost",
+          new ApiError("forbidden", "no", 403),
+          "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Moi ici › Mon accès.",
+        ],
+        [
+          "an account not connected",
+          new ApiError("missing_integration_connection", "no", 409),
+          "Une connexion d'intégration manque ou doit être choisie avant de lancer.",
+        ],
+      ];
+      const toastsOf = async (page: Page, refuse: () => Promise<void>) => {
+        const toasted = spyOn(toast, "error").mockReturnValue("");
+        page.queryClient.getMutationCache().config = appClient.getMutationCache().config;
+        await refuse();
+        const words = toasted.mock.calls.map(([each]) => each);
+        toasted.mockRestore();
+        return words;
+      };
+
+      it.each(REFUSALS)("for %s, says so once wherever its reader went", async (_, why, words) => {
+        const page = await sending();
+        await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1");
+        expect(await toastsOf(page, () => page.refused(why))).toEqual([words]);
+        expect(drafts.get("new").text).toBe("Question 1");
+      });
+
+      it("says so in the box that sent it, and there alone", async () => {
+        const [, why, words] = REFUSALS[0]!;
+        const page = await sending();
+        expect(await toastsOf(page, () => page.refused(why))).toEqual([]);
+        expect(says(page)).toContain(words);
+      });
     });
 
     it("is opened in the scope its reader narrowed to meanwhile", async () => {

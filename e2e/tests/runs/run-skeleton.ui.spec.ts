@@ -8,6 +8,7 @@ import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import { assistantText, mockRunTranscript, userEntry } from "../../helpers/chat-transcript.ts";
 import { exchangeRuns, stubRunTree, textMessage } from "../../helpers/run-tree.ts";
 import { createAgentWithInputSchema } from "../../helpers/seed.ts";
+import { steady } from "../../helpers/steady.ts";
 
 /** As long as the platform's own, which the Overview writes on two lines; `stubRunTree` takes letters. */
 const RUN_ID = "run".padEnd(40, "abcdefghij");
@@ -37,20 +38,6 @@ const boxes = (page: Page) =>
       ),
     };
   });
-
-/** {@link boxes} once the shell around the page has settled: the same 100 ms apart. */
-async function steadyBoxes(page: Page) {
-  let last = await boxes(page);
-  await expect
-    .poll(async () => {
-      const before = JSON.stringify(last);
-      await page.waitForTimeout(100);
-      last = await boxes(page);
-      return JSON.stringify(last) === before;
-    })
-    .toBe(true);
-  return last;
-}
 
 /** Where the left edge of the panel goes, frame by frame, from now on: null where there is none. */
 const watchPanel = (page: Page) =>
@@ -111,7 +98,7 @@ for (const { width, hash, closed = false } of [
     await page.goto(addressesOf(browserCtx.org).studio(runRest(packageId, RUN_ID)) + hash);
 
     await expect(page.locator("main [data-page-fill] [role=status]").first()).toBeAttached();
-    const waiting = await steadyBoxes(page);
+    const waiting = await steady(page, () => boxes(page));
     const open = hash !== "" || (width >= 1024 && !closed);
     expect(waiting.toggle === null).toBe(open);
     expect(waiting.message).not.toBeNull();
@@ -163,7 +150,7 @@ for (const { width, act, kept } of [
     await act(page);
     await kept(page);
     expect(asked).toBeGreaterThan(0);
-    await steadyBoxes(page);
+    await steady(page, () => boxes(page));
     await watchPanel(page);
 
     load();

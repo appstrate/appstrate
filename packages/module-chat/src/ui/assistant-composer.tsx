@@ -5,7 +5,7 @@
  * the page in the box every message has, its text in assistant-ui's Lexical field.
  */
 
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@appstrate/ui/cn";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
@@ -61,7 +61,7 @@ export function AssistantComposer({
   composer,
   message,
   label,
-  placeholder,
+  placeholder = label,
   shortPlaceholder = null,
   autofocus,
   inThread,
@@ -70,22 +70,19 @@ export function AssistantComposer({
   ...box
 }: Omit<
   ComponentProps<typeof ComposerBox>,
-  "field" | "placeholder" | "noteOf" | "mediaOf" | "onOpenFile"
+  "field" | "autoFocus" | "noteOf" | "mediaOf" | "onOpenFile"
 > &
   Pick<ComponentProps<typeof ComposerEditor>, "autofocus" | "inThread"> & {
     composer: Composer;
     /** See `useAssistantComposer`. */
     message: string;
     label: string;
-    placeholder: string;
     shortPlaceholder?: string | null;
     /** What Escape stops, once the `/` menu is closed. */
     escape?: () => void;
-    head?: ReactNode;
   }) {
   const { t, drafts, modelSends, openFile } = useChatHost();
   const skills = useDraftSkillsOf(useConversationSkillsContext()?.skills ?? null, message);
-  const pending = composer.sending || composer.waiting;
   return (
     <DraftComposerScope
       subscribe={drafts.subscribe}
@@ -113,7 +110,7 @@ export function AssistantComposer({
                   placeholder={placeholder}
                   autofocus={autofocus}
                   inThread={inThread}
-                  readOnly={pending}
+                  readOnly={composer.leaving}
                   onEnter={composer.submit}
                 />
               </>

@@ -7,6 +7,7 @@
  */
 
 import { afterAll, beforeAll } from "bun:test";
+import type { ReactNode } from "react";
 
 const noop = () => {};
 
@@ -151,6 +152,31 @@ export const propsOf = (node: Drawn) =>
     "onClick" | "onChange" | "onKeyDown" | "onSubmit",
     (event?: object) => void
   >;
+
+interface Fiber {
+  type: unknown;
+  memoizedProps: unknown;
+  child: Fiber | null;
+  sibling: Fiber | null;
+}
+
+/**
+ * What every `Component` under `at`, a root, was last given, in the order of the page: a menu's or a
+ * dialog's is read from it, open or not, as no popup is drawn here.
+ */
+export function givenTo<P>(at: HTMLElement, component: (props: P) => ReactNode): P[] {
+  const given: P[] = [];
+  const visit = (fiber: Fiber | null) => {
+    for (let now = fiber; now; now = now.sibling) {
+      if (now.type === component) given.push(now.memoizedProps as P);
+      visit(now.child);
+    }
+  };
+  const key = Object.keys(at).find((name) => name.startsWith("__reactContainer$"))!;
+  const root = (at as Drawn)[key] as { stateNode: { current: Fiber } };
+  visit(root.stateNode.current);
+  return given;
+}
 
 /**
  * Installs the document for the calling file, over the `window` it may already have, and removes it

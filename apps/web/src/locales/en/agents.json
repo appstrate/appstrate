@@ -600,7 +600,6 @@
   "run.answer.inRun": "Answered in Run #{{number}}",
   "run.answer.unreadable": "Answered in a run you cannot read",
   "run.message.label": "Message {{agent}}",
-  "run.message.name": "Message",
   "run.message.answerOnCard": "Answer the question above: this run takes no message.",
   "run.message.rerunKeeps": "Running again keeps the run’s message: write another one, or start a new run to go without.",
   "run.message.wait": "The agent is working: you can send once this run ends.",

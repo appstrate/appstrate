@@ -5,12 +5,9 @@ import { useTranslation } from "react-i18next";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
-import type { StoredFile } from "@appstrate/ui/composer/drafts";
-import { useComposer } from "@appstrate/ui/composer/use-composer";
-import { useTranscriptWords } from "../hooks/use-run-transcript";
-import { useSpaceLabelOf } from "../hooks/use-spaces";
+import { isWritten, type StoredFile } from "@appstrate/ui/composer/drafts";
+import { useAgentComposer } from "../hooks/use-agent-composer";
 import { filePlaces } from "../lib/agent-input";
-import { drafts } from "../stores/composer-drafts";
 import {
   AgentInputForm,
   type AgentInputFormHandle,
@@ -67,18 +64,14 @@ export function LaunchForm({
   children?: ReactNode;
 }) {
   const { t } = useTranslation(["agents", "common"]);
-  const words = useTranscriptWords();
-  const spaceLabel = useSpaceLabelOf();
   const form = useRef<AgentInputFormHandle>(null);
   const [uploads, countUpload] = useReducer((count: number, by: number) => count + by, 0);
   const needed = takes?.required ? t("common:apiError.message_required") : kept;
-  const composer = useComposer({
-    ...words,
-    drafts,
+  const composer = useAgentComposer({
+    spaceId,
     draftKey: takes ? draftKey : NO_DRAFT,
     recipient: version,
     places: filePlaces({ message: takes, parameters: null }),
-    space: { id: spaceId, name: spaceLabel(spaceId) ?? "" },
     needs: takes && needed ? "message" : "nothing",
     // A field shows its own uploads.
     blocked: !isRead || uploads > 0,
@@ -86,8 +79,6 @@ export function LaunchForm({
     sending: isPending,
     send: onLaunch,
   });
-  const label = t("run.message.label", { agent: agentName });
-  const isEmpty = !composer.text.trim() && composer.files.length === 0;
   return (
     <FormModal
       inSpace
@@ -109,10 +100,9 @@ export function LaunchForm({
         <ComposerBox
           data-testid="launch-message"
           composer={composer}
-          label={label}
-          placeholder={label}
+          label={t("run.message.label", { agent: agentName })}
           autoFocus={autoFocus}
-          note={isEmpty && needed}
+          note={!isWritten(composer) && needed}
         />
       )}
       <AgentInputForm
@@ -120,7 +110,7 @@ export function LaunchForm({
         ref={form}
         onUploads={countUpload}
         // What leaves by itself is what was there at the press.
-        disabled={isPending || composer.waiting}
+        disabled={composer.leaving}
         autoFocus={autoFocus && !takes && shouldAutofocusComposer()}
       />
       {children}

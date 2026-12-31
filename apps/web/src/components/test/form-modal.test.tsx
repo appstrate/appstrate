@@ -44,7 +44,7 @@ it.each([
   ["Enter alone", {}],
   ["another key", { key: "a", metaKey: true }],
   ["an IME composing", { metaKey: true, nativeEvent: { isComposing: true } }],
-  ["the key that ends a composition", { metaKey: true, keyCode: 229 }],
+  ["the key that ends a composition", { metaKey: true, nativeEvent: { keyCode: 229 } }],
   ["a key a field took", { metaKey: true, defaultPrevented: true }],
   ["a dialog opened from the form", { metaKey: true, target: null }],
 ])("leaves %s alone", async (_, pressed) => {

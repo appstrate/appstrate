@@ -88,7 +88,7 @@ export function AgentWelcome({
               blocked={blocker && t(blocker)}
               note={runsDraft ? t("run.message.draft") : null}
               autoFocus
-              head={recipient?.(sender.isPending)}
+              recipient={recipient?.(sender.isPending)}
             />
             <SpaceReadersNote spaceId={spaceId} />
           </div>

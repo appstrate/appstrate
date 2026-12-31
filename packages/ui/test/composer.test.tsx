@@ -28,7 +28,13 @@ import { createUploads } from "../src/composer/uploads.ts";
 import { useComposer, type Composer, type ComposerGiven } from "../src/composer/use-composer.ts";
 import { useFileDrop } from "../src/composer/use-file-drop.ts";
 import { dropOn, fire, installComposerDocument } from "./composer-document.ts";
-import { elementsOf, installPlainDocument, propsOf, type Drawn } from "./plain-document.ts";
+import {
+  elementsOf,
+  givenTo,
+  installPlainDocument,
+  propsOf,
+  type Drawn,
+} from "./plain-document.ts";
 
 const container = installPlainDocument();
 const { focused, picker, choose } = installComposerDocument();
@@ -96,14 +102,13 @@ function Editor({
   read,
   write,
   submit,
-  sending,
-  waiting,
-}: Pick<Composer, "read" | "write" | "submit" | "sending" | "waiting">) {
+  leaving,
+}: Pick<Composer, "read" | "write" | "submit" | "leaving">) {
   return (
     <div
       role="textbox"
       aria-label="Message Appstrate…"
-      aria-readonly={sending || waiting}
+      aria-readonly={leaving}
       contentEditable
       suppressContentEditableWarning
       onKeyDown={(event) => {
@@ -142,12 +147,12 @@ const DRAWN: Record<Surface, (composer: Composer, slots: Slots) => ReactNode> = 
     </>
   ),
   runs: inThread,
-  agent: (composer, slots) => inThread(composer, { head: other("À : Comparateur"), ...slots }),
+  agent: (composer, slots) => inThread(composer, { recipient: other("À : Comparateur"), ...slots }),
   assistant: (composer, slots) => (
     <ComposerBox
       composer={composer}
       field={<Editor {...composer} />}
-      head={other("À : Assistant")}
+      recipient={other("À : Assistant")}
       attach={<></>}
       tools={
         <>
@@ -206,23 +211,6 @@ function mount() {
 }
 
 const nameOf = (node: Drawn) => node.attributes.get("aria-label") ?? node.textContent ?? "";
-
-/** What React last gave `component` under `at`: no popup is drawn here, so a menu is read from it. */
-function givenTo<P>(at: HTMLElement, component: (props: P) => ReactNode): P | undefined {
-  interface Fiber {
-    type: unknown;
-    memoizedProps: P;
-    child: Fiber | null;
-    sibling: Fiber | null;
-  }
-  const find = (fiber: Fiber | null): P | undefined => {
-    if (!fiber) return undefined;
-    if (fiber.type === component) return fiber.memoizedProps;
-    return find(fiber.child) ?? find(fiber.sibling);
-  };
-  const root = Object.keys(at).find((key) => key.startsWith("__reactContainer$"))!;
-  return find(((at as Drawn)[root] as { stateNode: { current: Fiber } }).stateNode.current);
-}
 
 /** What a page holds: its drafts, and its uploads answered by hand. */
 function page() {
@@ -291,9 +279,9 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
   const field = () => control("Message ")!;
   /** The menu that is open: what it asks, and its rows. */
   const menu = () => {
-    const root = givenTo(at, DropdownMenu);
+    const [root] = givenTo(at, DropdownMenu);
     if (!root?.open) return undefined;
-    const { title, children } = givenTo(at, DropdownMenuContent)!;
+    const { title, children } = givenTo(at, DropdownMenuContent)[0]!;
     const rows = children as ReactElement<{ children: string; onClick: () => void }>[];
     return {
       title,

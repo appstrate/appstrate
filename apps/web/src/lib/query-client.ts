@@ -18,7 +18,7 @@ declare module "@tanstack/react-query" {
 }
 
 /** The API's generic 403. A lost permission is one: the gates it flips can unmount the caller before it reports. */
-function isForbidden(error: unknown): boolean {
+export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403 && error.code === "forbidden";
 }
 

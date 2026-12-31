@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import {
   useMutation,
   useQueryClient,
@@ -17,7 +17,9 @@ import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
+import { toastError } from "../lib/mutation-error";
 import { splitPackageRef } from "../lib/package-paths";
+import { isForbidden } from "../lib/query-client";
 import { isSpaceId, runRest, type SpaceId } from "../lib/addresses";
 import { exchangeKey } from "../lib/run-exchange";
 import { followRunUpdates } from "../lib/run-updates";
@@ -484,7 +486,15 @@ export function useAnswerRun(run: ExchangeRun) {
 /** Launches a saved agent, its run shown in the thread: in the chat, it is a message of the conversation. */
 export function useThreadLauncher(
   packageId: string,
-  { meta, onSent }: { meta?: MutationMeta; onSent?: (launched: EnrichedRun) => void } = {},
+  {
+    meta,
+    onSent,
+    onRefused,
+  }: {
+    meta?: MutationMeta;
+    onSent?: (launched: EnrichedRun) => void;
+    onRefused?: (why: Error, launch: RunLaunch) => void;
+  } = {},
 ) {
   const qc = useQueryClient();
   const conversation = useContext(ThreadConversationContext);
@@ -499,6 +509,7 @@ export function useThreadLauncher(
     ).catch((refusal: Error) => {
       conversation?.onFailed();
       if (isHeadMoved(refusal)) void refreshRuns(qc);
+      onRefused?.(refusal, launch);
       throw refusal;
     });
     onSent?.(answered.launched);
@@ -523,9 +534,22 @@ export function useSendMessage(
   },
   { onSent }: { onSent: (launched: EnrichedRun) => void },
 ) {
+  /** The run its box is under; `undefined` once the box is gone. */
+  const shown = useRef<string | null>(undefined);
+  useLayoutEffect(() => {
+    shown.current = after;
+    return () => {
+      shown.current = undefined;
+    };
+  }, [after]);
   const { sent, error, ...launcher } = useThreadLauncher(packageId ?? "", {
     meta: { errorHandledByCaller: true },
     onSent,
+    // A `forbidden` is said by the mutation cache already.
+    onRefused: (why, launch) => {
+      const isSaidHere = shown.current === (launch.previous_response_id ?? null);
+      if (!isSaidHere && !isForbidden(why)) toastError(why);
+    },
   });
   // The page holds it from one run to the next: what it was refused is said under the run it was for.
   const here = (sent?.previous_response_id ?? null) === after;

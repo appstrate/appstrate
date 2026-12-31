@@ -103,7 +103,7 @@ test("sends image pixels and the PDF to the configured provider and reloads the 
   );
 });
 
-test.describe("staged attachment touch targets", () => {
+test.describe("touch targets of a file in the box", () => {
   test.use({ hasTouch: true });
   for (const viewport of [
     { width: 375, height: 812 },

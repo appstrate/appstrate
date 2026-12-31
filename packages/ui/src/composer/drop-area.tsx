@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ComponentProps } from "react";
+import type { ReactNode } from "react";
 import { UploadIcon } from "lucide-react";
 import { cn } from "../cn.ts";
 import type { Composer } from "./use-composer.ts";
@@ -12,15 +12,16 @@ export function ComposerDropArea({
   label,
   className,
   children,
-  ...props
-}: ComponentProps<"div"> & {
+}: {
   attach: Composer["attach"];
   /** Said over it while files are. */
   label: string;
+  className?: string;
+  children: ReactNode;
 }) {
   const { over, area } = useFileDrop(attach);
   return (
-    <div data-testid="chat-dropzone" {...props} {...area} className={cn("relative", className)}>
+    <div data-testid="chat-dropzone" {...area} className={cn("relative", className)}>
       {children}
       {/* The veil keeps the conversation from showing through. */}
       <div

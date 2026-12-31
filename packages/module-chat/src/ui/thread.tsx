@@ -45,7 +45,6 @@ import {
 } from "@appstrate/ui/transcript/turn-footer";
 import { FileChip } from "@appstrate/ui/components/file-chip";
 import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
-import { COMPOSER_HEAD_CLASS } from "@appstrate/ui/composer/composer-skeleton";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
 import { resolvedUploadsSnapshot, subscribeResolvedUploads } from "./upload.ts";
 import { actsIn, useChatHost, useChatTransport, useReplyTrace } from "./runtime-context.ts";
@@ -255,7 +254,7 @@ function ThreadWelcome({
             </p>
           )}
         </div>
-        <Composer head={recipient} tools={composerTools} queue={queue} />
+        <Composer recipient={recipient} tools={composerTools} queue={queue} />
       </div>
     </div>
   );
@@ -425,7 +424,7 @@ function QueuedMessages({
           <li key={index} className="text-muted-foreground flex items-center gap-1 text-xs">
             <QueuedLabel item={item} />
             <IconButton
-              label={t("composer.queue.edit")}
+              label={t("common:btn.edit")}
               className="desktop-pointer:size-6"
               // The composer would take its text alone.
               disabled={!composerEmpty || item.append !== undefined}
@@ -438,7 +437,7 @@ function QueuedMessages({
               <PencilIcon />
             </IconButton>
             <IconButton
-              label={t("composer.queue.remove")}
+              label={t("common:btn.remove")}
               className="desktop-pointer:size-6"
               onClick={() => queue.remove(index)}
             >
@@ -452,12 +451,11 @@ function QueuedMessages({
 }
 
 function Composer({
-  head,
+  recipient,
   tools,
   queue,
 }: {
-  /** Over all it holds. */
-  head?: React.ReactNode;
+  recipient?: React.ReactNode;
   tools?: React.ReactNode;
   queue: MessageQueue;
 }) {
@@ -503,9 +501,9 @@ function Composer({
         autofocus={shouldAutofocusComposer()}
         inThread
         escape={running ? stop : undefined}
+        recipient={recipient}
         head={
           <>
-            <div className={COMPOSER_HEAD_CLASS}>{head}</div>
             <QueuedMessages
               queue={queue}
               running={running}

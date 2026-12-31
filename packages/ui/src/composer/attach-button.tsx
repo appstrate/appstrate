@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PlusIcon } from "lucide-react";
-import { cn } from "../cn.ts";
 import { Button } from "../components/button.tsx";
 import {
   DropdownMenu,
@@ -17,7 +16,7 @@ import type { Composer } from "./use-composer.ts";
  * `＋`: the file picker for the one place there is, else a menu of the places by name. While files are
  * for none, the menu asks which one they go to; those it does not take keep waiting.
  */
-export function AttachButton({ composer, className }: { composer: Composer; className?: string }) {
+export function AttachButton({ composer }: { composer: Composer }) {
   const { places, files, space, menuOpen, setMenuOpen, t } = composer;
   if (places.length === 0) return null;
   const unplaced = files.filter(({ mark }) => mark?.kind === "unplaced");
@@ -29,7 +28,7 @@ export function AttachButton({ composer, className }: { composer: Composer; clas
       type="button"
       variant="ghost"
       size="icon-sm"
-      className={cn("text-muted-foreground shrink-0 rounded-lg", className)}
+      className="text-muted-foreground shrink-0 rounded-lg"
       aria-label={t("composer.attach")}
       disabled={unavailable !== undefined || !composer.attach}
       onClick={menu ? undefined : () => composer.pick?.()}
@@ -40,9 +39,7 @@ export function AttachButton({ composer, className }: { composer: Composer; clas
   if (unavailable !== undefined) {
     return (
       <Tooltip>
-        <TooltipTrigger
-          render={<span tabIndex={0} className={cn("inline-flex shrink-0", className)} />}
-        >
+        <TooltipTrigger render={<span tabIndex={0} className="inline-flex shrink-0" />}>
           {button}
           <span className="sr-only">{unavailable}</span>
         </TooltipTrigger>

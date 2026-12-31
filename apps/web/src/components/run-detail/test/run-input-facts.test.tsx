@@ -12,6 +12,7 @@ import { describe, it, expect } from "bun:test";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ClientResultItem } from "@appstrate/ui/transcript/rows";
 import agentsFr from "../../../locales/fr/agents.json";
+import chatFr from "../../../locales/fr/chat.json";
 import commonFr from "../../../locales/fr/common.json";
 import filesFr from "../../../locales/fr/files.json";
 import i18n, { i18nReady } from "../../../i18n.ts";
@@ -106,7 +107,8 @@ describe("the message the run was given", () => {
   it("is apart from a parameter called as it is", () => {
     const message = { text: "Et jeudi ?", files: [] };
     const html = facts([], { message, input: { message: "Bonjour", ton: "Sobre" } });
-    const { "run.message.name": name, "run.message.settings": parameters } = agentsFr;
+    const { "composer.message": name } = chatFr;
+    const { "run.message.settings": parameters } = agentsFr;
     expect(lines(html)).toEqual([
       ...[name, "Et jeudi ?"],
       ...[parameters, "Message", "Bonjour", "Ton", "Sobre"],

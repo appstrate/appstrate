@@ -4,7 +4,6 @@ import type { ComponentProps, ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
 import {
-  COMPOSER_HEAD_CLASS,
   ComposerButtonSkeleton,
   ComposerSkeleton as BoxSkeleton,
 } from "@appstrate/ui/composer/composer-skeleton";
@@ -72,7 +71,6 @@ export function ConversationSkeleton({
 
 /** The box while a conversation loads: on a phone the "+" alone holds the settings and the limit. */
 export function ComposerSkeleton({
-  head,
   limited = false,
   ...box
 }: Omit<ComponentProps<typeof BoxSkeleton>, "tools"> & {
@@ -82,7 +80,6 @@ export function ComposerSkeleton({
   return (
     <BoxSkeleton
       {...box}
-      head={<div className={COMPOSER_HEAD_CLASS}>{head}</div>}
       tools={
         <div className="flex items-center gap-1.5 max-md:hidden">
           <ComposerButtonSkeleton />

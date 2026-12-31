@@ -2,8 +2,9 @@
 
 /** What the box under an exchange takes and sends: the agent's message and, apart, its parameters. */
 
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act, type ComponentProps, type ReactElement } from "react";
+import { toast } from "sonner";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { JSONSchema7, SchemaWrapper } from "@appstrate/core/form";
 import {
@@ -556,6 +557,22 @@ describe("what the box holds", () => {
     await page.submit();
     expect(page.sent).toEqual([SENT, SENT]);
     expect(page.staged).toEqual(["mars.csv"]);
+  });
+
+  it("says a refusal in a toast once it is under another run than the one it was sent after", async () => {
+    const launched = Promise.withResolvers<never>();
+    const page = await opened(input({}), { answer: () => launched.promise });
+    await page.type("Et là ?", text(page));
+    await page.submit();
+    await page.moves(() => void page.runs.push(message(2, 1)));
+    const toasted = spyOn(toast, "error").mockReturnValue("");
+    launched.reject(new ApiError("rate_limited", "slow down", 429));
+    await page.settle();
+    const words = "Trop de requêtes. Patientez un instant avant de réessayer.";
+    expect(toasted.mock.calls.map(([each]) => each)).toEqual([words]);
+    toasted.mockRestore();
+    expect(boxOf(page).textContent).not.toContain(words);
+    expect(page.written()).toEqual(["Et là ?"]);
   });
 
   it("stays whichever run of the exchange is shown, an upload in progress too", async () => {

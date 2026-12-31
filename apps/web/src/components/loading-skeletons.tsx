@@ -39,10 +39,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import {
-  COMPOSER_HEAD_CLASS,
-  ComposerSkeleton as MessageBoxSkeleton,
-} from "@appstrate/ui/composer/composer-skeleton";
+import { ComposerSkeleton as MessageBoxSkeleton } from "@appstrate/ui/composer/composer-skeleton";
 import { AgentTurn, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
@@ -1562,13 +1559,17 @@ export function ChatPanelSkeleton() {
           <div className="flex h-8 items-center">
             <Skeleton className="h-6 w-44" />
           </div>
-          <div className="mt-1 flex h-6 items-center md:h-5">
-            <Skeleton className="h-3.5 w-64 md:w-96" />
+          {/* What the chat does, on two lines on a phone. */}
+          <div className="mt-1 flex h-12 flex-col items-center justify-around sm:h-6 md:h-5">
+            <Skeleton className="h-3.5 w-72 sm:w-96" />
+            <Skeleton className="h-3.5 w-56 sm:hidden" />
           </div>
         </div>
         {canWrite ? (
           <ComposerSkeleton
-            head={(recipients.pending || recipients.agents.length > 0) && <RecipientLineSkeleton />}
+            recipient={
+              (recipients.pending || recipients.agents.length > 0) && <RecipientLineSkeleton />
+            }
             placeholder={<Skeleton className="h-4 w-48" />}
             limited={limited}
           />
@@ -1643,11 +1644,17 @@ export function RecipientLineSkeleton({ children }: { children?: ReactNode }) {
 }
 
 /** The box of a conversation with an agent; what it says of its space is known. */
-function MessageBoxBlocks({ spaceId, head }: { spaceId: string | null; head?: ReactNode }) {
+function MessageBoxBlocks({
+  spaceId,
+  recipient,
+}: {
+  spaceId: string | null;
+  recipient?: ReactNode;
+}) {
   return (
     <>
       <MessageBoxSkeleton
-        head={head && <div className={COMPOSER_HEAD_CLASS}>{head}</div>}
+        recipient={recipient}
         placeholder={<SkeletonLine className="w-40" />}
         attaches={false}
       />
@@ -1671,7 +1678,7 @@ export function AgentWelcomeSkeleton({ spaceId }: { spaceId: string }) {
           <div>
             <MessageBoxBlocks
               spaceId={spaceId}
-              head={
+              recipient={
                 <RecipientLineSkeleton>
                   <WorkingSpaceName spaceId={spaceId} />
                 </RecipientLineSkeleton>
