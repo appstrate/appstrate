@@ -1157,12 +1157,12 @@ constraint run_reads run_reads_run_id_runs_id_fk FOREIGN KEY (run_id) REFERENCES
 constraint run_reads run_reads_space_org_fk FOREIGN KEY (space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE CASCADE
 constraint runs runs_api_key_id_api_keys_id_fk FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE SET NULL
 constraint runs runs_at_most_one_actor CHECK ((NOT ((user_id IS NOT NULL) AND (end_user_id IS NOT NULL))))
-constraint runs runs_chat_message_not_copied CHECK (((message_session_id IS NULL) OR ((message IS NULL) AND (reported_history IS NULL) AND (context_files IS NULL)))) NOT VALID
+constraint runs runs_chat_message_not_copied CHECK (((message_session_id IS NULL) OR ((message IS NULL) AND (reported_history IS NULL) AND (context_files IS NULL))))
 constraint runs runs_choices_of_message CHECK (((message_choices IS NULL) OR (message_session_id IS NOT NULL)))
 constraint runs runs_cost_non_negative CHECK ((cost >= (0)::double precision))
 constraint runs runs_cost_pricing_status_valid CHECK ((cost_pricing_status = ANY (ARRAY['priced'::text, 'partial'::text, 'unpriced'::text])))
 constraint runs runs_end_user_id_end_users_id_fk FOREIGN KEY (end_user_id) REFERENCES end_users(id) ON DELETE SET NULL
-constraint runs runs_message_authored_iff_message CHECK (((message IS NULL) = (message_authored IS NULL))) NOT VALID
+constraint runs runs_message_authored_iff_message CHECK (((message IS NULL) = (message_authored IS NULL)))
 constraint runs runs_message_session_id_org_id_fk FOREIGN KEY (message_session_id, org_id) REFERENCES chat_sessions(id, org_id) ON DELETE CASCADE
 constraint runs runs_model_credential_id_model_provider_credentials_id_fk FOREIGN KEY (model_credential_id) REFERENCES model_provider_credentials(id) ON DELETE SET NULL
 constraint runs runs_model_error_category_valid CHECK ((model_error_category = ANY (ARRAY['credential_unavailable'::text, 'rate_limited'::text, 'upstream_unavailable'::text, 'invalid_request'::text, 'unknown'::text])))

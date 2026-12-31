@@ -554,8 +554,6 @@ export const runs = pgTable(
       "runs_choices_of_message",
       sql`message_choices IS NULL OR message_session_id IS NOT NULL`,
     ),
-    // This one and the next are `NOT VALID` until a later migration validates them (0156): Drizzle
-    // cannot express it.
     check(
       "runs_chat_message_not_copied",
       sql`message_session_id IS NULL OR (message IS NULL AND reported_history IS NULL AND context_files IS NULL)`,
