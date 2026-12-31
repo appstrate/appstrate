@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, type DragEvent } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { FormModal } from "./form-modal";
 import { cn } from "@appstrate/ui/cn";
 import { Field, FieldError, FieldLabel, FieldSeparator } from "@appstrate/ui/components/field";
 import { Input } from "@appstrate/ui/components/input";
+import { useFileDrop } from "@appstrate/ui/use-file-drop";
 import {
   useImportPackage,
   useImportFromGithub,
@@ -60,7 +61,6 @@ export function ImportModal({ onClose, type, onImported, spaces }: ImportModalPr
   const [file, setFile] = useState<File | null>(null);
   const [githubUrl, setGithubUrl] = useState("");
   const [error, setError] = useState("");
-  const [dragOver, setDragOver] = useState(false);
   const [confirmOverwrite, setConfirmOverwrite] = useState<{
     activeVersion: string | null;
   } | null>(null);
@@ -87,12 +87,7 @@ export function ImportModal({ onClose, type, onImported, spaces }: ImportModalPr
     setFile(refusal ? null : f);
   };
 
-  const handleDrop = (e: DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    const f = e.dataTransfer.files[0];
-    if (f) handleFile(f);
-  };
+  const { over, area } = useFileDrop(hasUrl ? null : ([f]) => f && handleFile(f));
 
   const handleUrlChange = (value: string) => {
     setGithubUrl(value);
@@ -177,17 +172,13 @@ export function ImportModal({ onClose, type, onImported, spaces }: ImportModalPr
       {choosing && <SpaceField spaces={spaces} value={chosen} onChange={setChosen} />}
       <div
         className={cn(
-          "border-border hover:border-primary/50 cursor-pointer rounded-lg border-2 border-dashed p-8 text-center transition-colors",
-          dragOver && "border-primary bg-primary/5",
-          hasUrl && "pointer-events-none opacity-50",
+          "border-border rounded-lg border-2 border-dashed p-8 text-center transition-colors",
+          over && "border-primary bg-primary/5",
+          // It still refuses a drop, which the browser would open in place of the page.
+          hasUrl ? "opacity-50" : "hover:border-primary/50 cursor-pointer",
         )}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={handleDrop}
-        onClick={() => inputRef.current?.click()}
+        {...area}
+        onClick={() => !hasUrl && inputRef.current?.click()}
       >
         <input
           ref={inputRef}

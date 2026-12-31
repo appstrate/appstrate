@@ -1,12 +1,13 @@
 // Copyright 2025-2026 Appstrate
 // SPDX-License-Identifier: Apache-2.0
 
-/** Which control of a form takes the focus as it arrives, on what React really mounts. */
+/** On what React really mounts: which control of a form takes the focus as it arrives, a file's zone. */
 
 import { afterEach, beforeAll, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { SchemaForm, type SchemaFormProps } from "../src/schema-form/index.tsx";
+import { dropOn } from "./composer-document.ts";
 import { elementsOf, installPlainDocument, propsOf, type Drawn } from "./plain-document.ts";
 
 const container = installPlainDocument();
@@ -121,6 +122,25 @@ it("leaves Enter with Cmd or Ctrl to the form in an empty file's zone", () => {
     return taken;
   };
   expect([{}, { metaKey: true }, { ctrlKey: true }].map(pressed)).toEqual([true, false, false]);
+});
+
+it("refuses what is dropped on a file's zone while another goes up", async () => {
+  const uploaded: string[] = [];
+  const upload = (dropped: File) => {
+    uploaded.push(dropped.name);
+    return new Promise<string>(() => {});
+  };
+  open({ first: file }, { upload });
+  const zone = focused[0]!;
+  const drop = (name: string) => dropOn(zone, new File(["x"], name, { type: "application/pdf" }));
+  expect(await drop("a.pdf")).toEqual({ prevented: true, effect: "copy" });
+  expect(await drop("b.pdf")).toEqual({ prevented: true, effect: "none" });
+  expect(uploaded).toEqual(["a.pdf"]);
+  // Else the browser gives the drop to what is behind, and opens the file.
+  expect(propsOf(zone)).not.toHaveProperty(
+    "className",
+    expect.stringContaining("pointer-events-none"),
+  );
 });
 
 it("takes the focus once, as it arrives, and only when asked", () => {

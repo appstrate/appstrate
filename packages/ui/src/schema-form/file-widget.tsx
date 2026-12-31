@@ -9,6 +9,7 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import { Button } from "../components/button.tsx";
 import { Label } from "../components/label.tsx";
 import { cn } from "../cn.ts";
+import { useFileDrop } from "../use-file-drop.ts";
 import { isAttachmentUri } from "@appstrate/core/file-uri";
 import { fileRefusal, type FileFieldLimits } from "@appstrate/core/form";
 import type { UploadFn } from "./upload-client.ts";
@@ -101,7 +102,6 @@ export function FileWidget(props: WidgetProps) {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>(() => attachmentsFromValue(value));
   const abortRef = useRef<AbortController | null>(null);
@@ -153,6 +153,7 @@ export function FileWidget(props: WidgetProps) {
 
   const addFiles = useCallback(
     async (incoming: File[]) => {
+      if (incoming.length === 0) return;
       setError(null);
       if (!upload) {
         setError(labels.uploadsDisabled);
@@ -203,16 +204,8 @@ export function FileWidget(props: WidgetProps) {
     [accept, attachments, commit, labels, maxFiles, maxSize, multiple, upload],
   );
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setDragOver(false);
-    const dropped = Array.from(e.dataTransfer.files);
-    if (dropped.length > 0) void addFiles(dropped);
-  };
-
   const handleSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = Array.from(e.target.files || []);
-    if (selected.length > 0) void addFiles(selected);
+    void addFiles(Array.from(e.target.files || []));
     e.target.value = "";
   };
 
@@ -222,6 +215,7 @@ export function FileWidget(props: WidgetProps) {
   };
 
   const locked = disabled || readonly || uploading;
+  const { over, area } = useFileDrop(locked ? null : (dropped) => void addFiles(dropped));
   const labelId = `${id}-label`;
   const inputId = `${id}-file`;
   // The hidden input takes no focus: what stands for it has the field's id.
@@ -245,9 +239,10 @@ export function FileWidget(props: WidgetProps) {
           aria-disabled={locked || undefined}
           aria-label={labels.addFile}
           className={cn(
-            "text-muted-foreground hover:border-muted-foreground/50 focus-visible:ring-ring flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none",
-            dragOver && "border-primary bg-primary/5",
-            locked && "pointer-events-none opacity-60",
+            "text-muted-foreground focus-visible:ring-ring flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none",
+            over && "border-primary bg-primary/5",
+            // It still refuses a drop, which the browser would open in place of the page.
+            locked ? "opacity-60" : "hover:border-muted-foreground/50 cursor-pointer",
           )}
           onClick={() => !locked && inputRef.current?.click()}
           onKeyDown={(e) => {
@@ -258,12 +253,7 @@ export function FileWidget(props: WidgetProps) {
               inputRef.current?.click();
             }
           }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            if (!locked) setDragOver(true);
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(e) => !locked && handleDrop(e)}
+          {...area}
         >
           {uploading ? labels.uploading : labels.dragDrop}
           {accept && <span className="mt-1 text-xs">{labels.formats(accept)}</span>}
