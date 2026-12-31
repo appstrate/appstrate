@@ -401,9 +401,9 @@ counted; `429 run_tree_rate_limited`, which says when to retry); `connection_ove
 doors' schema; then the services' own checks. It takes the tool call's signal and checks it right
 before the run is created: a parent stopped mid-launch creates no child.
 
-The files an `input` names, and the `context_files` of an inline child, are resolved for the
-parent's actor by the run endpoints' own code (`resolveRequestFiles`, `request-files.ts`), under
-those permissions; a file the parent run itself received or published, or one a run below it
+The files an `input` or a `message` names, and the `context_files` of an inline child, are resolved
+for the parent's actor by the run endpoints' own code (`resolveRequestFiles`, `request-files.ts`),
+under those permissions; a file the parent run itself received or published, or one a run below it
 published, needs no `files:read`, and a file of another space is accepted only when the parent
 received it.
 

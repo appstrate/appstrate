@@ -11619,6 +11619,8 @@ export interface components {
                 role: "user" | "assistant";
                 content: string;
             }[] | null;
+            /** @description The `appfile://` addresses of the files an inline run was given for context (`context_files` of `POST /api/runs/inline`), once each. Null when it was given none, and on a registered agent's run, which takes none. */
+            context_files: string[] | null;
             /** @description The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. A field they left at its default, or at the value of a run they replayed and had not given there, is not one they gave. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way. */
             input: {
                 [key: string]: unknown;
@@ -11740,7 +11742,7 @@ export interface components {
             agent_name: string | null;
             /** @description True for an inline run (`POST /api/runs/inline`), whose package is a temporary one. */
             package_ephemeral: boolean;
-            /** @description Files of the run: `input`, the distinct stored files it was given, those its `input` names and those of its message unless it is withheld; `output`, the files it produced. */
+            /** @description Files of the run: `input`, the distinct stored files it was given, those its `input` names, those of its message unless it is withheld and its `context_files`; `output`, the files it produced. */
             file_counts: {
                 /** @description Distinct stored files the run was given. */
                 input: number;
@@ -11961,6 +11963,8 @@ export interface components {
                 role: "user" | "assistant";
                 content: string;
             }[] | null;
+            /** @description The `appfile://` addresses of the files an inline run was given for context (`context_files` of `POST /api/runs/inline`), once each. Null when it was given none, and on a registered agent's run, which takes none. */
+            context_files?: string[] | null;
             /** @description The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. A field they left at its default, or at the value of a run they replayed and had not given there, is not one they gave. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way. */
             input?: {
                 [key: string]: unknown;
@@ -12082,7 +12086,7 @@ export interface components {
             agent_name?: string | null;
             /** @description True for an inline run (`POST /api/runs/inline`), whose package is a temporary one. */
             package_ephemeral?: boolean;
-            /** @description Files of the run: `input`, the distinct stored files it was given, those its `input` names and those of its message unless it is withheld; `output`, the files it produced. */
+            /** @description Files of the run: `input`, the distinct stored files it was given, those its `input` names, those of its message unless it is withheld and its `context_files`; `output`, the files it produced. */
             file_counts?: {
                 /** @description Distinct stored files the run was given. */
                 input: number;
@@ -14951,6 +14955,7 @@ export interface operations {
                      *       },
                      *       "message_withheld": false,
                      *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "folder": "inbox"
                      *       },
@@ -36277,6 +36282,7 @@ export interface operations {
                      *       "message": null,
                      *       "message_withheld": false,
                      *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -40698,7 +40704,7 @@ export interface operations {
                     };
                     /** @description Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. */
                     input?: Record<string, never>;
-                    /** @description `appfile://file_xxx` URIs to mount read-only into the run's `files/` directory — fan-in by reference, without declaring a file field in the manifest. The platform declares a reserved `_context_files` input field for them, so they go through the same ACL, byte/count caps and `file_links` chaining as any other file input, and are announced to the agent in its prompt. A manifest (or `input`) that already declares `_context_files` is rejected with a `400` — the name is reserved. */
+                    /** @description `appfile://file_xxx` URIs to mount read-only into the run's `files/` directory, without a file field in the manifest. They are read under the same rights as the files of `message` and `input`, count with them towards the limits on the number and size of a run's files, and are announced to the agent in its prompt. A file named twice is given once. The run records them in its own `context_files`. */
                     context_files?: string[];
                     /**
                      * @description Connections to use for THIS run, per integration: `{ "@scope/integration": ["<connection_id>", ...] }`. Each set holds 0 to 20 connections and is always an array; `[]` runs without the integration. This is the launch layer of the cascade `IntegrationAgentResolution` describes.
@@ -40766,6 +40772,7 @@ export interface operations {
                      *       "message": null,
                      *       "message_withheld": false,
                      *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "audience": "engineering"
                      *       },
@@ -40843,7 +40850,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"] & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
+            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a file reference of the wrong form, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -40951,7 +40958,7 @@ export interface operations {
                         files?: string[];
                     };
                     input?: Record<string, never>;
-                    /** @description Same field as `POST /api/runs/inline` — validated here for shape and for the reserved `_context_files` name collision, never mounted. */
+                    /** @description Same field as `POST /api/runs/inline`. Only the form of its addresses is judged: the files are not read. */
                     context_files?: string[];
                     /** @description Same field as `POST /api/runs/inline` — applied to the integration readiness check so a pick that clears `must_choose_connection` here clears it on the real launch too. Never persisted; no run is created. Same array shape and same bounds as on the launch surfaces. */
                     connection_overrides?: {
@@ -41288,6 +41295,7 @@ export interface operations {
                      *       "message": null,
                      *       "message_withheld": false,
                      *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -41591,6 +41599,7 @@ export interface operations {
                      *       "message": null,
                      *       "message_withheld": false,
                      *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50

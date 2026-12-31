@@ -80,12 +80,9 @@ describe("messageRefusal", () => {
     });
   });
 
-  it("names an inline agent by what it is, and no file of its context", () => {
-    const { agent } = requiring({ topic: TEXT, _context_files: { type: "array", items: FILE } });
-    const inline = {
-      agent: { ...agent, id: "@inline/r-1" },
-      injected: { _context_files: ["appfile://file_1"] },
-    };
+  it("names an inline agent by what it is", () => {
+    const { agent } = requiring({ topic: TEXT });
+    const inline = { agent: { ...agent, id: "@inline/r-1" } };
     expect(messageRefusal(inline, SAID)?.message).toBe(
       "The inline agent takes no message. It is launched by its parameters, sent in `input` as a JSON object: `topic`.",
     );

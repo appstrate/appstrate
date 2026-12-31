@@ -31,6 +31,7 @@ import { getEnv } from "@appstrate/env";
 import type { AppEnv } from "../types/index.ts";
 import { getActor, type Actor } from "../lib/actor.ts";
 import {
+  ApiError,
   conflict,
   fileCountExceeded,
   invalidRequest,
@@ -84,14 +85,24 @@ export function requestInputCaller(c: Context<AppEnv>): RunInputCaller {
 }
 
 /** A file a request names. */
-export interface RequestFileRef {
-  origin: FileOrigin;
-  /** The part of the request that names it, as a refusal says it: a field, or `message.files`. */
-  member: string;
+export interface RequestFileRef<Origin extends FileOrigin = FileOrigin> {
+  origin: Origin;
   index?: number;
   uri: string;
   /** The form of `uri`. */
   kind: "upload" | "data" | "file";
+}
+
+/** The place of a request that names the files of `origin`, as a refusal gives it. */
+export function paramOf(origin: FileOrigin): string {
+  switch (origin.kind) {
+    case "message":
+      return "message.files";
+    case "field":
+      return `input.${origin.name}`;
+    case "context":
+      return "context_files";
+  }
 }
 
 /** The files of a launch, for its record and its task. A list with nothing in it is absent. */
@@ -132,10 +143,10 @@ interface InlineFile {
  * Decode an inline `data:<mediatype>;name=<filename>;base64,<payload>` URI (RFC 2397; `name` is the
  * conventional filename parameter), under the per-file ceiling.
  */
-export function parseDataUri(uri: string, fieldName: string): InlineFile {
+export function parseDataUri(uri: string, param: string): InlineFile {
   const comma = uri.indexOf(",");
   if (comma === -1) {
-    throw invalidRequest(`Field '${fieldName}' data: URI is missing the ',' separator`, fieldName);
+    throw invalidRequest(`Field '${param}' data: URI is missing the ',' separator`, param);
   }
   const meta = uri.slice("data:".length, comma);
   const payload = uri.slice(comma + 1);
@@ -145,11 +156,11 @@ export function parseDataUri(uri: string, fieldName: string): InlineFile {
   const mime = normalizeMime(params[0] || "text/plain") || "text/plain";
   let base64 = false;
   let name: string | undefined;
-  for (const param of params.slice(1)) {
-    if (param === "base64") {
+  for (const each of params.slice(1)) {
+    if (each === "base64") {
       base64 = true;
-    } else if (param.startsWith("name=")) {
-      const raw = param.slice("name=".length);
+    } else if (each.startsWith("name=")) {
+      const raw = each.slice("name=".length);
       try {
         name = decodeURIComponent(raw);
       } catch {
@@ -159,29 +170,29 @@ export function parseDataUri(uri: string, fieldName: string): InlineFile {
   }
   if (!base64) {
     throw invalidRequest(
-      `Field '${fieldName}' data: URI must be base64-encoded — use 'data:<mime>;base64,<payload>'`,
-      fieldName,
+      `Field '${param}' data: URI must be base64-encoded — use 'data:<mime>;base64,<payload>'`,
+      param,
     );
   }
   if (payload.length > MAX_INLINE_BASE64_LENGTH) {
     throw payloadTooLarge(
-      `Field '${fieldName}' inline file exceeds ${MAX_INLINE_FILE_BYTES} bytes — use the staged-upload flow (createUpload + signed PUT) for larger files`,
-    );
+      `Field '${param}' inline file exceeds ${MAX_INLINE_FILE_BYTES} bytes — use the staged-upload flow (createUpload + signed PUT) for larger files`,
+    ).with({ param });
   }
   // Clients that send JSON alone often emit url-safe or unpadded base64. A remainder of 1 is out of
   // reach of any valid string: the payload was truncated.
   const normalized = payload.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
   if (!BASE64_RE.test(normalized) || normalized.length % 4 === 1) {
-    throw invalidRequest(`Field '${fieldName}' data: URI payload is not valid base64`, fieldName);
+    throw invalidRequest(`Field '${param}' data: URI payload is not valid base64`, param);
   }
   const bytes = new Uint8Array(Buffer.from(normalized, "base64"));
   if (bytes.byteLength === 0) {
-    throw invalidRequest(`Field '${fieldName}' data: URI payload is empty`, fieldName);
+    throw invalidRequest(`Field '${param}' data: URI payload is empty`, param);
   }
   if (bytes.byteLength > MAX_INLINE_FILE_BYTES) {
     throw payloadTooLarge(
-      `Field '${fieldName}' inline file exceeds ${MAX_INLINE_FILE_BYTES} bytes — use the staged-upload flow (createUpload + signed PUT) for larger files`,
-    );
+      `Field '${param}' inline file exceeds ${MAX_INLINE_FILE_BYTES} bytes — use the staged-upload flow (createUpload + signed PUT) for larger files`,
+    ).with({ param });
   }
   return { mime, ...(name ? { name } : {}), bytes };
 }
@@ -267,14 +278,14 @@ async function placeNamedFiles(
     .filter((ref) => ref.kind === "upload")
     .map((ref) => {
       const id = parseUploadUri(ref.uri);
-      if (!id) throw invalidRequest(`Invalid upload URI '${ref.uri}'`, ref.member);
+      if (!id) throw invalidRequest(`Invalid upload URI '${ref.uri}'`, paramOf(ref.origin));
       return { ref, id };
     });
   const fileRefs = refs
     .filter((ref) => ref.kind === "file")
     .map((ref) => {
       const id = parseFileUri(ref.uri);
-      if (!id) throw invalidRequest(`Invalid file URI '${ref.uri}'`, ref.member);
+      if (!id) throw invalidRequest(`Invalid file URI '${ref.uri}'`, paramOf(ref.origin));
       return { ref, id };
     });
   const inline = refs
@@ -284,13 +295,13 @@ async function placeNamedFiles(
       if (isReplay && strippedDataUriName(ref.uri) !== null) {
         throw conflict(
           "rerun_inline_input_unavailable",
-          `Field '${ref.member}' was provided as an inline data: URI on the original run — ` +
+          `Field '${paramOf(ref.origin)}' was provided as an inline data: URI on the original run — ` +
             "inline inputs are materialized into the run workspace and stripped from the stored " +
             "input, so they cannot be replayed via rerun_from. Re-send the file in `input` " +
             "(staged upload:// references are converted to durable appfile:// references).",
-        );
+        ).with({ param: paramOf(ref.origin) });
       }
-      return { ref, file: parseDataUri(ref.uri, ref.member) };
+      return { ref, file: parseDataUri(ref.uri, paramOf(ref.origin)) };
     });
 
   // The byte caps below do not bound the COUNT (thousands of tiny files).
@@ -310,7 +321,9 @@ async function placeNamedFiles(
   );
   const storedFiles = fileRefs.map(({ ref, id }) => {
     const file = readable.get(id);
-    if (!file?.capabilities.download) throw notFound(`File '${id}' not found`);
+    if (!file?.capabilities.download) {
+      throw notFound(`File '${id}' not found`).with({ param: paramOf(ref.origin) });
+    }
     return { ref, row: file.row };
   });
 
@@ -318,7 +331,7 @@ async function placeNamedFiles(
   const metas: Map<string, UploadMeta> =
     uploads.length > 0
       ? await peekUploads(
-          uploads.map(({ id }) => id),
+          uploads.map(({ ref, id }) => ({ id, param: paramOf(ref.origin) })),
           { orgId, spaceId, actor },
         )
       : new Map();
@@ -344,11 +357,12 @@ async function placeNamedFiles(
     const sniffed = inlineSniffed[i]?.mime;
     if (file.mime === "application/octet-stream" || isTextShapedMime(file.mime)) return;
     if (sniffedMimeMatchesDeclared(file.mime, sniffed)) return;
+    const param = paramOf(ref.origin);
     throw invalidRequest(
       sniffed
-        ? `Field '${ref.member}' inline content type '${sniffed}' does not match declared '${file.mime}'`
-        : `Field '${ref.member}' inline content does not match declared mime '${file.mime}'`,
-      ref.member,
+        ? `Field '${param}' inline content type '${sniffed}' does not match declared '${file.mime}'`
+        : `Field '${param}' inline content does not match declared mime '${file.mime}'`,
+      param,
     );
   });
 
@@ -359,7 +373,7 @@ async function placeNamedFiles(
     if (file.name) return file.name;
     const ext = inlineSniffed[i]?.ext ?? extFromMime(file.mime);
     const suffix = ref.index !== undefined ? `-${ref.index}` : "";
-    return `${ref.member}${suffix}.${ext}`;
+    return `${ref.origin.kind === "field" ? ref.origin.name : paramOf(ref.origin)}${suffix}.${ext}`;
   });
   const workspaceNames = assignWorkspaceNames([
     ...uploads.map(({ id }) => metas.get(id)!.name),
@@ -381,7 +395,9 @@ async function placeNamedFiles(
           id,
           { orgId, spaceId, actor },
           uploadSink(runId, workspaceName, { id, size: metas.get(id)!.size }),
-        );
+        ).catch((err: unknown) => {
+          throw err instanceof ApiError ? err.with({ param: paramOf(ref.origin) }) : err;
+        });
         const file: FileReference = {
           origin: ref.origin,
           name,
@@ -412,7 +428,11 @@ async function placeNamedFiles(
       RUN_FILE_STREAM_CONCURRENCY,
       async ({ ref, row }, i): Promise<FileReference> => {
         const copy = await copyFileToRun(runId, row, storedWorkspaceNames[i]!);
-        if (!copy) throw notFound(`File '${row.id}' content is missing`);
+        if (!copy) {
+          throw notFound(`File '${row.id}' content is missing`).with({
+            param: paramOf(ref.origin),
+          });
+        }
         return { origin: ref.origin, ...copy };
       },
     );

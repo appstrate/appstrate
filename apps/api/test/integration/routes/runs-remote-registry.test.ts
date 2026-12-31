@@ -1156,7 +1156,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { code?: string; detail?: string; param?: string };
     expect(body.code).toBe("invalid_request");
-    expect(body.param).toBe("file");
+    expect(body.param).toBe("input.file");
     // The message must explain WHY (remote host) and point at the fix (data:).
     expect(body.detail).toContain("not supported on remote runs");
     expect(body.detail).toContain("data:");
@@ -1174,7 +1174,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { code?: string; detail?: string; param?: string };
     expect(body.code).toBe("invalid_request");
-    expect(body.param).toBe("file");
+    expect(body.param).toBe("input.file");
     expect(body.detail).toContain("not supported on remote runs");
   });
 

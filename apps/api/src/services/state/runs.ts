@@ -227,6 +227,7 @@ const enrichedRunColumns = {
   message: runs.message,
   messageAuthored: runs.messageAuthored,
   reportedHistory: runs.reportedHistory,
+  contextFiles: runs.contextFiles,
   clientTools: runs.clientTools,
   result: runs.result,
   artifacts: runs.artifacts,
@@ -383,6 +384,7 @@ function runRowToWireDto(row: RunProjection): Omit<RunWireDto, keyof ReadMessage
     scheduleId: row.scheduleId,
     status: row.status,
     input: row.input,
+    context_files: row.contextFiles,
     client_tools: row.clientTools,
     result: row.result,
     artifacts: row.artifacts ?? null,
@@ -534,6 +536,7 @@ function mapEnrichedRun(
   return {
     ...runRowToWireDto(r.run),
     input: readableInput(r.run, actor, readsAgent),
+    context_files: readsAgent ? r.run.contextFiles : null,
     ...said,
     user_name: r.userName ?? null,
     end_user_name: r.endUserName ?? null,
@@ -549,7 +552,8 @@ function mapEnrichedRun(
     // INPUT = distinct files the run was given, those of a withheld message
     // left out; OUTPUT = files produced by the run (subquery column above).
     file_counts: {
-      input: givenFileIds(r.run.input, said.message_withheld ? null : r.run.message).length,
+      input: givenFileIds({ ...r.run, message: said.message_withheld ? null : r.run.message })
+        .length,
       output: Number(r.outputFileCount),
     },
     ...relatives,
@@ -784,6 +788,8 @@ export interface CreateRunParams {
   input: Record<string, unknown> | null;
   /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
   authoredFields?: string[] | null;
+  /** The addresses of the files an inline run is given for context (`runs.context_files`). */
+  contextFiles?: readonly string[] | null;
   /**
    * Existing durable files referenced by the run input, locked, revalidated in
    * the org (each in its own space) and linked to the new run in the run
@@ -1192,6 +1198,7 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       reportedHistory: params.reportedHistory ? [...params.reportedHistory] : null,
       input,
       authoredFields: params.authoredFields ?? null,
+      contextFiles: params.contextFiles ? [...params.contextFiles] : null,
       startedAt,
       scheduleId: params.scheduleId,
       versionLabel: params.versionLabel,

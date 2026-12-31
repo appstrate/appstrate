@@ -2032,6 +2032,7 @@ export const schemas = {
       "message",
       "message_withheld",
       "reported_history",
+      "context_files",
       "input",
       "client_tools",
       "result",
@@ -2154,6 +2155,12 @@ export const schemas = {
             content: { type: "string" },
           },
         },
+      },
+      context_files: {
+        type: ["array", "null"],
+        items: { type: "string" },
+        description:
+          "The `appfile://` addresses of the files an inline run was given for context (`context_files` of `POST /api/runs/inline`), once each. Null when it was given none, and on a registered agent's run, which takes none.",
       },
       input: {
         type: ["object", "null"],
@@ -2362,7 +2369,7 @@ export const schemas = {
       file_counts: {
         type: "object",
         description:
-          "Files of the run: `input`, the distinct stored files it was given, those its `input` names and those of its message unless it is withheld; `output`, the files it produced.",
+          "Files of the run: `input`, the distinct stored files it was given, those its `input` names, those of its message unless it is withheld and its `context_files`; `output`, the files it produced.",
         required: ["input", "output"],
         properties: {
           input: {

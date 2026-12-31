@@ -39,6 +39,7 @@ import { assertSendsInChat, type ConversationMove } from "./agent-conversations.
 import { assistantOwner } from "./assistant/lock.ts";
 import { recordAuditsFromContext } from "./audit.ts";
 import { openingResults, type ClientToolResult } from "./client-tool-results.ts";
+import { normalizeContextFileUris } from "./inline-run.ts";
 import { requestPayerUserId } from "./model-providers/credential-chain.ts";
 import { assertExplicitModelExists } from "./org-models.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
@@ -316,6 +317,7 @@ export async function launchInlineRun(
     {
       message: body.message,
       input: body.input,
+      contextFiles: normalizeContextFileUris(body.context_files),
       continuation,
       answer,
       fromDashboard: isDashboardSession(c),

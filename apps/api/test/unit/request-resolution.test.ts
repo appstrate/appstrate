@@ -232,14 +232,4 @@ describe("resolveParameters — the fields the caller gave", () => {
     });
     expect(authoredFields).toEqual(["tone", "subject"]);
   });
-
-  it("never counts a field the platform adds", () => {
-    const { input, authoredFields } = resolved({
-      inputSchema: SCHEMA,
-      injected: { _context_files: ["appfile://file_aaaaaaaa"] },
-      overlay: sent({ subject: "hello" }),
-    });
-    expect(input._context_files).toEqual(["appfile://file_aaaaaaaa"]);
-    expect(authoredFields).toEqual(["subject"]);
-  });
 });

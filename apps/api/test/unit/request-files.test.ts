@@ -37,8 +37,8 @@ const arrayFileSchema: JSONSchemaObject = {
   },
 };
 
-const DOC = { origin: { kind: "field", name: "doc" }, member: "doc" } as const;
-const DOCS = { origin: { kind: "field", name: "docs" }, member: "docs" } as const;
+const DOC = { origin: { kind: "field", name: "doc" } } as const;
+const DOCS = { origin: { kind: "field", name: "docs" } } as const;
 
 describe("collectFileRefs — single-file fields", () => {
   it("picks up a valid upload:// URI", () => {
@@ -64,7 +64,7 @@ describe("collectFileRefs — single-file fields", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).status).toBe(400);
-      expect((e as ApiError).message).toContain("doc");
+      expect((e as ApiError).param).toBe("input.doc");
     }
   });
 
@@ -121,6 +121,7 @@ describe("collectFileRefs — array-of-files fields", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).message).toContain("array");
+      expect((e as ApiError).param).toBe("input.docs");
     }
   });
 
@@ -132,7 +133,7 @@ describe("collectFileRefs — array-of-files fields", () => {
       throw new Error("expected to throw");
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
-      expect((e as ApiError).message).toContain("docs");
+      expect((e as ApiError).param).toBe("input.docs");
     }
   });
 });
@@ -225,11 +226,12 @@ describe("parseDataUri", () => {
     // Base64 string longer than the pre-decode ceiling — rejected without decoding.
     const oversized = "A".repeat(Math.ceil(MAX_INLINE_FILE_BYTES / 3) * 4 + 4);
     try {
-      parseDataUri(`data:application/octet-stream;base64,${oversized}`, "doc");
+      parseDataUri(`data:application/octet-stream;base64,${oversized}`, "input.doc");
       throw new Error("expected to throw");
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).status).toBe(413);
+      expect((e as ApiError).param).toBe("input.doc");
       expect((e as ApiError).message).toContain("createUpload");
     }
   });

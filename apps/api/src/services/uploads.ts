@@ -415,20 +415,22 @@ function ownershipClaimFilter(actor: Actor): SQL {
 /**
  * Read declared metadata for a set of staged uploads — without claiming or
  * downloading them. Verifies each exists, belongs to the caller's tenant, and
- * has not expired (same error shapes as consume). Used to enforce the per-run
+ * has not expired (same error shapes as consume); a refusal names `param`, the
+ * place of the request that names the upload. Used to enforce the per-run
  * file cap on *declared* sizes before any bytes are streamed: the per-file
  * `bytes === size` check in consume keeps each actual size ≤ its declared size,
  * so a declared total under the cap bounds the actual total too.
  */
 export async function peekUploads(
-  uploadIds: string[],
+  named: readonly { id: string; param?: string }[],
   ctx: UploadAccessContext,
 ): Promise<Map<string, UploadMeta>> {
-  if (uploadIds.length === 0) return new Map();
-  const rows = await db.select().from(uploads).where(inArray(uploads.id, uploadIds));
+  if (named.length === 0) return new Map();
+  const ids = named.map(({ id }) => id);
+  const rows = await db.select().from(uploads).where(inArray(uploads.id, ids));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const result = new Map<string, UploadMeta>();
-  for (const id of uploadIds) {
+  for (const { id, param } of named) {
     const row = byId.get(id);
     // Hide cross-tenant existence AND cross-actor ownership behind the same
     // not-found as a missing row — an upload is readable only by its creator, so
@@ -440,17 +442,17 @@ export async function peekUploads(
       row.spaceId !== ctx.spaceId ||
       !actorOwnsUpload(row, ctx.actor)
     ) {
-      throw notFound(`Upload '${id}' not found`);
+      throw notFound(`Upload '${id}' not found`).with({ param });
     }
     // Two validity regimes: an unconsumed upload lives until its PUT-window
     // expiry; a consumed one stays addressable for the post-consume reuse
     // window (its `expiresAt` has usually passed by re-trigger time).
     if (row.consumedAt) {
       if (!isWithinReuseWindow(row.consumedAt)) {
-        throw gone("upload_expired", `Upload '${id}' reuse window has elapsed`);
+        throw gone("upload_expired", `Upload '${id}' reuse window has elapsed`).with({ param });
       }
     } else if (row.expiresAt.getTime() < Date.now()) {
-      throw gone("upload_expired", `Upload '${id}' has expired`);
+      throw gone("upload_expired", `Upload '${id}' has expired`).with({ param });
     }
     result.set(id, { id, name: row.name, mime: row.mime, size: row.size, sha256: row.sha256 });
   }

@@ -690,7 +690,7 @@ export async function createFileFromUpload(
   // Declared-size pre-check: reject an over-cap / over-quota upload before
   // streaming a single byte. `peekUploads` also validates tenant + ownership +
   // expiry (same not-found / gone shapes as consume).
-  const [meta] = (await peekUploads([uploadId], access)).values();
+  const [meta] = (await peekUploads([{ id: uploadId }], access)).values();
   await assertWithinFileLimits(scope.orgId, [meta!.size]);
 
   const storagePath = fileStoragePath(scope, fileId, meta!.name);
@@ -1603,15 +1603,15 @@ export interface ListFilesFilters {
 
 /**
  * The rows of these runs in the file gallery. A run's files are not only the ones it PRODUCED
- * (`files.run_id = run`, under the gallery's `visible`) — it also CONSUMES files passed as input
- * (`appfile://file_xxx` references in `runs.input`) or with its message (`runs.message`), which may
- * live in another space (a team run reading its launcher's personal upload). The run is the
- * container of its files, so the rule is the run-container ACL of a read by id (`readsRun`: its
- * launcher, or `runs:read-all`); `runs:read` governs the run resources, not their files. A caller
- * who does not read the run is listed nothing of it, inputs, launch uploads and outputs alike; for a
- * reader each input resolves in its own space under the rule of every read by id
- * (`resolveFilesAcrossSpaces`), so whoever may read it there sees it and nobody else does. A reader
- * of the run from whom its message is withheld is not listed the files of that message.
+ * (`files.run_id = run`, under the gallery's `visible`) — it also CONSUMES those it was given
+ * (`givenFileIds`: its `input`, its `message`, its `context_files`), which may live in another space
+ * (a team run reading its launcher's personal upload). The run is the container of its files, so the
+ * rule is the run-container ACL of a read by id (`readsRun`: its launcher, or `runs:read-all`);
+ * `runs:read` governs the run resources, not their files. A caller who does not read the run is
+ * listed nothing of it, inputs, launch uploads and outputs alike; for a reader each input resolves
+ * in its own space under the rule of every read by id (`resolveFilesAcrossSpaces`), so whoever may
+ * read it there sees it and nobody else does. A reader of the run from whom its message is withheld
+ * is not listed the files of that message.
  *
  * A run is looked up in the listed spaces only, so one of another org or of a space outside the
  * list resolves to nothing and its input refs never widen the result.
@@ -1631,6 +1631,7 @@ async function runFilesFilter(
       input: runs.input,
       message: runs.message,
       messageAuthored: runs.messageAuthored,
+      contextFiles: runs.contextFiles,
       ephemeral: packages.ephemeral,
       spaceId: runs.spaceId,
       userId: runs.userId,
@@ -1660,7 +1661,8 @@ async function runFilesFilter(
   )!;
   const inputIds = read.flatMap((run) => {
     const readsAgent = run.ephemeral === true || readsAgentContent(permissions.get(run.spaceId)!);
-    return givenFileIds(run.input, readsRunMessage(run, actor, readsAgent) ? run.message : null);
+    const message = readsRunMessage(run, actor, readsAgent) ? run.message : null;
+    return givenFileIds({ ...run, message });
   });
   const inputs = await resolveFilesAcrossSpaces(orgId, actor, inputIds, access);
   if (inputs.length === 0) return produced;

@@ -60,6 +60,7 @@ import {
 } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import type { IntegrationManifestCache } from "../services/integration-service.ts";
+import { paramOf } from "../services/request-files.ts";
 import {
   collectFileRefs,
   resolveParameters,
@@ -244,11 +245,12 @@ function assertNoPlatformFileRefs(
       // kind → scheme off the shared constants so the wire-visible message can
       // never advertise a scheme the platform does not accept.
       const scheme = ref.kind === "upload" ? UPLOAD_URI_PREFIX : FILE_URI_PREFIX;
+      const param = paramOf(ref.origin);
       throw invalidRequest(
-        `Field '${ref.member}' references a platform-stored file (${scheme}) which is ` +
+        `Field '${param}' references a platform-stored file (${scheme}) which is ` +
           `not supported on remote runs — ${NOT_PROVISIONED}. Inline the content as a ` +
           "'data:<mime>;name=<file>;base64,<payload>' URI instead.",
-        ref.member,
+        param,
       );
     }
   }

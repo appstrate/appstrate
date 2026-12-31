@@ -81,9 +81,25 @@ export function sentWithWithheldMessage(actor: Actor, grants: readonly SpaceGran
   return and(inArray(files.spaceId, spaceIds), exists(withheld))!;
 }
 
+/** What a run was given that names its files. */
+export interface GivenToRun<Input = unknown> {
+  input: Input;
+  message: Pick<RecordedMessage, "files"> | null;
+  contextFiles: readonly string[] | null;
+}
+
+/**
+ * All that may name a file in what a run was given, in the order its launch places them: its input,
+ * the addresses of its message's files, those of its context.
+ */
+export const givenFileValues = <Input>({ input, message, contextFiles }: GivenToRun<Input>) => [
+  input,
+  ...(message?.files ?? []).map(({ uri }) => uri),
+  ...(contextFiles ?? []),
+];
+
 /** The ids of the stored files a run was given. A text or a name that reads as an address gives none. */
-export const givenFileIds = (input: unknown, message: RecordedMessage | null): string[] =>
-  extractFileIds([input, message?.files.map(({ uri }) => uri)]);
+export const givenFileIds = (given: GivenToRun): string[] => extractFileIds(givenFileValues(given));
 
 /**
  * What the person wrote in those of `rows` that are messages of the chat, by run; none for an answer

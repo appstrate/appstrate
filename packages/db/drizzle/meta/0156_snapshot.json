@@ -4774,6 +4774,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "context_files": {
+          "name": "context_files",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "client_tools": {
           "name": "client_tools",
           "type": "jsonb",
@@ -5460,7 +5466,7 @@
         },
         "runs_chat_message_not_copied": {
           "name": "runs_chat_message_not_copied",
-          "value": "message_session_id IS NULL OR (message IS NULL AND reported_history IS NULL)"
+          "value": "message_session_id IS NULL OR (message IS NULL AND reported_history IS NULL AND context_files IS NULL)"
         },
         "runs_message_authored_iff_message": {
           "name": "runs_message_authored_iff_message",

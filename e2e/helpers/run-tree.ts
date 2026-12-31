@@ -32,6 +32,7 @@ const row = (id: string, over: Partial<RunRow>): RunRow => ({
   message: null,
   message_withheld: false,
   reported_history: null,
+  context_files: null,
   client_tools: null,
   origin_run_id: null,
   root_run_id: null,

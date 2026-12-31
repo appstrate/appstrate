@@ -116,7 +116,9 @@ describe("upload ownership gate (peek + consume)", () => {
     await seedUpload(scope, { id: "upl_own_1", createdBy: ctx.user.id });
 
     // peek — stranger 404
-    await expect(peekUploads(["upl_own_1"], { ...scope, actor: stranger })).rejects.toMatchObject({
+    await expect(
+      peekUploads([{ id: "upl_own_1" }], { ...scope, actor: stranger }),
+    ).rejects.toMatchObject({
       status: 404,
     });
 
@@ -128,7 +130,7 @@ describe("upload ownership gate (peek + consume)", () => {
     expect(afterStranger!.consumedAt).toBeNull();
 
     // creator peek + consume succeed
-    const metas = await peekUploads(["upl_own_1"], { ...scope, actor: creator });
+    const metas = await peekUploads([{ id: "upl_own_1" }], { ...scope, actor: creator });
     expect(metas.get("upl_own_1")).toBeDefined();
     const meta = await consumeUploadStream("upl_own_1", { ...scope, actor: creator }, hashingSink);
     expect(meta.size).toBe(PDF_BYTES.length);
@@ -142,10 +144,12 @@ describe("upload ownership gate (peek + consume)", () => {
     const alice: Actor = { type: "end_user", id: aliceEu.id };
     const bob: Actor = { type: "end_user", id: bobEu.id };
 
-    await expect(peekUploads(["upl_eu_1"], { ...scope, actor: bob })).rejects.toMatchObject({
-      status: 404,
-    });
-    expect((await peekUploads(["upl_eu_1"], { ...scope, actor: alice })).size).toBe(1);
+    await expect(peekUploads([{ id: "upl_eu_1" }], { ...scope, actor: bob })).rejects.toMatchObject(
+      {
+        status: 404,
+      },
+    );
+    expect((await peekUploads([{ id: "upl_eu_1" }], { ...scope, actor: alice })).size).toBe(1);
   });
 
   it("an upload with no recorded owner belongs to nobody", async () => {
@@ -153,7 +157,9 @@ describe("upload ownership gate (peek + consume)", () => {
     const actor: Actor = { type: "user", id: ctx.user.id };
     await seedUpload(scope, { id: "upl_ownerless_1" });
 
-    await expect(peekUploads(["upl_ownerless_1"], { ...scope, actor })).rejects.toMatchObject({
+    await expect(
+      peekUploads([{ id: "upl_ownerless_1" }], { ...scope, actor }),
+    ).rejects.toMatchObject({
       status: 404,
     });
     await expect(

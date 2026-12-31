@@ -25,9 +25,9 @@ const inputSchemaOf = ({ agent }: RequestedAgent) =>
   asJSONSchemaObject(agent.manifest.input?.schema ?? { type: "object", properties: {} });
 
 function openFields(requested: RequestedAgent, kept: (field: JSONSchema7) => boolean): string[] {
-  const closed = [...(requested.settings?.locked ?? []), ...Object.keys(requested.injected ?? {})];
+  const locked = requested.settings?.locked ?? [];
   return Object.entries(inputSchemaOf(requested).properties ?? {}).flatMap(([name, field]) =>
-    kept(field) && !closed.includes(name) ? [name] : [],
+    kept(field) && !locked.includes(name) ? [name] : [],
   );
 }
 

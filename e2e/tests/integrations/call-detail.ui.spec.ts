@@ -68,6 +68,7 @@ test("a call opens in a panel, then as its line in the run's Trace", async ({
       message: null,
       message_withheld: false,
       reported_history: null,
+      context_files: null,
       file_counts: { input: 0, output: 0 },
       package_ephemeral: true,
     },

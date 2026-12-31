@@ -16,7 +16,7 @@ export interface RunSaid {
   files: readonly RecordedMessageFile[];
 }
 
-/** The files of one field of a run's input. */
+/** The files of one field of a run's input, or those it was given for context. */
 export interface FieldFiles {
   field: string;
   ids: string[];
@@ -24,9 +24,12 @@ export interface FieldFiles {
   inlineNames: string[];
 }
 
-/** The files `run` was given in its input, by field. */
-const fieldFiles = ({ input }: Pick<EnrichedRun, "input">): FieldFiles[] =>
-  Object.entries(asRecord(input)).flatMap(([field, value]) => {
+/** The files `run` was given in its input, by field, then for context. */
+function fieldFiles(run: Pick<EnrichedRun, "input" | "context_files">): FieldFiles[] {
+  const input = asRecord(run.input);
+  // A parameter may bear that name too.
+  const context_files = [input.context_files, run.context_files].flat();
+  return Object.entries({ ...input, context_files }).flatMap(([field, value]) => {
     const ids = extractFileIds(value);
     const inlineNames = [value]
       .flat()
@@ -34,6 +37,7 @@ const fieldFiles = ({ input }: Pick<EnrichedRun, "input">): FieldFiles[] =>
     if (ids.length + inlineNames.length === 0) return [];
     return [{ field, ids, inlineNames }];
   });
+}
 
 /** What a row of the exchange leaves out, unlike a run read by itself. */
 type Unread = Partial<Pick<EnrichedRun, "message" | "message_withheld">>;
@@ -66,8 +70,8 @@ export function runSaid(run: EnrichedRun): RunSaid | null {
 
 /**
  * What opens `run` on the person's side: the `reply` it opens on, what they `said`, and the files they
- * gave in its `fields`, which a run launched with parameters alone leaves among them. A chat message
- * says it in its transcript.
+ * gave apart from its message (`fields`), which a run launched with parameters alone leaves among
+ * them. A chat message says it in its transcript.
  */
 export function runOpening(run: EnrichedRun, answer: QuestionOutcome | undefined) {
   // Its message is what was said.

@@ -221,7 +221,7 @@ describe("resolveRequest — streamed file consume", () => {
         runId,
         requestedAgent(fileSchema),
       ),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ status: 400, param: "input.doc" });
 
     // Workspace rolled back via the deletion outbox — draining the worker
     // purges any streamed file + manifest (no orphaned object).
@@ -286,7 +286,7 @@ describe("resolveRequest — streamed file consume", () => {
       thrown = e;
     }
     expect(thrown).toBeInstanceOf(ApiError);
-    expect((thrown as ApiError).status).toBe(400);
+    expect(thrown).toMatchObject({ status: 400, param: "input.doc" });
     // Rollback purge runs through the deletion outbox — drain it, then gone.
     await processStorageDeletionJobs();
     expect(await downloadRunFileStream(runId, "file.pdf")).toBeNull();
@@ -316,7 +316,6 @@ describe("resolveRequest — streamed file consume", () => {
         [
           {
             origin: { kind: "field", name: "doc" },
-            member: "doc",
             uri: "upload://upl_stream_continued_1",
             kind: "upload",
           },
@@ -774,7 +773,11 @@ describe("resolveRequest — rerun_from (#634)", () => {
         `run_${crypto.randomUUID()}`,
         fileSchema,
       ),
-    ).rejects.toMatchObject({ status: 409, code: "rerun_inline_input_unavailable" });
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "rerun_inline_input_unavailable",
+      param: "input.doc",
+    });
   });
 
   it("a fresh (non-rerun) empty inline payload still surfaces the plain 400", async () => {

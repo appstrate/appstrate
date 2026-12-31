@@ -44,6 +44,7 @@ const RUN_LIST_FIELD_FLAGS = {
   message: true,
   message_withheld: true,
   reported_history: true,
+  context_files: true,
   client_tools: true,
   result: true,
   artifacts: true,

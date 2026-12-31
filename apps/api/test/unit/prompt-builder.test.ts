@@ -882,10 +882,8 @@ describe("buildEnrichedPrompt — files", () => {
     expect(prompt).toContain("./files/report-2.pdf");
   });
 
-  // Fan-in by reference: a file mounted through the reserved
-  // `_context_files` field is announced exactly like any other input
-  // file. A file mounted but not announced is a file never read.
-  it("announces context files mounted through the reserved field", () => {
+  // A file mounted but not announced is a file never read.
+  it("announces the files given for context", () => {
     const ctx = baseContext({
       files: [
         {

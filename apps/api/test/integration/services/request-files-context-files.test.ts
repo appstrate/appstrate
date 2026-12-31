@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Integration tests for the reserved context-files field END TO END through
- * `resolveRequest` — the proof that declaring the field is ALL the work:
- * from there the URIs travel the ordinary file-ref path (container ACL, byte +
- * count caps, streaming into `files/`, `file_links` consumption).
+ * Integration tests for the context files of a launch END TO END through
+ * `resolveRequest`: they travel the path of every file a request names
+ * (container ACL, byte + count caps, streaming into `files/`, `file_links`
+ * consumption), and are recorded apart from the input.
  *
  * Drives it directly with a minimal fake Hono context (same harness as
  * `request-files-stream.test.ts`) so no run pipeline, Docker or LLM is involved.
@@ -14,13 +14,15 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import type { Context } from "hono";
 import { db } from "@appstrate/db/client";
-import { runs } from "@appstrate/db/schema";
+import { runs, uploads } from "@appstrate/db/schema";
+import { isNotNull } from "drizzle-orm";
 import { truncateAll } from "../../helpers/db.ts";
+import { withEnv } from "../../helpers/env.ts";
+import { seedUpload } from "../../helpers/seed.ts";
 import { createTestContext } from "../../helpers/auth.ts";
 import { requestInputCaller } from "../../../src/services/request-files.ts";
 import { resolveRequest } from "../../../src/services/request-resolution.ts";
 import { createFileFromStream } from "../../../src/services/files.ts";
-import { CONTEXT_FILES_FIELD, injectContextFiles } from "../../../src/services/inline-run.ts";
 import { downloadRunFileStream } from "../../../src/services/run-workspace-storage.ts";
 import { fileUri } from "@appstrate/core/file-uri";
 import type { AgentManifest } from "../../../src/types/index.ts";
@@ -49,15 +51,18 @@ function fakeCtx(scope: Scope, userId: string): Context {
   } as unknown as Context;
 }
 
-function inlineManifest(): AgentManifest {
-  return {
-    name: "@inline/r-ctx",
-    display_name: "Ctx",
-    version: "0.0.0",
-    type: "agent",
-    schema_version: "0.1",
-  } as unknown as AgentManifest;
-}
+const INLINE = {
+  agent: {
+    id: "@inline/r-ctx",
+    manifest: {
+      name: "@inline/r-ctx",
+      display_name: "Ctx",
+      version: "0.0.0",
+      type: "agent",
+      schema_version: "0.1",
+    } as unknown as AgentManifest,
+  },
+};
 
 /**
  * A sibling run's published deliverable: an `agent_output` file. `userId` is
@@ -92,7 +97,7 @@ async function seedRunFile(
   return row.id;
 }
 
-describe("resolveRequest — reserved context-files field", () => {
+describe("resolveRequest — context files", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -113,16 +118,13 @@ describe("resolveRequest — reserved context-files field", () => {
       userId: ctx.user.id,
     });
 
-    const { manifest, inputPatch } = injectContextFiles(inlineManifest(), [
-      fileUri(jsonId),
-      fileUri(mdId),
-    ]);
+    const contextFiles = [fileUri(jsonId), fileUri(mdId)];
     const runId = `run_${crypto.randomUUID()}`;
     const parsed = await resolveRequest(
       requestInputCaller(fakeCtx(scope, ctx.user.id)),
-      { input: undefined },
+      { input: undefined, contextFiles },
       runId,
-      { agent: { id: manifest.name, manifest }, injected: inputPatch },
+      INLINE,
     );
 
     // Announced: the file metadata the prompt builder renders as
@@ -143,8 +145,9 @@ describe("resolveRequest — reserved context-files field", () => {
     // `createRun` writes in the same transaction as the run.
     expect(parsed.consumedFiles!.map((file) => file.id).sort()).toEqual([jsonId, mdId].sort());
 
-    // The URIs are persisted on the run input under the reserved field.
-    expect(parsed.input![CONTEXT_FILES_FIELD]).toEqual([fileUri(jsonId), fileUri(mdId)]);
+    // Their addresses are recorded apart from the input, which there is none of.
+    expect(parsed.contextFiles).toEqual(contextFiles);
+    expect(parsed.input).toBeUndefined();
   });
 
   /**
@@ -174,16 +177,13 @@ describe("resolveRequest — reserved context-files field", () => {
       );
     }
 
-    const { manifest, inputPatch } = injectContextFiles(
-      inlineManifest(),
-      ids.map((id) => fileUri(id)),
-    );
+    const contextFiles = ids.map((id) => fileUri(id));
     const runId = `run_${crypto.randomUUID()}`;
     const parsed = await resolveRequest(
       requestInputCaller(fakeCtx(scope, ctx.user.id)),
-      { input: undefined },
+      { input: undefined, contextFiles },
       runId,
-      { agent: { id: manifest.name, manifest }, injected: inputPatch },
+      INLINE,
     );
 
     expect(parsed.uploadedFiles).toHaveLength(COUNT);
@@ -192,7 +192,7 @@ describe("resolveRequest — reserved context-files field", () => {
     expect(parsed.uploadedFiles!.map((f) => f.name)).toEqual(
       Array.from({ length: COUNT }, (_, i) => `doc-${i}.txt`),
     );
-    expect(parsed.input![CONTEXT_FILES_FIELD]).toEqual(ids.map((id) => fileUri(id)));
+    expect(parsed.contextFiles).toEqual(contextFiles);
 
     // Every file's BYTES sit under its own workspace name — the assertion a
     // mis-paired index would fail even though all the counts still matched.
@@ -214,18 +214,18 @@ describe("resolveRequest — reserved context-files field", () => {
       { name: "secret.md", mime: "text/markdown", content: "classified", userId: owner.user.id },
     );
 
-    const { manifest, inputPatch } = injectContextFiles(inlineManifest(), [fileUri(foreignId)]);
+    const contextFiles = [fileUri(foreignId)];
     const runId = `run_${crypto.randomUUID()}`;
     await expect(
       resolveRequest(
         requestInputCaller(
           fakeCtx({ orgId: other.orgId, spaceId: other.defaultSpaceId }, other.user.id),
         ),
-        { input: undefined },
+        { input: undefined, contextFiles },
         runId,
-        { agent: { id: manifest.name, manifest }, injected: inputPatch },
+        INLINE,
       ),
-    ).rejects.toMatchObject({ status: 404 });
+    ).rejects.toMatchObject({ status: 404, param: "context_files" });
 
     // Nothing leaked into the requester's workspace.
     expect(await downloadRunFileStream(runId, "secret.md")).toBeNull();
@@ -233,16 +233,64 @@ describe("resolveRequest — reserved context-files field", () => {
 
   it("refuses an unknown file id", async () => {
     const ctx = await createTestContext({ orgSlug: "ctxdocs-missing" });
-    const { manifest, inputPatch } = injectContextFiles(inlineManifest(), [
-      "appfile://file_00000000-0000-0000-0000-000000000000",
-    ]);
     await expect(
       resolveRequest(
         requestInputCaller(fakeCtx({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId }, ctx.user.id)),
-        { input: undefined },
+        {
+          input: undefined,
+          contextFiles: ["appfile://file_00000000-0000-0000-0000-000000000000"],
+        },
         `run_${crypto.randomUUID()}`,
-        { agent: { id: manifest.name, manifest }, injected: inputPatch },
+        INLINE,
       ),
-    ).rejects.toMatchObject({ status: 404 });
+    ).rejects.toMatchObject({ status: 404, param: "context_files" });
+  });
+
+  it("counts them with the files of the message and of the fields", async () => {
+    const ctx = await createTestContext({ orgSlug: "ctxdocs-budget" });
+    const scope: Scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const content = "0123456789";
+    const seed = (name: string) =>
+      seedRunFile(scope, { name, mime: "text/plain", content, userId: ctx.user.id });
+    const upload = await seedUpload(ctx, { name: "field.txt", text: content });
+    const attached = fileUri(await seed("message.txt"));
+    const contextFiles = [fileUri(await seed("context.txt"))];
+    const names = ["field.txt", "message.txt", "context.txt"];
+    const schema = {
+      type: "object",
+      properties: { ledger: { type: "string", format: "uri", contentMediaType: "text/plain" } },
+    };
+    const manifest = {
+      ...INLINE.agent.manifest,
+      input: { schema },
+      _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
+    } as unknown as AgentManifest;
+    const resolve = (runId: string) =>
+      resolveRequest(
+        requestInputCaller(fakeCtx(scope, ctx.user.id)),
+        { message: { files: [attached] }, input: { ledger: upload }, contextFiles },
+        runId,
+        { agent: { ...INLINE.agent, manifest } },
+      );
+
+    for (const [env, code] of [
+      [{ RUN_MAX_FILES: "2" }, "file_count_exceeded"],
+      [{ WORKSPACE_MAX_FILES_BYTES: "29" }, "payload_too_large"],
+    ] as const) {
+      const runId = `run_${crypto.randomUUID()}`;
+      await expect(withEnv(env, () => resolve(runId))).rejects.toMatchObject({ status: 413, code });
+      for (const name of names) expect(await downloadRunFileStream(runId, name)).toBeNull();
+      expect(await db.$count(uploads, isNotNull(uploads.consumedAt))).toBe(0);
+    }
+
+    const { uploadedFiles } = await withEnv(
+      { RUN_MAX_FILES: "3", WORKSPACE_MAX_FILES_BYTES: "30" },
+      () => resolve(`run_${crypto.randomUUID()}`),
+    );
+    expect(uploadedFiles!.map(({ name, origin }) => [name, origin])).toEqual([
+      ["field.txt", { kind: "field", name: "ledger" }],
+      ["message.txt", { kind: "message" }],
+      ["context.txt", { kind: "context" }],
+    ]);
   });
 });

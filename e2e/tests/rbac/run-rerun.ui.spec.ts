@@ -79,6 +79,7 @@ for (const scenario of [
             message: null,
             message_withheld: false,
             reported_history: null,
+            context_files: null,
             input: scenario.role === "runner" ? null : { topic: "incident-42" },
             version_ref: scenario.ran,
             file_counts: { input: 0, output: 0 },

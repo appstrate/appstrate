@@ -117,7 +117,7 @@ describe("compactInlineRuns", () => {
     expect(preservedRun?.status).toBe("success");
   });
 
-  it("erases what was said to an expired inline run, not its parameters", async () => {
+  it("erases what was said to an expired inline run, not its parameters nor its files", async () => {
     const message = {
       text: "Said",
       files: [{ uri: "appfile://file_a", name: "a.txt", mime_type: "text/plain", size: 1 }],
@@ -128,6 +128,7 @@ describe("compactInlineRuns", () => {
       spaceId: ctx.defaultSpaceId,
       status: "success" as const,
       input: { topic: "Kept" },
+      contextFiles: ["appfile://file_b"],
       reportedHistory,
     };
     const said = { ...run, message, messageAuthored: true };
@@ -148,8 +149,14 @@ describe("compactInlineRuns", () => {
 
     await compactInlineRuns(30);
 
-    const { input } = run;
-    const nothing = { input, message: null, messageAuthored: null, reportedHistory: null };
+    const { input, contextFiles } = run;
+    const nothing = {
+      input,
+      contextFiles,
+      message: null,
+      messageAuthored: null,
+      reportedHistory: null,
+    };
     for (const { id } of erased) expect(await runOf(id)).toMatchObject(nothing);
     for (const { id } of kept) expect(await runOf(id)).toMatchObject(said);
   });

@@ -140,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `ApiError.with` (`@appstrate/core/api-errors`) also takes a new `param` (#2964).
 - `createLogger` (`@appstrate/core/logger`) writes no parameter of a failed query, whatever field quotes it: the string is cut where Drizzle's message lists them, and an error such a query caused is logged as its message, its causes and its stack. `formatErrorChain` (`@appstrate/core/errors`) leaves them out too.
 - `extensionForMime` (`@appstrate/core/naming`) knows the Office formats, `docx`, `xlsx` and `pptx`, and `zip`.
 - `fileFieldLimits` (`@appstrate/core/form`) gives `accept` from the media type a file field declares, and its extension, when the author wrote no `file_constraints.accept`; `mapAfpsToRjsf` passes it to the form's file widget (#2945).

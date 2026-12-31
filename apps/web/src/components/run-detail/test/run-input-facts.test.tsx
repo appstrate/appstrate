@@ -46,6 +46,7 @@ function facts(
   extra: {
     message?: EnrichedRun["message"];
     input?: Record<string, unknown>;
+    contextFiles?: string[];
     inputCount?: number;
     hasMore?: boolean;
     filesDenied?: boolean;
@@ -62,6 +63,7 @@ function facts(
     spaceId: "spc_a",
     message: extra.message ?? null,
     input: extra.input ?? null,
+    context_files: extra.contextFiles ?? null,
     client_tools: extra.clientTools ?? null,
     ...(extra.continues && continuing()),
     file_counts: { input: extra.inputCount ?? 0, output: 0 },
@@ -136,10 +138,21 @@ describe("the message the run was given", () => {
   });
 
   it("has a file given both ways among its parameters too", () => {
-    const input = { releve: NOTES.uri };
     const message = { text: "Lis", files: [sent] };
-    const html = facts([NOTES], { message, input, inputCount: 1 });
-    expect(lines(html).filter((line) => line === "notes.md")).toHaveLength(2);
+    for (const also of [{ input: { releve: NOTES.uri } }, { contextFiles: [NOTES.uri] }]) {
+      const html = facts([NOTES], { message, ...also, inputCount: 1 });
+      expect(lines(html).filter((line) => line === "notes.md")).toHaveLength(2);
+    }
+  });
+
+  it("has the files given for context with those of a field, under no field's name", () => {
+    const files = agentsFr["run.snapshotInputFiles"];
+    const contextFiles = [NOTES.uri];
+    expect(lines(facts([NOTES], { contextFiles, inputCount: 1 }))).toEqual([files, "notes.md"]);
+    const input = { releve: LEDGER.uri };
+    expect(lines(facts([LEDGER, NOTES], { input, contextFiles, inputCount: 2 }))).toEqual([
+      ...[files, "releve.csv", "notes.md"],
+    ]);
   });
 });
 

@@ -72,6 +72,15 @@ describe("the files given in the fields of a run", () => {
     expect(fields(given(IN_FIELDS, INLINE))).toEqual(BY_FIELD);
   });
 
+  it("are followed by those given for context, a parameter of that name among them", () => {
+    const CONTEXT = { ...INLINE, context_files: ["appfile://file_ctx00000003"] };
+    const context = (ids: string[]) => ({ field: "context_files", ids, inlineNames: [] });
+    expect(fields(given(IN_FIELDS, CONTEXT))).toEqual([...BY_FIELD, context(["file_ctx00000003"])]);
+    expect(fields(given({ context_files: PDF }, CONTEXT))).toEqual([
+      context(["file_pdf00000001", "file_ctx00000003"]),
+    ]);
+  });
+
   it("are what was given to go on, or to open a conversation, without a word", () => {
     expect(fields(given({ contract: PDF }, continuing()))).toHaveLength(1);
     expect(fields(given({ contract: PDF }, { agent_conversation_id: "chs_1" }))).toHaveLength(1);

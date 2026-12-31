@@ -115,6 +115,8 @@ export interface RunPipelineParams {
   input?: Record<string, unknown> | null;
   /** See `ResolvedRequest.authoredFields`. */
   authoredFields?: string[] | null;
+  /** See `LaunchRequest.contextFiles`. */
+  contextFiles?: readonly string[] | null;
   files?: FileReference[];
   /**
    * Staged uploads to materialize into durable `files` rows once the run
@@ -628,6 +630,7 @@ export async function prepareAndExecuteRun(
         reportedHistory: params.reportedHistory,
         input: input ?? null,
         authoredFields: params.authoredFields,
+        contextFiles: params.contextFiles,
         scheduleId,
         versionLabel: versionLabel ?? undefined,
         versionRef,

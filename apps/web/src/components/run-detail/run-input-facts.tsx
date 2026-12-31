@@ -20,9 +20,9 @@ import { SkeletonLine } from "../skeleton-line";
 
 /**
  * What the run was given: the results of external tools that opened it, its message, then its
- * parameters and the files among them, apart from the message whatever they are called. Fed an
- * already-resolved file list, so what it says without `files:read`, without `agents:read` or under a
- * capped page is testable without a query harness.
+ * parameters, apart from the message whatever they are called, with their files and those given for
+ * context. Fed an already-resolved file list, so what it says without `files:read`, without
+ * `agents:read` or under a capped page is testable without a query harness.
  */
 export function RunInputFacts({
   run,
@@ -60,7 +60,7 @@ export function RunInputFacts({
   const inputRefusal = useRoleRefusal(spaceId, RUN_INPUT_READ, inputDenied);
   const input = (run.input as Record<string, unknown> | null) ?? null;
   // A file given both ways is among the parameters too.
-  const inInput = extractFileIds(input);
+  const inInput = extractFileIds([input, run.context_files]);
   const sent = extractFileIds(message?.files).filter((id) => !inInput.includes(id));
   const inputDocuments = files.filter(
     (file) => runFileDirection(file, run.id) === "input" && !sent.includes(file.id),
@@ -71,7 +71,7 @@ export function RunInputFacts({
   const inputDocumentEntries = inputEntries.filter(isDocumentEntry);
   const inputFileCount = run.file_counts.input - sent.length;
   const inputDocumentLabel =
-    inputDocumentEntries.length === 1
+    inputDocumentEntries.length === 1 && !run.context_files
       ? humanizeInputKey(inputDocumentEntries[0]![0])
       : t("run.snapshotInputFiles");
   // `hasMore` describes the whole container: the inputs are cut only when

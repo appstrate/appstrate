@@ -210,12 +210,15 @@ export class ApiError extends Error {
   }
 
   /**
-   * This error with `changes` applied: every other member (status, code, title, param,
-   * `retryAfter`, field errors, headers, extensions, cause) carries over as it is.
+   * This error with `changes` applied: every other member (status, code, title, `retryAfter`,
+   * headers, and those of `changes` left out) carries over as it is.
    */
   with(
     changes: Partial<
-      Pick<ConstructorParameters<typeof ApiError>[0], "detail" | "errors" | "extensions" | "cause">
+      Pick<
+        ConstructorParameters<typeof ApiError>[0],
+        "detail" | "param" | "errors" | "extensions" | "cause"
+      >
     >,
   ): ApiError {
     return new ApiError({
@@ -223,7 +226,7 @@ export class ApiError extends Error {
       code: this.code,
       title: this.title,
       detail: changes.detail ?? this.message,
-      param: this.param,
+      param: changes.param ?? this.param,
       retryAfter: this.retryAfter,
       errors: changes.errors ?? this.fieldErrors,
       headers: this.headers,

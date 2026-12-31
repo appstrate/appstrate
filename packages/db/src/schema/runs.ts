@@ -303,6 +303,9 @@ export const runs = pgTable(
     messageAuthored: boolean("message_authored"),
     // The earlier exchange that the calling application keeps itself, as it reported it. NULL: none.
     reportedHistory: jsonb("reported_history").$type<ReportedMessage[]>(),
+    // The `appfile://` addresses of the files the caller of an inline run gave it for context, beside
+    // its message and its input (`context_files`). NULL: none.
+    contextFiles: jsonb("context_files").$type<string[]>(),
     // The tools the calling application declared at launch and executes itself, as it sent them.
     // NULL when it declared none and answered no call of the run before: `rerun_from` can replay it.
     clientTools: jsonb("client_tools").$type<ClientTool[]>(),
@@ -555,7 +558,7 @@ export const runs = pgTable(
     // cannot express it.
     check(
       "runs_chat_message_not_copied",
-      sql`message_session_id IS NULL OR (message IS NULL AND reported_history IS NULL)`,
+      sql`message_session_id IS NULL OR (message IS NULL AND reported_history IS NULL AND context_files IS NULL)`,
     ),
     check("runs_message_authored_iff_message", sql`(message IS NULL) = (message_authored IS NULL)`),
     // Invariant: a sink that expires is one written over HTTP, so it has a secret to

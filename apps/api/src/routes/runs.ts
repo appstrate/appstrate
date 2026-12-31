@@ -59,10 +59,7 @@ import { requestPayerUserId } from "../services/model-providers/credential-chain
 import { getSpaceScope } from "../lib/scope.ts";
 import { readRunProgress } from "../services/run-progress.ts";
 import { getInlineRunLimits } from "../services/run-limits.ts";
-import {
-  assertContextFilesFieldAvailable,
-  normalizeContextFileUris,
-} from "../services/inline-run.ts";
+import { normalizeContextFileUris } from "../services/inline-run.ts";
 import { agentReadIsSummary, holdsPackageWriteAuthority } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
@@ -624,9 +621,6 @@ export function createRunsRouter() {
 
       const { modelIds, preflight } = await inlineAsked(c, body);
       const { agent, warnings } = await runInlinePreflight({ ...preflight, mode: "accumulate" });
-      // Same reserved-name rule as the run endpoint — a manifest that validates
-      // here must be runnable there.
-      assertContextFilesFieldAvailable(body.manifest, body.input);
       normalizeContextFileUris(body.context_files);
 
       const skillWarnings = await declaredSkillsFillContextWarnings({

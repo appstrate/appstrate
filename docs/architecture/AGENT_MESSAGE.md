@@ -20,7 +20,8 @@ A door is any way to launch a run: the web app, the API, the CLI, the chat, a sc
 - **A message is not blank**: files alone are one, spaces alone are none. Its text and the history
   reported with it hold at most 256 KiB together (`AGENT_MESSAGE_MAX_BYTES`).
 - **An attachment is not a file field.** Both go through the same uploads, rights and limits
-  ([FILES.md](./FILES.md)), and neither stands for the other.
+  ([FILES.md](./FILES.md)), and neither stands for the other. The files an inline run is given for
+  context (`context_files` of its launch) go through them too, and are neither.
 - **What an agent declares decides, never what a text looks like** nor how many fields the agent has. An
   agent that takes no message is launched by its parameters, and refuses a message
   (`400 agent_takes_no_message`).
@@ -28,15 +29,16 @@ A door is any way to launch a run: the web app, the API, the CLI, the chat, a sc
   or changes it. Where it already is, it is kept, without effect: an import warns about it, and
   publication, restoration, a fork and a launch say nothing (`findUnknownInteractionMembers`).
 
-## Six things apart
+## Seven things apart
 
-What reaches a model is one text or several, built by the platform from six sources. The request, the
+What reaches a model is one text or several, built by the platform from seven sources. The request, the
 record and the code keep them apart, under these names and no protocol's:
 
 | It is                       | On a run                                                                                                        |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | The person's message        | `message`, `message_authored`                                                                                   |
 | The parameters              | `input`, `authored_fields`                                                                                      |
+| The files given for context | `context_files`, on an inline run alone                                                                         |
 | The history of the exchange | `previous_response_id`; `reported_history` for what an application says came before, which it alone vouches for |
 | The results of tool calls   | The opening entries of the transcript (`services/run-opening.ts`)                                               |
 | The system instructions     | The agent's prompt and what the platform adds to it                                                             |
@@ -69,6 +71,7 @@ only tells it what it cannot send.
 - **Launching is not writing.** `message_authored` is a fact of the message, set by the server: written
   from the dashboard by the person the run acts for, or not. A re-run that sends no message keeps it, for
   the same person only.
+- **`context_files` is read with the whole of the parameters**: an inline run's reader reads both.
 - **The rule covers all that is drawn from a message**: its text, its files, a title made from it, the
   history reported with it.
 - `readRunMessage` (`services/state/run-messages.ts`) is the one reader of a run's message, and
@@ -76,9 +79,9 @@ only tells it what it cannot send.
   [RBAC_PERMISSIONS_SPEC.md, §3.3](./RBAC_PERMISSIONS_SPEC.md#33-space-roles).
 
 A message of the assistant's chat has its original in its transcript's `user` entry, which also holds
-what no other door sends. Its run records none, and the database refuses both
-(`runs_chat_message_not_copied`). In the transcript of any other run, the message is quoted inside the
-task the platform wrote: that copy is never read to know what was said.
+what no other door sends. Its run records none, nor files given for context, and the database refuses
+both (`runs_chat_message_not_copied`). In the transcript of any other run, the message is quoted inside
+the task the platform wrote: that copy is never read to know what was said.
 
 ## Three questions, three answers
 

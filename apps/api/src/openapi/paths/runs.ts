@@ -298,6 +298,7 @@ const runReadResponses = {
           message: null,
           message_withheld: false,
           reported_history: null,
+          context_files: null,
           input: { folder: "inbox", maxEmails: 50 },
           client_tools: null,
           result: { output: { processed: 42, labeled: 38 } },
@@ -543,6 +544,7 @@ const canonicalRunsPaths = {
                 message: { text: "Summarize my latest emails", files: [] },
                 message_withheld: false,
                 reported_history: null,
+                context_files: null,
                 input: { folder: "inbox" },
                 client_tools: null,
                 result: null,
@@ -872,12 +874,11 @@ const canonicalRunsPaths = {
                   items: { type: "string" },
                   description:
                     "`appfile://file_xxx` URIs to mount read-only into the run's `files/` " +
-                    "directory — fan-in by reference, without declaring a file field in the " +
-                    "manifest. The platform declares a reserved `_context_files` input field " +
-                    "for them, so they go through the same ACL, byte/count caps and " +
-                    "`file_links` chaining as any other file input, and are announced to " +
-                    "the agent in its prompt. A manifest (or `input`) that already declares " +
-                    "`_context_files` is rejected with a `400` — the name is reserved.",
+                    "directory, without a file field in the manifest. They are read under the same " +
+                    "rights as the files of `message` and `input`, count with them towards the " +
+                    "limits on the number and size of a run's files, and are announced to the agent " +
+                    "in its prompt. A file named twice is given once. The run records them in its " +
+                    "own `context_files`.",
                 },
                 connection_overrides: runConnectionOverrides,
                 modelId: { type: ["string", "null"] },
@@ -962,6 +963,7 @@ const canonicalRunsPaths = {
                 message: null,
                 message_withheld: false,
                 reported_history: null,
+                context_files: null,
                 input: { audience: "engineering" },
                 client_tools: null,
                 result: null,
@@ -1035,7 +1037,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
+            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a file reference of the wrong form, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1151,8 +1153,8 @@ const canonicalRunsPaths = {
                   type: "array",
                   items: { type: "string" },
                   description:
-                    "Same field as `POST /api/runs/inline` — validated here for shape and for the " +
-                    "reserved `_context_files` name collision, never mounted.",
+                    "Same field as `POST /api/runs/inline`. Only the form of its addresses is judged: " +
+                    "the files are not read.",
                 },
                 connection_overrides: {
                   type: "object",
@@ -1840,6 +1842,7 @@ const canonicalRunsPaths = {
                 message: null,
                 message_withheld: false,
                 reported_history: null,
+                context_files: null,
                 input: { folder: "inbox", maxEmails: 50 },
                 client_tools: null,
                 result: null,

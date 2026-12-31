@@ -150,6 +150,11 @@ export interface RunWireDto {
   /** The exchange that the calling application says came before `message`; null for none, and for who may not read it. */
   reported_history: ReportedMessage[] | null;
   /**
+   * The `appfile://` addresses of the files an inline run was given for context, beside its message
+   * and its input. `null`: none, or the caller may not read them.
+   */
+  context_files: string[] | null;
+  /**
    * The tools the calling application declared at launch and executes itself; null when it declared
    * none and answered no call of the run before.
    */

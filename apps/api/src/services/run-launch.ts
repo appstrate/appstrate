@@ -17,12 +17,7 @@ import type { LoadedPackage } from "../types/index.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
 import type { ContextAuditInput } from "./audit.ts";
 import { runInlinePreflight } from "./inline-run-preflight.ts";
-import {
-  assertContextFilesFieldAvailable,
-  assertPromptFilesCoveredByInput,
-  injectContextFiles,
-  normalizeContextFileUris,
-} from "./inline-run.ts";
+import { assertPromptFilesCoveredByInput } from "./inline-run.ts";
 import {
   deleteOrphanShadowPackage,
   insertShadowPackage,
@@ -63,8 +58,8 @@ export interface RunDefinition extends Pick<
   agent: LoadedPackage;
   /** Shared by the preflight and the pipeline: one read per integration, of one version. */
   manifestCache: IntegrationManifestCache;
-  /** What its input resolves through, beside what the caller sends. */
-  inputLayers: Omit<RequestedAgent, "agent">;
+  /** The agent's settings in force, which its input resolves through; an inline run has none. */
+  settings?: RequestedAgent["settings"];
   warnings: ResolutionFieldError[];
 }
 
@@ -113,7 +108,7 @@ export async function savedAgentDefinition(
     generationConfig: settings.generationConfig,
     generationConfigOverride: options.generationConfigOverride,
     runSize: settings.runSize,
-    inputLayers: { settings },
+    settings,
     ...resolved,
     warnings: await resolveRunPreflight({
       ...preflight,
@@ -131,20 +126,13 @@ export async function inlineDefinition(
     "modelIds" | "generationConfig" | "generationConfigOverride" | "runSize"
   >,
 ): Promise<RunDefinition> {
-  const { body } = preflight;
   const { agent, launchOverrides, manifestCache, warnings } = await runInlinePreflight(preflight);
-  assertContextFilesFieldAvailable(agent.manifest, body.input);
-  const { manifest, inputPatch } = injectContextFiles(
-    agent.manifest,
-    normalizeContextFileUris(body.context_files),
-  );
   return {
     ...settings,
-    agent: { ...agent, manifest },
+    agent,
     dependencyOverrides: preflight.dependencyOverrides ?? null,
     launchOverrides,
     manifestCache,
-    inputLayers: { injected: inputPatch },
     warnings,
   };
 }
@@ -183,7 +171,7 @@ export async function launchRun(
   assertRunCapacityReady();
   const { caller, audit, signal, ...recorded } = door;
   const { orgId, spaceId, actor } = caller;
-  const { inputLayers, warnings, ...launched } = definition;
+  const { settings, warnings, ...launched } = definition;
   const { agent } = launched;
   const { launchedBy, clientTools, loopLimits, conversation, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
@@ -195,7 +183,7 @@ export async function launchRun(
   let resolved: ResolvedRequest;
   let runWarnings: ResolutionFieldError[];
   try {
-    resolved = await resolveRequest(caller, asked, runId, { agent, ...inputLayers });
+    resolved = await resolveRequest(caller, asked, runId, { agent, settings });
     signal?.throwIfAborted();
     const consumedFileIds = resolved.consumedFiles?.map((file) => file.id);
     const givenBackFileIds = resolved.givenBackFiles?.map((file) => file.id);
@@ -224,6 +212,7 @@ export async function launchRun(
       reportedHistory: resolved.reportedHistory,
       input: resolved.input ?? null,
       authoredFields: resolved.authoredFields,
+      contextFiles: resolved.contextFiles,
       files: resolved.uploadedFiles,
       pendingFiles: resolved.pendingFiles,
       consumedFileIds,

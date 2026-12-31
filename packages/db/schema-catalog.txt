@@ -649,6 +649,7 @@ column runs.checkpoint jsonb
 column runs.client_tools jsonb
 column runs.completed_at timestamp with time zone
 column runs.connection_overrides jsonb
+column runs.context_files jsonb
 column runs.context_snapshot jsonb
 column runs.cost double precision
 column runs.cost_pricing_status text
@@ -1156,7 +1157,7 @@ constraint run_reads run_reads_run_id_runs_id_fk FOREIGN KEY (run_id) REFERENCES
 constraint run_reads run_reads_space_org_fk FOREIGN KEY (space_id, org_id) REFERENCES spaces(id, org_id) ON DELETE CASCADE
 constraint runs runs_api_key_id_api_keys_id_fk FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE SET NULL
 constraint runs runs_at_most_one_actor CHECK ((NOT ((user_id IS NOT NULL) AND (end_user_id IS NOT NULL))))
-constraint runs runs_chat_message_not_copied CHECK (((message_session_id IS NULL) OR ((message IS NULL) AND (reported_history IS NULL)))) NOT VALID
+constraint runs runs_chat_message_not_copied CHECK (((message_session_id IS NULL) OR ((message IS NULL) AND (reported_history IS NULL) AND (context_files IS NULL)))) NOT VALID
 constraint runs runs_choices_of_message CHECK (((message_choices IS NULL) OR (message_session_id IS NOT NULL)))
 constraint runs runs_cost_non_negative CHECK ((cost >= (0)::double precision))
 constraint runs runs_cost_pricing_status_valid CHECK ((cost_pricing_status = ANY (ARRAY['priced'::text, 'partial'::text, 'unpriced'::text])))

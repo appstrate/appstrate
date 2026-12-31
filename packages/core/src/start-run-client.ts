@@ -837,11 +837,9 @@ export function shapeStartRun(
     ...(previousResponseId ? { previousResponseId } : {}),
   };
   if (kind === "agent") {
-    // `context_files` works by synthesizing an input field on the manifest,
-    // which only an inline run owns. A published agent's `input.schema` is a
-    // versioned contract the platform must not rewrite — reject explicitly
-    // rather than dropping the argument, which would mount nothing and leave
-    // the model believing the files were delivered.
+    // A published agent says itself where it takes files. Refused rather than
+    // dropped, which would mount nothing and leave the model believing the
+    // files were delivered.
     if (contextFiles) {
       return refuseArguments(
         "invalid_argument",

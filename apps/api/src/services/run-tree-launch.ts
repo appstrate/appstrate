@@ -52,6 +52,7 @@ import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-
 import { askedVersion, continuedManifest, optionsInForce, readAskedRun } from "./asked-run.ts";
 import type { RunInputCaller } from "./request-files.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
+import { normalizeContextFileUris } from "./inline-run.ts";
 import { assertAwaits } from "./run-answer.ts";
 import {
   resolveRunContinuation,
@@ -690,7 +691,6 @@ async function launchComposedChild(
     },
     prompt: request.prompt,
     ...(request.input ? { input: request.input } : {}),
-    context_files: request.contextFiles,
     connection_overrides: scope.connectionOverrides,
   };
   const definition = await inlineDefinition(
@@ -712,6 +712,7 @@ async function launchComposedChild(
   );
   return launchChild(launch, treeLaunch(launch, request, scope.parentScope), definition, {
     input: request.input,
+    contextFiles: normalizeContextFileUris(request.contextFiles),
     continuation,
     answer,
   });
