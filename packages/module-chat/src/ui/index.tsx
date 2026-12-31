@@ -39,7 +39,6 @@ import type {
   ChatTransport,
   OpenFile,
   OpenThreadItem,
-  RecipientSlot,
   ReplyTrace,
   SelectConversation,
   UseConversationFiles,
@@ -56,11 +55,9 @@ export type {
   ConversationContextViews,
   FollowRuns,
   GetHeaders,
-  NewMessage,
   OpenFile,
   OpenFileTarget,
   OpenThreadItem,
-  RecipientSlot,
   RenderSpaces,
   ReplyTrace,
   RunFollower,
@@ -138,8 +135,8 @@ export interface ChatPageProps {
    * under the send. Another id is another new conversation.
    */
   newConversationId: string;
-  /** Whom a brand-new conversation is for (see `RecipientSlot`). */
-  recipient?: RecipientSlot;
+  /** The host's line naming whom a brand-new conversation is for, at the head of its box. */
+  recipient?: React.ReactNode;
   /**
    * Called when the active conversation changes (selection, new thread, or when
    * a brand-new conversation is created lazily on its first message). The host
@@ -448,7 +445,7 @@ interface ConversationProps extends Pick<
   ConversationRuntimeProps,
   "id" | "transport" | "isPersisted" | "onConversationChange" | "serverGenerating" | "choiceForTurn"
 > {
-  recipient?: RecipientSlot;
+  recipient?: React.ReactNode;
   /** `chat:write`: the composer placeholder and the not-found screen's new-conversation action. */
   canWrite: boolean;
   /** Server session row origin space; `undefined` = no row. */

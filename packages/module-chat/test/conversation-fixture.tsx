@@ -48,10 +48,13 @@ interface Opened {
 /** Called once per test file, at its head: opens a conversation, closed after each test. */
 export function conversationHarness() {
   const container = installPlainDocument();
-  let root: Root | undefined;
+  const roots: Root[] = [];
   afterEach(async () => {
-    await act(async () => root?.unmount());
-    root = undefined;
+    await act(async () => {
+      roots.splice(0).forEach((root) => root.unmount());
+      // What a query had posted by then still reads `window`.
+      await new Promise((posted) => setTimeout(posted, 0));
+    });
   });
 
   return async ({ answer, host, children, reload, row, isNew = false, ...opened }: Opened) => {
@@ -103,7 +106,8 @@ export function conversationHarness() {
       );
     }
     const at = container();
-    root = createRoot(at);
+    const root = createRoot(at);
+    roots.push(root);
     const settled = (run: () => void, wait = 5) =>
       act(async () => {
         run();
@@ -113,7 +117,7 @@ export function conversationHarness() {
     const show = (next: Entries) => {
       entries = next;
       return settled(() =>
-        root!.render(
+        root.render(
           <QueryClientProvider client={queryClient}>
             <ChatTransportProvider value={transport}>
               <ChatHostProvider value={testHost({ ...host, drafts, uploads })}>

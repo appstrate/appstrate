@@ -48,14 +48,7 @@ import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
 import { COMPOSER_HEAD_CLASS } from "@appstrate/ui/composer/composer-skeleton";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
 import { resolvedUploadsSnapshot, subscribeResolvedUploads } from "./upload.ts";
-import {
-  actsIn,
-  useChatHost,
-  useChatTransport,
-  useReplyTrace,
-  type NewMessage,
-  type RecipientSlot,
-} from "./runtime-context.ts";
+import { actsIn, useChatHost, useChatTransport, useReplyTrace } from "./runtime-context.ts";
 import { useConversationTurnCan } from "./conversation-scope.ts";
 import { ContextIndicator } from "./context-gauge.tsx";
 import { ComposerPanelProvider } from "./composer-panel.ts";
@@ -102,10 +95,9 @@ import { useChangeAnnouncement } from "./use-change-announcement.ts";
 import { useFocusWhenDrawn } from "./use-focus-when-drawn.ts";
 import { PlaceProvider, turnAnchor, useThreadPlace } from "./version-place.ts";
 import { DirectiveText } from "./directive-chip.tsx";
-import { plainDirectives, readableDirectives } from "@appstrate/shared-types/chat/directives";
+import { readableDirectives } from "@appstrate/shared-types/chat/directives";
 import { ThreadDraftProvider } from "./thread-draft-provider.tsx";
 import { useThreadDraft } from "./thread-draft.ts";
-import { NEW_DRAFT_KEY } from "./use-conversation-runtime.ts";
 
 export function Thread({
   composerTools,
@@ -122,7 +114,7 @@ export function Thread({
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
   activeRuns?: number;
   /** See `ChatPageProps`. */
-  recipient?: RecipientSlot;
+  recipient?: React.ReactNode;
   /** The page's draft of the message being written here. */
   draftKey: string;
   /** Messages typed while the agent answers; created by the conversation, which also marks Stop on it. */
@@ -223,18 +215,10 @@ function ThreadWelcome({
   queue,
 }: {
   composerTools?: React.ReactNode;
-  recipient: RecipientSlot | undefined;
+  recipient: React.ReactNode;
   queue: MessageQueue;
 }) {
-  const { t, firstName: name, actingSpaceIds, drafts } = useChatHost();
-  /** What is written, for a box that knows no `/`. */
-  const take = (): NewMessage => {
-    const { text, files } = drafts.get(NEW_DRAFT_KEY);
-    return {
-      text: plainDirectives(text),
-      files: files.flatMap(({ source }) => ("uri" in source ? [] : [source])),
-    };
-  };
+  const { t, firstName: name, actingSpaceIds } = useChatHost();
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
   // The host is looking at a space where the chat does not act (a viewer there): the conversation
@@ -271,7 +255,7 @@ function ThreadWelcome({
             </p>
           )}
         </div>
-        <Composer head={recipient?.({ take })} tools={composerTools} queue={queue} />
+        <Composer head={recipient} tools={composerTools} queue={queue} />
       </div>
     </div>
   );

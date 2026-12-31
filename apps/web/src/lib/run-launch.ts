@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AgentMessageDeclaration, LaunchMessage } from "@appstrate/core/agent-message";
+import type { LaunchMessage } from "@appstrate/core/agent-message";
 import { isUploadUri } from "@appstrate/core/file-uri";
 import type { SchemaWrapper } from "@appstrate/core/form";
 import type { AgentInputSettings } from "@appstrate/core/input-resolution";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { StoredFile } from "@appstrate/ui/composer/drafts";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
 import {
@@ -181,50 +182,42 @@ const launchContent = (
   ...(Object.keys(input).length > 0 ? { input } : {}),
 });
 
-/** `message` as a launch brings it: none when nothing is written and no file comes with it. */
-function launchMessage({ text = "", files = [] }: LaunchMessage): LaunchMessage | undefined {
-  const said = text.trim();
-  if (!said && files.length === 0) return undefined;
-  return { ...(said ? { text: said } : {}), ...(files.length > 0 ? { files } : {}) };
+/** What is written to an agent. */
+interface Said {
+  text: string;
+  files: readonly { uri: string }[];
 }
 
-/** What of `message` a launch brings an agent that `takes` one, or none (`null`). */
-export const takenMessage = (
-  takes: AgentMessageDeclaration | null,
-  { text, files }: LaunchMessage,
-): LaunchMessage | undefined =>
-  takes ? launchMessage({ text, files: takes.attachments ? files : [] }) : undefined;
+/** `said` as a launch brings it: none when nothing is written and no file comes with it. */
+function launchMessage(said: Said): LaunchMessage | undefined {
+  const text = said.text.trim();
+  const files = said.files.map(({ uri }) => uri);
+  if (!text && files.length === 0) return undefined;
+  return { ...(text ? { text } : {}), ...(files.length > 0 ? { files } : {}) };
+}
 
 /** What a message to an agent launches: what it says and, apart, the `parameters` that go with it. */
 export const launchFromMessage = (
   parameters: MessageParameters | null,
-  { text, files }: { text: string; files: readonly { uri: string }[] },
+  message: Said,
   given: Parameters<typeof messageInputValues>[1],
 ): LaunchContent =>
-  launchContent(
-    launchMessage({ text, files: files.map(({ uri }) => uri) }),
-    parameters ? messageInputValues(parameters, given) : {},
-  );
+  launchContent(launchMessage(message), parameters ? messageInputValues(parameters, given) : {});
 
 /** What a launch form sends: the message written in it, and the parameters it changes. */
 export const launchFromForm = (
-  {
-    takes,
-    wrapper,
-    settings,
-  }: {
-    takes: AgentMessageDeclaration | null;
-    wrapper: SchemaWrapper;
-    settings: AgentInputSettings;
-  },
-  { message, values }: { message: LaunchMessage; values: Record<string, unknown> },
+  { wrapper, settings }: { wrapper: SchemaWrapper; settings: AgentInputSettings },
+  { message, values }: { message: Said; values: Record<string, unknown> },
 ): LaunchContent =>
-  launchContent(takenMessage(takes, message), changedInputValues(wrapper, settings, values));
+  launchContent(launchMessage(message), changedInputValues(wrapper, settings, values));
 
 /** What was said to `run`, for a form to say it again. */
-export function saidAgain(run: EnrichedRun): LaunchMessage {
+export function saidAgain(run: EnrichedRun): { text: string; files: StoredFile[] } {
   const said = runSaid(run);
-  return { text: said?.text ?? "", files: said?.files.map(({ uri }) => uri) ?? [] };
+  return {
+    text: said?.text ?? "",
+    files: (said?.files ?? []).map(({ mime_type: type, ...file }) => ({ ...file, type })),
+  };
 }
 
 /**
@@ -233,13 +226,19 @@ export function saidAgain(run: EnrichedRun): LaunchMessage {
  */
 export function changedFromRun(
   run: EnrichedRun,
-  takes: AgentMessageDeclaration | null,
-  { message, values }: { message: LaunchMessage; values?: Record<string, unknown> },
+  { message, values }: { message: Said; values?: Record<string, unknown> },
 ): LaunchContent {
-  const said = takenMessage(takes, message);
+  const said = launchMessage(message);
   const same = sameInputValue(said, launchMessage(saidAgain(run)));
   return { ...(said && !same ? { message: said } : {}), ...(values ? { input: values } : {}) };
 }
+
+/** The page's draft of the message an agent is launched with in a space, whichever dialog asks for it. */
+export const launchDraftKey = (packageId: string, spaceId: string | null) =>
+  `launch:${packageId}:${spaceId}`;
+
+/** That of the message `runId` is launched again with, for as long as its dialog is open. */
+export const rerunDraftKey = (runId: string) => `rerun:${runId}`;
 
 /** Whether `run` answered a question: launched again, it gives the same answer, never another. */
 export const gaveAnswer = (run: Pick<EnrichedRun, "previous_run">): boolean =>

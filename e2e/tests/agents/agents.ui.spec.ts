@@ -130,11 +130,11 @@ test.describe("Agent visibility in UI", () => {
     const message = dialog.getByRole("textbox", { name: "Message à Mail assistant", exact: true });
     await expect(message).toBeFocused();
     await page.keyboard.type("Sort my mail");
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Shift+Enter");
     await page.keyboard.type("then archive it");
     await expect(message).toHaveValue("Sort my mail\nthen archive it");
     const launched = page.waitForRequest((request) => isLaunch(new URL(request.url())));
-    await page.keyboard.press("ControlOrMeta+Enter");
+    await page.keyboard.press("Enter");
     expect((await launched).postDataJSON()).toEqual({
       message: { text: "Sort my mail\nthen archive it" },
     });

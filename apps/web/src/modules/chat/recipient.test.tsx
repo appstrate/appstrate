@@ -7,14 +7,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import type { NewMessage } from "@appstrate/module-chat/ui";
+import { serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { nameOf } from "../../test/mount-node.tsx";
 
 const container = installPlainDocument();
-const { focused } = installComposerDocument();
+const { focused, choose: chooseFiles } = installComposerDocument();
 /** Its reader has a wide screen and a mouse. */
 let desktop = false;
 installSpaStorage({
@@ -28,6 +28,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { Modal } = await import("../../components/modal.tsx");
 const { RecipientLineSkeleton } = await import("../../components/loading-skeletons.tsx");
 const { RetryAlert } = await import("../../components/retry-alert.tsx");
+const { attachWith } = await import("../../test/attach-files.ts");
 const { SpaceStepDialog } = await import("../../components/space-step-dialog.tsx");
 const { orgModelFixture } = await import("../../test/org-model-fixture.ts");
 const { CommandEmpty, CommandInput, CommandItem } =
@@ -53,26 +54,32 @@ type Composer = Pick<
   "newConversationId" | "recipient" | "conversationId"
 >;
 
-/** What the assistant's composer was last given, and what is written in it. */
+/** What the assistant's composer was last given. */
 let composer: Composer | null = null;
-let written: NewMessage = { text: "", files: [] };
 let chatPage: ReturnType<typeof spyOn>;
 beforeEach(() => {
   desktop = false;
   composer = null;
-  written = { text: "", files: [] };
   chatPage = spyOn(chatUi, "ChatPage").mockImplementation((given: Composer) => {
     composer = given;
-    return <div data-testid="assistant">{given.recipient?.({ take: () => written })}</div>;
+    return <div data-testid="assistant">{given.recipient}</div>;
   });
 });
 afterEach(() => {
   chatPage.mockRestore();
   drafts.clear();
 });
-/** The message to the assistant: its text, then its files. */
-const forAssistant = () => {
-  const { text, files } = drafts.get(chatUi.NEW_DRAFT_KEY);
+const NEW = chatUi.NEW_DRAFT_KEY;
+/** Written to the assistant: its files go up at once in the personal space, `spc_a`. */
+const write = (text: string, ...files: File[]) =>
+  act(async () => {
+    drafts.write(NEW, text, null);
+    const added = files.map((file) => drafts.add(NEW, file, { place: null, after: null }));
+    drafts.addTo(NEW, "spc_a", added);
+  });
+/** The new conversation's message: its text, then its files. */
+const message = () => {
+  const { text, files } = drafts.get(NEW);
   return [text, ...files.map(({ source }) => source)];
 };
 
@@ -87,17 +94,21 @@ const AGENTS = [agent("Veille"), agent("Bilan")];
 const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" };
 const FACTURE = { facture: { ...PDF, title: "Facture" } };
 const NOTE = { note: { ...PDF, title: "Note" } };
-const STORAGE = "https://storage.test/put";
+const STORAGE = "https://storage.test/";
 const pdf = (name: string) => new File(["x"], name, { type: "application/pdf" });
 
-/** The page of a new conversation; `asks`: what an agent, by its name, asks for besides a message. */
+/**
+ * The page of a new conversation; `asks`: what an agent, by its name, asks for besides a message;
+ * `takes`: those that take attachments. An upload ends once `stored`, which answers it, is called.
+ */
 async function open({
   space = "spc_a",
   asks = {},
+  takes = [],
   ...over
-}: Shown & { asks?: Record<string, object> } = {}) {
+}: Shown & { asks?: Record<string, object>; takes?: string[] } = {}) {
   const sent: { id: string; message: object; input?: object }[] = [];
-  const uploads: (AbortSignal | null | undefined)[] = [];
+  const uploads: { to: string; signal: AbortSignal; stored: () => void }[] = [];
   const page = await view([], {
     permissions: WRITER,
     chat: [],
@@ -107,7 +118,7 @@ async function open({
     agent: (_version?: string, name?: string) => ({
       display_name: name === "bilan" ? "Bilan" : "Veille",
       message_space_ids: ["spc_a", "spc_b"],
-      message: { required: false, attachments: false },
+      message: { required: false, attachments: takes.includes(name!) },
       input: {
         schema: {
           type: "object",
@@ -119,9 +130,10 @@ async function open({
         file_constraints: { facture: { accept: ".pdf" } },
       },
     }),
-    post: (path, { body }) => {
+    post: (path, { body, params }) => {
       if (path === "/api/uploads") {
-        return { uri: `upload://${body.name}`, url: STORAGE, method: "PUT", headers: {} };
+        const to = `${body.name} ${(params as { header?: Record<string, string> }).header!["X-Space-Id"]}`;
+        return { uri: `upload://${to}`, url: STORAGE + to, method: "PUT", headers: {} };
       }
       const { agent_conversation_id: id, message, input } = body;
       sent.push({ id: String(id), message, input } as (typeof sent)[number]);
@@ -132,16 +144,27 @@ async function open({
   });
   const { fetch } = globalThis;
   globalThis.fetch = ((url: string, init?: RequestInit) => {
-    if (url !== STORAGE) return fetch(url, init);
-    uploads.push(init?.signal);
-    return new Promise<Response>(() => {});
+    if (!url.startsWith?.(STORAGE)) return fetch(url, init);
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    uploads.push({
+      to: url.slice(STORAGE.length),
+      signal: init!.signal!,
+      stored: () => resolve(new Response()),
+    });
+    return promise;
   }) as typeof fetch;
   const startsOver = async () => {
     await page.go(`/o/acme/s/${space}/chat`);
     await page.settle();
   };
   await startsOver();
-  return { ...page, sent, uploads, startsOver };
+  /** What went up, and where; `store` ends those on their way. */
+  const uploaded = () => uploads.map(({ to }) => to);
+  const store = async () => {
+    await act(async () => uploads.forEach(({ stored }) => stored()));
+    await page.settle();
+  };
+  return { ...page, sent, uploads, uploaded, store, startsOver };
 }
 
 type Held = ReactElement<{ children?: ReactNode }>;
@@ -176,6 +199,7 @@ const search = (page: Page, words: string) =>
 const line = (page: Page) => page.names().find((name) => name.startsWith("À :"));
 const box = (page: Page) => page.byTestId("exchange-message")[0]!;
 const chips = (page: Page) => page.byTestId("message-file").map((chip) => chip.textContent ?? "");
+const attach = attachWith({ choose: chooseFiles });
 const step = (page: Page) => page.propsOf(SpaceStepDialog)[0];
 const params = () => new URLSearchParams(window.location.search);
 /** The agent and the space the address names. */
@@ -289,28 +313,39 @@ describe("the list of « À : »", () => {
 });
 
 describe("another recipient", () => {
-  it("takes what is written, both ways, each under its own conversation", async () => {
-    const page = await open({ asks: { veille: FACTURE }, spaces: { personal: true } });
+  it("has what is written, both ways, each under its own conversation", async () => {
+    const page = await open({ asks: { veille: FACTURE } });
     const assistantId = composer!.newConversationId;
     const mars = pdf("mars.pdf");
-    written = { text: "Relis tone", files: [mars] };
+    await write("Relis tone", mars);
     await choose(page, "Veille");
     expect(addressed()).toEqual(["@acme/veille", null]);
     expect(page.address()).toBe("REPLACE chat");
     expect(line(page)).toBe("À : Veille");
     expect(page.written()).toEqual(["Relis tone"]);
-    // Neither its one file field nor its space takes it by itself.
+    // Its one file field does not take it by itself.
     expect(chips(page)).toEqual([expect.stringContaining("Aucun champ choisi")]);
-    expect(page.uploads).toHaveLength(0);
     expect(page.byTestId("assistant")).toHaveLength(0);
 
     await page.type("Relis encore", page.area());
     await choose(page, "Mon assistant");
     expect(window.location.search).toBe("");
     expect(composer!.newConversationId).toBe(assistantId);
-    expect(forAssistant()).toEqual(["Relis encore", mars]);
-    // The agent's box uploads nothing before it is told where; the assistant's, to the personal space.
-    expect(page.uploads.map((signal) => signal!.aborted)).toEqual([false]);
+    expect(message()).toEqual(["Relis encore", mars]);
+    expect(page.uploaded()).toEqual(["mars.pdf spc_a"]);
+    expect(page.uploads[0]!.signal.aborted).toBe(false);
+  });
+
+  it("reads as words the names chosen with `/`, for good, and nothing else changes", async () => {
+    const page = await open();
+    const skill = serializeDirective({ type: "skill", label: "ton maison", id: "@acme/tone" });
+    const helper = serializeDirective({ type: "agent", label: "Relecteur", id: "run-relecteur" });
+    await write(`  Relis avec ${skill}\n\npuis\t${helper} : l’été,  déjà…\n`);
+    const words = "  Relis avec ton maison\n\npuis\tRelecteur : l’été,  déjà…\n";
+    await choose(page, "Veille");
+    expect(page.written()).toEqual([words]);
+    await choose(page, "Mon assistant");
+    expect(message()).toEqual([words]);
   });
 
   it("keeps the text and drops the fields from an agent to another, and finds its first again", async () => {
@@ -349,32 +384,44 @@ describe("another recipient", () => {
   it("is not remembered: another new conversation is for the assistant, with what is written", async () => {
     const page = await open();
     const { newConversationId } = composer!;
-    written = { text: "Bonjour", files: [] };
+    await write("Bonjour");
     await choose(page, "Veille");
+    await page.type("Bonjour à tous", page.area());
     await page.startsOver();
     expect(line(page)).toBe("À : Mon assistant");
     expect(composer!.newConversationId).not.toBe(newConversationId);
-    expect(forAssistant()).toEqual(["Bonjour"]);
+    expect(message()).toEqual(["Bonjour à tous"]);
   });
 
-  it("gives what was written back to the assistant when the agent is no longer available", async () => {
+  it("has what was written to the assistant, by the address of an agent too", async () => {
+    const page = await open();
+    await write("Bonjour");
+    await page.go("/o/acme/s/spc_a/chat?agent=%40acme%2Fveille");
+    await page.settle();
+    expect(line(page)).toBe("À : Veille");
+    expect(page.written()).toEqual(["Bonjour"]);
+  });
+
+  it("leaves what was written to the assistant when the agent is no longer available", async () => {
     const page = await open({
       agent: () => {
         throw new ApiError("not_found", "no", 404);
       },
     });
-    written = { text: "Bonjour", files: [] };
+    const skill = serializeDirective({ type: "skill", label: "tone", id: "@acme/tone" });
+    await write(`Bonjour ${skill}`);
     await choose(page, "Veille");
     expect(page.text()).toContain("Cet agent n’est pas disponible");
     await page.press("Nouvelle conversation");
     await page.settle();
-    expect(forAssistant()).toEqual(["Bonjour"]);
+    expect(page.byTestId("assistant")).toHaveLength(1);
+    expect(message()).toEqual([`Bonjour ${skill}`]);
   });
 
   it("has the caret after the text it is given, from the assistant as from an agent", async () => {
     desktop = true;
     const page = await open();
-    written = { text: "Bonjour", files: [] };
+    await write("Bonjour");
     await choose(page, "Veille");
     expect(page.area()!.selectionStart).toBe("Bonjour".length);
     await page.type("Bonjour à tous", page.area());
@@ -394,15 +441,25 @@ describe("another recipient", () => {
   });
 });
 
-it.each<[string, object, string[]]>([
-  ["its one field", FACTURE, ["Facture"]],
-  ["one of its fields", { ...FACTURE, ...NOTE }, ["Facture", "Note"]],
-])(
-  "a file another recipient is given waits for %s, then for its space",
-  async (_which, asks, all) => {
-    const page = await open({ asks: { veille: asks } });
-    written = { text: "Bonjour", files: [pdf("mars.pdf")] };
-    await choose(page, "Veille");
+describe("the files another recipient is given", () => {
+  /** `spc_a` is the personal space, where the assistant works; « Bilan » is offered in the other. */
+  const ACROSS = {
+    space: "all",
+    spaces: { personal: true },
+    agents: [agent("Veille"), agent("Bilan", { message_space_ids: ["spc_b"] })],
+  } as const;
+  const across = (over: Parameters<typeof open>[0] = {}) =>
+    open({ ...ACROSS, agents: [...ACROSS.agents], ...over });
+  const isAdded = (page: Page) => !page.names().some((name) => name.startsWith("Ajouter dans "));
+
+  it.each<[string, object, string[]]>([
+    ["its one field", FACTURE, ["Facture"]],
+    ["one of its fields", { ...FACTURE, ...NOTE }, ["Facture", "Note"]],
+  ])("wait for %s, then for its space", async (_which, asks, all) => {
+    const page = await across({ asks: { bilan: asks } });
+    await write("Bonjour", pdf("mars.pdf"));
+    await page.store();
+    await choose(page, "Bilan");
     await page.submit();
     expect(page.sent).toEqual([]);
     await page.press("Choisir un champ");
@@ -411,12 +468,108 @@ it.each<[string, object, string[]]>([
     const fields = heldBy(menu!.children).filter(({ type }) => type === DropdownMenuItem);
     expect(fields.map(({ props }) => props.children)).toEqual(all);
     await act(async () => (fields[0]!.props as { onClick: () => void }).onClick());
-    expect(page.uploads).toHaveLength(0);
+    expect(page.uploaded()).toEqual(["mars.pdf spc_a"]);
     await page.press("Ajouter dans ");
     await page.settle();
-    expect(page.uploads).toHaveLength(1);
-  },
-);
+    expect(page.uploaded()).toEqual(["mars.pdf spc_a", "mars.pdf spc_b"]);
+  });
+
+  it("enter another space together, once told, and once each", async () => {
+    const page = await across({ takes: ["veille", "bilan"] });
+    await write("Compare ces deux contrats", pdf("mars.pdf"), pdf("avril.pdf"));
+    await page.store();
+    // The agent of the same space has them already.
+    await choose(page, "Veille");
+    expect(isAdded(page)).toBe(true);
+    await choose(page, "Bilan");
+    expect(box(page).textContent).toContain("2 fichiers ne sont pas encore dans Studio");
+    await page.submit();
+    expect(page.sent).toEqual([]);
+    await page.press("Ajouter dans ");
+    await page.settle();
+    await page.store();
+    // Back where they already are, nothing is asked.
+    await choose(page, "Veille");
+    expect(isAdded(page)).toBe(true);
+    await choose(page, "Bilan");
+    expect(isAdded(page)).toBe(true);
+    await page.submit();
+    await page.settle();
+    const both = ["mars.pdf", "avril.pdf"];
+    expect(page.uploaded()).toEqual([
+      ...both.map((name) => `${name} spc_a`),
+      ...both.map((name) => `${name} spc_b`),
+    ]);
+    expect(page.sent.map(({ message }) => message)).toEqual([
+      {
+        text: "Compare ces deux contrats",
+        files: both.map((name) => `upload://${name} spc_b`),
+      },
+    ]);
+  });
+
+  it("stay, marked, before one that takes none: nothing leaves until their person decides", async () => {
+    const page = await across({ takes: ["veille"] });
+    await write("Compare ces deux contrats", pdf("mars.pdf"), pdf("avril.pdf"));
+    await page.store();
+    await choose(page, "Bilan");
+    expect(chips(page)).toHaveLength(2);
+    expect(box(page).textContent).toContain("2 fichiers ne peuvent pas être joints");
+    expect(isAdded(page)).toBe(true);
+    await page.submit();
+    expect(page.sent).toEqual([]);
+    // Another recipient, which takes them.
+    await choose(page, "Veille");
+    await page.submit();
+    await page.settle();
+    expect(page.sent).toHaveLength(1);
+    // Or the text alone.
+    await choose(page, "Bilan");
+    await page.press("Retirer mars.pdf");
+    await page.submit();
+    expect(page.sent).toHaveLength(1);
+    await page.press("Retirer avril.pdf");
+    await page.submit();
+    await page.settle();
+    expect(page.sent[1]!.message).toEqual({ text: "Compare ces deux contrats" });
+    expect(page.uploaded()).toEqual(["mars.pdf spc_a", "avril.pdf spc_a"]);
+  });
+
+  it("end their upload where it was going, which serves there alone", async () => {
+    const page = await across({ takes: ["veille", "bilan"] });
+    await write("Bonjour", pdf("mars.pdf"));
+    await choose(page, "Bilan");
+    expect(page.uploads[0]!.signal.aborted).toBe(false);
+    expect(isAdded(page)).toBe(false);
+    await page.store();
+    expect(isAdded(page)).toBe(false);
+    await page.submit();
+    expect(page.sent).toEqual([]);
+    await choose(page, "Veille");
+    await page.submit();
+    await page.settle();
+    expect(page.sent.map(({ message }) => message)).toEqual([
+      { text: "Bonjour", files: ["upload://mars.pdf spc_a"] },
+    ]);
+    expect(page.uploaded()).toEqual(["mars.pdf spc_a"]);
+  });
+
+  it("fill no field of the next agent, though it has one of the same name", async () => {
+    const page = await open({ asks: { veille: FACTURE, bilan: FACTURE } });
+    await choose(page, "Veille");
+    await page.type("Bonjour", page.area());
+    await attach(page, "Facture", pdf("mars.pdf"));
+    await page.store();
+    await choose(page, "Bilan");
+    expect(chips(page)).toEqual([expect.stringContaining("Aucun champ choisi")]);
+    await page.submit();
+    expect(page.sent).toEqual([]);
+    await choose(page, "Veille");
+    await page.submit();
+    await page.settle();
+    expect(page.sent.map(({ input }) => input)).toEqual([{ facture: "upload://mars.pdf spc_a" }]);
+  });
+});
 
 describe("in « Tous les espaces »", () => {
   const BOTH = {
@@ -426,7 +579,7 @@ describe("in « Tous les espaces »", () => {
 
   it("asks for the space of an agent offered in several, in the words of a discussion", async () => {
     const page = await open({ ...BOTH, agents: [...BOTH.agents] });
-    written = { text: "Bonjour", files: [] };
+    await write("Bonjour");
     await choose(page, "Veille");
     expect(step(page)).toMatchObject({
       title: "Discuter avec “Veille” dans quel espace ?",
@@ -491,13 +644,33 @@ describe("in « Tous les espaces »", () => {
   });
 });
 
-it("puts a text prepared elsewhere once in the message to the assistant, under what is written", async () => {
-  const page = await open();
-  drafts.write(chatUi.NEW_DRAFT_KEY, "Bonjour", null);
-  const at = "/o/acme/s/spc_a/chat";
-  for (const to of [at, `${at}/chs_1`, at]) {
-    await page.go(to, to === at ? chatDraftState("Crée un agent") : undefined);
+describe("a text prepared elsewhere", () => {
+  const AT = "/o/acme/s/spc_a/chat";
+  const to = async (page: Page, address: string | -1, prepared?: string) => {
+    await page.go(address, prepared === undefined ? undefined : chatDraftState(prepared));
     await page.settle();
-  }
-  expect(forAssistant()).toEqual(["Bonjour\n\nCrée un agent"]);
+  };
+
+  it("lands below what is written, once: Back finds it as its person left it", async () => {
+    const page = await open();
+    await write("Bonjour");
+    await to(page, AT, "Crée un agent");
+    expect(message()).toEqual(["Bonjour\n\nCrée un agent"]);
+    await write("Crée un petit agent");
+    await to(page, `${AT}/chs_1`);
+    await to(page, -1);
+    expect(message()).toEqual(["Crée un petit agent"]);
+    await write("");
+    await to(page, `${AT}/chs_1`);
+    await to(page, -1);
+    expect(message()).toEqual([""]);
+  });
+
+  it("lands again when it is asked for again", async () => {
+    const page = await open();
+    await to(page, AT, "Crée un agent");
+    await to(page, `${AT}/chs_1`);
+    await to(page, AT, "Crée un agent");
+    expect(message()).toEqual(["Crée un agent\n\nCrée un agent"]);
+  });
 });

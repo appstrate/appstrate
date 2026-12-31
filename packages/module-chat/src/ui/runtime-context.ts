@@ -100,18 +100,6 @@ export type RenderSpaces = (
   options?: { tilesOnly?: boolean },
 ) => ReactNode;
 
-/** What is written of a new conversation, and not sent. */
-export interface NewMessage {
-  text: string;
-  files: readonly File[];
-}
-
-/**
- * The host's line naming whom a new conversation is for, drawn at the head of the box its first
- * message is written in. `take` reads what the box holds, for the one of another recipient.
- */
-export type RecipientSlot = (box: { take: () => NewMessage; disabled?: boolean }) => ReactNode;
-
 /** One view of the host's context panel (its tab), as a conversation's « … » names it. */
 export interface ConversationContextView {
   id: string;

@@ -138,7 +138,9 @@ export function GivenFiles({
         if (chips.length === 0) return null;
         return (
           <div key={field} className="flex flex-wrap items-center justify-end gap-1.5">
-            <span className="text-muted-foreground text-xs">{humanizeInputKey(field)}</span>
+            <span className="text-muted-foreground text-xs">
+              {field === "context_files" ? t("run.contextFiles") : humanizeInputKey(field)}
+            </span>
             {chips}
           </div>
         );

@@ -5,10 +5,12 @@
 import { describe, expect, it } from "bun:test";
 import { act } from "react";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
+import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
+const composer = installComposerDocument();
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost" },
   matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
@@ -18,6 +20,7 @@ const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
+const { drafts } = await import("../../stores/composer-drafts.ts");
 const { message, runPage } = await import("../../test/run-page.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
@@ -31,7 +34,6 @@ const { mount } = inAcme(container);
 const { view } = runPage(container);
 
 const MAY = ["runs:read", "agents:read", "agents:run", "files:read"];
-const MESSAGE = "launch-message";
 const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
 const PARAMETERS: AgentDetail["input"]["schema"] = {
   type: "object",
@@ -81,10 +83,12 @@ async function rerunning(
       throw new ApiError("message_too_large", "no", 400);
     },
   });
-  await page.press("Relancer");
-  await page.settle();
-  const form = await dialogForm(page, mount, [testSpace("spc_a", MAY)]);
-  return { ...form, page, sent };
+  const open = async () => {
+    await page.press("Relancer");
+    await page.settle();
+    return dialogForm(page, mount, [testSpace("spc_a", MAY)], composer);
+  };
+  return { ...(await open()), page, sent, reopen: open };
 }
 
 const REPLAY = { version: "1.0.0", rerun_from: "run_1" };
@@ -93,16 +97,17 @@ describe("« Relancer »", () => {
   it("opens on what the run was given, its files under their names, and sends nothing of it again", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     expect(form.title()).toBe("Lancer Rapport trimestriel");
-    expect(form.field(MESSAGE)!.value).toBe("Trie mes courriels");
+    expect(form.message()!.value).toBe("Trie mes courriels");
     expect(form.field("root_sujet")!.value).toBe("Mars");
     expect(form.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
+    expect(form.text()).toContain("3 o");
     await form.submit();
     expect(form.sent).toEqual([REPLAY]);
   });
 
   it("sends the message whole once it changes, and leaves the parameters to the run", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
-    await form.type("Classe mes courriels", MESSAGE);
+    await form.write("Classe mes courriels");
     await form.submit();
     await form.press("Retirer note.txt");
     await form.submit();
@@ -125,7 +130,7 @@ describe("« Relancer »", () => {
     const form = await rerunning({ message: null, input: { sujet: "Mars" } }, (version) =>
       version === "1.0.0" ? {} : { message: TAKES, schema: { type: "object", properties: {} } },
     );
-    expect(form.field(MESSAGE)).toBeUndefined();
+    expect(form.message()).toBeUndefined();
     expect(form.field("root_sujet")!.value).toBe("Mars");
   });
 
@@ -136,7 +141,7 @@ describe("« Relancer »", () => {
     );
     expect(form.launches()).toBe(false);
     expect(form.text()).toContain("Cet agent a besoin d’un message pour démarrer");
-    await form.type("Trie", MESSAGE);
+    await form.write("Trie");
     await form.submit();
     expect(form.sent).toEqual([
       { version: "draft", rerun_from: "run_1", message: { text: "Trie" } },
@@ -150,24 +155,37 @@ describe("« Relancer »", () => {
     );
     const kept = "Relancer reprend le message du run";
     expect(form.text()).not.toContain(kept);
-    await form.type(" ", MESSAGE);
+    await form.write(" ");
     expect(form.launches()).toBe(false);
     expect(form.text()).toContain(kept);
-    await form.type("Classe", MESSAGE);
+    await form.write("Classe");
     expect(form.launches()).toBe(true);
     expect(form.text()).not.toContain(kept);
   });
 
   it("keeps the text, the files and the parameters of a launch that is refused", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
-    await form.type("Un long message", MESSAGE);
+    await form.write("Un long message");
     await form.type("Avril", "root_sujet");
     await form.submit();
     expect(form.sent).toHaveLength(1);
     expect(form.isOpen()).toBe(true);
-    expect(form.field(MESSAGE)!.value).toBe("Un long message");
+    expect(form.message()!.value).toBe("Un long message");
     expect(form.field("root_sujet")!.value).toBe("Avril");
     expect(form.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
+  });
+
+  it("starts again from the run each time it opens, and leaves nothing written behind", async () => {
+    const form = await rerunning(TOLD, () => ({ message: TAKES }));
+    await form.write("Classe");
+    await form.press("Retirer note.txt");
+    await form.close();
+    expect(drafts.get("rerun:run_1")).toMatchObject({ text: "", files: [] });
+    const again = await form.reopen();
+    expect(again.message()!.value).toBe("Trie mes courriels");
+    expect(again.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
+    form.page.unmount();
+    expect(drafts.get("rerun:run_1")).toMatchObject({ text: "", files: [] });
   });
 
   it("holds its button, focus kept, while it reads what to ask, and opens nothing on a failure", async () => {

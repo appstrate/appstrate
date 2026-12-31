@@ -2,18 +2,10 @@
 
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { extensionForMime } from "@appstrate/core/naming";
+import { readableAccept } from "@appstrate/ui/composer/files";
 import type { SchemaFormLabels } from "@appstrate/ui/schema-form";
 import { formatBytes } from "../lib/format-bytes";
 import { errorMessage } from "../lib/mutation-error";
-
-/** An `accept` as a person reads it: a media type whose own extension is there too says nothing more. */
-function readableAccept(accept: string): string {
-  const formats = accept.split(",").map((each) => each.trim());
-  return formats
-    .filter((each) => each.endsWith("/*") || !formats.includes(`.${extensionForMime(each)}`))
-    .join(", ");
-}
 
 /**
  * Builds the `labels` prop for `<SchemaForm>` from the i18next `settings`

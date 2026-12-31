@@ -12,6 +12,7 @@ export interface StoredFile {
   uri: string;
   name: string;
   type: string;
+  /** Bytes; 0 while it is not known. */
   size: number;
 }
 

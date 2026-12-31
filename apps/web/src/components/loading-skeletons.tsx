@@ -65,7 +65,7 @@ import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions, useWritesInChat } from "../hooks/use-permissions";
-import { useChatFilter } from "../modules/chat/use-chat-runtime";
+import { useChatCan, useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useRecipients } from "../modules/chat/use-recipients";
 import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -1549,7 +1549,7 @@ export function ChatHeaderActionsBlocks({
  * {@link ChatConversationSkeleton}'s shape.
  */
 export function ChatPanelSkeleton() {
-  const canWrite = usePermissions().can("chat:write");
+  const canWrite = useChatCan()("chat:write");
   // A new conversation in a space is limited to it, and its composer shows the chip.
   const limited = useChatFilter().spaceId !== null;
   const recipients = useRecipients();
@@ -1563,7 +1563,7 @@ export function ChatPanelSkeleton() {
             <Skeleton className="h-6 w-44" />
           </div>
           <div className="mt-1 flex h-6 items-center md:h-5">
-            <Skeleton className="h-3.5 w-96 max-w-full" />
+            <Skeleton className="h-3.5 w-64 md:w-96" />
           </div>
         </div>
         {canWrite ? (
@@ -1588,7 +1588,7 @@ export function ChatPanelSkeleton() {
 export function ChatConversationSkeleton({ panelOpen }: { panelOpen?: boolean }) {
   // The chat namespace loads with the module: its disclaimer text once loaded, a line until then.
   const { t, i18n } = useTranslation("common");
-  const canWrite = usePermissions().can("chat:write");
+  const canWrite = useChatCan()("chat:write");
   return (
     <>
       <ChatHeaderActionsBlocks conversation panelOpen={panelOpen} />

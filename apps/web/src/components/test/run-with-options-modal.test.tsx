@@ -2,14 +2,16 @@
 
 /** « Lancer avec options… »: the message and the parameters of the version picked, sent beside the options. */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import type { AgentDetail } from "@appstrate/shared-types";
+import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { reporter } from "../../test/agent-detail.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
+const composer = installComposerDocument();
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost" },
   matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
@@ -21,6 +23,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
+const { drafts, uploads } = await import("../../stores/composer-drafts.ts");
 const { AgentActions } = await import("../package-detail/agent-actions.tsx");
 const { PackageActionsMenu } = await import("../package-detail/package-actions-menu.tsx");
 const { AgentVersionField } = await import("../package-version-select.tsx");
@@ -31,9 +34,11 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const { mount, spies } = inAcme(container);
+afterEach(() => {
+  drafts.clear();
+  uploads.clear();
+});
 const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
-const MESSAGE = "launch-message";
-const FILES = "launch-message_files";
 const input: AgentDetail["input"] = {
   schema: { type: "object", properties: { sujet: { type: "string", title: "Sujet" } } },
   values: {},
@@ -48,6 +53,8 @@ async function opened(
   answer: () => unknown = () => ({ id: "run_1", spaceId: "spc_a", warnings: [] }),
 ) {
   const sent: { version?: string; body: unknown }[] = [];
+  /** An agent is read once this settles. */
+  let reading: Promise<unknown> | undefined;
   const nothing = {
     ...{ object: "list", data: [], total: 0, hasMore: false, spaces: [], packages: {} },
     in_force: { value: { modelId: null, generation: null } },
@@ -56,9 +63,11 @@ async function opened(
     spyOn(client, "GET").mockImplementation((async (
       path: string,
       { params }: { params?: { query?: { version?: string } } } = {},
-    ) => ({
-      data:
-        path === "/api/packages/agents/{scope}/{name}"
+    ) => {
+      const isAgent = path === "/api/packages/agents/{scope}/{name}";
+      if (isAgent) await reading;
+      return {
+        data: isAgent
           ? reporter({
               space_ids: ["spc_a"],
               home_space_id: "spc_a",
@@ -67,8 +76,9 @@ async function opened(
               message: versions[params?.query?.version ?? "published"] ?? null,
             })
           : nothing,
-      response: new Response(),
-    })) as never),
+        response: new Response(),
+      };
+    }) as never),
     spyOn(client, "POST").mockImplementation((async (
       path: string,
       { params, body }: { params: { query?: { version?: string } }; body: { name: string } },
@@ -91,10 +101,11 @@ async function opened(
     .sections!.flatMap(({ entries }) => entries)
     .find(({ label }) => label === "Lancer avec options…")!;
   await act(async () => entry.onSelect!());
-  const form = await dialogForm(page, mount, SPACES);
+  const form = await dialogForm(page, mount, SPACES, composer);
   return {
     ...form,
     sent,
+    holdReads: (until?: Promise<unknown>) => (reading = until),
     pickVersion: async (version: string) => {
       await act(async () => form.propsOf(AgentVersionField)[0]!.onChange(version));
       await form.settle();
@@ -102,6 +113,7 @@ async function opened(
   };
 }
 
+const DRAFT = "launch:@acme/reporter:spc_a";
 const TAKES = { required: false, attachments: true };
 const note = new File(["x"], "note.pdf", { type: "application/pdf" });
 
@@ -109,19 +121,17 @@ describe("« Lancer avec options… »", () => {
   it("sends the message beside the options, and the parameters changed apart", async () => {
     const form = await opened({ published: TAKES });
     expect(form.title()).toBe("Lancer Rapporteur avec options");
-    expect(form.text()).toMatch(/Message à Rapporteur.*Joindre au message.*Sujet/);
     expect(form.launches()).toBe(true);
-    await form.type("Trie mes courriels", MESSAGE);
-    await form.pick(FILES, note);
+    await form.write("Trie mes courriels");
+    await form.attach(note);
     await form.settle();
-    await form.submit();
     await form.type("Mars", "root_sujet");
     await form.submit();
     const message = { text: "Trie mes courriels", files: ["upload://note.pdf"] };
     expect(form.sent).toEqual([
-      { version: "published", body: { message } },
       { version: "published", body: { message, input: { sujet: "Mars" } } },
     ]);
+    expect(form.isOpen()).toBe(false);
   });
 
   it("asks what the version picked takes, and gives back what was written once it takes it", async () => {
@@ -129,35 +139,61 @@ describe("« Lancer avec options… »", () => {
       published: TAKES,
       "1.0.0": { required: true, attachments: false },
     });
-    await form.pick(FILES, note);
+    await form.write("Bonjour");
+    await form.attach(note);
     await form.settle();
     await form.pickVersion("1.0.0");
-    expect(form.text()).toContain("L’agent ne prend pas de fichier : celui-ci ne sera pas envoyé.");
+    expect(form.text()).toContain("Ne peut pas être joint ici");
+    expect(form.text()).toContain("retirez-le pour envoyer le message");
     expect(form.launches()).toBe(false);
-    await form.type("Bonjour", MESSAGE);
+    await form.pickVersion("0.9.0");
+    expect(form.message()).toBeUndefined();
+    expect(form.launches()).toBe(true);
+    await form.pickVersion("published");
+    expect(form.message()!.value).toBe("Bonjour");
+    expect(form.files()).toEqual(["Retirer note.pdf"]);
     expect(form.launches()).toBe(true);
     await form.pickVersion("0.9.0");
-    expect(form.field(MESSAGE)).toBeUndefined();
-    expect(form.launches()).toBe(true);
     await form.submit();
     expect(form.sent).toEqual([{ version: "0.9.0", body: {} }]);
-    await form.pickVersion("published");
-    expect(form.field(MESSAGE)!.value).toBe("Bonjour");
-    expect(form.files()).toEqual(["Retirer note.pdf"]);
+    expect(drafts.get(DRAFT).text).toBe("Bonjour");
+  });
+
+  it("launches nothing while the version picked is read, and refuses no file meanwhile", async () => {
+    const form = await opened({ published: TAKES, "1.0.0": TAKES });
+    await form.attach(note);
+    await form.settle();
+    let answered = () => {};
+    form.holdReads(new Promise<void>((land) => (answered = land)));
+    await form.pickVersion("1.0.0");
+    expect(form.launches()).toBe(false);
+    expect(form.text()).not.toContain("Ne peut pas être joint ici");
+    answered();
+    await form.settle();
+    expect(form.launches()).toBe(true);
+  });
+
+  it("finds there what was written in « Lancer », and the other way round", async () => {
+    drafts.write(DRAFT, "Trie mes courriels", null);
+    const form = await opened({ published: TAKES });
+    expect(form.message()!.value).toBe("Trie mes courriels");
+    await form.write("Classe mes courriels");
+    await form.close();
+    expect(drafts.get(DRAFT).text).toBe("Classe mes courriels");
   });
 
   it("keeps everything of a launch that is refused", async () => {
     const form = await opened({ published: TAKES }, () => {
       throw new ApiError("message_too_large", "no", 400);
     });
-    await form.type("Un long message", MESSAGE);
-    await form.pick(FILES, note);
+    await form.write("Un long message");
+    await form.attach(note);
     await form.settle();
     await form.type("Mars", "root_sujet");
     await form.submit();
     expect(form.sent).toHaveLength(1);
     expect(form.isOpen()).toBe(true);
-    expect(form.field(MESSAGE)!.value).toBe("Un long message");
+    expect(form.message()!.value).toBe("Un long message");
     expect(form.files()).toEqual(["Retirer note.pdf"]);
     expect(form.field("root_sujet")!.value).toBe("Mars");
   });

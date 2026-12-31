@@ -3,7 +3,8 @@
 import { useTranslation } from "react-i18next";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { FieldDescription } from "@appstrate/ui/components/field";
-import { LaunchMessageControl } from "./launch-message-control";
+import { MessageField } from "@appstrate/ui/composer/message-field";
+import { FormItem } from "@/components/app-ui/form-item";
 
 /** What each run of a schedule is told, over the agent's parameters: a text, never a file. */
 export function ScheduleMessageControl({
@@ -18,17 +19,18 @@ export function ScheduleMessageControl({
   text: string;
   onChange: (next: string) => void;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
+  const label = t("run.message.label", { agent: agentName });
   return (
     <div className="flex flex-col gap-2">
-      <LaunchMessageControl
-        takes={{ required: takes?.required ?? false, attachments: false }}
-        agentName={agentName}
-        value={{ text }}
-        onChange={(next) => onChange(next.text ?? "")}
+      <FormItem
+        id="schedule-message"
+        label={takes?.required ? `${label} *` : label}
+        hint={takes?.required && t("common:apiError.message_required")}
         error={!takes && t("schedule.messageNotTaken")}
-        autoFocus={false}
-      />
+      >
+        <MessageField rows={4} value={text} onChange={onChange} />
+      </FormItem>
       {takes?.attachments && <FieldDescription>{t("schedule.sendsNoFile")}</FieldDescription>}
     </div>
   );

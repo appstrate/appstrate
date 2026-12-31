@@ -27,6 +27,7 @@ import {
   replayLaunch,
   retryLaunch,
   runAgentRequest,
+  saidAgain,
   withLiveUploads,
   type ConnectionPicks,
   type RunLaunch,
@@ -170,7 +171,6 @@ describe("launchFromMessage", () => {
 
 describe("launchFromForm", () => {
   const agent: Parameters<typeof launchFromForm>[0] = {
-    takes: { required: false, attachments: true },
     wrapper: {
       schema: {
         type: "object",
@@ -186,7 +186,7 @@ describe("launchFromForm", () => {
   it("sends the message written and, apart, the parameters changed", () => {
     expect(
       bodyOf(agent, {
-        message: { text: " Trie mes courriels\n", files: ["upload://upl_note"] },
+        message: { text: " Trie mes courriels\n", files: [{ uri: "upload://upl_note" }] },
         values: { ...RESOLVED, lang: "en" },
       }),
     ).toEqual({
@@ -198,14 +198,6 @@ describe("launchFromForm", () => {
   it("launches with neither when nothing is written or changed", () => {
     expect(bodyOf(agent, { message: { text: " ", files: [] }, values: RESOLVED })).toEqual({});
   });
-
-  it("leaves out what the agent does not take", () => {
-    const message = { text: "Bonjour", files: ["upload://upl_note"] };
-    const values = RESOLVED;
-    const textOnly = { ...agent, takes: { required: true, attachments: false } };
-    expect(bodyOf(textOnly, { message, values })).toEqual({ message: { text: "Bonjour" } });
-    expect(bodyOf({ ...agent, takes: null }, { message, values })).toEqual({});
-  });
 });
 
 describe("changedFromRun", () => {
@@ -216,12 +208,11 @@ describe("changedFromRun", () => {
     size: 3,
   };
   const ran = makeRun({ message: { text: "Bonjour\n", files: [note] }, input: { lang: "fr" } });
-  const takes = { required: false, attachments: true };
-  const asSent = { text: "Bonjour", files: [note.uri] };
+  const asSent = { text: "Bonjour", files: [{ uri: note.uri }] };
   /** Beside `rerun_from`, what the server does not take from the run. */
-  const sent = (...[over, form]: [Partial<typeof ran>, Parameters<typeof changedFromRun>[2]]) => {
+  const sent = (...[over, form]: [Partial<typeof ran>, Parameters<typeof changedFromRun>[1]]) => {
     const run = { ...ran, ...over };
-    const launch = replayLaunch(run, true, changedFromRun(run, takes, form));
+    const launch = replayLaunch(run, true, changedFromRun(run, form));
     const { rerun_from, ...body } = runAgentRequest("@acme/agent", launch, null).body as {
       rerun_from?: string;
     } & Record<string, unknown>;
@@ -231,7 +222,7 @@ describe("changedFromRun", () => {
 
   it("names nothing that was left as it was", () => {
     expect(sent({}, { message: asSent })).toEqual({});
-    expect(sent({ message: null }, { message: {} })).toEqual({});
+    expect(sent({ message: null }, { message: { text: " ", files: [] } })).toEqual({});
   });
 
   it("sends the message whole once its text or its files change, the parameters left to the run", () => {
@@ -241,7 +232,7 @@ describe("changedFromRun", () => {
     expect(sent({}, { message: { ...asSent, files: [] } })).toEqual({
       message: { text: "Bonjour" },
     });
-    expect(sent({ message: null }, { message: { text: "Bonjour" } })).toEqual({
+    expect(sent({ message: null }, { message: { text: "Bonjour", files: [] } })).toEqual({
       message: { text: "Bonjour" },
     });
   });
@@ -253,9 +244,11 @@ describe("changedFromRun", () => {
     expect(sent({}, { message: asSent, values: {} })).toEqual({ input: {} });
   });
 
-  it("gives an agent that takes no file any more the text alone", () => {
-    const changed = changedFromRun(ran, { ...takes, attachments: false }, { message: asSent });
-    expect(changed).toEqual({ message: { text: "Bonjour" } });
+  it("opens a form on the message it was given, its files as the run holds them", () => {
+    const { uri, name, size } = note;
+    const files = [{ uri, name, size, type: "text/plain" }];
+    expect(saidAgain(ran)).toEqual({ text: "Bonjour\n", files });
+    expect(saidAgain({ ...ran, message: null })).toEqual({ text: "", files: [] });
   });
 });
 

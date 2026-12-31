@@ -23,7 +23,6 @@ import {
   NEW_DRAFT_KEY,
   SelectConversationProvider,
   type AttachTarget,
-  type NewMessage,
   type OpenFile,
   type OpenThreadItem,
   type ReplyTrace,
@@ -91,6 +90,9 @@ import {
   useAssistantModel,
   useDeleteAssistantMemory,
 } from "../../hooks/use-assistant";
+
+/** The history entries whose prepared text was put in the draft: Back may lead to one again. */
+const putOf = new Set<string>();
 
 export function ChatModulePage() {
   // The composer's preferences are per user: bind them before the composer paints.
@@ -162,7 +164,7 @@ export function ChatModulePage() {
   const startAgent =
     conversationId || startRun || !space ? null : startAgentOf(location.search, space);
   const startKey = startRun ?? (startAgent && `${startAgent.packageId} ${startAgent.spaceId}`);
-  const { assistantId, started, start, firstMessageOf, carried, writeTo } =
+  const { assistantId, started, start, firstMessageOf, arrived, writeTo } =
     useNewConversation(startKey);
   // The one with an agent last on screen, until it is read: just stored, or out of the loaded list
   // and to be read by itself.
@@ -224,38 +226,24 @@ export function ChatModulePage() {
     },
     [navigate, chat, markStarted],
   );
-  // Every file attached from the computer goes to the caller's own personal space.
-  const { spaceId: personalSpaceId, failed: spacesFailed } = useOwnPersonalSpaceId();
-  const chooseRecipient = (
-    agent: { packageId: string; spaceId: string } | null,
-    message: NewMessage,
-  ) => {
+  const chooseRecipient = (agent: { packageId: string; spaceId: string } | null) => {
     const to =
       agent && space ? studio(chatAgentRest(agent.packageId, agent.spaceId, space)) : chat();
     if (to === here) return;
     dispatchSidebar({ type: "conversation-change" });
-    drafts.end(NEW_DRAFT_KEY);
-    // An agent's box takes what is carried to it itself.
-    if (!agent) {
-      drafts.write(NEW_DRAFT_KEY, message.text, null);
-      const files = message.files.map((file) =>
-        drafts.add(NEW_DRAFT_KEY, file, { place: null, after: null }),
-      );
-      if (personalSpaceId) drafts.addTo(NEW_DRAFT_KEY, personalSpaceId, files);
-    }
-    writeTo(to, message);
+    writeTo(to);
   };
   const { lineFor, step: recipientStep } = useRecipientChoice({
     enabled: !conversationId && !startRun,
-    arrived: carried !== null,
+    arrived,
     onChoose: chooseRecipient,
   });
-  // A text prepared elsewhere for a new conversation; its history entry may be reached again.
   const prepared = readChatDraft(location.state);
   useEffect(() => {
-    if (prepared && !drafts.get(NEW_DRAFT_KEY).text.includes(prepared))
-      drafts.put(NEW_DRAFT_KEY, { text: prepared });
-  }, [prepared]);
+    if (!prepared || putOf.has(location.key)) return;
+    putOf.add(location.key);
+    drafts.put(NEW_DRAFT_KEY, { text: prepared });
+  }, [prepared, location.key]);
   const agentConversations = useAgentConversations();
   const agentName = useConversationAgentName();
   // What the chat may do is judged over the spaces it acts in, not the working one.
@@ -263,6 +251,8 @@ export function ChatModulePage() {
   // A call's grant is judged in the space the call acted in.
   const canIn = useRowSpaceGrants();
   const actingSpaceIds = useChatActingSpaceIds();
+  // Every file attached from the computer goes to the caller's own personal space.
+  const { spaceId: personalSpaceId, failed: spacesFailed } = useOwnPersonalSpaceId();
   // A role preview holds no personal space: attaching is unavailable for good, not loading.
   const previewing = useViewAs() !== null;
   const attachTarget = useMemo<AttachTarget>(
@@ -375,16 +365,19 @@ export function ChatModulePage() {
             <AgentConversation
               key={conversation.id}
               conversation={conversation}
-              draft={carried}
               recipient={
                 startAgent
-                  ? lineFor({
-                      packageId: startAgent.packageId,
-                      name: agentName(conversation.agent),
-                      icon: conversation.agent.icon,
-                      color: conversation.agent.color,
-                      spaceId: conversation.spaceId,
-                    })
+                  ? (disabled) =>
+                      lineFor(
+                        {
+                          packageId: startAgent.packageId,
+                          name: agentName(conversation.agent),
+                          icon: conversation.agent.icon,
+                          color: conversation.agent.color,
+                          spaceId: conversation.spaceId,
+                        },
+                        disabled,
+                      )
                   : undefined
               }
               first={starting && firstMessageOf(conversation.id)}
@@ -402,7 +395,7 @@ export function ChatModulePage() {
         t={translate}
         {...words}
         canWrite={can("chat:write")}
-        onNew={carried ? () => chooseRecipient(null, carried) : onConversationChange}
+        onNew={onConversationChange}
       />
     </>
   );

@@ -141,7 +141,7 @@ beforeEach(() => {
 async function shown(node: ReactNode, rest = "schedules") {
   const view = await mount(node, SPACES, `/o/acme/s/spc_a/${rest}`);
   const box = () =>
-    view.elements().find(({ attributes }) => attributes.get("id") === "launch-message");
+    view.elements().find(({ attributes }) => attributes.get("id") === "schedule-message");
   const pressable = (label: string) =>
     view
       .buttons()
@@ -202,7 +202,7 @@ describe("a new schedule of an agent that takes a message", () => {
     expect(form.text()).toContain("Message à reporter *");
     expect(form.text()).toContain(NEEDS);
     expect(form.text()).toContain(NO_FILE);
-    expect(form.text()).not.toContain("Joindre au message");
+    expect(form.names()).not.toContain("Joindre des fichiers");
     expect(form.pressable("Créer")).toBe(false);
     await form.write("  ");
     expect(form.pressable("Créer")).toBe(false);

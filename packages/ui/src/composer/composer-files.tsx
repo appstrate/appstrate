@@ -113,7 +113,9 @@ export function ComposerFiles({
               pictureOf(file)
             )
           }
-          sizeLabel={formatBytes(source.size, locale)}
+          sizeLabel={
+            "uri" in source && source.size === 0 ? undefined : formatBytes(source.size, locale)
+          }
           action={
             onOpenFile && !("uri" in source) && localPreviewKind(source.type)
               ? { label: t("file.previewOf", { name }), onActivate: () => onOpenFile(source) }

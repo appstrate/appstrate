@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import type { NewMessage, RecipientSlot } from "@appstrate/module-chat/ui";
 import { AgentWelcomeFrame } from "../../components/run-thread/agent-welcome-frame";
 import { ConversationDropArea } from "../../components/run-thread/drop-area";
 import { MessageForm } from "../../components/run-thread/message-form";
-import { useEndMessage, useThreadDrafts } from "../../components/run-thread/thread-drafts";
+import { useEndMessage } from "../../components/run-thread/thread-drafts";
 import { PackageIcon } from "../../components/package-icon";
 import { SpaceReadersNote } from "../../components/space-readers";
 import { useAgentModelBlocker } from "../../hooks/use-agent-readiness";
@@ -16,7 +15,6 @@ import { packageDetailQueryOptions, usePackageDetail } from "../../hooks/use-pac
 import { useCurrentOrgId } from "../../hooks/use-scope";
 import { firstMessageParameters, launchInput, type MessageTakes } from "../../lib/agent-input";
 import { servedVersion, VERSION_DRAFT } from "../../lib/version-selector";
-import { drafts } from "../../stores/composer-drafts";
 
 /**
  * A conversation with an agent before its first message: the agent, and the box that opens it. The
@@ -31,7 +29,8 @@ export function AgentWelcome({
   packageId: string;
   agentName: string;
   spaceId: string;
-  recipient?: RecipientSlot;
+  /** Whom it is for, which stands while a message leaves. */
+  recipient?: (disabled: boolean) => ReactNode;
 }) {
   const { t } = useTranslation("agents");
   const qc = useQueryClient();
@@ -47,11 +46,6 @@ export function AgentWelcome({
   const version = agent && servedVersion(agent);
   const blocker = useAgentModelBlocker(packageId);
   const end = useEndMessage();
-  const thread = useThreadDrafts();
-  const take = (): NewMessage => {
-    const { text, files } = drafts.get(thread.getState().draftKey);
-    return { text, files: files.flatMap(({ source }) => ("uri" in source ? [] : [source])) };
-  };
   // Else the run is recorded at the version the draft is.
   const runsDraft = version === VERSION_DRAFT && agent?.has_unarchived_changes;
   const sender = useSendMessage(
@@ -94,7 +88,7 @@ export function AgentWelcome({
               blocked={blocker && t(blocker)}
               note={runsDraft ? t("run.message.draft") : null}
               autoFocus
-              head={recipient?.({ take, disabled: sender.isPending })}
+              head={recipient?.(sender.isPending)}
             />
             <SpaceReadersNote spaceId={spaceId} />
           </div>

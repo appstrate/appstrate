@@ -1315,6 +1315,27 @@ describe("a new conversation with an agent, at its address", () => {
       expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
     });
 
+    it("goes back to the new conversation when it is refused, below what was begun there since", async () => {
+      const page = await sending();
+      await page.go("/o/acme/s/spc_a/chat");
+      await page.settle();
+      expect(drafts.get("new").text).toBe("");
+      await page.go(`/o/acme/s/spc_a/chat${AT}`);
+      await page.settle();
+      await page.type("Autre chose", page.area());
+      await page.lose();
+      expect(page.address()).toBe("PUSH chat");
+      expect(page.written()).toEqual(["Autre chose\n\nQuestion 1"]);
+      expect(page.sent).toHaveLength(1);
+    });
+
+    it("waits in the new conversation when it is refused after its reader left the chat", async () => {
+      const page = await sending();
+      await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1");
+      await page.lose();
+      expect(drafts.get("new").text).toBe("Question 1");
+    });
+
     it("is opened in the scope its reader narrowed to meanwhile", async () => {
       const page = await sending({ space: "all", startsWith: { agent: AGENT, space: "spc_a" } });
       await page.go(`/o/acme/s/spc_a/chat${AT}`);

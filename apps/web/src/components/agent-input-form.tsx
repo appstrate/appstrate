@@ -19,13 +19,13 @@ import { fieldTitle, formatInputValue, hasInputFields, subsetWrapper } from "../
 
 /** For a caller whose own `<form>` submits the values: it asks first whether they are valid. */
 export interface AgentInputFormHandle {
-  /** Validates every rendered field, showing the errors, and unfolds Avancé when one is there. */
+  /** Validates every rendered field, shows the errors, unfolds Avancé when one is there, and focuses the first. */
   validate: () => boolean;
 }
 
-interface AgentInputFormProps extends Pick<
+export interface AgentInputFormProps extends Pick<
   InputFieldsProps,
-  "onChange" | "fileNames" | "onUploads"
+  "onChange" | "fileNames" | "onUploads" | "disabled"
 > {
   /** The agent's single parameter schema (AFPS wrapper). */
   wrapper: SchemaWrapper | undefined;
@@ -60,6 +60,7 @@ export function AgentInputForm({
   const { t } = useTranslation(["agents"]);
   const promptedRef = useRef<RjsfForm>(null);
   const advancedRef = useRef<RjsfForm>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const partition = useMemo(() => partitionInputFields(wrapper, settings), [wrapper, settings]);
@@ -76,17 +77,25 @@ export function AgentInputForm({
 
   if (!hasInputFields(wrapper)) return null;
 
+  const drawn = {
+    ...fields,
+    wrapper,
+    focusOnFirstError: ({ property = "" }: { property?: string }) => {
+      const id = ["root", ...property.split(".").filter(Boolean)].join("_");
+      root.current?.querySelector<HTMLElement>(`[id="${id}"]`)?.focus();
+    },
+  };
+
   return (
-    <div className="flex flex-col gap-3" data-testid="agent-input-form">
+    <div ref={root} className="flex flex-col gap-3" data-testid="agent-input-form">
       <LockedFields wrapper={wrapper} settings={settings} />
 
       {partition.prompted.length > 0 && (
         <div data-testid="prompted-input-fields">
           <InputFields
-            {...fields}
+            {...drawn}
             ref={promptedRef}
             autoFocus={autoFocus}
-            wrapper={wrapper}
             keys={partition.prompted}
           />
         </div>
@@ -102,7 +111,7 @@ export function AgentInputForm({
           contentClassName="flex flex-col gap-2"
         >
           <p className="text-muted-foreground text-xs">{t("input.advancedHint")}</p>
-          <InputFields {...fields} ref={advancedRef} wrapper={wrapper} keys={partition.prefilled} />
+          <InputFields {...drawn} ref={advancedRef} keys={partition.prefilled} />
         </AdvancedSection>
       )}
     </div>

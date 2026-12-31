@@ -40,6 +40,7 @@ import {
   invalidateRunDetails,
 } from "../lib/query-keys";
 import {
+  launchDraftKey,
   launchFlight,
   launchRefusal,
   retryLaunch,
@@ -50,7 +51,7 @@ import {
   type LaunchContent,
   type RunLaunch,
 } from "../lib/run-launch";
-import { uploads } from "../stores/composer-drafts";
+import { drafts, uploads } from "../stores/composer-drafts";
 import { ThreadConversationContext, useThreadDrafts } from "../components/run-thread/thread-drafts";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";
@@ -199,14 +200,20 @@ function useLauncher<L extends Pick<RunLaunch, "connectionOverrides">>(
   };
 }
 
-/** Launches a saved agent, and leaves for the run's page. */
-export function useRunLauncher(packageId: string) {
+/**
+ * Launches a saved agent, and leaves for the run's page, which may take a moment to load: `onLaunched`
+ * closes the dialog it was launched from.
+ */
+export function useRunLauncher(packageId: string, onLaunched?: () => void) {
   const runAgent = useRunAgent(packageId);
   const studio = useStudioPath();
   const allSpaces = useAllSpaces();
   const navigate = useNavigate();
   return useLauncher<RunLaunch>((launch, spaceId) =>
     runAgent.mutateAsync({ launch, spaceId }).then((run) => {
+      // One that a version takes none of keeps waiting.
+      if (launch.message && !launch.rerun_from) drafts.end(launchDraftKey(packageId, spaceId));
+      onLaunched?.();
       navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
     }),
   );

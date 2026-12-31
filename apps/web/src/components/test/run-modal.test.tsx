@@ -2,14 +2,16 @@
 
 /** What « Lancer » asks for, then sends: the agent's message and, apart, its parameters. */
 
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import type { JSONSchema7 } from "@appstrate/core/form";
 import type { AgentDetail } from "@appstrate/shared-types";
+import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { reporter } from "../../test/agent-detail.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 
 const container = installPlainDocument();
+const composer = installComposerDocument();
 installSpaStorage({
   location: { pathname: "/", origin: "http://localhost" },
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
@@ -18,9 +20,11 @@ installSpaStorage({
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { placesOf, PLUS } = await import("../../test/attach-files.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
+const { drafts, uploads } = await import("../../stores/composer-drafts.ts");
 const { RunAgentButton } = await import("../run-agent-button.tsx");
 // Loaded here: the first test that draws a form would wait for it.
 await import("@appstrate/ui/schema-form");
@@ -29,10 +33,13 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const { mount, spies } = inAcme(container);
+afterEach(() => {
+  drafts.clear();
+  uploads.clear();
+});
 const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
 const NOTHING = { object: "list", data: [], total: 0, hasMore: false };
-const MESSAGE = "launch-message";
-const FILES = "launch-message_files";
+const DRAFT = "launch:@acme/reporter:spc_a";
 const NEEDS = "Cet agent a besoin d’un message pour démarrer : écrivez-en un.";
 
 const TOPIC: JSONSchema7 = { type: "string", title: "Sujet", default: "hebdo" };
@@ -84,8 +91,11 @@ async function pressed(over: Partial<AgentDetail>, { answer }: { answer?: () => 
     SPACES,
     "/o/acme/s/spc_a/agents/@acme/reporter",
   );
-  await page.press("Lancer");
-  return { ...(await dialogForm(page, mount, SPACES)), sent, held };
+  const open = async () => {
+    await page.press("Lancer");
+    return dialogForm(page, mount, SPACES, composer);
+  };
+  return { ...(await open()), sent, held, reopen: open };
 }
 
 const file = (name: string, type = "application/pdf") => new File(["x"], name, { type });
@@ -94,9 +104,9 @@ describe("« Lancer » of an agent that takes a message", () => {
   it("asks for its message first, and launches without one it may do without", async () => {
     const form = await pressed({ message: { required: false, attachments: false } });
     expect(form.title()).toBe("Lancer Rapporteur");
-    expect(form.text()).toContain("Message à Rapporteur");
+    expect(form.message()).toBeDefined();
     expect(form.text()).not.toContain(NEEDS);
-    expect(form.field(FILES)).toBeUndefined();
+    expect(form.names()).not.toContain(PLUS);
     expect(form.launches()).toBe(true);
     await form.submit();
     expect(form.sent).toEqual([{}]);
@@ -104,32 +114,39 @@ describe("« Lancer » of an agent that takes a message", () => {
 
   it("waits for a message it needs, and says so", async () => {
     const form = await pressed({ message: { required: true, attachments: false } });
-    expect(form.text()).toContain("Message à Rapporteur *");
     expect(form.text()).toContain(NEEDS);
     expect(form.launches()).toBe(false);
-    await form.type("  ", MESSAGE);
+    await form.write("  ");
     expect(form.launches()).toBe(false);
-    await form.type(" Trie mes courriels\n", MESSAGE);
+    await form.enter();
+    expect(form.sent).toEqual([]);
+    await form.write(" Trie mes courriels\n");
     expect(form.launches()).toBe(true);
-    await form.submit();
+    expect(form.text()).not.toContain(NEEDS);
+    await form.enter({ shiftKey: true });
+    await form.enter({ isComposing: true });
+    expect(form.sent).toEqual([]);
+    await form.enter();
     expect(form.sent).toEqual([{ message: { text: "Trie mes courriels" } }]);
   });
 
-  it("joins files to the message, one alone being a message, and waits while one uploads", async () => {
-    const form = await pressed({ message: { required: true, attachments: true } });
-    expect(form.text()).toContain("Joindre au message");
+  it("joins files to the message, one alone being a message, and leaves by itself once they are up", async () => {
+    const form = await pressed({
+      message: { required: true, attachments: true },
+      input: input({ facture: INVOICE }),
+    });
     let uploaded = () => {};
     form.held["photo.png"] = new Promise<void>((land) => (uploaded = land));
-    await form.pick(FILES, file("photo.png", "image/png"));
-    await form.type("Regarde", MESSAGE);
-    expect(form.text()).toContain("Téléversement");
-    expect(form.launches()).toBe(false);
-    uploaded();
+    await form.attach(file("photo.png", "image/png"));
     await form.settle();
     expect(form.files()).toEqual(["Retirer photo.png"]);
-    await form.type("", MESSAGE);
     expect(form.launches()).toBe(true);
     await form.submit();
+    expect(form.waits()).toBe(true);
+    expect(form.field("root_facture")!.hasAttribute("disabled")).toBe(true);
+    expect(form.sent).toEqual([]);
+    uploaded();
+    await form.settle();
     expect(form.sent).toEqual([{ message: { files: ["upload://photo.png"] } }]);
   });
 
@@ -138,14 +155,20 @@ describe("« Lancer » of an agent that takes a message", () => {
       message: { required: false, attachments: true },
       input: input({ sujet: TOPIC, message: LETTER, facture: INVOICE }, ["facture"]),
     });
-    expect(form.text()).toMatch(/Message à Rapporteur.*Joindre au message.*Facture/);
-    await form.type("Et là ?", MESSAGE);
+    expect(placesOf(form)).toEqual([]);
+    await form.write("Et là ?");
     // A file of the message is not the one a field requires.
-    await form.pick(FILES, file("note.pdf"));
+    await form.attach(file("note.pdf"));
     await form.settle();
     await form.submit();
+    await form.enter();
     expect(form.sent).toEqual([]);
+    let uploaded = () => {};
+    form.held["mars.pdf"] = new Promise<void>((land) => (uploaded = land));
     await form.pick("root_facture", file("mars.pdf"));
+    await form.settle();
+    expect(form.launches()).toBe(false);
+    uploaded();
     await form.settle();
     await form.press("Avancé");
     await form.type("Cher client", "root_message");
@@ -167,27 +190,45 @@ describe("« Lancer » of an agent that takes a message", () => {
         },
       },
     );
-    await form.type("Un long message", MESSAGE);
-    await form.pick(FILES, file("note.pdf"));
+    await form.write("Un long message");
+    await form.attach(file("note.pdf"));
     await form.settle();
     await form.pick("root_facture", file("mars.pdf"));
     await form.settle();
     await form.submit();
     expect(form.sent).toHaveLength(1);
     expect(form.isOpen()).toBe(true);
-    expect(form.field(MESSAGE)!.value).toBe("Un long message");
+    expect(form.message()!.value).toBe("Un long message");
     expect(form.files()).toEqual(["Retirer note.pdf", "Retirer mars.pdf"]);
     expect(form.launches()).toBe(true);
+  });
+
+  it("keeps what is written when it closes, and is over once its launch is accepted", async () => {
+    const form = await pressed({ message: { required: false, attachments: true } });
+    await form.write("Trie");
+    await form.attach(file("note.pdf"));
+    await form.settle();
+    await form.close();
+    expect(form.isOpen()).toBe(false);
+    const again = await form.reopen();
+    expect(again.message()!.value).toBe("Trie");
+    expect(again.files()).toEqual(["Retirer note.pdf"]);
+    await again.submit();
+    expect(form.sent).toEqual([{ message: { text: "Trie", files: ["upload://note.pdf"] } }]);
+    expect(again.isOpen()).toBe(false);
+    expect(drafts.get(DRAFT)).toMatchObject({ text: "", files: [] });
   });
 });
 
 describe("« Lancer » of an agent that takes no message", () => {
   it("asks for its parameters alone, whatever they are called", async () => {
     const form = await pressed({ input: input({ message: LETTER }) });
-    expect(form.field(MESSAGE)).toBeUndefined();
-    expect(form.text()).not.toContain("Message à Rapporteur");
+    expect(form.message()).toBeUndefined();
+    // What was written for a version that took one waits for it.
+    drafts.write(DRAFT, "Trie", null);
     await form.submit();
     expect(form.sent).toEqual([{}]);
+    expect(drafts.get(DRAFT).text).toBe("Trie");
   });
 
   it("asks for nothing when it has none, and launches at once", async () => {

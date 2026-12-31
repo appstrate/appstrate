@@ -45,6 +45,8 @@ interface FormBodyProps {
   onSubmit: FormEventHandler<HTMLFormElement>;
   /** The request is in flight: Cancel is disabled and the submit shows its spinner. */
   isPending?: boolean;
+  /** Pressed, it leaves by itself once it can: the submit shows its spinner, the form can still be left. */
+  isWaiting?: boolean;
   /** Defaults to « Save ». */
   submitLabel?: string;
   submitDisabled?: boolean;
@@ -81,6 +83,7 @@ export function FormBody({
   dismissLabel = "cancel",
   onSubmit,
   isPending = false,
+  isWaiting = false,
   submitLabel,
   submitDisabled = false,
   submitTestId,
@@ -123,7 +126,7 @@ export function FormBody({
           type="submit"
           form={formId}
           data-testid={submitTestId}
-          pending={isPending}
+          pending={isPending || isWaiting}
           disabled={submitDisabled}
         >
           {submitLabel ?? t("btn.save")}

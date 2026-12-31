@@ -5,18 +5,14 @@
  * that names no run. What differs from that page is listed in `DESIGN_SYSTEM.md`.
  */
 
-import { useEffect, useEffectEvent, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { Link } from "react-router";
-import {
-  NEW_DRAFT_KEY,
-  ChatConversationMenu,
-  type NewMessage,
-  type RecipientSlot,
-} from "@appstrate/module-chat/ui";
+import { plainDirectives } from "@appstrate/shared-types/chat/directives";
+import { NEW_DRAFT_KEY, ChatConversationMenu } from "@appstrate/module-chat/ui";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { HeaderActionButton } from "../../components/header-action-button";
@@ -76,12 +72,8 @@ export interface FirstMessage {
   onFailed: () => void;
 }
 
-interface Opened {
+interface Opened extends Pick<ComponentProps<typeof AgentWelcome>, "recipient"> {
   conversation: OpenAgentConversation;
-  /** What its first message begins with. */
-  draft?: NewMessage | null;
-  /** Whom it is for, while it is new. */
-  recipient?: RecipientSlot;
   /** Set until the chat stores it: whom to tell of the message that does. */
   first?: FirstMessage;
 }
@@ -90,23 +82,15 @@ interface Opened {
 const startKey = ({ runId }: OpenAgentConversation) =>
   runId === null ? NEW_DRAFT_KEY : `from:${runId}`;
 
-/** Writes `given` in the draft `key`, unless it is what is there. */
-function fill(key: string, { text, files }: NewMessage) {
-  const held = drafts.get(key);
-  if (held.text === text && held.files.length === files.length) return;
-  drafts.end(key);
-  drafts.write(key, text, null);
-  for (const file of files) drafts.add(key, file, { after: null });
-}
-
 /** Keyed by its conversation. Read in the space of its runs, whatever the address's scope. */
 export function AgentConversation(opened: Opened) {
-  const { conversation, draft, first } = opened;
+  const { conversation, first } = opened;
   const draftKey = first ? startKey(conversation) : conversation.id;
-  const onOpen = useEffectEvent(() => {
-    if (draft) fill(draftKey, draft);
-  });
-  useLayoutEffect(() => onOpen(), []);
+  // Begun for the assistant, whose `/` chose the names in it: an agent's box has none.
+  useLayoutEffect(() => {
+    if (draftKey !== NEW_DRAFT_KEY) return;
+    drafts.write(draftKey, plainDirectives(drafts.get(draftKey).text), null);
+  }, [draftKey]);
   return (
     <ReadSpaceProvider spaceId={conversation.spaceId}>
       <ExchangeScope draftKey={draftKey}>

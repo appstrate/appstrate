@@ -75,7 +75,8 @@ export function useAgentActions(packageId: string) {
   const spaceIds = detail?.space_ids ?? NO_SPACES;
   const deleteRuns = useDeleteAgentRuns(packageId);
   const deleteAllMemories = useDeleteAgentMemories(packageId);
-  const launcher = useRunLauncher(packageId);
+  const [runOptionsOpen, setRunOptionsOpen] = useState(false);
+  const launcher = useRunLauncher(packageId, () => setRunOptionsOpen(false));
   // A confirmation: the spaces it may act in and the one chosen (the only one, else asked in the
   // dialog, unselected for a destructive act); kept while its dialog fades out.
   const [confirming, setConfirming] = useState<{
@@ -83,7 +84,6 @@ export function useAgentActions(packageId: string) {
     spaces: readonly StepChoiceSpace[];
     spaceId: string | null;
   } | null>(null);
-  const [runOptionsOpen, setRunOptionsOpen] = useState(false);
   // The space « Lancer avec options » acts in: its dialog reads there and its launch names it.
   const workingSpaceId = useCurrentSpaceId();
   const [runOptionsSpace, setRunOptionsSpace] = useState<string | null>(null);
@@ -230,15 +230,18 @@ export function useAgentActions(packageId: string) {
 
   const dialogs = (
     <>
-      <ReadSpaceProvider spaceId={runOptionsSpace ?? workingSpaceId}>
-        <RunWithOptionsModal
-          open={runOptionsOpen && canRunWithOptions}
-          onClose={() => setRunOptionsOpen(false)}
-          agent={detail}
-          isPending={launcher.isPending}
-          onSubmit={(submit) => launcher.launch(launchFromOptions(submit), runOptionsSpace)}
-        />
-      </ReadSpaceProvider>
+      {runOptionsSpace && (
+        <ReadSpaceProvider spaceId={runOptionsSpace}>
+          <RunWithOptionsModal
+            open={runOptionsOpen && canRunWithOptions}
+            onClose={() => setRunOptionsOpen(false)}
+            agent={detail}
+            spaceId={runOptionsSpace}
+            isPending={launcher.isPending}
+            onSubmit={(submit) => launcher.launch(launchFromOptions(submit), runOptionsSpace)}
+          />
+        </ReadSpaceProvider>
+      )}
       {runSpace.step}
       {messageSpace.node}
       {schedule.dialog}

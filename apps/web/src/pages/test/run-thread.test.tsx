@@ -892,7 +892,7 @@ describe("what a run came to", () => {
 
   it("shows the files of a message in the order they were sent, then a field's under its name", async () => {
     // As the API lists them: the latest first.
-    const files = ["c.csv", "b.md", "a.md"].map(listedAs);
+    const files = ["d.md", "c.csv", "b.md", "a.md"].map(listedAs);
     const run = message(1, null, {
       message: { text: "Lis", files: [attached("a.md"), attached("b.md")] },
       input: {
@@ -901,10 +901,11 @@ describe("what a run came to", () => {
         logo: "data:image/png;name=logo.png;base64,",
         ton: "Sobre",
       },
-      file_counts: { input: 3, output: 0 },
+      context_files: ["appfile://file_0000000d"],
+      file_counts: { input: 4, output: 0 },
     });
     const page = await view([run], { files });
-    expect(page.said()).toStartWith("a.mdb.mdRelevec.csvLogologo.pngLis");
+    expect(page.said()).toStartWith("a.mdb.mdRelevec.csvLogologo.pngFichiers de contexted.mdLis");
   });
 
   it("shows the files of a message as it recorded them, until they are listed", async () => {

@@ -7,15 +7,24 @@
 
 import { act, type ReactNode } from "react";
 import { createStore, useStore } from "zustand";
+import {
+  fire,
+  type installComposerDocument,
+} from "../../../../packages/ui/test/composer-document.ts";
 import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { FormModal } from "../components/form-modal.tsx";
+import { attachWith, PLUS } from "./attach-files.ts";
 import { nameOf, type inAcme, type mountNode } from "./mount-node.tsx";
 
-/** `mount`: what draws it, and takes it away after the test (`inAcme`). */
+/**
+ * `mount`: what draws it, and takes it away after the test (`inAcme`); `composer`: the document its
+ * message is written on, when it may ask for one.
+ */
 export async function dialogForm(
   page: Pick<Awaited<ReturnType<typeof mountNode>>, "propsOf"> & { settle: () => Promise<unknown> },
   mount: ReturnType<typeof inAcme>["mount"],
   spaces: readonly unknown[],
+  composer?: ReturnType<typeof installComposerDocument>,
 ) {
   const dialog = () => page.propsOf(FormModal)[0];
   const body = createStore<{ drawn: ReactNode }>(() => ({ drawn: dialog()?.children }));
@@ -33,6 +42,10 @@ export async function dialogForm(
     form.elements().find(({ attributes }) => attributes.get("id") === id);
   const change = (id: string, target: object) =>
     act(async () => propsOf(field(id)!).onChange({ target }));
+  const message = () =>
+    form
+      .elements()
+      .find((node) => node.tagName === "TEXTAREA" && nameOf(node).startsWith("Message à "));
   return {
     ...form,
     settle,
@@ -40,13 +53,28 @@ export async function dialogForm(
     title: () => dialog()!.title,
     /** Whether its button launches. */
     launches: () => !dialog()!.submitDisabled,
+    /** Whether it was pressed, and leaves by itself. */
+    waits: () => dialog()!.isWaiting,
+    /** The field of its message. */
+    message,
+    write: async (text: string) => {
+      await form.type(text, message());
+      await settle();
+    },
+    /** The files are in the message once the form settles. */
+    attach: (...files: File[]) => attachWith(composer!)(form, PLUS, ...files),
+    /** Enter in its message, a modifier held or not. */
+    enter: async (modifiers: object = {}) => {
+      await fire(message()!, "onKeyDown", { key: "Enter", ...modifiers });
+      await settle();
+    },
     field,
-    /** What takes away each file its fields hold. */
+    /** What takes away each file its message, then its fields hold. */
     files: () =>
       form
         .buttons()
-        .filter(({ attributes }) => attributes.has("data-remove-file"))
-        .map(nameOf),
+        .map(nameOf)
+        .filter((name) => name.startsWith("Retirer ")),
     type: async (value: string, id: string) => {
       await change(id, { value });
       await settle();
@@ -57,6 +85,10 @@ export async function dialogForm(
     },
     /** The field holds them once the form settles. */
     pick: (id: string, ...files: File[]) => change(id, { files, value: "" }),
+    close: async () => {
+      await act(async () => dialog()!.onClose());
+      await settle();
+    },
     submit: async () => {
       await act(async () => dialog()!.onSubmit({ preventDefault() {} } as never));
       await settle();

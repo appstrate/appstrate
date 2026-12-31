@@ -382,9 +382,18 @@ describe("a message leaves", () => {
   it("with a file the platform keeps, as it is", async () => {
     const box = await open("studio");
     await act(async () => box.drafts.put(box.draftKey, { text: "Relis", files: [STORED] }));
+    expect(box.chips()).toEqual(["bilan.pdf1 o"]);
     await box.submit();
     expect(box.sent).toEqual([{ message: { text: "Relis", files: [STORED] }, fields: {} }]);
     expect(box.uploads()).toEqual([]);
+  });
+
+  it("with a stored file whose size is not known, which it does not make up", async () => {
+    const box = await open("assistant");
+    await act(async () =>
+      box.drafts.put(box.draftKey, { text: "", files: [{ ...STORED, size: 0 }] }),
+    );
+    expect(box.chips()).toEqual(["bilan.pdf"]);
   });
 
   it("with nothing, where nothing is needed", async () => {

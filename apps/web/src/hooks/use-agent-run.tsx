@@ -73,8 +73,8 @@ export function useAgentRun({
   // A row not of the working space: the detail query below reads the working space, so nothing
   // it holds is this row's until a click enters the row's space.
   const elsewhere = spaceIds.length > 0 && !spaceIds.includes(workingSpaceId ?? "");
-  const launcher = useRunLauncher(packageId);
   const [inputOpen, setInputOpen] = useState(false);
+  const launcher = useRunLauncher(packageId, () => setInputOpen(false));
   // The space the last click acts in: its input form and its launch name it.
   const [target, setTarget] = useState<string | null>(null);
 
@@ -158,12 +158,13 @@ export function useAgentRun({
     dialogs: (
       <>
         {runAction.step}
-        {detail && (
-          <ReadSpaceProvider spaceId={target ?? workingSpaceId}>
+        {detail && target && (
+          <ReadSpaceProvider spaceId={target}>
             <RunModal
               open={inputShown}
               onClose={() => setInputOpen(false)}
               agent={detail}
+              spaceId={target}
               onSubmit={(content) => launcher.launch({ ...content, version: runVersion }, target)}
               isPending={launcher.isPending}
             />
