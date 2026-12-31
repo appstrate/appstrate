@@ -298,6 +298,12 @@ const EXCLUDED_SCOPES: readonly ExcludedScope[] = [
   },
   { path: "packages/ui/src/schema-form/file-widget.tsx", keys: ["maxSize"], reason: BYTE_LIMIT },
   { path: "apps/web/src/hooks/use-schema-form-labels.ts", keys: ["maxSize"], reason: BYTE_LIMIT },
+  { path: "apps/web/src/lib/agent-input.ts", keys: ["maxSize"], reason: BYTE_LIMIT },
+  {
+    path: "packages/module-chat/src/ui/use-assistant-composer.ts",
+    keys: ["maxSize"],
+    reason: BYTE_LIMIT,
+  },
 ];
 
 /** Is this (file, key) pair covered by a documented exclusion? */
