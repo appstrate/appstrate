@@ -23,11 +23,10 @@ import { ComposerBox } from "../src/composer/composer-box.tsx";
 import { ComposerDropArea } from "../src/composer/drop-area.tsx";
 import { createDrafts, type StoredFile } from "../src/composer/drafts.ts";
 import type { FilePlace } from "../src/composer/files.ts";
-import { MessageField } from "../src/composer/message-field.tsx";
 import { isSendKey } from "../src/composer/send-key.ts";
 import { createUploads } from "../src/composer/uploads.ts";
 import { useComposer, type Composer, type ComposerGiven } from "../src/composer/use-composer.ts";
-import { useFileDrop } from "../src/composer/use-file-drop.ts";
+import { useFileDrop } from "../src/use-file-drop.ts";
 import { dropOn, fire, installComposerDocument } from "./composer-document.ts";
 import {
   elementsOf,
@@ -998,19 +997,9 @@ describe("the keyboard", () => {
     expect(box.sent).toHaveLength(1);
   });
 
-  it("breaks a line by Enter where nothing sends", async () => {
-    const { at, draw } = mount();
-    let entered = 0;
-    const enter = async (onEnter?: () => void) => {
-      await draw(<MessageField value="Relis" onChange={() => {}} onEnter={onEnter} />);
-      const field = elementsOf(at)[0]!;
-      const { prevented } = await fire(field, "onKeyDown", { key: "Enter" });
-      // What the key of a phone says.
-      return [prevented, field.attributes.get("enterKeyHint")];
-    };
-    expect(await enter(() => entered++)).toEqual([true, "send"]);
-    expect(await enter()).toEqual([false, undefined]);
-    expect(entered).toBe(1);
+  it.each(AGENTS)("says on a phone that Enter sends: %s", async (surface) => {
+    const box = await open(surface);
+    expect(box.field().attributes.get("enterKeyHint")).toBe("send");
   });
 
   it.each(THREADS)("sends by Enter in a parameter, and stays there: %s", async (surface) => {

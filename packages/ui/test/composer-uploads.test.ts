@@ -3,7 +3,7 @@
 /** The addresses of the files a page uploaded: how long each serves, and what takes its place. */
 
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import { createUploads } from "../src/composer/uploads.ts";
+import { createUploads, renewed } from "../src/composer/uploads.ts";
 
 const MINUTE = 60_000;
 const file = new File(["x"], "contrat.pdf", { type: "application/pdf" });
@@ -115,6 +115,27 @@ describe("the address of an upload", () => {
     const live = uploads.live("upload://1");
     land("upload://2");
     expect(await live).toBe("upload://2");
+  });
+});
+
+describe("what is sent with the addresses it holds", () => {
+  it("has each that serves now in its place, however deep, and the rest as it was", async () => {
+    const { uploads, land, staged } = page();
+    await staged("upload://1");
+    later(20);
+    const launch = {
+      message: { text: "compare upload://1", files: ["upload://1", "appfile://file_1"] },
+      input: { invoice: "upload://1", limits: { max: 3 }, tags: ["a", 2], none: null },
+      version: undefined,
+    };
+    const sent = renewed(launch, uploads.live);
+    await Bun.sleep(1);
+    land("upload://2");
+    expect(await sent).toStrictEqual({
+      ...launch,
+      message: { ...launch.message, files: ["upload://2", "appfile://file_1"] },
+      input: { ...launch.input, invoice: "upload://2" },
+    });
   });
 });
 

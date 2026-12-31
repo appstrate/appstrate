@@ -21,6 +21,20 @@ export interface Uploads {
   clear: () => void;
 }
 
+/** `value`, plain JSON to send, with addresses that serve now: it may leave long after its uploads. */
+export async function renewed<T>(value: T, live: Uploads["live"]): Promise<T> {
+  if (typeof value === "string") return (await live(value)) as T;
+  if (Array.isArray(value)) {
+    return (await Promise.all(value.map((each) => renewed(each, live)))) as T;
+  }
+  if (typeof value !== "object" || value === null) return value;
+  const entries = Object.entries(value).map(async ([key, each]) => [
+    key,
+    await renewed(each, live),
+  ]);
+  return Object.fromEntries(await Promise.all(entries)) as T;
+}
+
 interface Staged {
   file: File;
   spaceId: string | undefined;

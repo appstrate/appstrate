@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import type RjsfForm from "@rjsf/core";
@@ -26,7 +26,6 @@ import { InputFields, LockedFields } from "../agent-input-form";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useSettings } from "./message-fields";
 import { useThreadDrafts } from "./thread-drafts";
-import { useTakesDrops } from "./use-takes-drops";
 
 /**
  * What a message to an agent is written and sent in: its text, its files and the parameters that go
@@ -56,7 +55,8 @@ export function MessageForm({
 } & Pick<ComponentProps<typeof ComposerBox>, "placeholder" | "note" | "recipient" | "autoFocus"> &
   Pick<Parameters<typeof useAgentComposer>[0], "blocked">) {
   const { t } = useTranslation(["agents", "chat"]);
-  const draftKey = useStore(useThreadDrafts(), (held) => held.draftKey);
+  const thread = useThreadDrafts();
+  const draftKey = useStore(thread, (held) => held.draftKey);
   const parameters = takes?.parameters;
   const { settings, filled, values, set, refill } = useSettings(parameters?.input);
   const given = { filled, settings: takenSettings(takes, settings) };
@@ -96,9 +96,12 @@ export function MessageForm({
     send: (message, fields) =>
       send(launchFromMessage(parameters ?? null, message, { ...given, fields })),
   });
-  useTakesDrops(composer.attach);
+  const { moved, attach } = composer;
+  useEffect(() => {
+    thread.setState({ attach });
+    return () => thread.setState({ attach: null });
+  }, [thread, attach]);
 
-  const { moved } = composer;
   const drawn = {
     wrapper: parameters?.form,
     value: values,

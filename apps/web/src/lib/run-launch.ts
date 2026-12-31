@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LaunchMessage } from "@appstrate/core/agent-message";
-import { isUploadUri } from "@appstrate/core/file-uri";
 import type { SchemaWrapper } from "@appstrate/core/form";
 import type { AgentInputSettings } from "@appstrate/core/input-resolution";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -82,36 +81,6 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       ...(generation !== undefined ? { generation } : {}),
       ...(dependencyOverrides !== undefined ? { dependency_overrides: dependencyOverrides } : {}),
     },
-  };
-}
-
-/**
- * `launch` with uploads that serve now (`live`): one lasts a while, and what names it may leave long
- * after, from a form left open or on a second try.
- */
-export async function withLiveUploads(
-  launch: RunLaunch,
-  live: (uri: string) => Promise<string>,
-): Promise<RunLaunch> {
-  const now = async <T>(value: T) => (isUploadUri(value) ? live(value) : value);
-  const { message, input } = launch;
-  const [files, values] = await Promise.all([
-    message?.files && Promise.all(message.files.map(now)),
-    input &&
-      Promise.all(
-        Object.entries(input).map(
-          async ([name, value]) =>
-            [
-              name,
-              await (Array.isArray(value) ? Promise.all(value.map(now)) : now(value)),
-            ] as const,
-        ),
-      ),
-  ]);
-  return {
-    ...launch,
-    ...(files && { message: { ...message, files } }),
-    ...(values && { input: Object.fromEntries(values) }),
   };
 }
 

@@ -302,12 +302,6 @@ function ScheduleSettingsPanel({
   const dirty = Object.keys(body).length > 0;
   const takes = facts.message === undefined ? formDeps.deps?.message : facts.message;
   const message = draft.message ?? schedule.message?.text ?? "";
-  // As the server judges it: with a save that changes the message, the parameters or the version.
-  const waits =
-    ("message" in body || "input" in body || "version_override" in body) &&
-    (message.trim()
-      ? takes === null && t("schedule.messageNotTaken")
-      : takes?.required && t("common:apiError.message_required"));
   const discard = () => {
     setEditor({ base: null, draft: {} });
     setConflict(false);
@@ -372,22 +366,6 @@ function ScheduleSettingsPanel({
             takes={takes ?? null}
             refusal={refusal}
           />
-          {/* Its own section says it on the field. */}
-          {waits && active.id !== "inputs" && (
-            <div role="alert" className="flex items-center gap-2 text-sm">
-              <span>{waits}</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  navigate(scheduleSettingsHref(studio(scheduleRest(schedule.id)), "inputs"))
-                }
-              >
-                {t("schedule.settings.openMessage")}
-              </Button>
-            </div>
-          )}
           {conflict && (
             <div role="alert" className="flex items-center gap-2 text-sm">
               <span>{t("common:apiError.precondition_failed")}</span>
@@ -407,7 +385,7 @@ function ScheduleSettingsPanel({
           )}
           <ManualSave
             dirty={dirty}
-            saveDisabled={!schedule.etag || conflict || !!waits}
+            saveDisabled={!schedule.etag || conflict}
             onSave={save}
             onDiscard={discard}
           />

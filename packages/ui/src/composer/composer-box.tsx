@@ -18,6 +18,8 @@ import { cn } from "../cn.ts";
 import { Button } from "../components/button.tsx";
 import { FieldError } from "../components/field.tsx";
 import { Spinner } from "../components/spinner.tsx";
+import { Textarea } from "../components/textarea.tsx";
+import { useFileDrop } from "../use-file-drop.ts";
 import { AttachButton } from "./attach-button.tsx";
 import { ComposerFiles, type FileSlots } from "./composer-files.tsx";
 import { isFocusInSidePanel, shouldAutofocusComposer } from "./composer-focus.ts";
@@ -31,9 +33,8 @@ import {
   COMPOSER_TEXT_CLASS,
   COMPOSER_TOOLS_CLASS,
 } from "./composer-skeleton.tsx";
-import { MessageField } from "./message-field.tsx";
+import { isSendKey } from "./send-key.ts";
 import type { Composer } from "./use-composer.ts";
-import { useFileDrop } from "./use-file-drop.ts";
 
 type Field =
   | {
@@ -44,7 +45,7 @@ type Field =
       field?: undefined;
     }
   | {
-      /** In place of `MessageField`, over the same `composer`: read-only while it is `leaving`. */
+      /** In place of the `Textarea`, over the same `composer`: read-only while it is `leaving`. */
       field: ReactNode;
       label?: undefined;
       placeholder?: undefined;
@@ -161,18 +162,21 @@ export function ComposerBox({
       <div className={COMPOSER_ROW_CLASS} {...beside}>
         <div ref={cell} className={COMPOSER_FIELD_CLASS}>
           {field ?? (
-            <MessageField
+            <Textarea
               aria-label={label}
               placeholder={placeholder ?? label}
               value={composer.text}
               readOnly={leaving}
+              enterKeyHint="send"
               className={cn(
                 "field-sizing-content max-h-40 resize-none border-0 bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0",
                 "placeholder-shown:overflow-hidden placeholder-shown:whitespace-nowrap md:text-base",
                 COMPOSER_TEXT_CLASS,
               )}
-              onChange={composer.write}
-              onEnter={() => {
+              onChange={(event) => composer.write(event.target.value)}
+              onKeyDown={(event) => {
+                if (!isSendKey(event.nativeEvent)) return;
+                event.preventDefault();
                 if (!moved) submit();
               }}
             />

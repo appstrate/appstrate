@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
 import { isWritten, type Draft } from "@appstrate/ui/composer/drafts";
-import type { Uploads } from "@appstrate/ui/composer/uploads";
+import { renewed } from "@appstrate/ui/composer/uploads";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLatest } from "./use-latest.ts";
@@ -114,19 +114,6 @@ function saidIn(entries: TranscriptReading["entries"], { text, files }: Draft): 
     const said = draftOf(entry.parts);
     return JSON.stringify([said.text, said.files.map(({ name }) => name)]) === written;
   });
-}
-
-/** `append` with addresses that serve now: it may have waited since its files were uploaded. */
-async function withLiveFiles(append: AppendMessage, live: Uploads["live"]): Promise<AppendMessage> {
-  const attachments = (append.attachments ?? []).map(async (attachment) => ({
-    ...attachment,
-    content: await Promise.all(
-      attachment.content.map(async (part) =>
-        part.type === "file" ? { ...part, data: await live(part.data) } : part,
-      ),
-    ),
-  }));
-  return { ...append, attachments: await Promise.all(attachments) };
 }
 
 /** The page's draft of a conversation that holds nothing yet. */
@@ -410,12 +397,10 @@ export function useConversationRuntime({
           }
         }
         if (turn.append?.attachments?.length) {
-          const append = await withLiveFiles(turn.append, uploads.live);
-          const { message, parts } = submittedTurnOf(append, localId);
-          turn = { ...turn, append, parts, content: { message } };
-          const renewed = { append, parts, content: turn.content };
+          const said = await renewed({ parts: turn.parts, content: turn.content }, uploads.live);
+          turn = { ...turn, ...said };
           setPending((previous) =>
-            previous.map((held) => (held.localId === localId ? { ...held, ...renewed } : held)),
+            previous.map((held) => (held.localId === localId ? { ...held, ...said } : held)),
           );
         }
         const send = () =>

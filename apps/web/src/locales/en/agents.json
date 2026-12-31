@@ -824,7 +824,6 @@
   "schedule.settings.agentValue": "Agent value: {{value}}",
   "schedule.settings.lockedByAgent": "Set by the agent",
   "schedule.settings.open": "Open in settings",
-  "schedule.settings.openMessage": "Go to the message",
   "schedule.settings.generalDescription": "The schedule's name and the agent it runs.",
   "schedule.settings.recurrence": "Recurrence",
   "schedule.settings.recurrenceDescription": "When it fires, and in which time zone.",

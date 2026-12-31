@@ -28,7 +28,6 @@ import {
   retryLaunch,
   runAgentRequest,
   saidAgain,
-  withLiveUploads,
   type ConnectionPicks,
   type RunLaunch,
 } from "../run-launch.ts";
@@ -249,41 +248,6 @@ describe("changedFromRun", () => {
     const files = [{ uri, name, size, type: "text/plain" }];
     expect(saidAgain(ran)).toEqual({ text: "Bonjour\n", files });
     expect(saidAgain({ ...ran, message: null })).toEqual({ text: "", files: [] });
-  });
-});
-
-describe("withLiveUploads", () => {
-  const NOW: Record<string, string> = {
-    "upload://upl_old": "upload://upl_new",
-    "upload://upl_older": "upload://upl_newer",
-  };
-  const live = async (uri: string) => NOW[uri] ?? uri;
-
-  it("gives each address its place back, in the message and in both kinds of file field", async () => {
-    const launch: RunLaunch = {
-      message: { text: "compare", files: ["upload://upl_old", "appfile://file_1"] },
-      input: { invoice: "upload://upl_older", quotes: ["appfile://file_2", "upload://upl_old"] },
-      previous_response_id: "run_1",
-    };
-    expect(await withLiveUploads(launch, live)).toEqual({
-      message: { text: "compare", files: ["upload://upl_new", "appfile://file_1"] },
-      input: { invoice: "upload://upl_newer", quotes: ["appfile://file_2", "upload://upl_new"] },
-      previous_response_id: "run_1",
-    });
-  });
-
-  it("asks for uploads alone, and leaves the other values and what is absent as they are", async () => {
-    const asked: string[] = [];
-    const launch: RunLaunch = {
-      message: { text: "upload://upl_old" },
-      input: { note: "bonjour", tags: ["a", 2], limits: { max: 3 }, none: null, by: "upload://x" },
-    };
-    const sent = await withLiveUploads(launch, async (uri) => {
-      asked.push(uri);
-      return uri;
-    });
-    expect([sent, asked]).toEqual([launch, ["upload://x"]]);
-    expect(await withLiveUploads({ rerun_from: "run_0" }, live)).toEqual({ rerun_from: "run_0" });
   });
 });
 

@@ -3,7 +3,7 @@
 import { useTranslation } from "react-i18next";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { FieldDescription } from "@appstrate/ui/components/field";
-import { MessageField } from "@appstrate/ui/composer/message-field";
+import { Textarea } from "@appstrate/ui/components/textarea";
 import { FormItem } from "@/components/app-ui/form-item";
 
 /** What each run of a schedule is told, over the agent's parameters: a text, never a file. */
@@ -29,7 +29,7 @@ export function ScheduleMessageControl({
         hint={takes?.required && t("common:apiError.message_required")}
         error={!takes && t("schedule.messageNotTaken")}
       >
-        <MessageField rows={4} value={text} onChange={onChange} />
+        <Textarea rows={4} value={text} onChange={(event) => onChange(event.target.value)} />
       </FormItem>
       {takes?.attachments && <FieldDescription>{t("schedule.sendsNoFile")}</FieldDescription>}
     </div>

@@ -5,6 +5,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { QuestionAnswer } from "@appstrate/core/question";
 import { isWritten } from "@appstrate/ui/composer/drafts";
+import type { Composer } from "@appstrate/ui/composer/use-composer";
 import { answersOf } from "@appstrate/ui/transcript/question-drafts";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { usePermissions } from "../../hooks/use-permissions";
@@ -24,6 +25,8 @@ interface ThreadDrafts {
   end: string | null;
   /** The run this page just launched, until the thread is drawn to end on it. */
   launched: string | null;
+  /** Of its message box: takes the files dropped anywhere on the thread. */
+  attach: Composer["attach"];
 }
 
 export const createThreadDrafts = (draftKey: string) =>
@@ -33,6 +36,7 @@ export const createThreadDrafts = (draftKey: string) =>
     answers: {},
     end: null,
     launched: null,
+    attach: null,
   }));
 
 /** Held by the page for one exchange, whichever of its runs is shown. */

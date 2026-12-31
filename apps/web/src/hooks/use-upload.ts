@@ -2,7 +2,7 @@
 
 /**
  * THE uploader every file input uses: the page's (`stores/composer-drafts.ts`), so that a launch
- * finds the file of an address whose time is over (`withLiveUploads`).
+ * finds the file of an address whose time is over (`renewed`).
  */
 
 import { useCallback } from "react";

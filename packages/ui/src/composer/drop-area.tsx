@@ -3,8 +3,8 @@
 import type { ReactNode } from "react";
 import { UploadIcon } from "lucide-react";
 import { cn } from "../cn.ts";
+import { useFileDrop } from "../use-file-drop.ts";
 import type { Composer } from "./use-composer.ts";
-import { useFileDrop } from "./use-file-drop.ts";
 
 /** A whole conversation, whose dropped files go to its box: `attach` is that of its composer. */
 export function ComposerDropArea({

@@ -824,7 +824,6 @@
   "schedule.settings.agentValue": "Valeur de l'agent : {{value}}",
   "schedule.settings.lockedByAgent": "Imposée par l'agent",
   "schedule.settings.open": "Ouvrir dans les paramètres",
-  "schedule.settings.openMessage": "Aller au message",
   "schedule.settings.generalDescription": "Le nom de la planification et l'agent qu'elle lance.",
   "schedule.settings.recurrence": "Récurrence",
   "schedule.settings.recurrenceDescription": "Quand elle se déclenche, et dans quel fuseau horaire.",

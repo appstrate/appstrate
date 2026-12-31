@@ -14,6 +14,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
 import { ApiError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
+import { renewed } from "@appstrate/ui/composer/uploads";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";
@@ -47,7 +48,6 @@ import {
   launchRefusal,
   retryLaunch,
   runAgentRequest,
-  withLiveUploads,
   type ConnectionPicks,
   type LaunchRefusal,
   type LaunchContent,
@@ -91,7 +91,7 @@ function useRunAgent(packageId: string, meta?: MutationMeta) {
     mutationFn: async ({ launch, spaceId }: { launch: RunLaunch; spaceId: string | null }) => {
       const { data } = await client.POST(
         "/api/agents/{scope}/{name}/run",
-        runAgentRequest(packageId, await withLiveUploads(launch, uploads.live), spaceId),
+        runAgentRequest(packageId, await renewed(launch, uploads.live), spaceId),
       );
       return data!;
     },

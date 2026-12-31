@@ -17,6 +17,7 @@ installSpaStorage({
 });
 
 const { client } = await import("../../api/client.ts");
+const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { authStore } = await import("../../stores/auth-store.ts");
 const { inAcme } = await import("../../test/mount-node.tsx");
@@ -62,12 +63,15 @@ const REQUIRED = { required: true, attachments: false };
 let agents: Record<string, (version: string) => Partial<AgentDetail>>;
 let schedule: EnrichedSchedule;
 let sent: unknown[];
+/** The code the next write is refused with. */
+let refused: string | undefined;
 /** An agent is read once this settles. */
 let reading: Promise<unknown> | undefined;
 
 beforeEach(() => {
   agents = { reporter: () => ({ message: OPTIONAL }) };
   sent = [];
+  refused = undefined;
   reading = undefined;
   schedule = {
     id: "sch_1",
@@ -122,6 +126,7 @@ beforeEach(() => {
   };
   const write = async (_path: string, { body }: { body: unknown }) => {
     sent.push(JSON.parse(JSON.stringify(body)));
+    if (refused) throw new ApiError(refused, "", 400);
     return { data: { ...schedule, warnings: undefined } };
   };
   spies.push(
@@ -287,7 +292,7 @@ describe("the message in a schedule's settings", () => {
     expect(sent).toEqual([{ message: { text: "Classe mes courriels " } }]);
   });
 
-  it("sends an emptied one as none, and holds the save of one the agent needs", async () => {
+  it("sends an emptied one as none, and says that the agent needs one", async () => {
     const page = await settings();
     await page.write(" ");
     await page.press("Enregistrer");
@@ -295,25 +300,27 @@ describe("the message in a schedule's settings", () => {
     page.unmount();
 
     agents = { reporter: () => ({ message: REQUIRED }) };
-    const held = await settings();
-    await held.write("");
-    expect(held.text()).toContain(NEEDS);
-    expect(held.pressable("Enregistrer")).toBe(false);
-    await held.write("Trie");
-    expect(held.pressable("Enregistrer")).toBe(true);
+    const needy = await settings();
+    await needy.write("");
+    expect(needy.text()).toContain(NEEDS);
   });
 
-  it("holds a version that needs one until it is written, and says where", async () => {
+  it("keeps the version refused for want of one, which leaves with it once written", async () => {
     schedule = { ...schedule, message: null };
     agents = { reporter: (version) => ({ message: version === "2.0.0" ? REQUIRED : OPTIONAL }) };
+    refused = "message_required";
     const page = await settings("execution");
     await page.version("2.0.0");
+    await page.press("Enregistrer");
+    await page.settle();
+    refused = undefined;
+    await page.follow("Entrées");
+    await page.settle();
     expect(page.text()).toContain(NEEDS);
-    expect(page.pressable("Enregistrer")).toBe(false);
-    await page.press("Aller au message");
     await page.write("Trie mes courriels");
     await page.press("Enregistrer");
     expect(sent).toMatchObject([
+      { version_override: "2.0.0" },
       { version_override: "2.0.0", message: { text: "Trie mes courriels" } },
     ]);
   });
@@ -323,13 +330,17 @@ describe("the message in a schedule's settings", () => {
     const page = await settings();
     expect(page.box()!.value).toBe("Trie mes courriels");
     expect(page.text()).toContain(NOT_TAKEN);
+    refused = "agent_takes_no_message";
     await page.write("Trie");
-    expect(page.pressable("Enregistrer")).toBe(false);
+    await page.press("Enregistrer");
+    await page.settle();
+    expect(page.box()!.value).toBe("Trie");
+    refused = undefined;
     await page.write("");
     expect(page.box()).toBeUndefined();
     expect(page.text()).not.toContain(NOT_TAKEN);
     await page.press("Enregistrer");
-    expect(sent).toEqual([{ message: null }]);
+    expect(sent).toEqual([{ message: { text: "Trie" } }, { message: null }]);
   });
 
   it("lets through what the message does not decide", async () => {

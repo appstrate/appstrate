@@ -54,6 +54,7 @@
     "./lucide-names": "./src/lucide-names.ts",
     "./row-click": "./src/row-click.ts",
     "./use-copy-to-clipboard": "./src/use-copy-to-clipboard.ts",
+    "./use-file-drop": "./src/use-file-drop.ts",
     "./use-live-elapsed-ms": "./src/use-live-elapsed-ms.ts",
     "./use-now-tick": "./src/use-now-tick.ts",
     "./use-keyboard-viewport": "./src/use-keyboard-viewport.ts"
