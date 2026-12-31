@@ -3,12 +3,14 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import {
   useMutation,
+  useMutationState,
   useQueryClient,
   type MutationMeta,
   type QueryClient,
 } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
+import { useStore } from "zustand";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
@@ -46,6 +48,7 @@ import {
   launchDraftKey,
   launchFlight,
   launchRefusal,
+  rerunDraftKey,
   retryLaunch,
   runAgentRequest,
   type ConnectionPicks,
@@ -83,12 +86,30 @@ export function useSaveInputSettings(packageId: string) {
   });
 }
 
+const LAUNCH_KEY = ["launch-agent"] as const;
+
+interface SentLaunch {
+  launch: RunLaunch;
+  spaceId: string | null;
+  /** The draft it leaves with, if any. */
+  draftKey?: string;
+}
+
+/** Whether the draft `draftKey` is on its way, whichever page sent it. */
+export function useIsLaunching(draftKey: string): boolean {
+  return useMutationState({
+    filters: { mutationKey: LAUNCH_KEY, status: "pending" },
+    select: ({ state }) => (state.variables as SentLaunch).draftKey,
+  }).includes(draftKey);
+}
+
 function useRunAgent(packageId: string, meta?: MutationMeta) {
   const qc = useQueryClient();
   const toastWarnings = useLaunchWarningsToast();
   return useMutation({
+    mutationKey: LAUNCH_KEY,
     meta,
-    mutationFn: async ({ launch, spaceId }: { launch: RunLaunch; spaceId: string | null }) => {
+    mutationFn: async ({ launch, spaceId }: SentLaunch) => {
       const { data } = await client.POST(
         "/api/agents/{scope}/{name}/run",
         runAgentRequest(packageId, await renewed(launch, uploads.live), spaceId),
@@ -211,14 +232,17 @@ export function useRunLauncher(packageId: string, onLaunched?: () => void) {
   const studio = useStudioPath();
   const allSpaces = useAllSpaces();
   const navigate = useNavigate();
-  return useLauncher<RunLaunch>((launch, spaceId) =>
-    runAgent.mutateAsync({ launch, spaceId }).then((run) => {
+  return useLauncher<RunLaunch>((launch, spaceId) => {
+    const draftKey = launch.rerun_from
+      ? rerunDraftKey(launch.rerun_from)
+      : launchDraftKey(packageId, spaceId);
+    return runAgent.mutateAsync({ launch, spaceId, draftKey }).then((run) => {
       // One that a version takes none of keeps waiting.
-      if (launch.message && !launch.rerun_from) drafts.end(launchDraftKey(packageId, spaceId));
+      if (launch.message || launch.rerun_from) drafts.end(draftKey);
       onLaunched?.();
       navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
-    }),
-  );
+    });
+  });
 }
 
 export type RunLauncher = ReturnType<typeof useRunLauncher>;
@@ -498,6 +522,7 @@ export function useThreadLauncher(
 ) {
   const qc = useQueryClient();
   const conversation = useContext(ThreadConversationContext);
+  const thread = useThreadDrafts();
   const open = useOpenNextRun();
   const { mutateAsync, variables, error } = useRunAgent(packageId, meta);
   const launcher = useLauncher<RunLaunch>(async (launch, spaceId) => {
@@ -505,7 +530,12 @@ export function useThreadLauncher(
     conversation?.onSending();
     // Not a callback given to the mutation: none is called once its box is gone.
     const answered = await launchWatched(() =>
-      mutateAsync({ launch: { ...launch, agent_conversation_id: conversation?.id }, spaceId }),
+      mutateAsync({
+        launch: { ...launch, agent_conversation_id: conversation?.id },
+        spaceId,
+        // Launched again, a run brings its own message.
+        draftKey: launch.rerun_from ? undefined : thread.getState().draftKey,
+      }),
     ).catch((refusal: Error) => {
       conversation?.onFailed();
       if (isHeadMoved(refusal)) void refreshRuns(qc);
@@ -551,10 +581,13 @@ export function useSendMessage(
       if (!isSaidHere && !isForbidden(why)) toastError(why);
     },
   });
+  const draftKey = useStore(useThreadDrafts(), (held) => held.draftKey);
+  const isLaunching = useIsLaunching(draftKey);
   // The page holds it from one run to the next: what it was refused is said under the run it was for.
   const here = (sent?.previous_response_id ?? null) === after;
   return {
     ...launcher,
+    isPending: launcher.isPending || isLaunching,
     refusal: here ? launcher.refusal : null,
     error: here ? error : null,
     version: version_ref,

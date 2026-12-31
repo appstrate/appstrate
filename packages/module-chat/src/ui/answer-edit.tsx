@@ -11,10 +11,11 @@ import { draftsOf } from "@appstrate/ui/transcript/question-drafts";
 import { QuestionForm } from "@appstrate/ui/transcript/question-form";
 import type { AgentAnswerPart } from "@appstrate/core/transcript";
 import { answerIn, type PendingTurn } from "./chat-thread.ts";
-import { ownWords, useConversationPath, useMessageLeft } from "./conversation-path.ts";
+import { useConversationPath, useMessageLeft } from "./conversation-path.ts";
 import { RefusalAlert } from "./message-error.tsx";
 import { DoneStaysNote } from "./own-message-actions.tsx";
 import { useChatHost } from "./runtime-context.ts";
+import { ownWords } from "./turn-retry.ts";
 import { useEditPlace } from "./use-message-edit.ts";
 
 export function AnswerEdit({
@@ -38,7 +39,8 @@ export function AnswerEdit({
   const { root, cancel, leave, onKeyDown } = useEditPlace(refused, onClosed);
   const sent = React.useRef(false);
   useMessageLeft(() => {
-    if (!sent.current && drafts !== opened) keepDraft({ text: ownWords(drafts) });
+    if (!sent.current && drafts !== opened)
+      keepDraft({ text: ownWords(drafts), runId: given.runId });
   });
   // The button that opened it is gone.
   React.useLayoutEffect(() => root.current?.focus({ preventScroll: true }), [root]);

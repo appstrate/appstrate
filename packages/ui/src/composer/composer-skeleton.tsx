@@ -2,9 +2,7 @@
 
 /**
  * The shape of a message's box, and the box while what it needs is read. It folds by its own width,
- * the `composer` container, and so does what stands in its slots (`@md/composer:`). Narrow, it is one
- * line: `＋`, the text, the action. Wider, the text has a line of its own over the others. On a screen
- * too short for two (`md-short`), the action joins the text.
+ * the `composer` container: one line, or the text over the others where the screen is high enough.
  */
 
 import type { ReactNode } from "react";

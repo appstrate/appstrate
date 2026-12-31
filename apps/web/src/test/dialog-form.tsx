@@ -55,6 +55,8 @@ export async function dialogForm(
     launches: () => !dialog()!.submitDisabled,
     /** Whether it was pressed, and leaves by itself. */
     waits: () => dialog()!.isWaiting,
+    /** Whether its launch is on its way: it stands as it is, and cannot be closed. */
+    isPending: () => dialog()!.isPending,
     /** The field of its message. */
     message,
     write: async (text: string) => {

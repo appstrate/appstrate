@@ -35,7 +35,6 @@ interface RunModalProps {
    */
   replayed?: EnrichedRun;
   onSubmit: (content: LaunchContent) => void;
-  isPending?: boolean;
 }
 
 /** Mounted afresh at each opening, so the fields seed from the agent again. */
@@ -55,7 +54,6 @@ function RunModalForm({
   spaceId,
   replayed,
   onSubmit,
-  isPending,
 }: Omit<RunModalProps, "open">) {
   const { t } = useTranslation(["agents"]);
   // The agent's input carries both halves: the AFPS wrapper and the stored values (the
@@ -83,7 +81,6 @@ function RunModalForm({
     <LaunchForm
       title={t("input.title", { name })}
       onClose={onClose}
-      isPending={isPending}
       agentName={name}
       packageId={agent.id}
       version={servedVersion(agent)}

@@ -41,7 +41,6 @@ interface RunWithOptionsModalProps {
   /** Where it launches. */
   spaceId: string;
   onSubmit: (payload: RunWithOptionsSubmit) => void;
-  isPending?: boolean;
 }
 
 /**
@@ -68,7 +67,6 @@ function RunWithOptionsForm({
   agent,
   spaceId,
   onSubmit,
-  isPending,
 }: Omit<RunWithOptionsModalProps, "open">) {
   const { t } = useTranslation(["agents"]);
   // Seeded from the STORED values only (the space's, else the organization's) — they do not
@@ -116,7 +114,6 @@ function RunWithOptionsForm({
     <LaunchForm
       title={t("run.options.title", { name })}
       onClose={onClose}
-      isPending={isPending}
       agentName={name}
       packageId={agent.id}
       version={deps?.version}

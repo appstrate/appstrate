@@ -9,17 +9,11 @@
 import { createContext, useContext, useEffect } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
-import type { QuestionAnswer } from "@appstrate/core/question";
 import type { AgentAnswerPart } from "@appstrate/core/transcript";
 import type { TranscriptItem } from "@appstrate/ui/transcript/rows";
 import { presentationMethod } from "@appstrate/ui/transcript/tool-presentation";
 import { replyItems, type ChatThreadMessage } from "./chat-thread.ts";
 import { useLatest } from "./use-latest.ts";
-
-/** The person's own words in the answers to a question; "" for none. */
-export function ownWords(answers: readonly QuestionAnswer[]): string {
-  return answers.flatMap(({ text }) => text?.trim() || []).join("\n\n");
-}
 
 export interface ConversationPathActions {
   /** The messages on screen that have several versions. */
@@ -39,8 +33,11 @@ export interface ConversationPathActions {
   resend: (localId: string) => void;
   /** Forgets the refused send `localId`. */
   dismiss: (localId: string) => void;
-  /** Hands what was written in a place the thread left to the composer: words, or the draft `from`. */
-  keepDraft: (kept: { text: string } | { from: string }) => void;
+  /**
+   * Hands what was written in a place the thread left to the composer: the draft `from`, or the
+   * words of an answer to the run `runId`.
+   */
+  keepDraft: (kept: { text: string; runId: string } | { from: string }) => void;
   /** The composer holds such a draft. */
   draftKept: boolean;
   /** How many questions the assistant's card waits on, `0` for none: the next message answers them. */

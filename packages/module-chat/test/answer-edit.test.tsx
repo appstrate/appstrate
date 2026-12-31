@@ -70,10 +70,21 @@ const ownAnswered = inTurn(
 const full = () => {
   throw Object.assign(new Error("full"), { status: 429, code: "chat_capacity" });
 };
+const cut = () => {
+  throw new TypeError("network error");
+};
 const accepted = () =>
   Response.json({ turn_id: "trn_b", user_entry_id: "100", uploads: [] }, { status: 202 });
+/** A server that says so once `answers`, the page having drawn what it sent. */
+function late(says: () => Response) {
+  const drawn = Promise.withResolvers<void>();
+  return Object.assign(() => drawn.promise.then(says), { answers: () => drawn.resolve() });
+}
 
-async function open(entries: PublicTranscriptEntry[], answer: () => Response = accepted) {
+async function open(
+  entries: PublicTranscriptEntry[],
+  answer: () => Response | Promise<Response> = accepted,
+) {
   const sent: Record<string, unknown>[] = [];
   let at: HTMLElement | null = null;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -124,6 +135,14 @@ async function open(entries: PublicTranscriptEntry[], answer: () => Response = a
     offered: (label: string) =>
       all((node) => node.tagName === "BUTTON" && node.attributes.get("aria-label") === label)
         .length,
+    /** The row of the run that asked, once somebody else ended it. */
+    closeRun: () =>
+      c.act(() =>
+        queryClient.setQueryData(["chat", "run", "org_1", "run_1"], {
+          id: "run_1",
+          status: "cancelled",
+        }),
+      ),
     alerts: () => all((node) => node.attributes.get("role") === "alert").length,
     kept: () => c.written()[0],
   };
@@ -148,13 +167,63 @@ describe("an answer given on its card", () => {
     expect(c.alerts()).toBe(1);
   });
 
-  it("given in another tab meanwhile, leaves to the composer what was typed", async () => {
-    const c = await open(asking);
+  it("given in another tab meanwhile, leaves to the composer what was typed, said before or not", async () => {
+    const before = inTurn("trn_0", userEntry("0.1", "Mai"), turnEndEntry("0.2"));
+    const c = await open([...before, ...asking]);
     await c.type(1, "Mai");
     await c.receive(...replied);
     expect(c.fields()).toEqual([]);
     expect(c.card()).toEqual(["Bilan", ""]);
     expect(c.kept()).toBe("Mai");
+  });
+
+  it.each([
+    ["its question gone", asking.slice(0, 1)],
+    ["answered in another tab", [...asking, ...replied]],
+  ])("refused, then %s, leaves to the composer what it now holds, once", async (_, path) => {
+    const server = late(full);
+    const c = await open(asking, server);
+    await c.type(0, "Budget");
+    await c.submit();
+    await c.act(server.answers);
+    await c.type(1, "Mai");
+    await c.show(path);
+    expect(c.kept()).toBe("Budget\n\nMai");
+    await c.leave();
+    expect(c.kept()).toBe("Budget\n\nMai");
+  });
+
+  it("refused for now once its run's row says it is over, leaves its words to the composer", async () => {
+    const server = late(full);
+    const c = await open(asking, server);
+    await c.type(0, "Budget");
+    await c.submit();
+    await c.closeRun();
+    await c.act(server.answers);
+    expect([c.fields(), c.kept()]).toEqual([[], "Budget"]);
+  });
+
+  it("stored though the page lost track of it, leaves nothing to the composer", async () => {
+    const server = late(cut);
+    const c = await open(asking, server);
+    await c.type(0, "Bilan");
+    await c.submit();
+    await c.act(server.answers);
+    expect(c.alerts()).toBe(1);
+    await c.receive(...replied);
+    expect([c.fields(), c.card(), c.kept()]).toEqual([[], ["Bilan", ""], ""]);
+  });
+
+  it("gives what was typed to the composer for good, the message that answered instead refused", async () => {
+    const server = late(full);
+    const c = await open(own, server);
+    await c.type(0, "Bilan");
+    await c.act(() => c.page.aui.thread().append("autre chose"));
+    expect(c.kept()).toBe("Bilan");
+    await c.act(server.answers);
+    expect([c.fields(), c.kept()]).toEqual([["", ""], "Bilan"]);
+    await c.leave();
+    expect(c.kept()).toBe("autre chose\n\nBilan");
   });
 });
 
@@ -198,6 +267,24 @@ describe("an answer changed in its place", () => {
     await c.show(own);
     expect(c.kept()).toBe(kept);
   });
+
+  it.each([
+    ["Mai", "Budget\n\nMai"],
+    ["", "Budget"],
+  ])(
+    "refused, typed %p in since, then gone, leaves %p to the composer, once",
+    async (typed, kept) => {
+      const c = await open([...own, ...ownAnswered], full);
+      await c.press("question.change");
+      await c.type(0, "Budget");
+      await c.submit();
+      if (typed) await c.type(1, typed);
+      await c.show(own);
+      expect(c.kept()).toBe(kept);
+      await c.leave();
+      expect(c.kept()).toBe(kept);
+    },
+  );
 });
 
 describe("the messages of a conversation that replies to runs", () => {

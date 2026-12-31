@@ -36,7 +36,10 @@ export function useMessageEdit(said: UserThreadMessage | undefined) {
     if (refusedEdit) openRefused(refusedEdit);
   }, [refusedEdit]);
   useMessageLeft(() => {
-    if (editing && key !== null) keepDraft({ from: key });
+    if (!editing || key === null) return;
+    keepDraft({ from: key });
+    // assistant-ui keeps an edit past its message: back in the thread, it would still be open.
+    aui.composer().cancel();
   });
   return { editing, refusedEdit, open: () => said && open(said) };
 }

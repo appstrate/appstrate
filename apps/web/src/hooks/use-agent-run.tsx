@@ -166,7 +166,6 @@ export function useAgentRun({
               agent={detail}
               spaceId={target}
               onSubmit={(content) => launcher.launch({ ...content, version: runVersion }, target)}
-              isPending={launcher.isPending}
             />
           </ReadSpaceProvider>
         )}

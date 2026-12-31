@@ -290,13 +290,17 @@ describe("sending a refused message again", () => {
   });
 
   it("sends nothing when the server had stored it, an older message of the same text aside", async () => {
-    const c = await open(LOST, LOST);
+    const readings = [[], [userEntry("4", "lance")]];
+    const c = await openAs(
+      { entries: ANSWERED, stored: async () => readings.shift()! },
+      LOST,
+      LOST,
+    );
     await c.send(text("lance"));
-    await resend(c);
-    expect(c.sent).toHaveLength(2);
-    await c.receive(userEntry("4", "lance"));
-    await resend(c);
-    expect(c.sent).toHaveLength(2);
+    for (let retries = 1; retries <= 2; retries++) {
+      await resend(c);
+      expect(c.sent).toHaveLength(2);
+    }
     expect(c.showsRefusal()).toBe(false);
     expect(c.running()).toBe(true);
   });
@@ -343,8 +347,7 @@ describe("sending a refused message again", () => {
     const lost = await open(LOST);
     await lost.send(resume);
     await lost.receive(userEntry("4", stored));
-    await resend(lost);
-    expect(lost.sent).toHaveLength(1);
+    expect(lost.showsRefusal()).toBe(false);
   });
 });
 
@@ -484,6 +487,16 @@ describe("a refused message", () => {
     expect(await again(accepted)).toEqual([""]);
   });
 
+  it("is as any accepted once the transcript holds it, its answer lost", async () => {
+    const c = await open(LOST);
+    await c.send(message);
+    await c.receive(userEntry("4", STORED));
+    expect([c.showsRefusal(), c.userMessages(), c.running()]).toEqual([false, 2, true]);
+    await c.receive(turnEndEntry("5"));
+    await c.send(text("puis cela"));
+    expect([c.sent.length, c.written()]).toEqual([2, [""]]);
+  });
+
   it("is not in the box once the transcript says the server had stored it", async () => {
     const c = await open(LOST);
     await c.send(message);
@@ -512,13 +525,21 @@ describe("a refused message", () => {
     },
   );
 
-  it("is not looked for when it is another version of one, kept where that one is edited", async () => {
-    const c = await open(LOST);
-    await c.send({ ...text("relance"), sourceId: "1", parentId: null });
-    await c.leave();
-    expect(c.drafts.get(editDraftKey("trn_1")).text).toBe("relance");
-    expect([c.written(), c.readings()]).toEqual([[""], 0]);
-  });
+  it.each([
+    ["stored", [userEntry("4", "relance")], ""],
+    ["not stored", [], "relance"],
+  ])(
+    "is looked for when it is another version of one, then kept where that one is edited: %s",
+    async (_, stored, kept) => {
+      const answer = Promise.withResolvers<string>();
+      const c = await openAs({ entries: ANSWERED, stored: async () => stored }, answer.promise);
+      await c.send({ ...text("relance"), sourceId: "1", parentId: null });
+      await c.leave();
+      await c.act(() => answer.resolve(LOST));
+      expect(c.drafts.get(editDraftKey("trn_1")).text).toBe(kept);
+      expect([c.written(), c.readings()]).toEqual([[""], 1]);
+    },
+  );
 
   it("ends with the organization, on the page or on its way", async () => {
     const answer = Promise.withResolvers<string>();

@@ -580,6 +580,38 @@ describe("what the box holds", () => {
     expect(page.written()).toEqual(["Et là ?"]);
   });
 
+  it.each<[string, () => unknown, object]>([
+    [
+      "accepted, it is over",
+      () => ({ ...message(2, 1), warnings: [] }),
+      { value: "", readOnly: false },
+    ],
+    [
+      "refused, it may leave again",
+      () => {
+        throw new ApiError("rate_limited", "slow down", 429);
+      },
+      { value: "Et là ?", readOnly: false },
+    ],
+  ])(
+    "is locked while it is on its way, its page left and opened again: %s",
+    async (_, answered, after) => {
+      const settled = Promise.withResolvers<void>();
+      const page = await opened(input({}), { answer: () => settled.promise.then(answered) });
+      await page.type("Et là ?", text(page));
+      await page.submit();
+      await page.go("/o/acme/s/spc_a/chat");
+      await page.go(-1);
+      await page.settle();
+      expect(propsOf(text(page))).toMatchObject({ value: "Et là ?", readOnly: true });
+      await page.submit();
+      expect(page.sent).toHaveLength(1);
+      settled.resolve();
+      await page.settle();
+      expect(propsOf(text(page))).toMatchObject(after);
+    },
+  );
+
   it("stays whichever run of the exchange is shown, an upload in progress too", async () => {
     const page = await opened(FULL, { runs: [message(1, null), message(2, 1)] });
     const upload = Promise.withResolvers<void>();

@@ -70,7 +70,7 @@ const second = inTurn(
 const FORMAT = { question: "Format ?", choices: [{ label: "PDF" }, { label: "Word" }] };
 const asks = inTurn(
   "trn_q",
-  userEntry("7", "prépare"),
+  userEntry("7", "en couleur"),
   assistantEntry("8", [questionPart("c1", FORMAT)]),
   questionAskedEntry("8.5", "8", "c1"),
   turnEndEntry("9"),
@@ -157,7 +157,9 @@ async function openAs(
         isEditing: form() !== undefined,
         open: () =>
           propsOf(
-            drawn().find((node) => node.attributes.get("aria-label") === "version.edit")!,
+            drawn().find((node) =>
+              ["version.edit", "question.change"].includes(node.attributes.get("aria-label")!),
+            )!,
           ).onClick(),
         write: (words: string) => drafts.write(key, words, null),
         attach: () => drafts.put(key, { text: "", files: [PICKED] }),
@@ -290,14 +292,21 @@ describe("editing a message", () => {
     expect(c.users()[0]!.refused).toBeUndefined();
   });
 
-  it("forgets a refused version once its message left the thread", async () => {
-    const c = await open([...first, ...second], refuse(409, "chat_head_moved"));
-    await edit(c, "trn_2", "et donc ?");
-    await c.show(first);
-    expect(c.sources()).toHaveLength(2);
-    await c.show([...first, ...second]);
-    expect(c.users()[1]!.refused).toBeUndefined();
-  });
+  it.each(["before", "after"])(
+    "leaves its text to the composer alone, refused %s its message left the thread",
+    async (when) => {
+      const server = Promise.withResolvers<void>();
+      const refused = () => server.promise.then(refuse(409, "chat_head_moved"));
+      const c = await open([...first, ...second], refused);
+      await edit(c, "trn_2", "et donc ?");
+      const steps = [() => c.act(() => server.resolve()), () => c.show(first)];
+      for (const step of when === "before" ? steps : steps.reverse()) await step();
+      expect([c.sources().length, c.written()]).toEqual([2, ["et donc ?"]]);
+      expect(c.page.path.draftKept).toBe(true);
+      await c.show([...first, ...second]);
+      expect(c.users()[1]!.refused).toBeUndefined();
+    },
+  );
 
   it("hands the draft of a message that left the thread to the composer, beside what it holds", async () => {
     const c = await open([...first, ...second]);
@@ -312,6 +321,34 @@ describe("editing a message", () => {
     await c.act(() => c.page.aui.thread().append("autre"));
     expect(c.page.path.draftKept).toBe(false);
   });
+
+  it.each([
+    ["a message", "refused", "trn_2", "et donc ?"],
+    ["a message", "accepted", "trn_2", "et donc ?"],
+    ["an answer", "refused", "trn_a", ""],
+    ["an answer", "accepted", "trn_a", ""],
+  ])(
+    "ends when %s leaves the thread, one above it tried again and %s: back, it is as any other",
+    async (_, way, turnId, written) => {
+      const answer = answerEntry("10", "c1", { answers: [{ choices: ["PDF"] }] });
+      const answered = inTurn("trn_a", answer, assistantEntry("11", "voilà"), turnEndEntry("12"));
+      const path = [...first, ...second, ...asks, ...answered];
+      const server = Promise.withResolvers<void>();
+      const says = way === "refused" ? refuse(429, "chat_capacity") : accepted();
+      const c = await open(path, () => server.promise.then(says));
+      await c.act(() => c.editor(turnId).open());
+      if (written) await c.act(() => c.editor(turnId).write(written));
+      await c.act(() => c.page.path.tryAgain("trn_1"));
+      expect(c.users()).toHaveLength(1);
+      await c.act(() => server.resolve());
+      if (way === "accepted") {
+        await c.show(inTurn("trn_new", userEntry("100", "lis-le"), turnEndEntry("101")));
+        await c.show(path);
+      }
+      expect(c.users()).toHaveLength(4);
+      expect([c.editor(turnId).isEditing, c.written()]).toEqual([false, [written]]);
+    },
+  );
 });
 
 describe("the draft of a message that left the thread", () => {
@@ -324,16 +361,6 @@ describe("the draft of a message that left the thread", () => {
     await c.act(() => c.drafts.put("edit:gone", { text: "lis-le", files }));
     await c.act(() => c.page.path.keepDraft({ from: "edit:gone" }));
     expect(c.written()).toEqual(["lis-le", ...names]);
-  });
-
-  it("is kept when it swaps a file alone, a message before it tried again", async () => {
-    const asked = userEntry("4", [{ type: "text", content: "et ?" }, FILE_PART]);
-    const c = await open([...first, ...inTurn("trn_2", asked, turnEndEntry("6"))]);
-    await c.act(() => c.editor("trn_2").open());
-    await c.act(() => c.editor("trn_2").remove(0));
-    await c.act(() => c.editor("trn_2").attach());
-    await c.act(() => c.page.path.tryAgain("trn_1"));
-    expect(c.written()).toEqual(["et ?", "devis.pdf"]);
   });
 
   it("is dropped when this very text and file took its place, as the server named it", async () => {
@@ -515,7 +542,7 @@ describe.each([
     runId: "run_1",
     asking: inTurn(
       "trn_q",
-      userEntry("1", "prépare"),
+      userEntry("1", "en couleur"),
       assistantEntry("2", [toolCallPart("c1", "start_run")]),
       toolEntry("3", [toolResponsePart("c1", askingRunResponse("run_1", [FORMAT]))]),
       turnEndEntry("4"),
@@ -532,6 +559,7 @@ describe.each([
     stored: (reply: QuestionReply) => answerEntry("10", "c1", reply),
   },
 ])("answering $of", ({ runId, asking, stored }) => {
+  // In the very words of the message before the question.
   const word = { answers: [{ choices: ["Word"], text: "en couleur" }] };
   const pdf = { answers: [{ choices: ["PDF"] }] };
   const given = (reply: QuestionReply) => ({
@@ -646,6 +674,27 @@ describe.each([
     }
   });
 
+  it.each([undefined, "trn_a"])(
+    "stored though the page lost track of it, does not come back to who left: in place of %p",
+    async (changed) => {
+      const path = [...asking, ...inTurn("trn_b", { ...stored(word), id: "20" })];
+      const c = await openConversation({
+        entries: changed ? [...asking, ...replied] : asking,
+        answer: (url) => {
+          if (url === CHAT) return cut();
+          const after = new URLSearchParams(url.split("?")[1]).get("after");
+          const at = path.findIndex(({ id }) => id === after);
+          // What the server cut off its path is no place to read from.
+          if (after && at === -1) return refuse(409, "chat_head_moved")();
+          return Response.json({ object: "list", data: path.slice(at + 1), hasMore: false });
+        },
+      });
+      await c.act(() => c.page.path.answer(given(word), changed));
+      await c.leave();
+      expect(c.written()).toEqual([""]);
+    },
+  );
+
   it.each([
     ["the chat is full", refuse(429, "chat_capacity")],
     ["the quota is spent", refuse(402, "quota_exceeded")],
@@ -661,6 +710,38 @@ describe.each([
       await c.leave();
       expect(c.written()).toEqual(["en couleur"]);
     }
+  });
+
+  it.each([
+    ["its question gone", undefined, first],
+    ["its question answered in another tab", undefined, [...asking, ...replied]],
+    ["the answer it changes gone", "trn_a", asking],
+  ])("refused with %s, leaves its words to the composer, once", async (_, changed, path) => {
+    const server = Promise.withResolvers<void>();
+    const refused = () => server.promise.then(refuse(429, "chat_capacity"));
+    const c = await open(changed ? [...asking, ...replied] : asking, refused);
+    await c.act(() => c.page.path.answer(given(word), changed));
+    await c.show(path);
+    await c.act(() => server.resolve());
+    expect(c.written()).toEqual(["en couleur"]);
+    await c.leave();
+    expect(c.written()).toEqual(["en couleur"]);
+  });
+
+  it("stored though the page lost track of it, is as any once the transcript holds it", async () => {
+    const c = await open(asking, cut);
+    await c.act(() => c.page.path.answer(given(word)));
+    const path = [...asking, ...inTurn("trn_b", stored(word))];
+    await c.show(path);
+    expect([c.users().length, c.running(), c.written()]).toEqual([2, true, [""]]);
+    await c.leave();
+    expect(c.written()).toEqual([""]);
+
+    const lost = await open(asking, cut);
+    await lost.act(() => lost.page.path.answer(given(word)));
+    await lost.leave();
+    expect(lost.written()).toEqual(["en couleur"]);
+    expect((await openAs({ drafts: lost.drafts }, path)).written()).toEqual([""]);
   });
 
   it("refused for now, is over once given again", async () => {

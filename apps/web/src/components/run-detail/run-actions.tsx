@@ -55,11 +55,7 @@ export function RunActions({
         ),
       ),
   });
-  const draftKey = rerunDraftKey(run.id);
-  const launcher = useRunLauncher(packageId, () => {
-    drafts.end(draftKey);
-    review.reset();
-  });
+  const launcher = useRunLauncher(packageId, review.reset);
   const { mayRerun, refusal: rerunRefusal, rerun } = useRerun(run, agent, launcher);
   const cancelRun = useCancelRun();
   const reply = useReplyToRun();
@@ -84,6 +80,7 @@ export function RunActions({
   const isRunning = !isTerminalRunStatus(run.status);
   const reviewsInput = can("agents:read") && !gaveAnswer(run);
   const canRerun = mayRerun && !!agent;
+  const draftKey = rerunDraftKey(run.id);
   const openForm = () =>
     review.mutate(undefined, {
       onSuccess: () => {
@@ -121,7 +118,6 @@ export function RunActions({
           spaceId={run.spaceId}
           replayed={run}
           onSubmit={rerun}
-          isPending={launcher.isPending}
         />
       )}
       <RunLaunchRecovery

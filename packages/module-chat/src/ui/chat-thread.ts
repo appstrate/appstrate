@@ -330,6 +330,16 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
   return { messages, previous };
 }
 
+/** Whether the thread left what `turn` was said in: the message it changes, or the question it answers. */
+export function placeLeft(
+  { replaces, parts }: PendingTurn,
+  entries: readonly PublicTranscriptEntry[],
+): boolean {
+  if (replaces) return !entries.some((entry) => entry.turn_id === replaces);
+  const given = answerIn(parts);
+  return given !== undefined && !setOpen(storedMessages(entries).messages, given.runId, {});
+}
+
 /** What a question became, for its answer to be refused so: it takes none any more. */
 const SETTLED: Partial<Record<string, "closed" | "elsewhere">> = {
   chat_question_closed: "closed",
@@ -363,15 +373,15 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
 
   for (const turn of pending) {
     const refused = turn.refusal !== undefined;
-    if (refused && (answerIn(turn.parts) || turn.replaces)) {
+    const given = answerIn(turn.parts);
+    if (refused && (given || turn.replaces)) {
       withRefused(messages, turn);
       continue;
     }
     // The path already moved: the transcript brings what this one sent.
     if (turn.replaces && cut === -1) continue;
-    if (!refused && cameFirst(turn, entries)) continue;
+    if (!refused && !given && cameFirst(turn, entries)) continue;
     // What is sent answers: a card's question, or a plain message the one the assistant waits on.
-    const given = answerIn(turn.parts);
     const answers = given?.runId ?? (refused ? undefined : openQuestion(messages)?.turnId);
     const open = answers && setOpen(messages, answers, { phase: "answered", reply: given?.reply });
     // The transcript brought the answer first: this one, or that of another tab.

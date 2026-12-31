@@ -48,6 +48,26 @@ describe("storedEntryOf", () => {
       expect(storedEntryOf(entries, said("B", ...names), "0")).toBeNull();
   });
 
+  it("reads the person's own words in an answer, not what a tool responds", () => {
+    const answered = { answers: [{ text: "oui " }, { choices: ["PDF"] }, { text: "en bleu" }] };
+    const tool = (id: string, response: unknown) => ({
+      id,
+      kind: "message",
+      role: "tool",
+      parts: [{ type: "tool_call_response", id: "c1", response }],
+    });
+    const given = { type: "agent_answer" as const, runId: "run_1", agent: "A", questions: [] };
+    const held = [
+      tool("4", { in_message: true }),
+      tool("5", { content: "oui\n\nen bleu" }),
+      tool("6", answered),
+      user("7", [{ ...given, reply: answered }]),
+    ];
+    expect(storedEntryOf(held, said("oui\n\nen bleu"), "0")).toBe("6");
+    expect(storedEntryOf(held, said("oui\n\nen bleu"), "6")).toBe("7");
+    expect(storedEntryOf(held, said(""), "0")).toBeNull();
+  });
+
   it("reads past entries that are not messages", () => {
     expect(storedEntryOf([null, "x", { kind: "step" }], said("A"), "0")).toBeNull();
   });

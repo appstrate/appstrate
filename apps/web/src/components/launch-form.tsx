@@ -8,6 +8,7 @@ import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
 import { isWritten, type StoredFile } from "@appstrate/ui/composer/drafts";
 import { useAgentComposer } from "../hooks/use-agent-composer";
+import { useIsLaunching } from "../hooks/use-mutations";
 import { filePlaces } from "../lib/agent-input";
 import {
   AgentInputForm,
@@ -26,7 +27,6 @@ const NO_DRAFT = "";
 export function LaunchForm({
   title,
   onClose,
-  isPending = false,
   agentName,
   packageId,
   version,
@@ -43,7 +43,6 @@ export function LaunchForm({
 }: {
   title: string;
   onClose: () => void;
-  isPending?: boolean;
   agentName: string;
   packageId: string;
   /** Of the agent, an opaque id: a press held for one never launches another. */
@@ -69,6 +68,7 @@ export function LaunchForm({
   const { t } = useTranslation(["agents", "common"]);
   const form = useRef<AgentInputFormHandle>(null);
   const [uploads, countUpload] = useReducer((count: number, by: number) => count + by, 0);
+  const isPending = useIsLaunching(draftKey);
   const needed = takes?.required ? t("common:apiError.message_required") : kept;
   const composer = useAgentComposer({
     spaceId,

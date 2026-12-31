@@ -63,7 +63,7 @@ const TOLD: Partial<EnrichedRun> = {
 async function rerunning(
   run: Partial<EnrichedRun>,
   agent: (version?: string) => { message?: object | null; schema?: object },
-  answer: "accepted" | Error = new ApiError("message_too_large", "no", 400),
+  answer: "accepted" | Error | Promise<unknown> = new ApiError("message_too_large", "no", 400),
 ) {
   const sent: unknown[] = [];
   const page = await view([message(1, null, run)], {
@@ -84,8 +84,8 @@ async function rerunning(
     ],
     post: (_path, { params, body }) => {
       sent.push({ ...params.query, ...body });
-      if (answer === "accepted") return { id: "run_2", spaceId: "spc_a", warnings: [] };
-      throw answer;
+      if (answer instanceof Error) throw answer;
+      return answer === "accepted" ? { id: "run_2", spaceId: "spc_a", warnings: [] } : answer;
     },
   });
   const open = async () => {
@@ -238,6 +238,22 @@ describe("« Relancer »", () => {
     expect(form.sent).toHaveLength(1);
     expect(form.isOpen()).toBe(false);
     expect(drafts.get("rerun:run_1")).toMatchObject({ text: "", files: [] });
+  });
+
+  it("is locked while its launch is on its way, once its page is left and opened again", async () => {
+    const launched = Promise.withResolvers<never>();
+    const form = await rerunning(TOLD, () => ({ message: TAKES }), launched.promise);
+    await form.write("Classe");
+    await form.submit();
+    await form.page.go("/o/acme/s/spc_a/chat");
+    await form.page.go(-1);
+    await form.page.settle();
+    const back = await form.reopen();
+    expect(back.isPending()).toBe(true);
+    launched.reject(new ApiError("message_too_large", "no", 400));
+    await back.settle();
+    expect(back.isPending()).toBe(false);
+    expect(back.message()!.value).toBe("Classe");
   });
 
   it("launches no message its agent takes no more, and says what to do", async () => {

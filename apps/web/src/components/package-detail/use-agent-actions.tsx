@@ -237,7 +237,6 @@ export function useAgentActions(packageId: string) {
             onClose={() => setRunOptionsOpen(false)}
             agent={detail}
             spaceId={runOptionsSpace}
-            isPending={launcher.isPending}
             onSubmit={(submit) => launcher.launch(launchFromOptions(submit), runOptionsSpace)}
           />
         </ReadSpaceProvider>

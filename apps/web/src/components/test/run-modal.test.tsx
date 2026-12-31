@@ -2,8 +2,9 @@
 
 /** What « Lancer » asks for, then sends: the agent's message and, apart, its parameters. */
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
+import type { QueryClient } from "@tanstack/react-query";
 import { createStore, useStore } from "zustand";
 import type { JSONSchema7 } from "@appstrate/core/form";
 import type { AgentDetail } from "@appstrate/shared-types";
@@ -25,7 +26,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { placesOf, PLUS } = await import("../../test/attach-files.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
-const { testSpace } = await import("../../test/space-context.ts");
+const { memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { drafts, uploads } = await import("../../stores/composer-drafts.ts");
 const { RunAgentButton } = await import("../run-agent-button.tsx");
 // Loaded here: the first test that draws a form would wait for it.
@@ -35,11 +36,16 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const { mount, spies } = inAcme(container);
+const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
+/** The app's: as the drafts do, it outlives each page of a test. */
+let queryClient: QueryClient;
+beforeEach(() => {
+  queryClient = memberSpaceClient(SPACES);
+});
 afterEach(() => {
   drafts.clear();
   uploads.clear();
 });
-const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
 const NOTHING = { object: "list", data: [], total: 0, hasMore: false };
 const DRAFT = "launch:@acme/reporter:spc_a";
 const NEEDS = "Cet agent a besoin d’un message pour démarrer : écrivez-en un.";
@@ -89,13 +95,18 @@ async function pressed(over: Partial<AgentDetail>, { answer }: { answer?: () => 
     reporter({ space_ids: ["spc_a"], home_space_id: "spc_a", ...over }),
   );
   const Button = () => <RunAgentButton packageId="@acme/reporter" detail={useStore(agent)} />;
-  const page = await mount(<Button />, SPACES, "/o/acme/s/spc_a/agents/@acme/reporter");
+  const page = await mount(
+    <Button />,
+    SPACES,
+    "/o/acme/s/spc_a/agents/@acme/reporter",
+    queryClient,
+  );
   const open = async () => {
     await page.press("Lancer");
     return dialogForm(page, mount, SPACES, composer);
   };
   const publish = (version: string) => act(async () => agent.setState({ version }));
-  return { ...(await open()), sent, held, reopen: open, publish };
+  return { ...(await open()), sent, held, reopen: open, publish, leave: page.unmount };
 }
 
 const file = (name: string, type = "application/pdf") => new File(["x"], name, { type });
@@ -233,6 +244,39 @@ describe("« Lancer » of an agent that takes a message", () => {
     expect(form.sent).toEqual([{ message: { text: "Trie", files: ["upload://note.pdf"] } }]);
     expect(again.isOpen()).toBe(false);
     expect(drafts.get(DRAFT)).toMatchObject({ text: "", files: [] });
+  });
+});
+
+describe("« Lancer » of an agent whose launch is on its way, its page left and opened again", () => {
+  it.each<[string, () => unknown, string]>([
+    ["accepted, it is over", () => ({ id: "run_1", spaceId: "spc_a", warnings: [] }), ""],
+    [
+      "refused, it may leave again",
+      () => {
+        throw new ApiError("message_too_large", "no", 400);
+      },
+      "Paie la facture",
+    ],
+  ])("is locked until that launch settles: %s", async (_, answered, text) => {
+    const agent = { message: { required: true, attachments: false } };
+    const settled = Promise.withResolvers<void>();
+    const answer = () => settled.promise.then(answered);
+    const left = await pressed(agent, { answer });
+    await left.write("Paie la facture");
+    await left.submit();
+    left.leave();
+
+    const form = await pressed(agent, { answer });
+    expect(form.message()!.value).toBe("Paie la facture");
+    expect(form.isPending()).toBe(true);
+    await form.submit();
+    expect(form.sent).toEqual([]);
+
+    settled.resolve();
+    await form.settle();
+    expect(form.isPending()).toBe(false);
+    expect(form.message()!.value).toBe(text);
+    expect(form.launches()).toBe(text !== "");
   });
 });
 

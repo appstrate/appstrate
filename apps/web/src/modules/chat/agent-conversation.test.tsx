@@ -447,6 +447,9 @@ describe("a message sent from the chat", () => {
   });
 });
 
+/** Whether its box waits for a message on its way. */
+const waits = (page: Page) => (propsOf(page.area()!) as unknown as { readOnly: boolean }).readOnly;
+
 describe("« Relancer » under the last message of a conversation", () => {
   const failed = { status: "failed", can_message: false } as const;
   const ready = { id: "0", turn_id: "t", kind: "step", type: "runtime_ready" };
@@ -577,10 +580,12 @@ describe("« Relancer » under the last message of a conversation", () => {
     expect(reason(await chat(runs, { agent, transcripts }))).toBe(there);
   });
 
-  it("launches once, however fast it is pressed", async () => {
+  it("launches once, however fast it is pressed, and leaves what is written to its reader", async () => {
     const page = await stopped({ launch: () => new Promise(() => {}) });
+    await act(async () => drafts.write("chs_1", "Autre chose", null));
     await page.pressAtOnce("Relancer", "Relancer");
     expect(page.sent).toHaveLength(1);
+    expect(waits(page)).toBe(false);
   });
 
   it.each([
@@ -1317,8 +1322,6 @@ describe("a new conversation with an agent, at its address", () => {
         refused,
       };
     };
-    const waits = (page: Page) =>
-      (propsOf(page.area()!) as unknown as { readOnly: boolean }).readOnly;
 
     it("is not opened by the list, which may hold it before the answer", async () => {
       const page = await sending();
@@ -1357,6 +1360,7 @@ describe("a new conversation with an agent, at its address", () => {
       await page.settle();
       await page.go(`/o/acme/s/spc_a/chat${AT}`);
       await page.settle();
+      expect(waits(page)).toBe(false);
       await page.type("Autre chose", page.area());
       await page.answer();
       expect(page.address()).toBe("PUSH chat");

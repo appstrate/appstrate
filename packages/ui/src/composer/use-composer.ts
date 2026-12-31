@@ -23,10 +23,7 @@ export interface ComposerGiven extends Pick<TranscriptText, "t" | "locale"> {
    * its fields never fill another's.
    */
   recipient: string;
-  /**
-   * Its version that is read, an opaque id: a press held for one never leaves for another, and the
-   * files stay in its fields. Absent where there is none.
-   */
+  /** The version of it that is read: a press is held for one alone too, but the files stay. */
   version?: string;
   /** What it would follow now, an opaque id; `null` before anything, absent where nothing is followed. */
   after?: string | null;
