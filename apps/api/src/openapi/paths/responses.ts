@@ -207,7 +207,7 @@ export const responsesPaths = {
           },
         },
         "400": refusal(
-          "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, or a text the agent cannot be given: it takes no message (`agent_takes_no_message`), needs one that is not blank (`message_required`), at most 256 KiB with the earlier messages (`message_too_large`), or requires a parameter that has no value (`agent_requires_parameters`); or parameters its schema refuses (`validation_failed`).",
+          "An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, or a text the agent cannot be given: it takes no message (`agent_takes_no_message`), needs one that is not blank (`message_required`), at most 256 KiB with the earlier messages, each counting 64 bytes beside its text (`message_too_large`), or requires a parameter that has no value (`agent_requires_parameters`); or parameters its schema refuses (`validation_failed`).",
         ),
         "401": UNAUTHORIZED,
         "402": refusal("Usage refused by a billing module, as on `runAgent`."),

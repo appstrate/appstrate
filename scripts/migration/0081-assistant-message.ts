@@ -36,7 +36,7 @@
 
 import { parseArgs } from "node:util";
 import { sql, type SQL } from "drizzle-orm";
-import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
+import { AGENT_MESSAGE_MAX_BYTES, REPORTED_MESSAGE_WEIGHT } from "@appstrate/core/agent-message";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
 import { reasonOf } from "./lib/failure-reason.ts";
 import { table } from "./lib/report-table.ts";
@@ -128,7 +128,7 @@ export async function runAssistantMessage(options: {
               AS of_deleted
           FROM runs r
           CROSS JOIN LATERAL (SELECT count(*) AS lines,
-              COALESCE(sum(octet_length(line ->> 'text')), 0) AS bytes
+              COALESCE(sum(octet_length(line ->> 'text') + ${REPORTED_MESSAGE_WEIGHT}::int), 0) AS bytes
             FROM ${lines} line WHERE ${history}) told
           WHERE ${runs}) changed`);
       await tx.execute(sql`UPDATE runs r SET

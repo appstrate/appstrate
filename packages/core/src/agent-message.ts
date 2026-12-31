@@ -119,6 +119,9 @@ export interface RecordedMessage {
 /** UTF-8 bytes a message's text and the history reported with it hold together. */
 export const AGENT_MESSAGE_MAX_BYTES = 256 * 1024;
 
+/** Bytes each reported message counts beside its text: more than the tags that quote it in a task. */
+export const REPORTED_MESSAGE_WEIGHT = 64;
+
 /** Nothing written and no file: a blank message is no message. */
 export function isBlankMessage(message: { text?: string; files?: readonly unknown[] }): boolean {
   return !message.text?.trim() && !message.files?.length;
@@ -145,6 +148,9 @@ export function judgeMessage({
   if (!declaration.attachments && said?.files?.length) return "agent_takes_no_attachment";
   if (declaration.required && newRequest && !said) return "message_required";
   const texts = [said?.text ?? "", ...history.map(({ content }) => content)];
-  const bytes = texts.reduce((sum, text) => sum + new TextEncoder().encode(text).byteLength, 0);
+  const bytes = texts.reduce(
+    (sum, text) => sum + new TextEncoder().encode(text).byteLength,
+    history.length * REPORTED_MESSAGE_WEIGHT,
+  );
   return bytes > AGENT_MESSAGE_MAX_BYTES ? "message_too_large" : null;
 }

@@ -8,7 +8,11 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
-import { AGENT_MESSAGE_MAX_BYTES, type ReportedMessage } from "@appstrate/core/agent-message";
+import {
+  AGENT_MESSAGE_MAX_BYTES,
+  REPORTED_MESSAGE_WEIGHT,
+  type ReportedMessage,
+} from "@appstrate/core/agent-message";
 import { fileUri, parseFileUri } from "@appstrate/core/file-uri";
 import type { RunStatusChangeParams } from "@appstrate/core/module";
 import { fileLinks, files, runs, spacePackages, uploads } from "@appstrate/db/schema";
@@ -450,7 +454,7 @@ describe("the message of a launch", () => {
       const agent = await seedAgent({ message: {} });
       const { id } = await launched(agent, { message: { text: "First" } });
       await waitForRunPipelineSettled();
-      const said = "a".repeat(AGENT_MESSAGE_MAX_BYTES - 8);
+      const said = "a".repeat(AGENT_MESSAGE_MAX_BYTES - 2 * REPORTED_MESSAGE_WEIGHT - 8);
       const reportedHistory: ReportedMessage[] = [
         { role: "user", content: said },
         { role: "assistant", content: "b" },

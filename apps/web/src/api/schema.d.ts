@@ -14848,7 +14848,7 @@ export interface operations {
                      */
                     input?: Record<string, never>;
                     /**
-                     * @description Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, its files included, an `input` that of the whole input alone. The history an application reported with that run (`reported_history`) comes again with either message. The input is resolved again: a field locked since takes its locked value. Cannot be sent with `previous_response_id` (`400`).
+                     * @description Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, its files included, an `input` that of the whole input alone. A blank `message` is none, so the one of that run is sent again: to launch without one, leave `rerun_from` out. The history an application reported with that run (`reported_history`) comes again with either message. The input is resolved again: a field locked since takes its locked value. Cannot be sent with `previous_response_id` (`400`).
                      *
                      *     `404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.
                      *
@@ -39832,7 +39832,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, or a text the agent cannot be given: it takes no message (`agent_takes_no_message`), needs one that is not blank (`message_required`), at most 256 KiB with the earlier messages (`message_too_large`), or requires a parameter that has no value (`agent_requires_parameters`); or parameters its schema refuses (`validation_failed`). */
+            /** @description An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, or a text the agent cannot be given: it takes no message (`agent_takes_no_message`), needs one that is not blank (`message_required`), at most 256 KiB with the earlier messages, each counting 64 bytes beside its text (`message_too_large`), or requires a parameter that has no value (`agent_requires_parameters`); or parameters its schema refuses (`validation_failed`). */
             400: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];

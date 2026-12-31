@@ -18,7 +18,9 @@ A door is any way to launch a run: the web app, the API, the CLI, the chat, a sc
 - **No name is special.** An author may call a parameter `message` or `history`: it is a parameter like
   any other. No default, stored value or lock applies to a message.
 - **A message is not blank**: files alone are one, spaces alone are none. Its text and the history
-  reported with it hold at most 256 KiB together (`AGENT_MESSAGE_MAX_BYTES`).
+  reported with it hold at most 256 KiB together (`AGENT_MESSAGE_MAX_BYTES`). Each message of that
+  history counts 64 bytes beside its text (`REPORTED_MESSAGE_WEIGHT`), for the tags that quote it in the
+  task.
 - **An attachment is not a file field.** Both go through the same uploads, rights and limits
   ([FILES.md](./FILES.md)), and neither stands for the other. The files an inline run is given for
   context (`context_files` of its launch) go through them too, and are neither.

@@ -569,8 +569,8 @@ describe("0081 — an assistant's runs", () => {
     const text = "\u{1F9ED}".repeat(100_000);
     const wide = await pastRun({ input: { message: text } });
     const long = [{ role: "user", text: "a".repeat(200_000) }];
-    await pastRun({ input: { message: "b".repeat(62_144), history: long } });
-    await pastRun({ input: { message: "b".repeat(62_145), history: long } });
+    await pastRun({ input: { message: "b".repeat(62_080), history: long } });
+    await pastRun({ input: { message: "b".repeat(62_081), history: long } });
     expect((await convert()).runs).toMatchObject({ total: 3, texts: 3, tooLarge: 2 });
     expect((await runOf(wide.id)).message).toEqual(said(text));
   });

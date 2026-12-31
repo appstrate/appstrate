@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   AGENT_MESSAGE_MAX_BYTES,
+  REPORTED_MESSAGE_WEIGHT,
   findInvalidInteractionMeta,
   findUnknownInteractionMembers,
   isBlankMessage,
@@ -230,20 +231,25 @@ describe("judgeMessage", () => {
   });
 
   it("bounds the UTF-8 text of the message and of the reported history together", () => {
-    const judged = (written: string, reported = "") =>
+    const judged = (written: string, ...reported: string[]) =>
       judgeMessage({
         declaration: REQUIRED,
         newRequest: true,
         message: { text: written },
-        history: [{ role: "assistant", content: reported }],
+        history: reported.map((content) => ({ role: "assistant", content })),
       });
     expect(AGENT_MESSAGE_MAX_BYTES).toBe(256 * 1024);
     expect(judged("a".repeat(AGENT_MESSAGE_MAX_BYTES))).toBeNull();
     expect(judged("a".repeat(AGENT_MESSAGE_MAX_BYTES + 1))).toBe("message_too_large");
     expect(judged("é".repeat(AGENT_MESSAGE_MAX_BYTES / 2))).toBeNull();
     expect(judged("é".repeat(AGENT_MESSAGE_MAX_BYTES / 2) + "a")).toBe("message_too_large");
-    expect(judged("a", "a".repeat(AGENT_MESSAGE_MAX_BYTES - 1))).toBeNull();
-    expect(judged("a", "a".repeat(AGENT_MESSAGE_MAX_BYTES))).toBe("message_too_large");
+    const left = AGENT_MESSAGE_MAX_BYTES - REPORTED_MESSAGE_WEIGHT;
+    expect(judged("a", "a".repeat(left - 1))).toBeNull();
+    expect(judged("a", "a".repeat(left))).toBe("message_too_large");
+    // Without a text, an earlier message still has its weight.
+    const empty = Array<string>(AGENT_MESSAGE_MAX_BYTES / REPORTED_MESSAGE_WEIGHT).fill("");
+    expect(judged("a", ...empty.slice(1))).toBeNull();
+    expect(judged("a", ...empty)).toBe("message_too_large");
     // What JSON would escape counts as it is written.
     expect(judged("\n".repeat(AGENT_MESSAGE_MAX_BYTES - 1) + '"')).toBeNull();
     // A blank message is none, whatever its length.

@@ -4,6 +4,7 @@
 
 import {
   AGENT_MESSAGE_MAX_BYTES,
+  REPORTED_MESSAGE_WEIGHT,
   isBlankMessage,
   judgeMessage,
   readAgentMessage,
@@ -107,8 +108,9 @@ export function messageRefusal(
         code: "message_too_large",
         title: "Message Too Large",
         detail:
-          `${agent} takes a text of ${AGENT_MESSAGE_MAX_BYTES} bytes at most in UTF-8, ` +
-          "the history reported with it included.",
+          `${agent} takes a text of ${AGENT_MESSAGE_MAX_BYTES} bytes at most in UTF-8, the history ` +
+          "reported with it included, where each message counts " +
+          `${REPORTED_MESSAGE_WEIGHT} bytes beside its text.`,
         param: "message",
       });
   }

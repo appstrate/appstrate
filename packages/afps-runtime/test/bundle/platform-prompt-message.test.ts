@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "bun:test";
-import type { ReportedMessage } from "@appstrate/core/agent-message";
+import { REPORTED_MESSAGE_WEIGHT, type ReportedMessage } from "@appstrate/core/agent-message";
 import {
   readGivenFileNames,
   readKnownContext,
@@ -265,6 +265,16 @@ On its way.
       quotes: [{ name: "message", text: "Hi." }],
     });
     expect(render({ message: "Hi.", reportedHistory })).toEqual(asked);
+  });
+
+  it("adds no more to an earlier message than what it counts for in the size of a message", () => {
+    // In the JSON of a request to a model, where a line break takes two bytes.
+    const sent = (lines: ReportedMessage[]) =>
+      JSON.stringify(render({ reportedHistory: lines }).task).length;
+    for (const role of ["user", "assistant"] as const) {
+      const line = { role, content: "" };
+      expect(sent([line, line]) - sent([line])).toBeLessThanOrEqual(REPORTED_MESSAGE_WEIGHT);
+    }
   });
 });
 

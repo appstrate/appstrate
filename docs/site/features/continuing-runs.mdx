@@ -243,7 +243,7 @@ A run read by its id says in `agent_conversation_id` which conversation of yours
 
 Send `rerun_from` alone: the new run gets the message (Preview) and the input of the run it names. Send another beside it to correct one of them (Preview), and the other stays:
 
-- `message` takes the place of the message alone, its files included. A blank one changes nothing;
+- `message` takes the place of the message alone, its files included. A blank one is none, so the message of that run is sent again: to launch without one, leave `rerun_from` out;
 - `input` takes the place of the input alone. It is used whole, so a field you leave out is not taken from the earlier run.
 
 In the web app, **Re-run** opens a form on the message and the input of the run (Preview). What you do not change comes from the run. You can write another message in the place of its own, not go without one. Without `agents:read`, you are not asked: the run starts at once, as it was.

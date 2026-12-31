@@ -413,7 +413,16 @@ describe("what the Responses API refuses", () => {
       const told: ResponseInput = [...history, { role: "user", content: long }];
       expect(await createOn(api.agent, told)).toEqual({
         code: "message_too_large",
-        message: expect.stringContaining("the history reported with it included"),
+        message:
+          `Agent '${api.agent}' takes a text of 262144 bytes at most in UTF-8, the history reported ` +
+          "with it included, where each message counts 64 bytes beside its text.",
+      });
+      const empty = Array.from({ length: 4096 }, () => ({
+        role: "assistant" as const,
+        content: "",
+      }));
+      expect(await createOn(api.agent, [...empty, { role: "user", content: "Hi" }])).toMatchObject({
+        code: "message_too_large",
       });
       const alone = await api.client.responses.create({ model: api.agent, input: long });
       expect(alone.status).toBe("completed");
