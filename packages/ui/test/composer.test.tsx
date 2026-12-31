@@ -1049,7 +1049,8 @@ describe("the keyboard", () => {
   it.each(ALL)("is back in the field after a press, or a file gone: %s", async (surface) => {
     const box = await open(surface);
     await box.write("Relis");
-    await box.attach(IN_MESSAGE, file("a.pdf"), file("b.pdf"));
+    // Not through the menu of `＋`, which gives the focus back to its button a frame later.
+    await box.drop(file("a.pdf"), file("b.pdf"));
     await box.press("composer.removeFile a.pdf");
     expect(box.focused()).toEqual(["field"]);
     await box.submit();
