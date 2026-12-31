@@ -19,7 +19,7 @@
  *
  * Usage: bun scripts/verify-docs.ts
  */
-import "./lib/placeholder-secrets.ts";
+import "./lib/openapi-build-env.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
