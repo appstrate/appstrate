@@ -6,8 +6,8 @@
  *
  * Reading a run is not reading its message: a schedule, an application or another agent may have
  * written it to an agent whose content the reader may not see. They are told that there is one, and
- * given nothing drawn from it: its text, the names of its files. So it is with the history reported
- * with it, which is withheld from the author of the message too.
+ * given nothing drawn from it. The history reported with a message is withheld from the message's
+ * author too.
  */
 
 import { and, eq, exists, inArray, sql, type SQL } from "drizzle-orm";
@@ -83,24 +83,20 @@ export function sentWithWithheldMessage(actor: Actor, grants: readonly SpaceGran
   return and(inArray(files.spaceId, spaceIds), exists(withheld))!;
 }
 
-/** What a run was given that names its files. */
 export interface GivenToRun<Input = unknown> {
   input: Input;
   message: Pick<RecordedMessage, "files"> | null;
   contextFiles: readonly string[] | null;
 }
 
-/**
- * All that may name a file in what a run was given, in the order its launch places them: its input,
- * the addresses of its message's files, those of its context.
- */
+/** All that may name a file in what a run was given, in the order its launch places them. */
 export const givenFileValues = <Input>({ input, message, contextFiles }: GivenToRun<Input>) => [
   input,
   ...(message?.files ?? []).map(({ uri }) => uri),
   ...(contextFiles ?? []),
 ];
 
-/** The ids of the stored files a run was given. A text or a name that reads as an address gives none. */
+/** The stored files a run was given. The text of its message and the names of files give none. */
 export const givenFileIds = (given: GivenToRun): string[] => extractFileIds(givenFileValues(given));
 
 /**

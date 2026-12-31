@@ -280,7 +280,6 @@ describe("what the Responses API refuses", () => {
       ["a value in JSON", "null"],
       ["an object cut short", '{"topic":'],
       ["earlier messages", [...history, { role: "user", content: "Again" }]],
-      ["earlier messages before its parameters", [...history, { role: "user", content: "{}" }]],
     ])("one that takes no message, sent %s: its fields are named", async (_, input) => {
       const silent = await seedServedAgent(api.ctx, "silent", {
         fields: { topic: TEXT, message: TEXT, history: { type: "array" } },
@@ -292,6 +291,23 @@ describe("what the Responses API refuses", () => {
           `Agent '${silent}' takes no message. It is launched by its parameters, sent in \`input\` ` +
           "as a JSON object: `topic`, `history`, `message`.",
       });
+    });
+
+    it("one that takes no message, sent earlier messages before its parameters: those go alone", async () => {
+      const silent = await seedServedAgent(api.ctx, "silent", {
+        fields: { topic: TEXT },
+        message: null,
+      });
+      const parameters = '{"topic":"rain"}';
+      const told: ResponseInput = [...history, { role: "user", content: parameters }];
+      expect(await createOn(silent, told)).toEqual({
+        code: "agent_takes_no_message",
+        message:
+          `Agent '${silent}' takes no message, nor the earlier ones sent before its parameters: ` +
+          "send the JSON object alone.",
+      });
+      const response = await api.client.responses.create({ model: silent, input: parameters });
+      expect(response.status).toBe("completed");
     });
 
     it("one that takes no message and no parameter, sent a text, until it is sent `{}`", async () => {

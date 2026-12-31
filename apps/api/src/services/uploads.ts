@@ -415,8 +415,7 @@ function ownershipClaimFilter(actor: Actor): SQL {
 /**
  * Read declared metadata for a set of staged uploads — without claiming or
  * downloading them. Verifies each exists, belongs to the caller's tenant, and
- * has not expired (same error shapes as consume); a refusal names `param`, the
- * place of the request that names the upload. Used to enforce the per-run
+ * has not expired (same error shapes as consume). Used to enforce the per-run
  * file cap on *declared* sizes before any bytes are streamed: the per-file
  * `bytes === size` check in consume keeps each actual size ≤ its declared size,
  * so a declared total under the cap bounds the actual total too.

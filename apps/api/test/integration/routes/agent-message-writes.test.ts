@@ -248,34 +248,60 @@ describe("the members of an agent's interaction extension", () => {
       version: "0.0.0",
     });
 
-    it("are without effect when Appstrate does not know them: the agent runs on its parameters", async () => {
-      const properties = { request: { type: "string" } };
-      const input = { request: "Write to Ada." };
-      const imported = await upload("import", {
-        ...manifest({ tone: "request" }),
-        input: { schema: { type: "object", properties } },
-      });
-      expect(imported.status, await imported.text()).toBe(201);
+    const LETTER = {
+      type: "object",
+      properties: { text: { type: "string" }, copies: { type: "array" } },
+      required: ["text"],
+    };
+    it.each<[string, object, object, unknown]>([
+      ["one beside a text", { tone: "request" }, { type: "string" }, "Write to Ada."],
+      [
+        "one that names an object",
+        { message_field: "request" },
+        LETTER,
+        { text: "Write to Ada.", copies: ["Bob"] },
+      ],
+    ])(
+      "are without effect when Appstrate does not know them, %s: the agent runs on its parameters",
+      async (_, interaction, field, request) => {
+        const input = { request };
+        const written = {
+          ...manifest(interaction),
+          input: { schema: { type: "object", properties: { request: field } } },
+        };
+        const imported = await upload("import", written);
+        expect(imported.status, await imported.text()).toBe(201);
 
-      const door = `/api/agents/${ID}/run`;
-      const first = await created(await send("POST", door, { input }));
-      await waitForRunPipelineSettled();
-      await created(await send("POST", door, { rerun_from: first.id }));
-      await created(await send("POST", `${door}?version=draft`, { input }));
-      const schedule = await created(
-        await send("POST", `/api/agents/${ID}/schedules`, { cron_expression: "0 9 * * *", input }),
-      );
-      await triggerScheduledRun(schedule.id);
-      await waitForRunPipelineSettled();
-      const launched = await db.select().from(runs);
-      expect(launched).toHaveLength(4);
-      for (const run of launched) {
-        expect(run).toMatchObject({ status: "success", input, message: null });
-      }
+        const door = `/api/agents/${ID}/run`;
+        for (const [query, version_override] of [
+          ["", undefined],
+          ["?version=draft", "draft"],
+        ]) {
+          const first = await created(await send("POST", `${door}${query}`, { input }));
+          await waitForRunPipelineSettled();
+          await created(await send("POST", `${door}${query}`, { rerun_from: first.id }));
+          const schedule = await created(
+            await send("POST", `/api/agents/${ID}/schedules`, {
+              cron_expression: "0 9 * * *",
+              version_override,
+              input,
+            }),
+          );
+          await triggerScheduledRun(schedule.id);
+          await waitForRunPipelineSettled();
+        }
+        const launched = await db.select().from(runs);
+        expect(launched).toHaveLength(6);
+        for (const run of launched) {
+          expect(run).toMatchObject({ status: "success", input, message: null });
+        }
+        const [draft] = await db.select().from(packages).where(eq(packages.id, ID));
+        expect(draft!.draftManifest).toMatchObject(written);
 
-      const said = await send("POST", door, { message: { text: "Write to Ada." }, input });
-      expect(await said.json()).toMatchObject({ status: 400, code: "agent_takes_no_message" });
-    });
+        const said = await send("POST", door, { message: { text: "Write to Ada." }, input });
+        expect(await said.json()).toMatchObject({ status: 400, code: "agent_takes_no_message" });
+      },
+    );
 
     it("of an inline run are judged as a creation's", async () => {
       const validate = (interaction: unknown) =>

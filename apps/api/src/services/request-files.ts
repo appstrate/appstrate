@@ -4,14 +4,11 @@
  * The files of a launch: those its request names, then those of the earlier turns it continues, each
  * checked for the caller and streamed into the run's workspace storage. A request names a file by:
  *
- *  - `upload://upl_xxx`, staged just before: consumed here, and recorded under the `appfile://`
- *    address of the durable file it becomes, so that a replay does not depend on the upload;
+ *  - `upload://upl_xxx`, staged just before: recorded under the `appfile://` address of the durable
+ *    file it becomes, so that a replay does not depend on the upload;
  *  - `appfile://file_xxx`, a stored file its caller may read: recorded as it is;
- *  - `data:<mime>;name=<filename>;base64,<payload>` (RFC 2397), the content itself, for a client
- *    that sends JSON alone: recorded without its payload.
- *
- * Which places of a request hold a file is its reader's to say (`request-resolution.ts`): a
- * reference comes here with its origin, and gets back the file to record there.
+ *  - `data:<mime>;name=<filename>;base64,<payload>` (RFC 2397), for a client that sends JSON alone:
+ *    recorded without its payload.
  */
 
 import type { Context } from "hono";
@@ -71,7 +68,6 @@ export interface RunInputCaller {
   resolveFiles(ids: readonly string[]): Promise<ResolvedFile[]>;
 }
 
-/** The caller of a launch request: files are read under the request's grants. */
 export function requestInputCaller(c: Context<AppEnv>): RunInputCaller {
   const orgId = c.get("orgId");
   const actor = getActor(c);
@@ -84,12 +80,10 @@ export function requestInputCaller(c: Context<AppEnv>): RunInputCaller {
   };
 }
 
-/** A file a request names. */
 export interface RequestFileRef<Origin extends FileOrigin = FileOrigin> {
   origin: Origin;
   index?: number;
   uri: string;
-  /** The form of `uri`. */
   kind: "upload" | "data" | "file";
 }
 
@@ -113,19 +107,13 @@ export interface RequestFiles {
   pendingFiles?: PendingUploadMaterialization[];
   /** The stored files the request names, once each, in their own spaces. */
   consumedFiles?: { id: string; spaceId: string }[];
-  /**
-   * The files of earlier turns this run is given back, once each: linked to it like its inputs,
-   * which they are not.
-   */
+  /** The files of earlier turns it is given back, once each: linked to it, but no input of it. */
   givenBackFiles?: { id: string; spaceId: string }[];
   /** The files of earlier turns it goes without. */
   leftOutFiles?: LeftOutFile[];
 }
 
-/**
- * Decoded ceiling of one inline `data:` file, which rides the JSON body (`API_BODY_LIMIT_BYTES`,
- * 10 MiB by default): 4 MiB are about 5.5 MiB of base64, and leave room for the rest of the request.
- */
+/** Decoded: 5.3 MiB of base64 in a JSON body of 10 MiB by default (`API_BODY_LIMIT_BYTES`). */
 export const MAX_INLINE_FILE_BYTES = 4 * 1024 * 1024;
 
 // Checked before decoding: an oversized payload is refused without allocating its bytes.
@@ -139,10 +127,6 @@ interface InlineFile {
   bytes: Uint8Array;
 }
 
-/**
- * Decode an inline `data:<mediatype>;name=<filename>;base64,<payload>` URI (RFC 2397; `name` is the
- * conventional filename parameter), under the per-file ceiling.
- */
 export function parseDataUri(uri: string, param: string): InlineFile {
   const comma = uri.indexOf(",");
   if (comma === -1) {
@@ -205,7 +189,6 @@ function extFromMime(mime: string): string {
   return /^[a-z0-9]{1,8}$/.test(subtype) ? subtype : "bin";
 }
 
-/** Refuse (413) input files whose combined size exceeds the per-run ceiling. */
 export function assertDocsWithinCap(files: { size: number }[], maxBytes: number): void {
   const total = files.reduce((sum, f) => sum + f.size, 0);
   if (total > maxBytes) {
@@ -215,11 +198,7 @@ export function assertDocsWithinCap(files: { size: number }[], maxBytes: number)
   }
 }
 
-/**
- * Check the files `refs` name and stream them, with those of the conversation `continuation` gives
- * back, into the storage of run `runId`. `recorded` holds the file to record for each reference, in
- * the order of `refs`. A refusal leaves nothing behind.
- */
+/** `recorded`: the file to record for each of `refs`, in order. A refusal leaves nothing behind. */
 export async function resolveRequestFiles(
   caller: RunInputCaller,
   runId: string,
@@ -291,7 +270,6 @@ async function placeNamedFiles(
   const inline = refs
     .filter((ref) => ref.kind === "data")
     .map((ref) => {
-      // A replayed run recorded the inline file without its payload: there is nothing to replay.
       if (isReplay && strippedDataUriName(ref.uri) !== null) {
         throw conflict(
           "rerun_inline_input_unavailable",

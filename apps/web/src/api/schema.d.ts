@@ -39668,7 +39668,7 @@ export interface operations {
                      *
                      *     **The agent takes a message** (`message` of `getAgentPackage`): the text is its message, as it is. Its parameters keep their default or stored values; when a required one has none, the call is refused (`400 agent_requires_parameters`): launch the agent with `runAgent`. The messages before are given to the agent as what the application reports, and recorded as the run's `reported_history`.
                      *
-                     *     **It takes none**: the text is the JSON object of its parameters, `{}` included, which its input schema judges. Any other text, or earlier messages, are refused (`400 agent_takes_no_message`, which names the parameters).
+                     *     **It takes none**: the text is the JSON object of its parameters, `{}` included, which its input schema judges. Any other text, or earlier messages, are refused (`400 agent_takes_no_message`, which says what to send).
                      *
                      *     Texts only; tool calls and reasoning items are accepted and dropped.
                      *

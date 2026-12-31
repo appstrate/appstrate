@@ -53,7 +53,7 @@ interface GivenBackFiles {
 
 /**
  * Copies into the storage of run `runId` the files of the conversation it continues. `own` are the
- * files its own input names: they keep their places, and count first under the caps of a run. A
+ * files its own request names: they keep their places, and count first under the caps of a run. A
  * file that cannot be given is left out and named; none fails the launch.
  */
 export async function giveBackFiles(

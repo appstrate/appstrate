@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * What someone says to an agent for one run: a text, files, or both. The manifest declares whether
- * the agent takes a message, a launch brings one, and the run records it.
- */
+/** What someone says to an agent for one run: a text, files, or both. */
 
 import { z } from "zod";
 import { isAttachmentUri } from "./file-uri.ts";
@@ -17,7 +14,6 @@ const declarationSchema = z.object({
   attachments: z.boolean().default(false),
 });
 
-/** An agent that takes a message, as its manifest declares it. */
 export type AgentMessageDeclaration = z.infer<typeof declarationSchema>;
 
 /** Every member of the extension that this version reads. */
@@ -42,7 +38,6 @@ const interactionPath = (path: PropertyKey[]) => [
   ...path.map(String),
 ];
 
-/** What every refusal ends on: the form to write. */
 const FORM =
   'An agent that takes a message declares `{ "message": { "required": true, "attachments": true } }`, both optional.';
 
@@ -62,7 +57,6 @@ export function findInvalidInteractionMeta(
 export interface UnknownInteractionMember {
   path: string[];
   value: unknown;
-  /** Its refusal, for a write that brings it. */
   message: string;
 }
 
@@ -86,7 +80,6 @@ export function findUnknownInteractionMembers(manifest: unknown): UnknownInterac
   });
 }
 
-/** The message a launch brings, as every door receives it. */
 export const launchMessageSchema = z.strictObject({
   text: z.string().optional(),
   files: z
@@ -103,7 +96,7 @@ export const launchMessageSchema = z.strictObject({
 });
 export type LaunchMessage = z.infer<typeof launchMessageSchema>;
 
-/** One line of the conversation an application says came before the message. */
+/** One line of what an application says was said before the message. */
 export interface ReportedMessage {
   role: "user" | "assistant";
   content: string;
@@ -118,7 +111,6 @@ export interface RecordedMessageFile {
   size: number;
 }
 
-/** The message of a run, as it is recorded and as every read serves it. */
 export interface RecordedMessage {
   text: string;
   files: RecordedMessageFile[];

@@ -2,8 +2,7 @@
 
 /**
  * What a launch asks, resolved: the parameters, for every origin of a run ({@link resolveParameters}),
- * and the whole request of a run hosted here for a caller ({@link resolveRequest}). The merge of the
- * layers is core's (`@appstrate/core/input-resolution`), shared with the CLI's local runs.
+ * and the whole request of a run hosted here for a caller ({@link resolveRequest}).
  */
 
 import {
@@ -75,7 +74,7 @@ type SchemaErrors = SchemaValidationResult["errors"];
 type ResolvedParameters =
   | {
       input: Record<string, unknown>;
-      /** The fields of `input` the overlay gave. */
+      /** The fields of `input` that are the caller's own. */
       authoredFields: string[];
       errors?: undefined;
     }
@@ -91,7 +90,6 @@ function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
   });
 }
 
-/** An error for each required file field of `schema` left without a file. */
 function missingFiles(
   schema: JSONSchemaObject,
   input: Record<string, unknown>,
@@ -105,8 +103,7 @@ function missingFiles(
 
 /**
  * The parameters a run executes with, or the errors of its schema, which each origin answers its own
- * way. A locked field in the overlay throws instead, `locked_input_field` for all. What a file field
- * names is not judged here: {@link collectFileRefs}.
+ * way. What a file field names is not judged here: {@link collectFileRefs}.
  */
 export function resolveParameters({
   inputSchema,
@@ -190,7 +187,6 @@ function toFileRef<Origin extends FileOrigin>(
 
 type FieldFileRef = RequestFileRef<Extract<FileOrigin, { kind: "field" }>>;
 
-/** The files `input` names, in the file fields `schema` declares. */
 export function collectFileRefs(
   schema: JSONSchemaObject,
   input: Record<string, unknown>,
@@ -218,10 +214,7 @@ export function collectFileRefs(
   return refs;
 }
 
-/**
- * The ids of the stored files a run mounts: an `appfile://` outside the file fields never is one.
- * Refuses nothing of an `input` that cleared {@link collectFileRefs}.
- */
+/** The stored files `input` gives a run: an `appfile://` outside the file fields gives none. */
 export function collectMountedFileIds(
   inputSchema: JSONSchemaObject | undefined,
   input: unknown,
@@ -252,7 +245,6 @@ function withAddresses(
   return recorded;
 }
 
-/** What the caller of a launch brings its run. */
 export interface LaunchRequest extends DoorLimits {
   message?: LaunchMessage | undefined;
   /** What was said before, as the application that launches it reports it, oldest first. */
@@ -269,12 +261,9 @@ export interface LaunchRequest extends DoorLimits {
     | undefined;
   /** The person launches it from the dashboard: what is theirs in it is recorded. */
   fromDashboard?: boolean;
-  /** The conversation the run joins: it is given its files back. */
+  /** The exchange the run goes on with: it is given its files back. */
   continuation?: RunContinuation | undefined;
-  /**
-   * How it answers the run it continues, which asked. Without it, its message is the answer, or the
-   * prompt of an inline run.
-   */
+  /** Its reply to the run it continues. Without one, its message or an inline prompt answers. */
   answer?: QuestionOutcome | undefined;
   /** The results it brings of the calls the run it continues handed over. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
@@ -293,14 +282,12 @@ function messageOf({ message, replayed, fromDashboard }: LaunchRequest) {
   return { text, files: files.map(({ uri }) => uri), authored: replayed.messageAuthored };
 }
 
-/** The files that come beside the parameters, in the order of `uris`. */
 const refsOf = (kind: "message" | "context", uris: readonly string[] = []): RequestFileRef[] =>
   uris.map((uri, index) => toFileRef({ origin: { kind }, index }, uri));
 
 /**
  * Whether a launch answers the run it continues or makes a new request, told by what that run waits
- * for and never by the caller; `response`: what it opens on for the question that run asked. Refuses
- * one that leaves a question unanswered.
+ * for and never by the caller; `response`: what it opens on for the question that run asked.
  */
 async function answerOf(
   orgId: string,
@@ -329,13 +316,11 @@ export interface ResolvedRequest
   message: RecordedMessage | null;
   /** The person the run acts for wrote it from the dashboard; `null` without a message. */
   messageAuthored: boolean | null;
-  /** `null`: none was reported. */
   reportedHistory: readonly ReportedMessage[] | null;
   /** Its parameters, each file under the address to record; `undefined` when there are none. */
   input: Record<string, unknown> | undefined;
   /** The fields of `input` the person gave (`runs.authored_fields`); `null` = not recorded. */
   authoredFields: string[] | null;
-  /** The addresses of the files it is given for context; `null`: none. */
   contextFiles: readonly string[] | null;
   /** What the run opens on before its task: the results, then the response to the question. */
   openingEntries: TranscriptEntryBody[];

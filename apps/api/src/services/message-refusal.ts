@@ -37,20 +37,17 @@ export interface DoorLimits {
   sendsParameters?: boolean | undefined;
 }
 
-/** What a launch says to its agent, through its door. */
 interface Said extends DoorLimits, Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
-  /** The parameters it sends. */
   input?: Record<string, unknown> | undefined;
   /** It goes on with a run, whose files the agent is given back. */
   continuesRun: boolean;
 }
 
 /**
- * Why an agent cannot be given what a launch says, if it cannot. What it declares decides of the
- * message: one that takes none is not started by a door that sends nothing else, even a blank one.
- * Then, a new request with one is refused for a required parameter that has no value and
- * that this launch could not give (one its caller can still send is refused with the rest of the
- * parameters), and any other, which goes on with a request, for the parameters it sends.
+ * Why an agent cannot be given what a launch says, if it cannot. One that takes no message is not
+ * started by a door that sends nothing else, even a blank one. A required parameter without a value
+ * is refused here when this launch could not give it: one its caller can still send is refused with
+ * the rest of the parameters.
  */
 export function messageRefusal(
   requested: RequestedAgent,
@@ -67,14 +64,19 @@ export function messageRefusal(
       return said.message && !isBlankMessage(said.message)
         ? parametersRefusal(requested, { continuesRun, sendsParameters })
         : null;
-    case "agent_takes_no_message":
+    case "agent_takes_no_message": {
+      // Refused for the history alone: the caller did send the parameters.
+      const onlyHistory = !takesNothing && isBlankMessage(said.message ?? {});
       return new ApiError({
         status: 400,
         code: "agent_takes_no_message",
         title: "Agent Takes No Message",
-        detail: `${agent} takes no message. ${withoutMessage(requested, said.newRequest)}`,
+        detail: onlyHistory
+          ? `${agent} takes no message, nor the earlier ones sent before its parameters: send the JSON object alone.`
+          : `${agent} takes no message. ${withoutMessage(requested, said.newRequest)}`,
         param: "message",
       });
+    }
     case "agent_takes_no_attachment": {
       const fields = said.newRequest ? openFields(requested, isFileField) : [];
       return new ApiError({
@@ -112,7 +114,6 @@ export function messageRefusal(
   }
 }
 
-/** What an agent that takes no message is sent in its place. */
 function withoutMessage(requested: RequestedAgent, newRequest: boolean): string {
   if (!newRequest) {
     return "Answer it by a reply alone (`POST /api/runs/{id}/answer`), or by the outputs of its calls.";
@@ -151,7 +152,6 @@ function parametersRefusal(
   });
 }
 
-/** The refusal of a launch that continues `runId`, which asked a question, and answers nothing. */
 export function answerRequired({ agent }: RequestedAgent, runId: string): ApiError {
   return new ApiError({
     status: 400,

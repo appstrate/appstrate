@@ -1008,9 +1008,10 @@ PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one tra
 `0081: APPLIED — committed.`; it exits 1, nothing written, if a row would be left. Run again, it changes
 nothing. 200,000 runs to convert took 13 s on an embedded database.
 
-The first message the release or the script stores ends the wait. While none is stored (an instance used
-through the chat alone), an owner who gives their assistant a field of the former form has the next boot
-refused too: run the script again, which makes that field the assistant's message.
+The first message, reported history or context file that the release or the script stores ends the
+wait. While none is stored (an instance used through the chat alone), an owner who gives their assistant
+a field of the former form has the next boot refused too: run the script again, which makes that field
+the assistant's message.
 
 **To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
 that is on fails with `message_required`: its owner writes the message, or turns it off.

@@ -13,15 +13,12 @@ import { continuesRun } from "../lib/run-visibility.ts";
 import { openingAnswer } from "./run-opening.ts";
 import { getRun } from "./state/runs.ts";
 
-/** A run a launch replays: what it was given, and the run it was itself the continuation of, if any. */
 export interface ReplayedRun {
   runId: string;
   message: RecordedMessage | null;
   /** Whether its record says the caller wrote `message` themselves. */
   messageAuthored: boolean;
-  /** `undefined`: it recorded none. */
   reportedHistory: readonly ReportedMessage[] | undefined;
-  /** `undefined`: it recorded none. */
   input: Record<string, unknown> | undefined;
   /** The fields of `input` its record says the caller gave. */
   authoredFields: readonly string[];
@@ -32,13 +29,9 @@ export interface ReplayedRun {
 }
 
 /**
- * Resolve `rerun_from` to what the prior run recorded. Its uploads are recorded as durable
- * `appfile://` files, so the replay never depends on their retention.
- *
- * The new run is given what the prior one was, so the caller must be one who may continue that run
- * (`continuesRun`); any other, another space's included, is answered as for a missing run. The run
- * must also belong to the agent being triggered, whose input schema its input was validated against.
- * A run that opened on an answer is given that answer again.
+ * What the run `rerun_from` names recorded. The new run is given it, so the caller must be one who
+ * may continue that run (`continuesRun`); any other, another space's included, is answered as for a
+ * missing run.
  */
 export async function resolveReplayedRun(
   c: Context<AppEnv>,
@@ -69,8 +62,7 @@ export async function resolveReplayedRun(
   }
   const input = prior.input;
   if (input !== null && (typeof input !== "object" || Array.isArray(input))) {
-    // Defensive: `runs.input` is written from a parsed object, but the column
-    // is untyped jsonb — never replay a malformed snapshot.
+    // The column is untyped `jsonb`.
     throw invalidRequest(`Run '${rerunFrom}' has no replayable input`, "rerun_from");
   }
   const answer = prior.previousRunId === null ? undefined : await openingAnswer(scope, rerunFrom);

@@ -221,11 +221,7 @@ const ASSISTANT_FIELDS = sql`(p.draft_manifest #> '{_meta,dev.appstrate/interact
     OR p.draft_manifest @> '{"input": {"schema": {"properties": {
       "history": {"type": "array", "items": {"properties": {"role": {}, "text": {}}}}}}}}'))`;
 
-/**
- * Over `packages p`, an assistant: once `0081` has run, none of its launches goes without a message.
- * One that declares it already is the script's own work, counted after it, or was written by hand:
- * the build before took any `_meta`.
- */
+/** Over `packages p`, an assistant: it requires a message, or will once `0081` has run. */
 const MESSAGE_REQUIRED = sql`COALESCE(${ASSISTANT_FIELDS} OR p.draft_manifest @>
   '{"_meta": {"dev.appstrate/interaction": {"message": {"required": true}}}}', false)`;
 
@@ -248,14 +244,14 @@ const ASSISTANT_RUNS = sql`(r.of_assistant AND r.message_session_id IS NULL
  * What `scripts/migration/0081-assistant-message.ts` moves, which it imports: while it is `awaited`,
  * the `0081` entry counts exactly the rows the script changes. The schedules and runs of an
  * assistant that may be launched without a message are out of it: what they hold under either name
- * is a parameter its owner named so. Deleted with that entry.
+ * is a parameter its owner named so.
  */
 export const ASSISTANT_MESSAGE = {
   /**
    * Nothing is stored yet where migration `0156` made room. Only this release and the script write
    * there, the script converts all in one transaction, and the platform does not serve while an old
-   * row is left: one value, and every row of the old form is a member's own, which nothing counts
-   * or rewrites. A declared message proves nothing: the build before took one written by hand.
+   * row is left: after one value, every row of the old form is a member's own. A declared message
+   * proves nothing: the build before took one written by hand.
    */
   awaited: sql`(NOT EXISTS (SELECT 1 FROM package_schedules WHERE message IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM runs WHERE message IS NOT NULL
@@ -450,7 +446,6 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
   {
     script: "scripts/migration/0081-assistant-message.ts",
     opens: { migration: "0156" },
-    // The assistants, schedules and runs `0081` changes, while it is awaited (`ASSISTANT_MESSAGE`).
     pending: (database) =>
       count(
         database,

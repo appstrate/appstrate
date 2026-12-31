@@ -321,8 +321,11 @@ async function readAgentTakes(
 const attached = ({ userParts }: RunToolsContext) =>
   userParts.filter((part) => part.type === "file");
 
-const messageOf = (text: string, files: ReturnType<typeof attached>): LaunchMessage => ({
-  text,
+const messageOf = (
+  text: string | undefined,
+  files: ReturnType<typeof attached>,
+): LaunchMessage => ({
+  ...(text !== undefined ? { text } : {}),
   ...(files.length > 0 ? { files: files.map(({ uri }) => uri) } : {}),
 });
 
@@ -335,7 +338,7 @@ const messageOf = (text: string, files: ReturnType<typeof attached>): LaunchMess
 function inlineLaunch(
   ctx: RunToolsContext,
   { manifest: composed, prompt, modelId, generation, connectionOverrides }: InlineComposition,
-  { text, answerTo }: { text: string; answerTo: AnswerTo },
+  { text, answerTo }: { text: string | undefined; answerTo: AnswerTo },
 ): Payload {
   const { inlineRunModel } = ctx;
   const { output, ...manifest } = continuedManifest(composed);
@@ -482,8 +485,9 @@ async function planContinue(
 
   const named = saysSomething(call.connection_overrides) ? call.connection_overrides : undefined;
   const picked = named ? { connection_overrides: named } : {};
+  const theirs = sentText(ctx.userParts);
   // Beside a connection, the user's last message may say nothing else.
-  const message = written ?? (named ? undefined : sentText(ctx.userParts));
+  const message = written ?? (named ? undefined : theirs);
   const answer = saysSomething(call.answer) ? readQuestionReply(call.answer) : undefined;
   if (saysSomething(call.answer) && !answer) {
     return {
@@ -527,12 +531,17 @@ async function planContinue(
       ...(inline ? { recompose: withStartRun } : {}),
     };
   }
-  if (message === undefined && asked) return { refusal: answerRequired(asked) };
-  if (message === undefined) {
+  // Files sent alone are a message. A saved agent's version says below whether it takes them.
+  const filesAlone =
+    theirs === undefined &&
+    attached(ctx).length > 0 &&
+    (!inline || readAgentMessage(inline.manifest)?.attachments === true);
+  if (message === undefined && !filesAlone) {
+    if (asked) return { refusal: answerRequired(asked) };
     return {
       refusal: {
         code: "missing_argument",
-        error: `${named ? "The user's last message may only name the connection" : "The user wrote no text in the message this turn answers"}: write \`message\`.`,
+        error: `${theirs === undefined ? "The user wrote no text in the message this turn answers" : "The user's last message may only name the connection"}: write \`message\`.`,
         arguments: ["message"],
       },
     };

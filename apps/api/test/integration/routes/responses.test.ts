@@ -192,6 +192,24 @@ describe("the Responses API", () => {
       });
     });
 
+    it("comes with what was said before it, beside a parameter called `history`", async () => {
+      const agent = await seedServedAgent(api.ctx, "archivist", {
+        fields: { history: { type: "array", items: TEXT, default: ["a parameter"] } },
+        message: {},
+      });
+      const earlier = [said("user", "Which city?"), said("assistant", "Lyon.")];
+      const task = await asked(agent, [...earlier, said("user", "And its river?")]);
+      const [parameters, reported] = task.split("## Reported History") as [string, string];
+      shows(parameters, '`["a parameter"]`');
+      expect(parameters).not.toContain("Which city?");
+      for (const { content } of earlier) shows(reported, content);
+      expect(await onlyRun()).toMatchObject({
+        message: { text: "And its river?", files: [] },
+        input: { history: ["a parameter"] },
+        reportedHistory: earlier,
+      });
+    });
+
     it.each<[string, string, object, string]>([
       [
         "some, the others at their default",

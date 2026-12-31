@@ -784,14 +784,11 @@ export interface CreateRunParams {
   packageId: string;
   actor: Actor | null;
   message?: RecordedMessage | null;
-  /** The person wrote `message` themselves (`runs.message_authored`); null without one. */
   messageAuthored?: boolean | null;
-  /** What the application that launches the run says was said before (`runs.reported_history`). */
   reportedHistory?: readonly ReportedMessage[] | null;
   input: Record<string, unknown> | null;
   /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
   authoredFields?: string[] | null;
-  /** The addresses of the files an inline run is given for context (`runs.context_files`). */
   contextFiles?: readonly string[] | null;
   /**
    * Existing durable files referenced by the run input, locked, revalidated in

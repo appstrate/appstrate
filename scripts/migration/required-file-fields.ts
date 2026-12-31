@@ -2,23 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Lists what a launch without its required file reaches in one database: the agents whose draft or a
- * published version requires a file field, the schedules on them, and the runs of the last 90 days
- * that began without the file, by agent and by door. From this release each of those launches is
- * refused, where the release before started the agent on nothing. To run before the upgrade, with
- * this release's image, on the database as the release before left it.
+ * Lists what a launch without its required file, refused from this release on, reaches in one
+ * database: the agents whose draft or a published version requires a file field, the schedules on
+ * them, and the runs of the last 90 days that began without the file, by agent and by door. To run
+ * before the upgrade, with this release's image, on the database as the release before left it.
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/required-file-fields.ts
  *
- * It only reads, which the read-only transaction holds it to, so the app may be serving. It prints
- * identifiers, names of fields and counts, never a value a run or a schedule was given.
+ * It only reads, so the app may be serving. It prints identifiers, names of fields and counts,
+ * never a value a run or a schedule was given.
  *
  * - A run is judged on the definition it names: a draft may have changed since, a version cannot.
  * - A run that continues another is not counted: it needs no file.
- * - A run whose definition is gone is counted apart: nothing says what it asked for.
- * - The door is what the run records: a schedule, a remote run (the command line running the agent
- *   itself), a tool call of a chat or of an agent, a message of a conversation, an API key, else a
- *   person (the dashboard, the command line, an MCP client).
+ * - A run whose definition is gone is counted apart.
+ * - The door is what the run records: `remote run` is the command line running the agent itself,
+ *   `person` the dashboard, the command line or an MCP client.
  *
  * Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  */

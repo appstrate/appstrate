@@ -253,7 +253,7 @@ export const NOTHING_WITHHELD: TranscriptWithheld = new Set();
  *   skills and integrations catalogs, deliverables, output format and schema);
  * - `user` (the task): this run's data (the input with its editor-imposed values, files,
  *   checkpoint, pinned slots, memory, reported history, message), then the agent's `prompt.md`
- *   template, unless the conversation it continues holds it.
+ *   template, unless the exchange it continues holds it.
  *
  * Both are the agent's content. On a registered agent's run a reader without `agents:read` in the
  * run's space gets neither, not even what `runs.input` and `runs.message` serve them of their own
@@ -406,7 +406,6 @@ export async function listTranscriptEntries(
 
 const roleOf = sql<string | null>`(${transcriptEntries.entry} ->> 'role')`;
 const noQuestion = sql<RecordedMessage | null>`NULL::jsonb`;
-/** The message of the entry's run, when the entry is its task message. */
 const askedOfRun = sql<RecordedMessage | null>`CASE WHEN ${roleOf} = 'user' THEN (
   SELECT launched.message FROM ${runs} launched WHERE launched.id = ${transcriptEntries.runId}
 ) END`;

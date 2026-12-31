@@ -222,16 +222,15 @@ const INLINE_ARGUMENTS: Record<InlineArgument, ArgumentText> = {
   context_files:
     "kind:inline ONLY. `appfile://` URIs only (an `upload://` one goes in `message.files` or " +
     "a declared file field of `input`) — typically straight from a previous run's " +
-    "`files` result — mounted read-only into this run's `files/` directory and " +
-    "listed in its prompt. This is how you chain runs: to give a run the output of " +
+    "`files` result — given to this run read-only and listed in its prompt. The manifest " +
+    "declares nothing for them. This is how you chain runs: to give a run the output of " +
     "earlier runs, pass their `appfile://` URIs here VERBATIM. Never copy a previous " +
     "run's content into `prompt`: re-typing it costs tokens twice, and every URL, figure " +
-    "and date you retype is one you can get wrong — the file itself cannot be. No " +
-    "manifest change is needed; the platform declares the input field for you. Naming a " +
-    "URI in `prompt` mounts nothing: a prompt naming a file the input does not mount is " +
-    "refused (400). For " +
-    "kind:agent this argument is rejected — a published agent's input schema is a " +
-    "versioned contract, so pass the URI in `message.files` or one of its declared file fields.",
+    "and date you retype is one you can get wrong — the file itself cannot be. Naming a " +
+    "URI in `prompt` gives the run nothing: the call is refused (400) unless that file is " +
+    "also here, in `message.files`, in a file field of `input` or in the run it continues. For " +
+    "kind:agent this argument is rejected: pass the URI in `message.files` or one of its " +
+    "declared file fields.",
 };
 
 function serverArguments({

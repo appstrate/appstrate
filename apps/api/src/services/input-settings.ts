@@ -2,8 +2,7 @@
 
 /**
  * The stored input values of an agent and its locks (`input_settings`): what a settings door may
- * write, and whether a launch can be valid over them. A launch resolves through them in
- * `request-resolution.ts`.
+ * write, and whether a launch can be valid over them.
  */
 
 import {
@@ -17,17 +16,12 @@ import { ApiError, validationFailed } from "../lib/errors.ts";
 import { validateAgainstSchema, validateInput } from "./schema.ts";
 
 /**
- * Stored input values as a settings door writes them, at either level: the WHOLE
- * document (at the organization's, the result of the field-level merge of `PATCH …/settings`), pruned to the properties `schema` declares, then validated as a partial layer.
+ * The whole document a settings door stores, at either level (the organization's once its patch is
+ * merged): pruned to the properties `schema` declares, then validated as a partial layer.
  *
- * Pruning, not refusing: the editor form only renders declared properties, so a key naming none is
- * invisible and un-removable there, and the launch form would seed it as caller input on every
- * run. This is not the silent drop of a caller value `assertFieldsUnlocked` refuses: the editor
- * replaces the whole document, and a key matching no property has nothing to resolve into.
- * Pruning BEFORE validation also keeps an `additionalProperties: false` schema saveable.
- *
- * Validated with `required` dropped: a required field left empty is legitimately asked at launch,
- * while a wrong-typed value is refused here rather than at every run.
+ * Pruned, not refused: the editor renders declared properties alone, so nobody could see or remove
+ * another key there. Pruned first, so that an `additionalProperties: false` schema can be saved.
+ * Validated without `required`: a field left empty is asked at launch, a wrong type refused here.
  */
 export function storedInputValues(
   schema: JSONSchemaObject,
@@ -81,17 +75,11 @@ export function imposedInputFits(
 }
 
 /**
- * Write-time guard: a required field may not be locked with no value behind it.
- *
- * Locking a field removes it from the launch form, so a required field locked
- * with neither an author `default` nor an editor value is unsatisfiable AND
- * invisible — every run of the agent would fail schema validation and no user
- * could see why. Refuse the configuration instead of shipping the dead end.
+ * Refuses a required field locked with neither an author `default` nor an editor value: absent from
+ * the launch form, it would fail every run of the agent, and no user could see why.
  *
  * A file field needs a file behind it, as a launch does; the schema of any other says whether `""` or
  * `null` is a value. The whole document is judged, so a lock stored before is refused with the rest.
- *
- * Throws `ApiError(400, "locked_required_field_empty")`.
  */
 export function assertLockedFieldsSatisfiable(
   schema: JSONSchemaObject,

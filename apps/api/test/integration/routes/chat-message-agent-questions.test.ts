@@ -899,6 +899,33 @@ describe("a question of an agent the assistant launched", () => {
       expect(textOf(assistant.at(-1)!.messages.at(-1))).toContain("attached_file_not_sent");
     });
 
+    it("is given a file sent alone, when it takes files, and asked for `answer` otherwise", async () => {
+      const lone = { name: "relevé.txt", text: "x" };
+      const { assistant, agent } = converse(
+        [PERIOD],
+        start("user", { name: "lecteur" }),
+        goOn({ agent: "lecteur" }),
+        start("user", { name: "muet", message: undefined }),
+        goOn({ agent: "muet" }),
+      );
+      agentId = await seedServedAgent(ctx, "lecteur", { ...ASKS, message: { attachments: true } });
+      await chat.say(id, "fais le bilan");
+      await chat.open(id, { message: (await fileMessage(ctx, "", lone)).message });
+      const [run, answering] = await launched();
+      expect(answering).toMatchObject({
+        previousRunId: run!.id,
+        status: "success",
+        message: { text: "", files: [{ name: "relevé.txt" }] },
+      });
+      expect(textOf(agent.at(-1)!.messages.at(-1))).toContain("relevé.txt");
+
+      agentId = await seedServedAgent(ctx, "muet", { ...ASKS, message: null });
+      await chat.say(id, "et le muet");
+      await chat.open(id, { message: (await fileMessage(ctx, "", lone)).message });
+      expect(textOf(assistant.at(-1)!.messages.at(-1))).toContain('"arguments":["answer"]');
+      expect(await launched()).toHaveLength(1);
+    });
+
     it("shows the agent's next question all the same, when the user must also be told of a file", async () => {
       const { run } = await asked([PERIOD]);
       const assistant: ModelRequest[] = [];

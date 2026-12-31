@@ -6,32 +6,28 @@
  * `message` and `history`, for its own place. For an instance that ran a build of `main` between two
  * releases: a release creates an assistant in the form this script gives it. Run after `0080` with
  * the app STOPPED (a run it executes meanwhile would be rewritten under it) and before the platform
- * serves: it refuses to boot while a row is left (the `0081` entry of `PENDING_DATA_SCRIPTS`,
- * `apps/api/src/lib/boot-guards/pending-data-scripts.ts`). Rollback: scripts/migration/README.md,
- * "0081".
+ * serves: it refuses to boot while a row is left (the `0081` entry of `PENDING_DATA_SCRIPTS`).
+ * Rollback: scripts/migration/README.md, "0081".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0081-assistant-message.ts [--apply]
  *
- * - The definition (`packages.draft_manifest`, its only copy: an assistant has no version) loses the
- *   two fields, and its whole `input` when it held nothing else, and declares a required message
- *   with attachments. `lock_version` is incremented, so an editor tab opened before is refused its
- *   save. The values and locks stored for the two fields go, as the next save would prune them.
+ * - The definition (`packages.draft_manifest`, its only copy) loses the two fields, and its whole
+ *   `input` when it held nothing else, and declares a required message with attachments. An editor
+ *   tab opened before is refused its save. The values and locks stored for the two fields go.
  * - A schedule's text becomes its message, word for word. One that gives no text is given the value
  *   stored for the field, which each of its runs was sent. What else its input holds stays there, a
- *   `history` included: each run shows it to the model as before. One left without a message stays
- *   on or off and is listed: while on, each of its runs fails with `message_required`.
+ *   `history` included. One left without a message stays on or off and is listed: while on, each of
+ *   its runs fails with `message_required`.
  * - A run's text becomes its message, `message_authored` when its record says the person gave that
  *   field, and its history its `reported_history`. A deleted assistant's too: its runs are read.
- * - A blank text is no message. A history moves whole or not at all: with one line whose role is
- *   neither `user` nor `assistant`, that lacks its role or its text, or that holds anything else, it
- *   stays in the input, every line as it was, and is counted.
+ * - A blank text is no message. A history that holds a line other than
+ *   `{ role: user or assistant, text }` stays whole in the input, and is counted.
  *
  * An assistant whose owner removed or changed both fields takes no message: it is counted and left,
  * with its schedules and runs. No other agent is touched, nor any of its versions, schedules or runs.
  *
- * Once a message is stored where this release keeps one, the conversion is behind the instance
- * (`ASSISTANT_MESSAGE.awaited`): a row of the old form is then a member's own, and the script says so
- * and writes nothing. A second `--apply` ends there too, or finds nothing to change.
+ * Once anything is stored where this release keeps what a run is told, a row of the old form is a
+ * member's own (`ASSISTANT_MESSAGE.awaited`): the script says so and writes nothing.
  *
  * One transaction, whose statements bring no text into this process: it exits 1, nothing written,
  * if a row would be left. Dry run by default (rolled back); `--apply` commits. Targets

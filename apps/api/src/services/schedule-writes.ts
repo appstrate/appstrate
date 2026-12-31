@@ -248,7 +248,6 @@ async function resolveScheduleActor(
   return { type: "end_user", id: selected.endUserId! };
 }
 
-/** What each fire says to the agent. */
 const messageSchema = z
   .strictObject({
     text: z.string().overwrite(toPgSafe),

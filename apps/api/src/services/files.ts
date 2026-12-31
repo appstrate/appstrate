@@ -1609,8 +1609,8 @@ export interface ListFilesFilters {
  * `runs:read` governs the run resources, not their files. A caller who does not read the run is
  * listed nothing of it, inputs, launch uploads and outputs alike; for a reader each input resolves
  * in its own space under the rule of every read by id (`resolveFilesAcrossSpaces`), so whoever may
- * read it there sees it and nobody else does. A reader of the run from whom its message is withheld
- * is not listed the files of that message.
+ * read it there sees it and nobody else does. The files of a message withheld from the reader are
+ * left out.
  *
  * A run is looked up in the listed spaces only, so one of another org or of a space outside the
  * list resolves to nothing and its input refs never widen the result.

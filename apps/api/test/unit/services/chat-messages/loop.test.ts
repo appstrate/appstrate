@@ -3751,7 +3751,27 @@ describe("the run tools of a turn", () => {
       },
       { error: expect.stringContaining("no launch can give it") },
     ],
-    ["a file with no text", "missing_argument", {}, { text: "", files: [fileOf("pdf")] }],
+    [
+      "a file alone, for an agent that takes a text only",
+      "attached_file_not_sent",
+      {},
+      { text: "", files: [fileOf("pdf")] },
+      { ...withStartRun, error: expect.stringContaining("write in `message`") },
+    ],
+    [
+      "a file alone, for an agent that takes no message",
+      "agent_takes_no_message",
+      {},
+      { text: "", files: [fileOf("pdf")], detail: agentTaking({}, undefined, null) },
+      withStartRun,
+    ],
+    [
+      "a file whose text may only name a connection",
+      "missing_argument",
+      { connection_overrides: { "@acme/gmail": ["conn_2"] } },
+      { text: "With my other account", files: [fileOf("pdf")], detail: takingFiles },
+      { error: "The user's last message may only name the connection: write `message`." },
+    ],
     ["a turn the end of a run opened", "missing_argument", {}, { wokenBy: "A run ended." }],
     [
       "a turn a new connection opened",
@@ -3902,6 +3922,32 @@ describe("the run tools of a turn", () => {
       30_000,
     );
 
+    it("is given a file sent alone when its message takes files, else asks for a text", async () => {
+      const going = (message: object | undefined) => {
+        const _meta = { "dev.appstrate/interaction": { message } };
+        return turnOf([toReleve()], {
+          runs: [inlineRun({ manifest: { ...composed, _meta } })],
+          text: "",
+          files: [fileOf("pdf")],
+        });
+      };
+      const { launches } = await going({ attachments: true });
+      expect(launches.map(({ body }) => body)).toEqual([
+        expect.objectContaining({
+          prompt: "Read the statement.",
+          message: { files: ["appfile://file_live_pdf"] },
+        }),
+      ]);
+      for (const message of [{}, undefined]) {
+        const refused = await going(message);
+        expect(refused.launches).toEqual([]);
+        expect(refused.results[0]).toMatchObject({
+          code: "missing_argument",
+          error: "The user wrote no text in the message this turn answers: write `message`.",
+        });
+      }
+    }, 30_000);
+
     it("runs on the model the user chose for inline runs, over the one it ran on", async () => {
       const { launches } = await turnOf([toReleve()], {
         runs: [inlineRun()],
@@ -4049,6 +4095,19 @@ describe("the run tools of a turn", () => {
       },
       30_000,
     );
+
+    it("are a message by themselves, with the connection the model picks for it", async () => {
+      const connection_overrides = { "@acme/gmail": ["conn_2"] };
+      const message = { files: [uris[0]] };
+      const { launches } = await turnOf(
+        [toBrand, ["continue_run", { agent: "brand", answer_to: "you", connection_overrides }]],
+        { runs: [run("run_1")], text: " ", files: [pdf], detail: takingFiles },
+      );
+      expect(launches.map(({ body }) => body)).toEqual([
+        { message, previous_response_id: "run_1" },
+        { message, connection_overrides, previous_response_id: "run_new_1" },
+      ]);
+    }, 30_000);
 
     describe("before an agent whose message is a text only, whatever its input takes", () => {
       const textOnly = agentTaking({ doc });

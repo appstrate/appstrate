@@ -140,19 +140,13 @@ export interface RunWireDto {
   scheduleId: string | null;
   status: _RunStatus;
   input: unknown;
-  /**
-   * What was said to the agent, as sent; for a message of a chat conversation, what its author wrote.
-   * Null without one, and when the caller may not read it (`message_withheld`).
-   */
+  /** What was said to the agent; null without a message, or when it is withheld from the caller. */
   message: RecordedMessage | null;
-  /** Part of what was said to the agent is withheld: `message`, or `reported_history`, even beside a `message` served. */
+  /** `message` is withheld, or `reported_history` is, even beside a `message` that is served. */
   message_withheld: boolean;
-  /** The exchange that the calling application says came before `message`; null for none, and for who may not read it. */
+  /** What the calling application says was said before; null for none, and when it is withheld. */
   reported_history: ReportedMessage[] | null;
-  /**
-   * The `appfile://` addresses of the files an inline run was given for context, beside its message
-   * and its input. `null`: none, or the caller may not read them.
-   */
+  /** The addresses of the files an inline run was given for context; null for none, or withheld. */
   context_files: string[] | null;
   /**
    * The tools the calling application declared at launch and executes itself; null when it declared
@@ -335,9 +329,9 @@ export type EnrichedRun = RunWireDto & {
   unread: boolean;
   /**
    * Per-run file counts, always present on enriched list rows. `input` is
-   * the number of distinct stored files the run was given, in its input or
-   * with a message the caller may read (none for a chat message, whose files
-   * are its conversation's); `output` is the number of files it produced.
+   * the number of distinct stored files the run was given, but for those of a
+   * withheld message, and none for a chat message, whose files are its
+   * conversation's; `output` is the number of files it produced.
    */
   file_counts: { input: number; output: number };
   /** `origin_run_id`'s run; null without one, and when the caller may not read that run. */
