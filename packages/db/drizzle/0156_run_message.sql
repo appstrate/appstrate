@@ -6,9 +6,9 @@
 -- of its runs is given (`package_schedules.message`). A message of the assistant's chat is its
 -- transcript entry: the first CHECK keeps a copy off its run.
 -- Every existing row keeps NULL, which is what a run and a schedule without a message store.
--- LOCK AND COST. ACCESS EXCLUSIVE on `runs` and `package_schedules` until commit, so their reads and
--- writes wait; the application is stopped, since `0155` renames a column it reads. No row is rewritten.
--- `runs` is scanned once, for both CHECKs, which every row there passes: the columns are new.
+-- LOCK AND COST. ACCESS EXCLUSIVE on `runs` and `package_schedules` until commit, the application
+-- stopped: `0155` renames a column the earlier build reads, and this one drops `message_field`, which a
+-- build of `main` reads. No row is rewritten. `runs` is scanned once, for both CHECKs, on new columns.
 ALTER TABLE "runs"
 	DROP COLUMN "message_field",
 	ADD COLUMN "message" jsonb,

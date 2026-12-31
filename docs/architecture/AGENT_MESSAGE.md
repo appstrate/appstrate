@@ -53,11 +53,11 @@ How they are written for the model is in [RUN_TREES.md](./RUN_TREES.md#what-its-
 The run it continues says what the launch is, never its caller (`resolveRequest`,
 `services/request-resolution.ts`):
 
-| The launch                                                                        | Message                             | Parameters                             |
-| --------------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------- |
-| A new request: it continues no run, or one that waits for nothing                 | Required when the agent says so     | Resolved in full, and judged           |
-| An answer: a reply to a question, a message to a run that asked, results of calls | Optional                            | None: an `input` is refused            |
-| A re-run (`rerun_from`)                                                           | The replayed run's, or the one sent | The same, resolved under today's locks |
+| The launch                                                                        | Message                             | Parameters                                       |
+| --------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------ |
+| A new request: it continues no run, or one that waits for nothing                 | Required when the agent says so     | Resolved in full, and judged                     |
+| An answer: a reply to a question, a message to a run that asked, results of calls | Optional                            | None: an `input` is refused                      |
+| A re-run (`rerun_from`)                                                           | The replayed run's, or the one sent | The same; for a new request, under today's locks |
 
 **A required file field needs a file like any parameter needs its value**: one at least, a list
 included, and never an attachment of the message. A launch that continues a run is the exception, a new

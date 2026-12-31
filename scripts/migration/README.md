@@ -1010,16 +1010,18 @@ a field of the former form has the next boot refused too: run the script again, 
 the assistant's message.
 
 **To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
-that is on fails with `message_required`: its owner writes the message, or turns it off.
+that is on fails with `message_required`: its owner writes the message, or turns it off. An inline run
+that waits for an answer, and whose manifest names `message_field`, can no longer be answered
+(`400 invalid_inline_manifest`): its person cancels it, and launches it again without that member.
 
 Rollback: restore the `pg_dump`. An older build reads none of the columns the script writes.
 
 ## Before the upgrade: what a required file will refuse
 
 The release refuses a launch that leaves a required file field without a file, where
-`v1.0.0-beta.77` started the agent without it (#2964). This query only reads: run it on the database of
-`v1.0.0-beta.77`, before any migration, while the app serves (an embedded database is the exception:
-[stop the platform](#embedded-database-tier-0-no-database_url)).
+`v1.0.0-beta.77` started the agent without it (#2964). This query is for PostgreSQL and only reads: run
+it on the database of `v1.0.0-beta.77`, before any migration, while the app serves. An instance on an
+embedded database skips it: a refused launch names the file it lacks.
 
 ```sql
 WITH definition AS (
@@ -1042,8 +1044,8 @@ WITH definition AS (
 )
 SELECT f.org_id, CASE WHEN f.ephemeral THEN 'inline runs' ELSE f.id END AS agent, f.version,
   array_agg(DISTINCT f.name) AS required_files,
-  array_agg(DISTINCT s.id) FILTER (WHERE s.enabled) AS schedules_on,
-  array_agg(DISTINCT s.id) FILTER (WHERE NOT s.enabled) AS schedules_off,
+  array_agg(DISTINCT concat_ws(' ', s.id, COALESCE(NULLIF(s.version_override, ''), 'latest'),
+    CASE WHEN s.enabled THEN 'on' ELSE 'off' END)) FILTER (WHERE s.id IS NOT NULL) AS schedules,
   count(DISTINCT r.id) AS runs_without_a_file
 FROM file_field f
 LEFT JOIN package_schedules s ON s.package_id = f.id
@@ -1055,13 +1057,13 @@ LEFT JOIN runs r ON r.package_id = f.id AND r.version_ref = f.version
 GROUP BY 1, 2, 3 ORDER BY runs_without_a_file DESC, agent, version;
 ```
 
-One row per definition, the draft or a published version, that requires a file:
+One row per draft or published version that requires a file, one per organization for its inline runs:
 
 - `runs_without_a_file` counts its runs of the last 90 days that began without one: the launches the
   release refuses. A run of a draft is judged on the draft as it is today; a run whose definition is
   gone (a deleted agent or version, an inline run past its retention) is not counted.
-- The schedules are the agent's, whatever version each runs. A schedule cannot give a file: its runs
-  will fail with the reason, and it stays on.
+- `schedules` are the agent's, each with the version it names, or `latest`, the last published, if none.
+  Those that run the row's version will fail with the reason, and stay on: they cannot give a file.
 
 Tell the owner of each agent listed. They publish a version where the field is optional when the agent
 can work without it, or their callers send the file.

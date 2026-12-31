@@ -348,7 +348,11 @@ export async function resolveRequest(
   const inputSchema = agent.manifest.input?.schema;
   const overlay: InputOverlay = { origin: "input", values: input };
   const parameters: ResolvedParameters = answers
-    ? { input: {}, authoredFields: [] }
+    ? // An answer brings none; launched again, it brings those its record holds, as they are.
+      {
+        input: replayed?.input ?? {},
+        authoredFields: [...(replayed?.authoredFields ?? [])],
+      }
     : resolveParameters({ ...layers, inputSchema, overlay, replayed, continuesRun });
   if (parameters.errors) throw validationFailed(inputFieldErrors(parameters.errors));
 
