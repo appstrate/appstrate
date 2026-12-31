@@ -22,6 +22,7 @@
  *   ... --report-only                                        # Print the verdict, always exit 0
  *                                                            # (`bun run release:breaking`, CI)
  */
+import "./lib/placeholder-secrets.ts";
 import { resolve } from "node:path";
 import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
 import { collectModuleOpenApi, stripModuleContributions } from "./lib/module-openapi.ts";

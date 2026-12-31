@@ -33,6 +33,7 @@ on:
       - "packages/afps-shared/src/**"
       - "scripts/export-openapi.ts"
       - "scripts/lib/module-openapi.ts"
+      - "scripts/lib/placeholder-secrets.ts"
       - ".github/workflows/docs-site.yml"
   push:
     branches: [main]

@@ -15,6 +15,7 @@
  *   bun scripts/generate-resource-reads.ts          # write the file
  *   bun scripts/generate-resource-reads.ts --check  # CI gate: fail if stale or a check fails
  */
+import "./lib/placeholder-secrets.ts";
 import { resolve } from "node:path";
 import { RESOURCE_TYPES, type ResourceType } from "../packages/shared-types/src/realtime-events.ts";
 import {
