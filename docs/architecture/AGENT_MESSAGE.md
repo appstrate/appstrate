@@ -79,8 +79,11 @@ only tells it what it cannot send.
   from the dashboard by the person the run acts for, or not. A re-run that sends no message keeps it, for
   the same person only.
 - **`context_files` is read with the whole of the parameters**: an inline run's reader reads both.
-- **The rule covers all that is drawn from a message**: its text, its files, a title made from it, the
-  history reported with it.
+- **The rule covers all that is drawn from a message**: its text, its files, a title made from it.
+- **The history an application reported is read with the agent alone**: who runs again with a message of
+  their own reads that message, and is told that something else is withheld.
+- **`message_withheld` says that part of what was said to the agent is withheld**, the message or the
+  history.
 - `readRunMessage` (`services/state/run-messages.ts`) is the one reader of a run's message, and
   `readableInput` (`services/state/runs.ts`) that of its parameters. The rights behind both are in
   [RBAC_PERMISSIONS_SPEC.md, §3.3](./RBAC_PERMISSIONS_SPEC.md#33-space-roles).

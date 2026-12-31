@@ -2141,7 +2141,7 @@ export const schemas = {
       message_withheld: {
         type: "boolean",
         description:
-          "Whether this run was given a message, or without one a history (`reported_history`), that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run.",
+          "Whether part of what was said to the agent is withheld from the caller: the message, with the names of its files, or the history reported before it (`reported_history`). On a registered agent's run, a caller without `agents:read` reads the message they wrote themselves, from the dashboard, and is only told of one that a schedule, an application or another agent wrote. They are only told of the history too, even beside a message they read. Always false on an inline run.",
       },
       reported_history: {
         type: ["array", "null"],

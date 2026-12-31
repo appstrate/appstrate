@@ -11611,7 +11611,7 @@ export interface components {
                     size: number;
                 }[];
             } | null;
-            /** @description Whether this run was given a message, or without one a history (`reported_history`), that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run. */
+            /** @description Whether part of what was said to the agent is withheld from the caller: the message, with the names of its files, or the history reported before it (`reported_history`). On a registered agent's run, a caller without `agents:read` reads the message they wrote themselves, from the dashboard, and is only told of one that a schedule, an application or another agent wrote. They are only told of the history too, even beside a message they read. Always false on an inline run. */
             message_withheld: boolean;
             /** @description The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`. */
             reported_history: {
@@ -11955,7 +11955,7 @@ export interface components {
                     size: number;
                 }[];
             } | null;
-            /** @description Whether this run was given a message, or without one a history (`reported_history`), that the caller may not read. On a registered agent's run, a caller without `agents:read` reads the one they wrote themselves, from the dashboard, and is only told of the one a schedule, an application or another agent wrote. The names of its files are withheld with it. Always false on an inline run. */
+            /** @description Whether part of what was said to the agent is withheld from the caller: the message, with the names of its files, or the history reported before it (`reported_history`). On a registered agent's run, a caller without `agents:read` reads the message they wrote themselves, from the dashboard, and is only told of one that a schedule, an application or another agent wrote. They are only told of the history too, even beside a message they read. Always false on an inline run. */
             message_withheld?: boolean;
             /** @description The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`. */
             reported_history?: {
@@ -19686,7 +19686,7 @@ export interface operations {
             query?: {
                 /** @description Filter by file purpose. */
                 purpose?: "user_upload" | "agent_output";
-                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when the run says `message_withheld`), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
+                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
                 runId?: string;
                 /** @description Filter to files produced by this agent package. */
                 packageId?: string;
@@ -33941,7 +33941,7 @@ export interface operations {
             query?: {
                 /** @description Filter by file purpose. */
                 purpose?: "user_upload" | "agent_output";
-                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when the run says `message_withheld`), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
+                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
                 runId?: string;
                 /** @description Filter to files produced by this agent package. */
                 packageId?: string;

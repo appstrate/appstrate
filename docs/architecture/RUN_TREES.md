@@ -681,8 +681,8 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   (`assertSameRequest`), when its answer started a run that did not succeed and that nothing continues
   (`AnswerDoor.resends`). Two requests are the same when they give the same results, the same answer,
   the same message and the same parameters, whatever the options. A file is compared by its name and its
-  content (`files.sha256`), since one sent again is stored under another address. Any other is refused
-  (`409 run_already_answered`): a failure takes nothing of the first one back.
+  address. Any other is refused (`409 run_already_answered`): a failure takes nothing of the first one
+  back.
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
   it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
   good: once the message that answered is taken back, or deleted with its conversation, the run waits

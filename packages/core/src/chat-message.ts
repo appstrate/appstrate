@@ -17,7 +17,7 @@ export const agentPromptDataSchema = clientAgentPromptDataSchema.extend({
   text: z.string().optional(),
 });
 
-/** Of one message, each of them stored. The platform bounds the size of its text (`message_too_large`). */
+/** Of one message. The platform bounds the size of its text (`message_too_large`). */
 const MAX_PARTS = 200;
 
 /** The `metadata.appstrate` a user message may carry. */

@@ -322,8 +322,16 @@ describe("the readers of the message of a run", () => {
   it("are given the history an application reported only when they read the agent", async () => {
     const { id } = await launch(authHeaders(runner), { message: WORDS });
     await db.update(runs).set({ reportedHistory: HISTORY }).where(eq(runs.id, id));
-    expect(await seen(runner, id)).toMatchObject({ message: WORDS, reported_history: null });
-    expect(await seen(owner, id)).toMatchObject({ message: WORDS, reported_history: HISTORY });
+    expect(await seen(runner, id)).toMatchObject({
+      message: WORDS,
+      message_withheld: true,
+      reported_history: null,
+    });
+    expect(await seen(owner, id)).toMatchObject({
+      message: WORDS,
+      message_withheld: false,
+      reported_history: HISTORY,
+    });
   });
 
   it("are told of a history reported without a message", async () => {
@@ -402,18 +410,23 @@ describe("the readers of the message of a run", () => {
       const { id } = await launch(await keyOf(runner, LAUNCHES), { message: WORDS });
       await db.update(runs).set({ reportedHistory: HISTORY }).where(eq(runs.id, id));
       const own = { text: "My own words", files: [] };
+      const withheld = { message_withheld: true, reported_history: null };
       for (const [body, message] of [
         [{}, null],
         [{ message: own }, own],
       ] as const) {
         const run = await again(id, authHeaders(runner), body);
-        expect(run).toMatchObject({ message, reported_history: null });
-        expect(await seen(runner, run.id)).toMatchObject({ message, reported_history: null });
+        expect(run).toMatchObject({ message, ...withheld });
+        expect(await seen(runner, run.id)).toMatchObject({ message, ...withheld });
         expect(await seen(owner, run.id)).toMatchObject({
           message: message ?? WORDS,
+          message_withheld: false,
           reported_history: HISTORY,
         });
       }
+      // The files of the message they wrote stay theirs.
+      const files = await again(id, authHeaders(runner), await written());
+      expect(await seen(runner, files.id)).toEqual({ ...WHOLE, ...withheld });
     });
   });
 });

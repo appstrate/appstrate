@@ -12,7 +12,7 @@ import { Hono } from "hono";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import { platformToolName } from "@appstrate/core/integration";
 import type { AppstrateModule } from "@appstrate/core/module";
-import { files, runs, transcriptEntries } from "@appstrate/db/schema";
+import { runs, transcriptEntries } from "@appstrate/db/schema";
 import { requireAgent } from "../../../src/middleware/guards.ts";
 import { requirePermission } from "../../../src/middleware/require-permission.ts";
 import { SCOPED_PACKAGE_ROUTE } from "../../../src/routes/scoped-package-route.ts";
@@ -482,17 +482,14 @@ describe("client tools", () => {
     }
   });
 
-  it("takes an answer sent again after a failure, its files by name and content", async () => {
+  it("takes an answer sent again after a failure, its files the same by name and address", async () => {
     const { agent, id } = await asks("asker", true);
-    const upload = (name = "map.txt", text = "France") => seedUpload(ctx, { name, text });
-    const send = async (
-      { text = "This country", files: uris = [] }: { text?: string; files?: string[] },
-      output = PAINTED.output,
-    ) =>
+    const upload = () => seedUpload(ctx, { name: "map.txt", text: "France" });
+    const send = (files: string[]) =>
       launch(
         {
-          body: { previous_response_id: id, message: { text, files: uris } },
-          results: [{ ...PAINTED, output }],
+          body: { previous_response_id: id, message: { text: "This country", files } },
+          results: [PAINTED],
         },
         agent,
       );
@@ -501,31 +498,17 @@ describe("client tools", () => {
       expect(res.status, await res.clone().text()).toBe(201);
       const run = await runEnded(((await res.json()) as { id: string }).id);
       expect(run.status).toBe("failed");
-      return run.id;
+      return run;
     };
-    const first = await fails(await send({ files: [await upload()] }));
-    const another = [
-      await send({ files: [await upload("map.txt", "Spain")] }),
-      await send({ files: [await upload("plan.txt")] }),
-      await send({ files: [await upload(), await upload()] }),
-      await send({}),
-      await send({ text: "That country", files: [await upload()] }),
-      await send({ files: [await upload()] }, "Red."),
-    ];
-    for (const res of another) {
-      expect(await refusal(res)).toMatchObject({
+    const first = await fails(await send([await upload()]));
+    const { uri } = first.message!.files[0]!;
+    for (const others of [[], [await upload()], [uri, await upload()]]) {
+      expect(await refusal(await send(others))).toMatchObject({
         status: 409,
-        body: { code: "run_already_answered", answered_by_run_id: first },
+        body: { code: "run_already_answered", answered_by_run_id: first.id },
       });
     }
-    // An upload sent again is another one, stored under another address.
-    await fails(await send({ files: [await upload()] }));
-    // What the first one held is not known any more: nothing says that it is the same.
-    await db.delete(files).where(eq(files.runId, first));
-    expect(await refusal(await send({ files: [await upload()] }))).toMatchObject({
-      status: 409,
-      body: { code: "run_already_answered" },
-    });
+    expect((await fails(await send([uri]))).message).toEqual(first.message);
   });
 
   it("gives the tools to no child run", async () => {

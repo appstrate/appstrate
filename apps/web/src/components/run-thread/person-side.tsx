@@ -69,7 +69,16 @@ export function PersonSide({
         </UserBubble>
       )}
       {run.message_withheld && (
-        <Note>{roleRefusalText(t, "agents:run.thread.messageNoAccess", refusal)}</Note>
+        <Note>
+          {roleRefusalText(
+            t,
+            // Beside a message that is read, what is withheld is the history before it.
+            run.message
+              ? "agents:run.thread.reportedNoAccess"
+              : "agents:run.thread.messageNoAccess",
+            refusal,
+          )}
+        </Note>
       )}
     </>
   );

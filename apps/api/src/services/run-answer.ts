@@ -24,18 +24,16 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { RecordedMessage } from "@appstrate/core/agent-message";
-import { fileUri, parseFileUri } from "@appstrate/core/file-uri";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
-import { files, runs } from "@appstrate/db/schema";
+import { runs } from "@appstrate/db/schema";
 import { actorFilter, actorFromIds, actorOwns, type Actor } from "../lib/actor.ts";
 import { runNamed, type DbOrTx, type Tx } from "../lib/db-helpers.ts";
 import { ApiError, conflict, notFound } from "../lib/errors.ts";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
-import type { PendingUploadMaterialization } from "./files.ts";
 import { openingResponses, recordedOutcome } from "./run-opening.ts";
 import { readQuestionNotice } from "./state/notifications.ts";
 
@@ -239,21 +237,19 @@ interface SentAnswer {
   input: Record<string, unknown> | null;
   /** The responses to the calls that run handed over, the one to its question among them. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
-  /** The uploads its message names, not stored yet. */
-  pendingFiles?: readonly PendingUploadMaterialization[] | undefined;
 }
 
 /**
  * Refuse, once a run that asked is held, a request that comes again and is not the first one: a
  * failure takes back neither the answer nor what came with it. Two are the same when they give the
  * same responses, the same message and the same parameters, whatever the options. A file is its name
- * and its content: one sent again is stored under another address. Gone, it is its address.
+ * and its address.
  */
 export async function assertSameRequest(
   tx: Tx,
   scope: OrgScope,
   runId: string,
-  { message = null, input, openingEntries = [], pendingFiles = [] }: SentAnswer,
+  { message = null, input, openingEntries = [] }: SentAnswer,
 ): Promise<void> {
   const [first] = await tx
     .select({ id: runs.id, message: runs.message, input: runs.input })
@@ -262,17 +258,6 @@ export async function assertSameRequest(
     .orderBy(asc(runs.startedAt), asc(runs.id))
     .limit(1);
   if (!first) return;
-  const contents = new Map(pendingFiles.map(({ fileId, sha256 }) => [fileUri(fileId), sha256]));
-  const stored = [message, first.message].flatMap((said) =>
-    (said?.files ?? []).flatMap(({ uri }) => parseFileUri(uri) ?? []),
-  );
-  if (stored.length > 0) {
-    const rows = await tx
-      .select({ id: files.id, sha256: files.sha256 })
-      .from(files)
-      .where(and(inArray(files.id, stored), eq(files.orgId, scope.orgId)));
-    for (const { id, sha256 } of rows) contents.set(fileUri(id), sha256);
-  }
   const request = (
     entries: readonly TranscriptEntryBody[],
     said: RecordedMessage | null,
@@ -281,7 +266,7 @@ export async function assertSameRequest(
     // An outcome, whatever the words it was given to the model in.
     responses: entries.map((entry) => recordedOutcome(entry) ?? entry),
     text: said?.text,
-    files: said?.files.map(({ uri, name }) => ({ name, content: contents.get(uri) ?? uri })),
+    files: said?.files.map(({ name, uri }) => ({ name, uri })),
     parameters,
   });
   const responses = await openingResponses(scope, first.id, openingEntries.length, tx);

@@ -228,7 +228,6 @@ type FileContainer = { runId: string } | { chatSessionId: string };
 export interface PendingUploadMaterialization {
   uploadId: string;
   fileId: string;
-  sha256: string;
 }
 
 /** A stored file row (internal shape — carries `storageKey` for I/O). */

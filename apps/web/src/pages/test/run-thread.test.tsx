@@ -823,6 +823,22 @@ describe("the person's side", () => {
     expect(withheld.said().match(/Indisponible/g)).toHaveLength(2);
   });
 
+  it("is shown with what the reader's role does not show of it, in words true of each", async () => {
+    const reader = {
+      permissions: ["runs:read"],
+      spaces: { role: { preset_role: "viewer", name: "viewer" } },
+    };
+    const refused = "Votre rôle (Lecteur) ne donne pas accès à";
+    const history = message(1, null, { message_withheld: true });
+    expect((await view([history], reader)).said()).toStartWith(
+      `Question 1${refused} l’échange rapporté par l’application avant ce message.`,
+    );
+    const all = message(1, null, { message: null, message_withheld: true, input: null });
+    expect((await view([all], reader)).said()).toStartWith(
+      `${refused} ce qui a été dit à l’agent.`,
+    );
+  });
+
   it("says nothing of a role that hides no words", async () => {
     const permissions = ["runs:read"];
     expect(await asked({}, permissions)).toMatch(/^Question 1Message.*Réponse 1/);

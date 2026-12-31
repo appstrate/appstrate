@@ -221,9 +221,11 @@ the value it had there, reads as not theirs. Continuing that run can tell more (
 **The message of a run follows its own rule**
 ([AGENT_MESSAGE.md](./AGENT_MESSAGE.md#who-reads-what)): without `agents:read`, a person reads only the
 one they wrote themselves, from the dashboard. Of any other, they are told that there is one
-(`message_withheld`), and its files are missing from their gallery and counts too. The names of its files
-are given to who launched the run only, an upload's name being its creator's alone (`FILES.md`,
-"Capability matrix").
+(`message_withheld`), and its files are missing from their gallery and counts too. The history an
+application reported is withheld from them, and told, even beside a message they read. The names of its
+files are given to who launched the run only, an upload's name being its creator's alone (`FILES.md`,
+"Capability matrix"). A schedule serves the message and the input it holds to whoever reads schedules
+(`schedules:read`), without `agents:read`, while a run of it withholds both.
 
 The transcript's `user` message stays withheld: it mixes those words with the rest. Inline inputs stay
 visible, and execution and server-side reruns keep the full stored input. `rerun_from` hands that input

@@ -98,13 +98,14 @@ import {
   givenFileIds,
   readChatMessages,
   readRunMessage,
+  readsRunMessage,
   type ReadMessage,
 } from "./run-messages.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
 import { appendTranscriptEntries, readFinalMessage, type TranscriptOwner } from "./transcript.ts";
 import { ApiError, conflict, forbidden, invalidRequest, notFound } from "../../lib/errors.ts";
 import { getPlatformRunLimits } from "../run-limits.ts";
-import { detachOrDeleteContainedFiles, type PendingUploadMaterialization } from "../files.ts";
+import { detachOrDeleteContainedFiles } from "../files.ts";
 import { enqueueStorageDeletion } from "../storage-deletion.ts";
 import { runWorkspaceDeletionJobs } from "../run-workspace-storage.ts";
 import { normalizeScope } from "@appstrate/core/naming";
@@ -552,8 +553,10 @@ function mapEnrichedRun(
     // INPUT = distinct files the run was given, those of a withheld message
     // left out; OUTPUT = files produced by the run (subquery column above).
     file_counts: {
-      input: givenFileIds({ ...r.run, message: said.message_withheld ? null : r.run.message })
-        .length,
+      input: givenFileIds({
+        ...r.run,
+        message: readsRunMessage(r.run, actor, readsAgent) ? r.run.message : null,
+      }).length,
       output: Number(r.outputFileCount),
     },
     ...relatives,
@@ -802,8 +805,6 @@ export interface CreateRunParams {
    * it was copied is left unlinked: the run holds its copy, and was not asked for it by name.
    */
   givenBackFileIds?: string[];
-  /** The uploads the request consumed, stored as files of the run once it exists. */
-  pendingFiles?: readonly PendingUploadMaterialization[] | undefined;
   scheduleId?: string;
   versionLabel?: string;
   versionRef?: string;
@@ -1002,10 +1003,7 @@ async function holdContinuation(
     actor,
     launchOrigin,
     ...sent
-  }: Pick<
-    CreateRunParams,
-    "actor" | "launchOrigin" | "message" | "input" | "openingEntries" | "pendingFiles"
-  >,
+  }: Pick<CreateRunParams, "actor" | "launchOrigin" | "message" | "input" | "openingEntries">,
   continuation: RunContinuation,
   chatSessionId: string | null,
 ): Promise<void> {

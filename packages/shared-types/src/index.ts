@@ -145,7 +145,7 @@ export interface RunWireDto {
    * Null without one, and when the caller may not read it (`message_withheld`).
    */
   message: RecordedMessage | null;
-  /** The run has a message that the caller may not read. */
+  /** Part of what was said to the agent is withheld: `message`, or `reported_history`, even beside a `message` served. */
   message_withheld: boolean;
   /** The exchange that the calling application says came before `message`; null for none, and for who may not read it. */
   reported_history: ReportedMessage[] | null;

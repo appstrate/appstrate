@@ -482,8 +482,6 @@ export async function peekUploads(
  * here — the caller owns the destination namespace (e.g. the run workspace)
  * and rolls it back en bloc.
  *
- * Returns the upload with the SHA-256 of the bytes that streamed.
- *
  * Throws `invalidRequest` / `notFound` / `gone` with stable codes — callers
  * map them back to RFC 9457 problem responses.
  */
@@ -491,7 +489,7 @@ export async function consumeUploadStream(
   uploadId: string,
   ctx: UploadAccessContext,
   sink: UploadStreamSink,
-): Promise<UploadMeta & { sha256: string }> {
+): Promise<UploadMeta> {
   // Atomic first-consume claim that also reads the row: the caller whose
   // UPDATE flips NULL → claimedAt owns the destructive failure path below,
   // and the same statement hands back the row data (storageKey, size, mime,
@@ -633,7 +631,7 @@ export async function consumeUploadStream(
       name: row.name,
       mime: row.mime,
       size: bytes,
-      sha256: streamedSha,
+      sha256: row.sha256,
     };
   } catch (err) {
     // A failed RE-consume must not destroy state that other consumers (and

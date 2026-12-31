@@ -174,7 +174,7 @@ const fileListQueryParameters = [
     required: false,
     schema: { type: "string" },
     description:
-      "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when the run says `message_withheld`), each of these resolved as a file read by id. Anyone else is listed nothing of it.",
+      "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it.",
   },
   {
     name: "packageId",

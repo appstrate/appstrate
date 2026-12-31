@@ -6,7 +6,8 @@
  *
  * Reading a run is not reading its message: a schedule, an application or another agent may have
  * written it to an agent whose content the reader may not see. They are told that there is one, and
- * given nothing drawn from it: its text, the names of its files, the history reported with it.
+ * given nothing drawn from it: its text, the names of its files. So it is with the history reported
+ * with it, which is withheld from the author of the message too.
  */
 
 import { and, eq, exists, inArray, sql, type SQL } from "drizzle-orm";
@@ -54,8 +55,9 @@ export function readRunMessage(
   const said = chatMessages.get(run.id) ?? (reads ? run.message : null);
   return {
     message: said && !actorOwns(actor, run) ? withGenericFiles(said) : said,
-    message_withheld: !reads && (run.messageAuthored !== null || run.hasReportedHistory),
-    // An application writes it, never the person.
+    // An application writes the history, never the person.
+    message_withheld:
+      (!reads && run.messageAuthored !== null) || (!readsAgent && run.hasReportedHistory),
     reported_history: readsAgent ? run.reportedHistory : null,
   };
 }
