@@ -999,14 +999,18 @@ Outside the chat, a build of `main` gave a personal assistant what it was told a
 
 The runs of a deleted assistant are converted too. A blank text is no message. A history that holds a
 line other than `{ role: user or assistant, text }` stays whole in the input, and the report counts
-these lines. An assistant whose owner removed both fields takes no message: it is left as it is, with
-its schedules and runs, and counted. No other agent is touched, nor its versions, schedules or runs:
-their fields keep the text they hold, and they run as before.
+these lines. An assistant whose owner removed or changed both fields takes no message: it is left as it
+is, with its schedules and runs, and counted. No other agent is touched, nor its versions, schedules or
+runs: their fields keep the text they hold, and they run as before.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0081-assistant-message.ts [--apply]`; under
-PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one transaction, prints
-`0081: APPLIED — committed.` and exits 1 while a row is left; run again, it changes nothing. 200,000
-runs to convert took 13 s on an embedded database.
+PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one transaction and prints
+`0081: APPLIED — committed.`; it exits 1, nothing written, if a row would be left. Run again, it changes
+nothing. 200,000 runs to convert took 13 s on an embedded database.
+
+The first message the release or the script stores ends the wait. While none is stored (an instance used
+through the chat alone), an owner who gives their assistant a field of the former form has the next boot
+refused too: run the script again, which makes that field the assistant's message.
 
 **To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
 that is on fails with `message_required`: its owner writes the message, or turns it off.

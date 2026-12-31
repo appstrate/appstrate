@@ -26,20 +26,23 @@
  *   neither `user` nor `assistant`, that lacks its role or its text, or that holds anything else, it
  *   stays in the input, every line as it was, and is counted.
  *
- * An assistant whose owner removed both fields takes no message: it is counted and left, with its
- * schedules and runs. No other agent is touched, nor any of its versions, schedules or runs.
+ * An assistant whose owner removed or changed both fields takes no message: it is counted and left,
+ * with its schedules and runs. No other agent is touched, nor any of its versions, schedules or runs.
  *
- * One transaction, whose statements bring no text into this process. Dry run by default (rolled
- * back); `--apply` commits and exits 1 unless the boot guard's count is then 0; a second `--apply`
- * writes nothing. Targets `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither
- * (`lib/database-target.ts`).
+ * Once a message is stored where this release keeps one, the conversion is behind the instance
+ * (`ASSISTANT_MESSAGE.awaited`): a row of the old form is then a member's own, and the script says so
+ * and writes nothing. A second `--apply` ends there too, or finds nothing to change.
+ *
+ * One transaction, whose statements bring no text into this process: it exits 1, nothing written,
+ * if a row would be left. Dry run by default (rolled back); `--apply` commits. Targets
+ * `DATABASE_URL` or `PGLITE_DATA_DIR`, exits 2 with neither (`lib/database-target.ts`).
  */
 
 import { parseArgs } from "node:util";
 import { sql, type SQL } from "drizzle-orm";
 import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
-import { getErrorMessage } from "@appstrate/core/errors";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
+import { reasonOf } from "./lib/failure-reason.ts";
 import { table } from "./lib/report-table.ts";
 
 class DryRunRollback extends Error {}
@@ -61,7 +64,7 @@ const withoutFields = (m: SQL, path: SQL) => sql`CASE
 export interface AssistantMessageReport {
   /** The assistants converted; `settings`: the levels whose stored values or locks went with it. */
   assistants: { orgId: string; id: string; settings: string[] }[];
-  /** Assistants that take no message, left as they are. */
+  /** Assistants in neither form, which take no message: left as they are. */
   takeNone: number;
   schedules: { texts: number; blank: number; stored: number; keepOther: number };
   /** Every schedule of an assistant that lacks the message it requires. */
@@ -80,15 +83,16 @@ export interface AssistantMessageReport {
   keptHistories: { runs: number; lines: number };
 }
 
+/** `null` when the conversion is behind this instance. */
 export async function runAssistantMessage(options: {
   apply: boolean;
   out: (line: string) => void;
-}): Promise<AssistantMessageReport> {
+}): Promise<AssistantMessageReport | null> {
   const { apply, out } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry guard.
   const { db, toRows } = await import("@appstrate/db/client");
   // The boot guard's own predicates: what it counts is exactly what this script changes.
-  const { ASSISTANT_MESSAGE, PENDING_DATA_SCRIPTS } =
+  const { ASSISTANT_MESSAGE } =
     await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
   const { definitions, schedules, runs, history, historyLine, required } = ASSISTANT_MESSAGE;
   out(await describeDatabaseTarget());
@@ -108,6 +112,10 @@ export async function runAssistantMessage(options: {
       const row = async <T>(query: SQL) => (await rows<T>(query))[0]!;
       await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
       await tx.execute(sql`SET LOCAL statement_timeout = '300s'`);
+      const { awaited } = await row<{ awaited: boolean }>(
+        sql`SELECT ${ASSISTANT_MESSAGE.awaited} AS awaited`,
+      );
+      if (!awaited) return;
 
       const changedRuns = await row<AssistantMessageReport["runs"]>(sql`SELECT
           count(*)::int AS total,
@@ -157,7 +165,7 @@ export async function runAssistantMessage(options: {
               (SELECT s.id FROM spaces s WHERE s.assistant_package_id = p.id)
             LEFT JOIN org_package_settings op ON op.package_id = p.id AND op.org_id = p.org_id
             WHERE ${definitions}) given
-        WHERE ps.package_id = given.id AND ps.message IS NULL
+        WHERE ps.package_id = given.id
           AND NOT COALESCE(ps.input ? 'message', false) AND ${says(sql`given.text`)}
         RETURNING ps.id`);
       const texts = await rows<{ said: boolean; other: boolean }>(sql`UPDATE package_schedules ps
@@ -231,6 +239,10 @@ export async function runAssistantMessage(options: {
         keptHistories,
       };
       describe(report).forEach(out);
+      // Before the commit, and not through the guard: it takes the first message stored as the proof.
+      const { left } = await row<{ left: number }>(sql`SELECT ${ASSISTANT_MESSAGE.left} AS left`);
+      out(`assistants, schedules and runs left: ${left}`);
+      if (left !== 0) throw new Error("rows would be left in the old form: nothing written");
       if (!apply) throw new DryRunRollback();
     });
   } catch (error) {
@@ -238,13 +250,12 @@ export async function runAssistantMessage(options: {
     out("0081: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
     return report!;
   }
-  const left = await PENDING_DATA_SCRIPTS.find(
-    (e) => e.script === "scripts/migration/0081-assistant-message.ts",
-  )!.pending(db);
-  out(`assistants, schedules and runs left: ${left}`);
-  if (left !== 0) throw new Error("assistants, schedules or runs are left");
-  out("0081: APPLIED — committed.");
-  return report!;
+  out(
+    report
+      ? "0081: APPLIED — committed."
+      : "0081: messages are stored here already, so the conversion is behind this instance: nothing written.",
+  );
+  return report ?? null;
 }
 
 const describe = (r: AssistantMessageReport): string[] => [
@@ -284,7 +295,7 @@ if (import.meta.main) {
     await runAssistantMessage({ apply, out });
     code = 0;
   } catch (error) {
-    process.stdout.write(`0081: FAILED — ${getErrorMessage(error)}\n`);
+    process.stdout.write(`0081: FAILED — ${reasonOf(error)}\n`);
   } finally {
     await closeDb?.();
   }

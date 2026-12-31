@@ -25,10 +25,10 @@
 
 import { parseArgs } from "node:util";
 import { sql, type SQL } from "drizzle-orm";
-import { getErrorMessage } from "@appstrate/core/errors";
 import { asJSONSchemaObject, isFileField } from "@appstrate/core/form";
 import type { Db } from "@appstrate/db/client";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
+import { reasonOf } from "./lib/failure-reason.ts";
 import { table } from "./lib/report-table.ts";
 
 interface Definition {
@@ -200,7 +200,7 @@ if (import.meta.main) {
     process.stdout.write(`${lines.join("\n")}\n`);
     code = 0;
   } catch (error) {
-    process.stdout.write(`required-file-fields: FAILED — ${getErrorMessage(error)}\n`);
+    process.stdout.write(`required-file-fields: FAILED — ${reasonOf(error)}\n`);
   } finally {
     await closeDb?.();
   }

@@ -28,6 +28,7 @@ import {
 import type { Assistant } from "../../apps/api/src/services/assistant/assistant.ts";
 import { setDefaultModel } from "../../apps/api/src/services/org-models.ts";
 import { triggerScheduledRun } from "../../apps/api/src/services/scheduler.ts";
+import { getTestApp } from "../../apps/api/test/helpers/app.ts";
 import { assistantOf } from "../../apps/api/test/helpers/assistant.ts";
 import {
   authHeaders,
@@ -84,9 +85,14 @@ let ctx: TestContext;
 let assistant: Assistant;
 
 const printed: string[] = [];
-const convert = (apply = true) => {
+const run0081 = (apply = true) => {
   printed.length = 0;
   return runAssistantMessage({ apply, out: (line) => printed.push(line) });
+};
+const convert = async (apply?: boolean) => {
+  const report = await run0081(apply);
+  if (!report) throw new Error(printed.at(-1));
+  return report;
 };
 const pending = () => ENTRY.pending(db);
 
@@ -136,6 +142,38 @@ const everything = async () =>
         ).map(({ row }) => row),
     ),
   );
+
+/** Nothing waits for the script, which finds the conversion behind it and writes nothing. */
+async function expectNothingAwaited() {
+  const before = await everything();
+  await assertNoPendingDataScripts(null, [ENTRY]);
+  for (const apply of [false, true]) {
+    expect(await run0081(apply)).toBeNull();
+    expect(printed).toHaveLength(2);
+    expect(printed[1]).toContain("behind this instance: nothing written");
+  }
+  expect(await everything()).toEqual(before);
+}
+
+/** In a `describe`: the platform executes runs. Returns what the model was given to do, in order. */
+function serving(): string[] {
+  const tasks: string[] = [];
+  let restore: () => void;
+  scriptedRuns(() => restore());
+  beforeEach(async () => {
+    restore = await installRuntimeBoundSystemPackages();
+    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
+    tasks.length = 0;
+    scriptModel(async (body) => {
+      tasks.push(taskOf(body));
+      return "Done.";
+    });
+  });
+  return tasks;
+}
+const inSpace = (spaceId: string) => ({ ...authHeaders(ctx), "X-Space-Id": spaceId });
+const launch = (packageId: string, spaceId: string, body: object, query = "") =>
+  postJson(ctx, `/api/agents/${packageId}/run${query}`, body, inSpace(spaceId));
 
 beforeEach(async () => {
   await truncateAll();
@@ -280,10 +318,6 @@ describe("0081 — the definition of an assistant", () => {
   it("does not wait for a new assistant, one with parameters of these names included", async () => {
     await assertNoPendingDataScripts(null, [ENTRY]);
     await redefine(assistant, { ...(await manifestOf(assistant)), input: INPUT });
-    const input = { message: "A parameter", history: [{ role: "user", text: "Another" }] };
-    const message = { text: "Hello" };
-    await plan({ input, message });
-    await pastRun({ input, message: { ...message, files: [] }, messageAuthored: true });
     const before = await everything();
     await assertNoPendingDataScripts(null, [ENTRY]);
     await convert();
@@ -366,7 +400,7 @@ describe("0081 — an assistant's schedules", () => {
     ];
     const stored = [];
     for (const [index, [input]] of cases.entries()) {
-      stored.push(await plan({ input, enabled: index % 2 === 0 }));
+      stored.push(await plan({ input, enabled: index % 2 === 0, updatedAt: new Date(0) }));
     }
     const report = await convert();
     for (const [index, [, message, input]] of cases.entries()) {
@@ -601,20 +635,28 @@ describe("0081 — as a whole", () => {
     expect(await convert()).toEqual(report);
   });
 
-  it("touches no other agent, and a second run writes nothing", async () => {
+  it("touches no other agent, and a second run is behind the conversion", async () => {
     const agent = await fill();
     const before = await ofAgent(agent);
-    const first = await convert();
+    await convert();
     expect(printed.at(-1)).toContain("APPLIED");
     expect(await ofAgent(agent)).toEqual(before);
-    await assertNoPendingDataScripts(null, [ENTRY]);
+    await expectNothingAwaited();
+  });
 
+  it("a second run finds nothing to change when the first had no message to store", async () => {
+    await asBefore();
+    await plan({ input: { message: " " } });
+    const first = await convert();
     const after = await everything();
+    await assertNoPendingDataScripts(null, [ENTRY]);
     const second = await convert();
-    expect(second.assistants).toEqual([]);
-    expect([...second.silent]).toEqual([...first.silent]);
-    expect(second.schedules).toEqual({ texts: 0, blank: 0, stored: 0, keepOther: 0 });
-    expect(second.runs.total).toBe(0);
+    expect(second).toEqual({
+      ...first,
+      assistants: [],
+      schedules: { texts: 0, blank: 0, stored: 0, keepOther: 0 },
+    });
+    expect(second.silent).toHaveLength(1);
     expect(await everything()).toEqual(after);
   });
 
@@ -636,35 +678,125 @@ describe("0081 — as a whole", () => {
     expect(await pending()).toBe(0);
   });
 
-  it("finds a row left behind by an assistant already converted", async () => {
-    await pastRun({ input: { message: "Left" } });
-    await plan({ input: { message: "Left" } });
+  it.each(["packages", "package_schedules", "runs"])(
+    "a row of %s that would be left holds everything back",
+    async (table) => {
+      await fill();
+      const before = await everything();
+      await db.execute(sql`CREATE FUNCTION skip_0081() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN RETURN NULL; END $$`);
+      await db.execute(sql`CREATE TRIGGER skip_0081 BEFORE UPDATE ON ${sql.identifier(table)}
+        FOR EACH ROW EXECUTE FUNCTION skip_0081()`);
+      try {
+        await expect(convert()).rejects.toThrow("rows would be left");
+        expect(printed.at(-1)).toBe("assistants, schedules and runs left: 1");
+      } finally {
+        await db.execute(sql`DROP FUNCTION skip_0081 CASCADE`);
+      }
+      expect(await everything()).toEqual(before);
+      expect(await pending()).toBe(3);
+    },
+  );
+
+  it("converts the rows of an assistant whose message was declared by hand before", async () => {
+    const run = await pastRun({ input: { message: "Asked" } });
+    const { id } = await plan({ input: { message: "Every morning" } });
     expect(await pending()).toBe(2);
-    await convert();
-    expect(await pending()).toBe(0);
+    expect((await convert()).assistants).toEqual([]);
+    expect((await runOf(run.id)).message).toEqual({ text: "Asked", files: [] });
+    expect((await planOf(id)).message).toEqual({ text: "Every morning" });
+  });
+});
+
+describe("0081 — once this release has served", () => {
+  serving();
+  const input = { message: "Mine" };
+  const PARAMETER = { schema: { type: "object", properties: { message: { type: "string" } } } };
+  const OPTIONAL = { [INTERACTION]: { message: { attachments: true } } };
+
+  const inAssistant = () => inSpace(assistant.scope.spaceId);
+  const save = async (change: (manifest: Manifest) => Manifest) => {
+    const response = await getTestApp().request(`/api/packages/agents/${assistant.packageId}`, {
+      method: "PATCH",
+      headers: { ...inAssistant(), "Content-Type": "application/json", "If-Match": "*" },
+      body: JSON.stringify({ manifest: change(await manifestOf(assistant)) }),
+    });
+    expect(response.status).toBe(200);
+  };
+  const send = async (body: object) => {
+    const { id } = await created(await launch(assistant.packageId, assistant.scope.spaceId, body));
+    expect((await runEnded(id)).status).toBe("success");
+    return id;
+  };
+
+  it.each<[string, () => Promise<unknown>]>([
+    [
+      "the message of a run",
+      () => pastRun({ message: { text: "Hello", files: [] }, messageAuthored: true }),
+    ],
+    [
+      "the history an application reported",
+      () => pastRun({ reportedHistory: [{ role: "user", content: "Hello" }] }),
+    ],
+    [
+      "the context files of a run",
+      () => pastRun({ contextFiles: [`appfile://file_${ctx.orgId}`] }),
+    ],
+    ["the message of a schedule", () => plan({ message: { text: "Hello" } })],
+  ])("%s says that nothing is awaited", async (_, store) => {
+    await asBefore();
+    await plan({ input });
+    await pastRun({ input });
+    expect(await pending()).toBe(3);
+    await store();
+    await expectNothingAwaited();
+  });
+
+  it.each([
+    ["message", { ...MESSAGE, title: "Mine" }],
+    ["history", HISTORY],
+  ])("a member's own field `%s` is left to them", async (name, field) => {
+    await send({ message: { text: "Hello" } });
+    await save(({ _meta, ...rest }) => ({
+      ...rest,
+      input: { schema: { type: "object", properties: { [name]: field } } },
+    }));
+    await expectNothingAwaited();
+  });
+
+  it("so is what a run of a deleted assistant was given as a parameter", async () => {
+    await send({ message: { text: "Hello" } });
+    await save((manifest) => ({ ...manifest, input: PARAMETER, _meta: OPTIONAL }));
+    const id = await send({ input });
+    const { status } = await getTestApp().request(`/api/packages/agents/${assistant.packageId}`, {
+      method: "DELETE",
+      headers: inAssistant(),
+    });
+    expect(status).toBe(204);
+    await expectNothingAwaited();
+    expect(await runOf(id)).toMatchObject({ packageId: null, input, message: null });
+  });
+
+  it("so is the parameter of a run and of a schedule, once the message is required", async () => {
+    await send({ message: { text: "Hello" } });
+    await save((manifest) => ({ ...manifest, input: PARAMETER, _meta: OPTIONAL }));
+    const id = await send({ input });
+    const planned = await postJson(
+      ctx,
+      `/api/agents/${assistant.packageId}/schedules`,
+      { cron_expression: "0 8 * * *", input },
+      inAssistant(),
+    );
+    const schedule = await created(planned);
+    await save((manifest) => ({ ...manifest, _meta: { [INTERACTION]: DECLARED } }));
+    await expectNothingAwaited();
+    expect(await runOf(id)).toMatchObject({ input, message: null });
+    expect(await planOf(schedule.id)).toMatchObject({ input, message: null });
   });
 });
 
 describe("0081 — what ran before is run again", () => {
-  let tasks: string[];
-  let restore: () => void;
-  scriptedRuns(() => restore());
-
-  beforeEach(async () => {
-    restore = await installRuntimeBoundSystemPackages();
-    await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
-    tasks = [];
-    scriptModel(async (body) => {
-      tasks.push(taskOf(body));
-      return "Done.";
-    });
-  });
-
-  const launch = (packageId: string, spaceId: string, body: object, query = "") =>
-    postJson(ctx, `/api/agents/${packageId}/run${query}`, body, {
-      ...authHeaders(ctx),
-      "X-Space-Id": spaceId,
-    });
+  const tasks = serving();
   const again = (rerun_from: string, more: object = {}) =>
     launch(assistant.packageId, assistant.scope.spaceId, { rerun_from, ...more });
   const recorded = async (response: Response) => {

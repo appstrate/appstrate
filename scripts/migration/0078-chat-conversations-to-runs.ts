@@ -26,7 +26,7 @@
  */
 
 import { parseArgs } from "node:util";
-import { and, DrizzleQueryError, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@appstrate/db/client";
 import { prefixedId } from "@appstrate/db/ids";
 import {
@@ -41,6 +41,7 @@ import { parseScopedName } from "@appstrate/core/naming";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { TRANSCRIPT_STEP_TYPES } from "@appstrate/core/transcript";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
+import { reasonOf } from "./lib/failure-reason.ts";
 import { table } from "./lib/report-table.ts";
 
 /** What has to have run before: `0074` stored the turns this one reads, `0076` the spaces. */
@@ -343,10 +344,6 @@ function readers(toRows: ToRows, turnsNotRuns: SQL, conversionAwaited: SQL) {
 
   return { conversations, plansOf };
 }
-
-/** What went wrong: of a refused query the database's own words, not its thousands of values. */
-const reasonOf = (error: unknown): string =>
-  getErrorMessage(error instanceof DrizzleQueryError ? (error.cause ?? error) : error);
 
 /** Ids by kind of anomaly, the first {@link LISTED} of each. */
 function anomalies() {
