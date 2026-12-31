@@ -27,8 +27,8 @@ const A_TEXT = { text: "?" };
  */
 export const agentTakesMessage = (
   requested: RequestedAgent,
-  { newRequest }: { newRequest: boolean },
-): boolean => messageRefusal(requested, { message: A_TEXT, newRequest }) === null;
+  how: { newRequest: boolean; continuesRun: boolean },
+): boolean => messageRefusal(requested, { message: A_TEXT, ...how }) === null;
 
 /**
  * Who may, what the run waits for and what its agent takes: neither that it has ended nor that a
@@ -64,7 +64,11 @@ export async function canMessage(
       assertDraftSelectorAllowed(c, id, run.version_ref, run.spaceId),
     ]);
     const requested = { agent: { id, manifest }, settings };
-    return block === null && whole && agentTakesMessage(requested, { newRequest: !waits });
+    return (
+      block === null &&
+      whole &&
+      agentTakesMessage(requested, { newRequest: !waits, continuesRun: true })
+    );
   } catch (err) {
     if (err instanceof ApiError && err.status < 500) return false;
     throw err;

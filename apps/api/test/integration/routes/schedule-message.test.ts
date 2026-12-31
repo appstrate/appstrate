@@ -384,11 +384,15 @@ describe("the message of a schedule", () => {
     it("fails the run when the agent has changed under it, and leaves the schedule on", async () => {
       const properties = { customer: TEXT };
       const required = ["customer"];
+      const reading = { properties: { document: FILE }, required: ["document"] };
+      const noFile = "Field 'document' takes a file, and none is given";
       for (const [name, message, next, error] of [
         ["needing", null, { message: { required: true } }, "needs a message to start"],
         ["silent", HELLO, { properties }, "takes no message"],
         ["both", HELLO, { message: {}, properties, required }, "required"],
         ["locked", HELLO, { message: {}, properties, required }, "requires `customer`, locked"],
+        ["reading", null, reading, noFile],
+        ["told", HELLO, { message: { attachments: true }, ...reading }, noFile],
       ] as const) {
         const agent = await seedAgent({ message: {}, properties }, name);
         const { id } = await scheduled(agent, { message });

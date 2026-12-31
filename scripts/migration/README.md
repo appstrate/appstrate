@@ -31,6 +31,10 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0080`](#0080-the-retired-api-integrations)                         | Retired integrations to their organizations  | Release after `beta.77`, after `0079`     | Yes               |
 | [`0081`](#0081-the-message-of-an-assistant)                          | An assistant's text becomes its message      | Release after `beta.77`, after `0080`     | Yes               |
 
+One script here has no number, since it changes nothing:
+[`required-file-fields`](#required-file-fields-what-a-required-file-will-refuse) reads a database before
+an upgrade.
+
 ## The upgrade floor
 
 The upgrade floor is `v1.0.0-beta.75` with its data scripts run. A deployment below it upgrades to
@@ -122,7 +126,9 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
 [the section above](#upgrading-to-v100-beta77) run in the same window: `0073` before step 2, then
 `0071`, `0074` and `0075` before `0076`.
 
-1. Stop the app and `pg_dump` the database: drizzle `0140` is one-way.
+1. While the app still serves, list what the release will refuse for want of a file
+   ([`required-file-fields`](#required-file-fields-what-a-required-file-will-refuse)). Then stop the
+   app and `pg_dump` the database: drizzle `0140` is one-way.
 2. Migrate. `0140` refuses, changing nothing and saying what to do, while the database holds a
    `package_shares` row (script `0048`, at tag `v1.0.0-beta.75`), a model connection or organization
    model without `config_id` (script `0062`, same tag), a yanked package version, or a webhook delivery
@@ -1006,6 +1012,38 @@ runs to convert took 13 s on an embedded database.
 that is on fails with `message_required`: its owner writes the message, or turns it off.
 
 Rollback: restore the `pg_dump`. An older build reads none of the columns the script writes.
+
+## `required-file-fields`: what a required file will refuse
+
+**Reads only, so run it before the upgrade, while the previous release serves** (an embedded database
+is the exception: [stop the platform](#embedded-database-tier-0-no-database_url)). The release refuses
+a launch that leaves a required file field without a file, where the one before started the agent
+without it (#2964).
+
+```sh
+bun scripts/migration/required-file-fields.ts
+```
+
+It takes no option, writes nothing (its transaction is read-only) and reads the database as the release
+before left it, no migration applied. It prints, for the whole database:
+
+- each agent whose draft or a published version requires a file field, where, and the fields;
+- each schedule on one of them, with the version it names. It cannot give a file: its runs will fail
+  with the reason, and it stays on;
+- the runs of the last 90 days that continue no other, by agent and by door: how many, and how many
+  began without the file. These are the launches the release refuses.
+
+A run of a draft is judged on the draft as it is today. A run whose definition is gone (a deleted agent
+or version, an inline run past its retention) is counted apart. It prints no content of a run.
+
+What to do with the list: tell the owner of each agent whose runs began without the file. They publish
+a version where the field is optional when the agent can work without it, or their callers send the file.
+
+On `deploy/` it runs as any script ([Where each command runs](#where-each-command-runs)), with the
+environment of the application container, which still runs: leave out what the previous image baked, as
+[for `v1.0.0-beta.77`](#upgrading-to-v100-beta77), and name the release's own images.
+
+Rows: UNMEASURED; it reads every agent definition, and the runs of 90 days once.
 
 ## Drizzle `0132` to `0134` (no data script)
 

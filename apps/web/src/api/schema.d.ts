@@ -14834,6 +14834,8 @@ export interface operations {
                      *     - `appfile://file_xxx`: a file the platform already holds and the caller may read.
                      *     - `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.
                      *
+                     *     A required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones.
+                     *
                      *     **Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:
                      *
                      *     - A session or an organization-wide token reaches every space where it holds a role.
@@ -40702,7 +40704,7 @@ export interface operations {
                         /** @description The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run. */
                         files?: string[];
                     };
-                    /** @description Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. */
+                    /** @description Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. A required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones. */
                     input?: Record<string, never>;
                     /** @description `appfile://file_xxx` URIs to mount read-only into the run's `files/` directory, without a file field in the manifest. They are read under the same rights as the files of `message` and `input`, count with them towards the limits on the number and size of a run's files, and are announced to the agent in its prompt. A file named twice is given once. The run records them in its own `context_files`. */
                     context_files?: string[];
@@ -41140,7 +41142,7 @@ export interface operations {
                         /** @description At most 256 KiB in UTF-8. */
                         text?: string;
                     };
-                    /** @description Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. */
+                    /** @description Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. A required one holds one file at least. */
                     input?: Record<string, never>;
                     /** @description Per-run dependency version overrides. Flat map `{ "@scope/dep": "draft" | "<semver|dist-tag>" }`; keys may name a declared skill OR integration. `"draft"` opts that dependency into its working copy and needs WRITE authority on THAT dependency — `403 draft_not_writable` naming it otherwise, since running an unpublished definition answers to its author whichever package declared it. Any other value replaces the manifest pin; an unsatisfiable pin aborts the run with `dependency_unresolved` (422). A key that names no declared skill or integration of the effective manifest is a `400 validation_failed` with an `errors[]` item `undeclared_dependency_override` on `dependency_overrides.<id>`, and it is raised BEFORE the authority gate — a typo is a malformed request, not a missing grant. */
                     dependency_overrides?: {

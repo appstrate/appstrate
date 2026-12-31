@@ -20,6 +20,7 @@ import {
   type JSONSchemaObject,
 } from "@appstrate/core/form";
 import {
+  missingRequiredFields,
   resolveEffectiveInput,
   withoutLockedFields,
   type InputOverlay,
@@ -90,18 +91,33 @@ function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
   });
 }
 
+/** An error for each required file field of `schema` left without a file. */
+function missingFiles(
+  schema: JSONSchemaObject,
+  input: Record<string, unknown>,
+  continuesRun: boolean,
+): SchemaErrors {
+  const resolved = { schema, locked_fields: [], in_force: { values: input, sources: {} } };
+  return missingRequiredFields(resolved, { continuesRun })
+    .open.filter((field) => isFileField(schema.properties?.[field]))
+    .map((field) => ({ field, message: `Field '${field}' takes a file, and none is given` }));
+}
+
 /**
  * The parameters a run executes with, or the errors of its schema, which each origin answers its own
- * way. A locked field in the overlay throws instead, `locked_input_field` for all. File fields are
- * not judged here: {@link collectFileRefs}.
+ * way. A locked field in the overlay throws instead, `locked_input_field` for all. What a file field
+ * names is not judged here: {@link collectFileRefs}.
  */
 export function resolveParameters({
   inputSchema,
   settings,
   overlay,
   replayed,
+  continuesRun,
 }: ParameterLayers & {
   overlay: InputOverlay;
+  /** The launch goes on with a run, whose files the agent is given back. */
+  continuesRun: boolean;
   /** The run it replays: its input stands for the overlay's values when there are none. */
   replayed?: Pick<ReplayedRun, "input" | "authoredFields"> | undefined;
 }): ResolvedParameters {
@@ -127,8 +143,11 @@ export function resolveParameters({
   );
   const input = resolve(given);
   if (schema) {
-    const { valid, errors } = validateInput(input, schema);
-    if (!valid) return { errors };
+    const errors = [
+      ...validateInput(input, schema).errors,
+      ...missingFiles(schema, input, continuesRun),
+    ];
+    if (errors.length > 0) return { errors };
   }
   return { input, authoredFields };
 }
@@ -344,11 +363,13 @@ export async function resolveRequest(
   const history = request.reportedHistory ?? replayed?.reportedHistory ?? [];
   const message = messageOf(request);
   const { answers, response } = await answerOf(caller.orgId, requested, request, !!message);
+  const continuesRun = continuation !== undefined;
   const refusal = messageRefusal(requested, {
     message,
     history,
     input,
     newRequest: !answers,
+    continuesRun,
     sendsFiles: request.sendsFiles,
     sendsParameters: request.sendsParameters,
   });
@@ -363,7 +384,7 @@ export async function resolveRequest(
         input: replayed?.input ?? {},
         authoredFields: [...(replayed?.authoredFields ?? [])],
       }
-    : resolveParameters({ ...layers, inputSchema, overlay, replayed });
+    : resolveParameters({ ...layers, inputSchema, overlay, replayed, continuesRun });
   if (parameters.errors) throw validationFailed(inputFieldErrors(parameters.errors));
 
   const fieldRefs = inputSchema

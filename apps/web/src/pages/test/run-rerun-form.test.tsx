@@ -23,6 +23,7 @@ const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
 const { drafts } = await import("../../stores/composer-drafts.ts");
 const { message, runPage } = await import("../../test/run-page.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
+const { continuing } = await import("../../test/run-fixture.ts");
 const { testSpace } = await import("../../test/space-context.ts");
 // Loaded here: the first test that draws a form would wait for it.
 await import("@appstrate/ui/schema-form");
@@ -146,6 +147,19 @@ describe("« Relancer »", () => {
     expect(form.sent).toEqual([
       { version: "draft", rerun_from: "run_1", message: { text: "Trie" } },
     ]);
+  });
+
+  it.each([
+    ["asks for a file its agent needs by now", {}, []],
+    ["asks for none for a run that continues another", continuing({ id: "run_0" }), [REPLAY]],
+  ])("%s", async (_, follows, sent) => {
+    const form = await rerunning({ ...TOLD, input: { sujet: "Mars" }, ...follows }, () => ({
+      message: TAKES,
+      schema: { ...PARAMETERS, required: ["facture"] },
+    }));
+    await form.submit();
+    expect(form.sent).toEqual(sent);
+    expect(form.text().includes("Ce champ est requis.")).toBe(sent.length === 0);
   });
 
   it("does not leave with an emptied message, which the run would give back, and says so", async () => {

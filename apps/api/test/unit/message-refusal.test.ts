@@ -15,7 +15,10 @@ import { requestedAgent } from "../helpers/requested-agent.ts";
 
 const TEXT = { type: "string" } as const;
 const FILE = { type: "string", format: "uri", contentMediaType: "text/plain" } as const;
-const SAID = { message: { text: "Hello" }, newRequest: true };
+const FILES = { type: "array", items: FILE } as const;
+const OPENS = { newRequest: true, continuesRun: false };
+const ANSWERS = { newRequest: false, continuesRun: true };
+const SAID = { ...OPENS, message: { text: "Hello" } };
 
 /** An agent that requires each of `properties`, and takes a message when `message` declares one. */
 const requiring = (
@@ -58,7 +61,7 @@ describe("messageRefusal", () => {
 
     it("names too, at a door that sends no parameter, what another launch can give", () => {
       expect(messageRefusal(requested, { ...SAID, sendsParameters: false })?.message).toBe(
-        `${LOCKED}; and \`missing\`, with no default value, which only a launch that takes parameters ` +
+        `${LOCKED}; and \`document\`, \`missing\`, with no default value, which only a launch that takes parameters ` +
           "can give (`input` of `POST /api/agents/{scope}/{name}/run`).",
       );
       const open = requiring({ missing: TEXT }, {});
@@ -68,15 +71,33 @@ describe("messageRefusal", () => {
       );
     });
 
-    it("is none when each has a value or is a file", () => {
-      const given = requiring({ byAuthor: { ...TEXT, default: "x" }, document: FILE }, {});
+    it("is none when each has a value", () => {
+      const given = requiring({ byAuthor: { ...TEXT, default: "x" } }, {});
       expect(messageRefusal(given, { ...SAID, sendsParameters: false })).toBeNull();
+    });
+
+    it.each([
+      ["a file", FILE],
+      ["a list of files", FILES],
+    ])("asks for %s where nobody can give it, unless the launch continues a run", (_, field) => {
+      const open = requiring({ document: field }, { attachments: true });
+      const locked = { ...open, settings: { values: {}, locked: ["document"] } };
+      const attached = { ...SAID, message: { text: "Hello", files: ["appfile://file_1"] } };
+      const code = "agent_requires_parameters";
+
+      expect(messageRefusal(open, attached)).toBeNull();
+      expect(messageRefusal(locked, attached)?.code).toBe(code);
+      expect(messageRefusal(open, { ...attached, sendsParameters: false })?.code).toBe(code);
+      for (const requested of [open, locked]) {
+        const goesOn = { ...attached, continuesRun: true, sendsParameters: false };
+        expect(messageRefusal(requested, goesOn)).toBeNull();
+      }
     });
 
     it("is none without a message, nor for what goes on with a request", () => {
       const said = { sendsParameters: false, message: { text: "  \n" } };
-      expect(messageRefusal(requested, { ...said, newRequest: true })).toBeNull();
-      expect(messageRefusal(requested, { ...said, ...SAID, newRequest: false })).toBeNull();
+      expect(messageRefusal(requested, { ...said, ...OPENS })).toBeNull();
+      expect(messageRefusal(requested, { ...said, ...SAID, ...ANSWERS })).toBeNull();
     });
   });
 
@@ -91,23 +112,22 @@ describe("messageRefusal", () => {
   it("asks for a message in the forms the agent and the door take", () => {
     const NEEDS = "Agent '@acme/agent' needs a message to start, with";
     const { agent } = requiring({}, { required: true, attachments: true });
-    const nothing = { newRequest: true };
-    expect(messageRefusal({ agent }, nothing)?.message).toBe(`${NEEDS} a text, files or both.`);
-    expect(messageRefusal({ agent }, { ...nothing, sendsFiles: false })?.message).toBe(
+    expect(messageRefusal({ agent }, OPENS)?.message).toBe(`${NEEDS} a text, files or both.`);
+    expect(messageRefusal({ agent }, { ...OPENS, sendsFiles: false })?.message).toBe(
       `${NEEDS} a text.`,
     );
   });
 
   it("refuses to start an agent that takes no message by a door that sends nothing else", () => {
     const silent = requiring({ topic: TEXT });
-    const blank = { newRequest: true, message: { text: " " } };
+    const blank = { ...OPENS, message: { text: " " } };
     expect(messageRefusal(silent, blank)).toBeNull();
     expect(messageRefusal(silent, { ...blank, sendsParameters: false })).toMatchObject({
       code: "agent_takes_no_message",
       message: expect.stringContaining("`topic`"),
     });
     // It goes on by the results of its calls.
-    const results = { newRequest: false, sendsParameters: false };
+    const results = { ...ANSWERS, sendsParameters: false };
     expect(messageRefusal(silent, results)).toBeNull();
     expect(messageRefusal(requiring({}), { ...blank, sendsParameters: false })?.message).toBe(
       "Agent '@acme/agent' takes no message. It has no parameter to send either: launch it with " +
@@ -116,13 +136,12 @@ describe("messageRefusal", () => {
   });
 
   it("asks an answer for no message, no parameter, and nothing it has to send again", () => {
-    const answer = { newRequest: false };
     const taking = requiring({ topic: TEXT }, { required: true });
     const silent = requiring({ topic: TEXT, document: FILE });
     for (const requested of [taking, silent]) {
-      expect(messageRefusal(requested, answer)).toBeNull();
-      expect(messageRefusal(requested, { ...answer, input: {} })).toBeNull();
-      expect(messageRefusal(requested, { ...answer, input: { topic: "x" } })).toMatchObject({
+      expect(messageRefusal(requested, ANSWERS)).toBeNull();
+      expect(messageRefusal(requested, { ...ANSWERS, input: {} })).toBeNull();
+      expect(messageRefusal(requested, { ...ANSWERS, input: { topic: "x" } })).toMatchObject({
         status: 400,
         code: "answer_takes_no_parameters",
         param: "input",
@@ -130,12 +149,12 @@ describe("messageRefusal", () => {
     }
     // The names of its parameters would have the caller send them.
     const files = { text: "Yes", files: ["appfile://file_1"] };
-    expect(messageRefusal(silent, { ...answer, message: files })?.message).toBe(
+    expect(messageRefusal(silent, { ...ANSWERS, message: files })?.message).toBe(
       "Agent '@acme/agent' takes no message. Answer it by a reply alone " +
         "(`POST /api/runs/{id}/answer`), or by the outputs of its calls.",
     );
     expect(
-      messageRefusal(requiring({ document: FILE }, {}), { ...answer, message: files })?.message,
+      messageRefusal(requiring({ document: FILE }, {}), { ...ANSWERS, message: files })?.message,
     ).toBe(
       "Agent '@acme/agent' takes a text only, without files. Send the message without `files`.",
     );

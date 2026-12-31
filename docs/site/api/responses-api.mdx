@@ -35,7 +35,7 @@ What the agent declares decides how `input` is read, never what the text looks l
 | Takes a [message](/features/agents#message) | What the user says. It is the agent's message, as it is, even when it looks like JSON                                                                                                                                                                                                                            |
 | Takes no message                            | Its [parameters](/features/agents#input), as the text of a JSON object whose keys are its input fields: `{"topic": "rain", "tone": "warm"}`, or `{}` for an agent with nothing to fill. The input schema checks them, as at any launch. Any other text is a `400 agent_takes_no_message`, which names the fields |
 
-An agent that takes a message gets the message alone from this API. Its input fields take their [stored value or their default](/features/agents#input). When a required one has neither, the call is a `400 agent_requires_parameters`, which names it: give the field a value or a default, or launch the agent with [`POST /api/agents/{scope}/{name}/run`](/features/runs#from-the-api), which takes a message and an input.
+An agent that takes a message gets the message alone from this API. Its input fields take their [stored value or their default](/features/agents#input). When a required one has neither, the call is a `400 agent_requires_parameters`, which names it: give the field a value or a default, or launch the agent with [`POST /api/agents/{scope}/{name}/run`](/features/runs#from-the-api), which takes a message and an input. A required file field counts, except in a response that continues another: the agent still has the files of the earlier runs.
 
 ## First call
 

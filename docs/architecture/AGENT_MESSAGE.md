@@ -57,6 +57,13 @@ The run it continues says what the launch is, never its caller (`resolveRequest`
 | An answer: a reply to a question, a message to a run that asked, results of calls | Optional                            | None: an `input` is refused            |
 | A re-run (`rerun_from`)                                                           | The replayed run's, or the one sent | The same, resolved under today's locks |
 
+**A required file field needs a file like any parameter needs its value**: one at least, a list
+included, and never an attachment of the message. A launch that continues a run is the exception, a new
+request or an answer: the agent is given back the files of the runs before it. `missingRequiredFields`
+(`@appstrate/core/input-resolution`) is that judgement for the API, the tools of the chat and the web
+app, and each caller says whether the launch continues a run. Refused with `validation_failed` on
+`input.<field>`, or with `agent_requires_parameters` when a message is sent and nobody can give the file.
+
 One function says every refusal, at every door (`messageRefusal`, `services/message-refusal.ts`): a door
 only tells it what it cannot send.
 

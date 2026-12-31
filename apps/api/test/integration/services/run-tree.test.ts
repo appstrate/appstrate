@@ -658,6 +658,24 @@ describe("run trees", () => {
       expect(deletions).toContainEqual({ reason: "run_workspace_deleted" });
     });
 
+    it("asks a child for the file its agent requires, unless it continues a run", async () => {
+      const document = { type: "string", format: "uri", contentMediaType: "text/plain" };
+      const schema = { type: "object", properties: { document }, required: ["document"] };
+      const reader = await seedServedAgent(ctx, "reader", { input: { schema }, message: null });
+      const parent = await hostedParent();
+      const read = (more: Partial<ChildRunRequest>) =>
+        launch(parent.id, { kind: "agent", packageId: reader, ...more } as ChildRunRequest);
+      expect(await refusalCode(read({}))).toBe("validation_failed");
+      const { runId } = await read({
+        input: { document: fileUri(await publishedIn(ctx.defaultSpaceId)) },
+      });
+      expect((await rowOf(runId)).originRunId).toBe(parent.id);
+      const earlier = await seedTurn(ctx, reader, { originRunId: parent.id });
+      expect(
+        (await rowOf((await read({ previousResponseId: earlier.id })).runId)).input,
+      ).toBeNull();
+    });
+
     it("refuses a working copy of a named agent", async () => {
       const parent = await hostedParent();
       expect(

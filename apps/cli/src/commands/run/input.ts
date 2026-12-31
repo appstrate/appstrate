@@ -146,7 +146,9 @@ export function resolveLocalInput(
  *
  * Both sides go through `validateAgainstSchema` (`@appstrate/core/schema-validation`,
  * which the server's `validateInput` wraps), so the same `(input, schema)`
- * pair reaches the same verdict locally and on the platform.
+ * pair reaches the same verdict locally and on the platform. What a file field
+ * names is judged there alone, when the run is reported: a `data:` URI, one at
+ * least for a required list.
  *
  * An agent that declares no `input.schema` accepts anything — nothing to
  * validate against, so the gate is a no-op rather than a rejection.

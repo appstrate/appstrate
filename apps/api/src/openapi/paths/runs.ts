@@ -40,6 +40,9 @@ import {
 const inlineDependencyAuthorization =
   "\n\nCaller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.";
 
+const REQUIRED_FILE =
+  "A required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones.";
+
 const runConnectionOverrides = {
   type: "object",
   description: `Connections to use for THIS run, per integration: \`{ "@scope/integration": ["<connection_id>", ...] }\`. Each set holds 0 to ${MAX_CONNECTIONS_PER_INTEGRATION} connections and is always an array; \`[]\` runs without the integration. This is the launch layer of the cascade \`IntegrationAgentResolution\` describes.\n\nUnder an admin pin or an enforced organization default, the imposed connections are all bound whatever you send:\n\n- your set can only add to them;\n- naming only imposed connections, or \`[]\`, changes nothing;\n- adding one needs an admin pin that allows it (\`additional_connections_allowed\` in the readiness verdict); an enforced organization default never does. Otherwise: \`override_outranked\`.\n\nThe run binds the imposed connections, then yours; more than ${MAX_CONNECTIONS_PER_INTEGRATION} in all is \`connection_set_too_large\`. The set is stored with the run. An integration bound to several connections gives each of its tools a required \`connection\` argument listing their labels.\n\nAn id that is not a uuid, or a key naming no integration the agent declares, is \`400 validation_failed\` with an \`errors[]\` item on \`connection_overrides.<id>\` (\`undeclared_connection_override\` for the key).\n\n\`[]\` on a \`required\` integration is accepted where something is imposed, and is \`required_integration_unbound\` otherwise. A set that cannot bind answers \`409 missing_integration_connection\`; each \`errors[].code\` is \`override_connection_unavailable\` (not accessible to the actor), \`override_outranked\`, \`connection_set_too_large\` or \`required_integration_unbound\`.`,
@@ -439,6 +442,7 @@ const canonicalRunsPaths = {
                     "- `upload://upl_xxx`: a file uploaded with `createUpload`.\n" +
                     "- `appfile://file_xxx`: a file the platform already holds and the caller may read.\n" +
                     "- `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.\n\n" +
+                    `${REQUIRED_FILE}\n\n` +
                     FILE_BY_ID_READ,
                 },
                 rerun_from: {
@@ -867,7 +871,8 @@ const canonicalRunsPaths = {
                     "Run input validated against manifest.input.schema (AJV). File fields take " +
                     "`upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` " +
                     "references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs " +
-                    "(≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`.",
+                    "(≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. " +
+                    REQUIRED_FILE,
                 },
                 context_files: {
                   type: "array",
@@ -2029,7 +2034,7 @@ const canonicalRunsPaths = {
                 input: {
                   type: "object",
                   description:
-                    "Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions.",
+                    "Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. A required one holds one file at least.",
                 },
                 dependency_overrides: {
                   type: "object",

@@ -86,10 +86,13 @@ export function MessageForm({
     blocked,
     parameters: parameters
       ? {
-          missing: missingRequiredFields(
-            parameters.input,
-            messageInputValues(parameters, given),
-          ).open.map((key) => fieldTitle(parameters.input, key)),
+          missing: missingRequiredFields(parameters.input, {
+            continuesRun: after !== null,
+            values: messageInputValues(parameters, given),
+          })
+            // The place of each file says whether it needs one.
+            .open.filter((key) => !parameters.files.includes(key))
+            .map((key) => fieldTitle(parameters.input, key)),
           changed: Object.keys(given.settings).length > 0,
           check: () => {
             const asksRight = askedForm.current?.validateForm() ?? true;

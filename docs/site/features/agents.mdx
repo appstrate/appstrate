@@ -195,7 +195,7 @@ In the manifest, this writes the member `message` of `_meta["dev.appstrate/inter
 }
 ```
 
-Nothing else can be set. An agent that needs files of a given type, or a given number of them, declares a file field in its input.
+Nothing else can be set. An agent that needs files of a given type, or a given number of them, declares a file field in its input. When that field is required, no run begins without a file in it, whatever comes with the message (Preview).
 
 A save that adds a member Appstrate does not know there is refused, with the form to write. An import keeps such a member, without effect, and warns about it. A known member with a value it cannot have is refused everywhere.
 

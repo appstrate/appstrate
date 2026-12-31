@@ -356,9 +356,12 @@ function inlineLaunch(
   };
 }
 
-/** The refusal of an agent whose parameters lack a value, if they do: this tool sends none. */
+/**
+ * The refusal of an agent whose parameters lack a value, if they do: this tool sends none, and only
+ * goes on with a run.
+ */
 function parametersRefusal(input: AgentLaunchInput, withStartRun: Payload): Payload | undefined {
-  const { open, locked } = missingRequiredFields(input);
+  const { open, locked } = missingRequiredFields(input, { continuesRun: true });
   const named = (fields: string[]) => fields.map((name) => `\`${name}\``).join(", ");
   if (locked.length > 0) {
     return {

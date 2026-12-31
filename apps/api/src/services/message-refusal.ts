@@ -41,6 +41,8 @@ export interface DoorLimits {
 interface Said extends DoorLimits, Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
   /** The parameters it sends. */
   input?: Record<string, unknown> | undefined;
+  /** It goes on with a run, whose files the agent is given back. */
+  continuesRun: boolean;
 }
 
 /**
@@ -52,7 +54,7 @@ interface Said extends DoorLimits, Omit<Parameters<typeof judgeMessage>[0], "dec
  */
 export function messageRefusal(
   requested: RequestedAgent,
-  { input, sendsFiles = true, sendsParameters = true, ...said }: Said,
+  { input, continuesRun, sendsFiles = true, sendsParameters = true, ...said }: Said,
 ): ApiError | null {
   const declaration = readAgentMessage(requested.agent.manifest);
   const agent = nameOf(requested.agent);
@@ -63,7 +65,7 @@ export function messageRefusal(
         return presentOrUndefined(input) ? answerTakesNoParameters(requested) : null;
       }
       return said.message && !isBlankMessage(said.message)
-        ? parametersRefusal(requested, sendsParameters)
+        ? parametersRefusal(requested, { continuesRun, sendsParameters })
         : null;
     case "agent_takes_no_message":
       return new ApiError({
@@ -121,13 +123,15 @@ function withoutMessage(requested: RequestedAgent, newRequest: boolean): string 
     : "It has no parameter to send either: launch it with `{}` as `input`.";
 }
 
-function parametersRefusal(requested: RequestedAgent, sendsParameters: boolean): ApiError | null {
+function parametersRefusal(
+  requested: RequestedAgent,
+  { continuesRun, sendsParameters }: { continuesRun: boolean; sendsParameters: boolean },
+): ApiError | null {
   const { values = {}, locked: locked_fields = [] } = requested.settings ?? {};
-  const { open, locked } = missingRequiredFields({
-    schema: inputSchemaOf(requested),
-    locked_fields,
-    in_force: { values, sources: {} },
-  });
+  const { open, locked } = missingRequiredFields(
+    { schema: inputSchemaOf(requested), locked_fields, in_force: { values, sources: {} } },
+    { continuesRun },
+  );
   const causes = [
     ...(locked.length > 0 ? [`${named(locked)}, locked with no value in this space`] : []),
     ...(open.length > 0 && !sendsParameters

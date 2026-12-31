@@ -97,9 +97,9 @@ function runValidate(
     //    `additionalProperties: false` an undeclared file key would be
     //    rejected as an unexpected extra.
     //
-    // A required file field is still dropped from `required`, exactly as
-    // before: whether a file was supplied is the upload pipeline's question,
-    // not AJV's.
+    // A required file field is dropped from `required`: a launch that goes on
+    // with a run needs no file, which only the launch can tell
+    // (`resolveParameters`, `services/request-resolution.ts`).
     const relaxedProps: Record<string, JSONSchema7> = {};
     const fileFields = new Set<string>();
     for (const [key, prop] of Object.entries(schema.properties ?? {})) {

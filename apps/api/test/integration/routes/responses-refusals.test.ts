@@ -17,6 +17,7 @@ import { MAX_REFERENCED_RESPONSES } from "../../../src/services/responses/refere
 import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import { db } from "../../helpers/db.ts";
 import { waitUntil } from "../../helpers/run-connection-fixtures.ts";
+import { seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { applicationClient, responsesSuite, seedServedAgent } from "../../helpers/responses-api.ts";
 import {
   seedAgent,
@@ -258,6 +259,7 @@ describe("what the Responses API refuses", () => {
     });
 
     const TEXT = { type: "string" };
+    const DOC = { ...TEXT, format: "uri", contentMediaType: "application/pdf" };
 
     /** The refusal of what `input` says, whose `param` is always the parameter of this API it is in. */
     const createOn = async (model: string, input: ResponseInput | string) => {
@@ -323,7 +325,7 @@ describe("what the Responses API refuses", () => {
         expect(message).toContain(reason);
       }
       const reader = await seedServedAgent(api.ctx, "reader", {
-        fields: { doc: { ...TEXT, format: "uri", contentMediaType: "application/pdf" } },
+        fields: { doc: DOC },
         message: null,
       });
       expect(await create({ model: reader, input: '{"doc":"report"}' })).toMatchObject({
@@ -352,6 +354,19 @@ describe("what the Responses API refuses", () => {
             "(`input` of `POST /api/agents/{scope}/{name}/run`).",
         });
       }
+    });
+
+    it("one that requires a file, but for a response that goes on with another", async () => {
+      const reader = await seedServedAgent(api.ctx, "reader", {
+        input: { schema: { type: "object", properties: { doc: DOC }, required: ["doc"] } },
+      });
+      expect(await createOn(reader, "Hi")).toEqual({
+        code: "agent_requires_parameters",
+        message: expect.stringContaining("It requires `doc`, with no default value"),
+      });
+      const { id: previous_response_id } = await seedTurn(api.ctx, reader);
+      const next = { model: reader, input: "Hi", previous_response_id };
+      expect((await api.client.responses.create(next)).status).toBe("completed");
     });
 
     it("one that lacks an integration, which no parameter of the request can give", async () => {

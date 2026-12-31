@@ -60,6 +60,7 @@ interface Offer {
 }
 
 const TEXT = { type: "string" };
+const FILE = { type: "string", format: "uri", contentMediaType: "application/pdf" };
 const MESSAGE = { _meta: { "dev.appstrate/interaction": { message: {} } } };
 const TOPICAL = {
   input: { schema: { type: "object", properties: { topic: TEXT }, required: ["topic"] } },
@@ -148,12 +149,12 @@ describe("message_space_ids", () => {
     });
 
     it("that still asks for what its person can give", async () => {
-      const file = { type: "string", format: "uri", contentMediaType: "application/pdf" };
-      const properties = { topic: TEXT, file };
-      await redraft({
-        input: { schema: { type: "object", properties, required: ["topic", "file"] } },
-      });
+      const properties = { topic: TEXT, file: FILE };
+      const schema = { type: "object", properties, required: ["topic", "file"] };
+      await redraft({ input: { schema } });
       expect(await offered()).toEqual([ctx.defaultSpaceId]);
+      // A file nobody has to give may be locked empty.
+      await redraft({ input: { schema: { ...schema, required: ["topic"] } } });
       await settings({}, ["file"]);
       expect(await offered()).toEqual([ctx.defaultSpaceId]);
     });
@@ -216,6 +217,15 @@ describe("message_space_ids", () => {
         async () => {
           await redraft(TOPICAL);
           await settings({}, ["topic"]);
+        },
+      ],
+      [
+        "one whose required file is locked empty",
+        "400 agent_requires_parameters",
+        async () => {
+          const schema = { type: "object", properties: { file: FILE }, required: ["file"] };
+          await redraft({ input: { schema } });
+          await settings({}, ["file"]);
         },
       ],
       [

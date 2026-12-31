@@ -232,11 +232,13 @@ export async function runInlinePreflight(params: {
 
   const { continuation } = params;
   const answers = !!continuation && continuedTurn(continuation).status === "input_required";
+  const continuesRun = continuation !== undefined;
   const inputSchema = manifest?.input?.schema;
   if (inputSchema && !answers) {
     const parameters = resolveParameters({
       inputSchema,
       overlay: { origin: "input", values: callerInput ?? undefined },
+      continuesRun,
     });
     if (parameters.errors) {
       const entries = inputFieldErrors(parameters.errors);
@@ -250,7 +252,8 @@ export async function runInlinePreflight(params: {
   const agent = manifest && buildShadowLoadedPackage(manifest, prompt);
   if (agent && mode === "accumulate") {
     const { message, input } = body;
-    const refusal = messageRefusal({ agent }, { message, input, newRequest: !answers });
+    const said = { message, input, newRequest: !answers, continuesRun };
+    const refusal = messageRefusal({ agent }, said);
     if (refusal) {
       const { param = "message", code, title, message } = refusal;
       push([{ field: param, code, title, message }]);

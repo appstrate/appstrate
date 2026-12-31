@@ -402,13 +402,21 @@ export function resolveScheduledRequest(
   settings: PackageSettingsInForce,
   { message, input }: Pick<ScheduleWireDto, "message" | "input">,
 ) {
-  const said = { message: message ?? undefined, newRequest: true, sendsFiles: false };
-  const refusal = messageRefusal({ agent, settings }, said);
+  const refusal = messageRefusal(
+    { agent, settings },
+    {
+      message: message ?? undefined,
+      newRequest: true,
+      continuesRun: false,
+      sendsFiles: false,
+    },
+  );
   if (refusal) throw refusal;
   return resolveParameters({
     inputSchema: agent.manifest.input?.schema,
     settings,
     overlay: { origin: "schedule input", values: input ?? undefined },
+    continuesRun: false,
   });
 }
 

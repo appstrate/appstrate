@@ -2641,7 +2641,7 @@
                   },
                   "input": {
                     "type": "object",
-                    "description": "Run input values, validated against the agent's input schema. A file field takes one of:\n\n- `upload://upl_xxx`: a file uploaded with `createUpload`.\n- `appfile://file_xxx`: a file the platform already holds and the caller may read.\n- `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.\n\n**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n- A session or an organization-wide token reaches every space where it holds a role.\n- An API key or a token bound to one space reaches that space.\n- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\nAny other file answers the same `404` as an unknown id.\n\nReading a file needs `files:read` in the file's space, and access to what holds it: its run (the launcher, or `runs:read-all`) or its chat (the owner). A file that nothing holds is its creator's; `runs:read-all` also opens the outputs of deleted runs."
+                    "description": "Run input values, validated against the agent's input schema. A file field takes one of:\n\n- `upload://upl_xxx`: a file uploaded with `createUpload`.\n- `appfile://file_xxx`: a file the platform already holds and the caller may read.\n- `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.\n\nA required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones.\n\n**Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:\n\n- A session or an organization-wide token reaches every space where it holds a role.\n- An API key or a token bound to one space reaches that space.\n- A credential limited to a set of spaces, as the chat's is, reaches the space the request entered and, to read them, the files uploaded in its own conversation.\n\nAny other file answers the same `404` as an unknown id.\n\nReading a file needs `files:read` in the file's space, and access to what holds it: its run (the launcher, or `runs:read-all`) or its chat (the owner). A file that nothing holds is its creator's; `runs:read-all` also opens the outputs of deleted runs."
                   },
                   "rerun_from": {
                     "type": "string",
@@ -3236,7 +3236,7 @@
                   },
                   "input": {
                     "type": "object",
-                    "description": "Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`."
+                    "description": "Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. A required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones."
                   },
                   "context_files": {
                     "type": "array",
@@ -5849,7 +5849,7 @@
                   },
                   "input": {
                     "type": "object",
-                    "description": "Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions."
+                    "description": "Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. A required one holds one file at least."
                   },
                   "dependency_overrides": {
                     "type": "object",

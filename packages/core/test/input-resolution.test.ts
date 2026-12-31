@@ -355,10 +355,45 @@ describe("a message to an agent", () => {
       ["cleared over a default", served(withDefault, { required }), { topic: undefined }, OPEN],
       ["typed false", served({ topic: { type: "boolean" } }, { required }), { topic: false }, NONE],
       ["typed 0", served({ topic: { type: "number" } }, { required }), { topic: 0 }, NONE],
-      ["that is a file", served({ topic: FILE }, { required }), undefined, NONE],
-      ["that is a list of files", served({ topic: FILES }, { required }), undefined, NONE],
-    ])("a required field %s", (_, input, typed, missing) => {
-      expect(missingRequiredFields(input, typed)).toEqual(missing as never);
+    ])("a required field %s", (_, input, values, missing) => {
+      for (const continuesRun of [false, true]) {
+        expect(missingRequiredFields(input, { continuesRun, values })).toEqual(missing as never);
+      }
+    });
+
+    it.each<[string, JSONSchema7, unknown, boolean]>([
+      ["a file with none", FILE, undefined, true],
+      ["a file set to null", FILE, null, true],
+      ["a file with a blank address", FILE, "", true],
+      ["a file given", FILE, "upload://upl_1", false],
+      ["a list of files with none", FILES, undefined, true],
+      ["an empty list of files", FILES, [], true],
+      ["a list of blank addresses", FILES, ["", null], true],
+      ["a list of one file", FILES, ["upload://upl_1"], false],
+    ])(
+      "%s: missing from a launch, never from one that goes on with a run",
+      (_, field, topic, is) => {
+        const input = served({ topic: field }, { required });
+        const values = { topic };
+        expect(missingRequiredFields(input, { continuesRun: false, values })).toEqual(
+          is ? OPEN : NONE,
+        );
+        expect(missingRequiredFields(input, { continuesRun: true, values })).toEqual(NONE);
+      },
+    );
+
+    it.each<[string, Parameters<typeof served>[1], object]>([
+      ["given by a level", { values: { topic: "appfile://file_1" } }, NONE],
+      ["locked with no value", { locked: ["topic"] }, LOCKED],
+      ["locked, its value not shown", { hidden: ["topic"] }, NONE],
+    ])("a required file %s", (_, how, missing) => {
+      const input = served({ topic: FILE }, { required, ...how });
+      expect(missingRequiredFields(input, { continuesRun: false })).toEqual(missing as never);
+    });
+
+    it("asks for no optional file", () => {
+      const input = served({ topic: FILE, others: FILES });
+      expect(missingRequiredFields(input, { continuesRun: false })).toEqual(NONE);
     });
 
     it("names each field that lacks a value, whatever it is called", () => {
@@ -366,11 +401,12 @@ describe("a message to an agent", () => {
         { message: TEXT, topic: TEXT, tone: TEXT, note: TEXT },
         { required: ["message", "topic", "tone"], locked: ["tone"] },
       );
-      expect(missingRequiredFields(input)).toEqual({
+      expect(missingRequiredFields(input, { continuesRun: false })).toEqual({
         open: ["message", "topic"],
         locked: ["tone"],
       });
-      expect(missingRequiredFields(input, { message: "Hi" })).toEqual({
+      const values = { message: "Hi" };
+      expect(missingRequiredFields(input, { continuesRun: false, values })).toEqual({
         open: ["topic"],
         locked: ["tone"],
       });

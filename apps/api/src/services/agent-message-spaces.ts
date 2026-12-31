@@ -97,7 +97,7 @@ function takesFirstMessage(
   const settings = resolvePackageSettings(space, organization);
   const schema = asJSONSchemaObject(agent.manifest.input?.schema ?? {});
   return (
-    agentTakesMessage({ agent, settings }, { newRequest: true }) &&
+    agentTakesMessage({ agent, settings }, { newRequest: true, continuesRun: false }) &&
     imposedInputFits(schema, settings.locked, settings.values)
   );
 }

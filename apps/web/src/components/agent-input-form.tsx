@@ -4,7 +4,7 @@ import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref }
 import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { Lock } from "lucide-react";
-import type { SchemaWrapper } from "@appstrate/core/form";
+import { isMultipleFileField, type SchemaWrapper } from "@appstrate/core/form";
 import type { SchemaFormProps, UploadFn } from "@appstrate/ui/schema-form";
 import { AdvancedSection } from "./advanced-section";
 import { LazySchemaForm as SchemaForm } from "./lazy-schema-form";
@@ -198,6 +198,14 @@ export function InputFields({
   );
   const drawn = useMemo(() => subsetWrapper(wrapper, keys), [wrapper, keys]);
   if (!drawn) return null;
+  // The form writes an empty list where none was given, which `required` takes for a value.
+  const needsFiles: SchemaFormProps["customValidate"] = (data, errors) => {
+    for (const key of drawn.schema.required ?? []) {
+      if (isMultipleFileField(drawn.schema.properties[key]!) && data?.[key]?.length === 0)
+        errors[key]?.addError(labels.validationError("required", {})!);
+    }
+    return errors;
+  };
   return (
     <SchemaForm
       {...form}
@@ -205,6 +213,7 @@ export function InputFields({
       formData={pick(value, keys)}
       upload={upload}
       labels={labels}
+      customValidate={needsFiles}
       tagName="div"
       // RJSF names a field, if only as `undefined`, for a person's change alone.
       onChange={(event, ...field) => {

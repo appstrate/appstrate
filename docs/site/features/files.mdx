@@ -49,6 +49,8 @@ The agent's input schema marks a field as a file (`format: "uri"` with a `conten
 
 3. An **inline data URI**, `data:<mime>;name=<filename>;base64,<payload>`, up to 4 MiB decoded. It is the single-call path for small files, but it cannot be replayed with `rerun_from`.
 
+A **required** file field needs one file at least, a list included: a launch without it creates no run and answers `400 validation_failed`, naming the field (Preview). A file attached to the [message](#files-sent-with-a-message) does not stand for it. A run that [continues another](/features/continuing-runs) is not asked for the file again, since the agent still has those of the earlier runs, and a rerun gives the files of the run it repeats.
+
 A refused reference names its place in the request in `param`: `input.<field>`, `message.files` or `context_files` (Preview).
 
 The byte count must match the declared `size`, and binary types are checked by magic-byte sniffing. Add `sha256` to the reservation to have the checksum enforced end to end. Each caller can hold 50 unused uploads at once (`UPLOAD_MAX_ACTIVE_PER_ACTOR`, then `429 upload_staging_limit_exceeded`), and an organization 2 GiB of staged uploads (`UPLOAD_STAGING_MAX_BYTES_PER_ORG`, then `403 storage_limit_exceeded`). An API key that stages uploads needs `agents:run`.

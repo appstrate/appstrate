@@ -219,6 +219,11 @@ const MAY: Case[] = [
   ],
   ["whose agent has a required file", taking({ report: FILE }), 201],
   [
+    "whose required file the space locks empty",
+    taking({ report: FILE }, { space: { values: {}, locked: ["report"] } }),
+    201,
+  ],
+  [
     "launched by the API key that reads it",
     async () => {
       await publish();

@@ -32,7 +32,7 @@ curl -X POST https://your-instance/api/agents/@acme/support/run \
 
 This creates a new run, with its own status, timeout, usage and cost. The run you continue does not change. A saved agent continues its own runs, and any agent can be continued. One that [takes a message](/features/agents#message) is given the person's words in `message`; send any other its parameters, in `input`.
 
-When the run you continue waits for nothing, the launch is a new request, judged as any other: a message or a parameter the agent requires must be sent, even if the earlier run had it. When it [asked a question](#answer-a-run-that-asked), the launch is the answer.
+When the run you continue waits for nothing, the launch is a new request, judged as any other: a message or a parameter the agent requires must be sent, even if the earlier run had it. A required file is not asked for again: the agent still has the files of the earlier runs (Preview). When it [asked a question](#answer-a-run-that-asked), the launch is the answer.
 
 You can continue the same run several times, unless it [asked a question](#answer-a-run-that-asked). Each new run starts from that one and knows nothing of the others.
 

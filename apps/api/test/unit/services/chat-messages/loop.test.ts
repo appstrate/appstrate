@@ -3680,6 +3680,25 @@ describe("the run tools of a turn", () => {
     });
   }, 30_000);
 
+  it.each([
+    ["its reader may give", []],
+    ["the space locks empty", ["doc"]],
+  ])(
+    "asks for no file of an agent that requires one %s: its run was given it",
+    async (_, locked) => {
+      const doc = { ...text, format: "uri", contentMediaType: "application/pdf" };
+      const { launches } = await turnOf([toBrand], {
+        runs: [run("run_1")],
+        text: "Go on",
+        detail: agentTaking({ doc }, { required: ["doc"], values: {}, locked }),
+      });
+      expect(launches.map(({ body }) => body)).toEqual([
+        { message: { text: "Go on" }, previous_response_id: "run_1" },
+      ]);
+    },
+    30_000,
+  );
+
   const withStartRun = {
     start_run: {
       kind: "agent",

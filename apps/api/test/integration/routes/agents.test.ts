@@ -1123,6 +1123,7 @@ describe("Agents API", () => {
         },
         settings: stored,
         overlay: { origin: "schedule input", values: row.input as Record<string, unknown> },
+        continuesRun: false,
       });
       // The locked field resolves from the CURRENT editor value.
       expect(effective).toEqual({ input: { folder: "archive" }, authoredFields: [] });

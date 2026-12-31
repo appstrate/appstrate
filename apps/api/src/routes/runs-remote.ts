@@ -265,6 +265,7 @@ function judgedMessage(
     message,
     input,
     newRequest: true,
+    continuesRun: false,
     sendsFiles: false,
   });
   if (refusal) throw refusal;
@@ -403,6 +404,7 @@ export function createRunsRemoteRouter() {
                 ? (body.input as Record<string, unknown>)
                 : undefined,
           },
+          continuesRun: false,
         });
         if (parameters.errors) {
           const first = parameters.errors[0]!;

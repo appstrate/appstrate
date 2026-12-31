@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { fileUri } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { LaunchForm } from "./launch-form";
-import { initialInputValues, launchInput } from "../lib/agent-input";
+import { formInput, initialInputValues, launchInput } from "../lib/agent-input";
 import {
   changedFromRun,
   launchDraftKey,
@@ -60,6 +60,9 @@ function RunModalForm({
   // The agent's input carries both halves: the AFPS wrapper and the stored values (the
   // space's, else the organization's) + the space's locks.
   const input = launchInput(agent.input);
+  // Launched again, a run continues the one it continued.
+  const continuesRun = !!replayed?.previous_response_id;
+  const asked = useMemo(() => formInput(input, continuesRun), [input, continuesRun]);
   const name = agent.display_name ?? agent.id;
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     initialInputValues(input, input, asRecord(replayed?.input)),
@@ -88,7 +91,7 @@ function RunModalForm({
       // Without another, the run launched again gives its own.
       kept={!!replayed?.message && t("run.message.rerunKeeps")}
       parameters={{
-        wrapper: input,
+        wrapper: asked,
         settings: input,
         value: values,
         onChange: (next, byPerson) => {

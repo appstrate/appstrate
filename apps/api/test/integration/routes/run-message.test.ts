@@ -244,7 +244,6 @@ describe("the message of a launch", () => {
     const agent = await seedAgent({
       message: { attachments: true },
       properties: { document: FILE },
-      required: ["document"],
     });
     const run = await launched(agent, { message: { text: "Read", files: [await upload()] } });
     expect(run.input).toBeNull();

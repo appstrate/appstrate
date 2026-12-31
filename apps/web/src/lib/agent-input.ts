@@ -131,50 +131,45 @@ export interface MessageParameters {
   asked: string[];
   /** The others, which have a value or can go without. */
   settings: string[];
-  /**
-   * What draws `asked` and `settings`: a field whose value the reader is not shown has one, so it is
-   * not required there.
-   */
+  /** What draws `asked` and `settings`. */
   form: MessageInput;
 }
 
-/** No file is required: the agent still has those of the messages before it. */
-export function messageParameters(input: MessageInput): MessageParameters {
+/**
+ * The input a form draws, whose `required` are the fields a launch that sends none is refused for:
+ * neither one whose value the reader is not shown, nor a file when the launch continues a run.
+ */
+export function formInput(input: MessageInput, continuesRun: boolean): MessageInput {
+  const values = Object.fromEntries(
+    Object.keys(input.schema.properties).map((key) => [key, undefined]),
+  );
+  const { open } = missingRequiredFields(input, { continuesRun, values });
+  return { ...input, schema: { ...input.schema, required: open } };
+}
+
+function parametersOf(input: MessageInput, continuesRun: boolean): MessageParameters {
   const keys = getOrderedKeys(input.schema, input.property_order);
   const open = keys.filter((key) => !input.locked_fields.includes(key));
   const files = open.filter((key) => isFileField(input.schema.properties[key]));
-  const missing = missingRequiredFields(input).open;
-  const empty = Object.fromEntries(keys.map((key) => [key, undefined]));
-  const form = {
-    ...input,
-    schema: { ...input.schema, required: missingRequiredFields(input, empty).open },
-  };
   const others = open.filter((key) => !files.includes(key));
+  const missing = missingRequiredFields(input, { continuesRun }).open;
   return {
     input,
-    form,
+    form: formInput(input, continuesRun),
     files,
-    requiredFiles: [],
+    requiredFiles: files.filter((key) => missing.includes(key)),
     asked: others.filter((key) => missing.includes(key)),
     settings: others.filter((key) => !missing.includes(key)),
   };
 }
 
-/** {@link messageParameters} of a first message, which no other gave its required files before. */
-export function firstMessageParameters(input: MessageInput): MessageParameters {
-  const parameters = messageParameters(input);
-  const given = resolvedInputDefaults(input, {
-    values: input.in_force.values,
-    locked_fields: input.locked_fields,
-  });
-  const requiredFiles = parameters.files.filter(
-    (key) =>
-      input.schema.required?.includes(key) &&
-      !(key in input.in_force.sources) &&
-      [given[key] ?? ""].flat().every((uri) => uri === ""),
-  );
-  return { ...parameters, requiredFiles };
-}
+/** Of a message that continues a run: no file is required. */
+export const messageParameters = (input: MessageInput): MessageParameters =>
+  parametersOf(input, true);
+
+/** Of a first message to an agent. */
+export const firstMessageParameters = (input: MessageInput): MessageParameters =>
+  parametersOf(input, false);
 
 /** What the next message to an agent may hold. */
 export interface MessageTakes {

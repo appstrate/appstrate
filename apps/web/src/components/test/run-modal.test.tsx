@@ -231,6 +231,30 @@ describe("« Lancer » of an agent that takes no message", () => {
     expect(drafts.get(DRAFT).text).toBe("Trie");
   });
 
+  it("waits for the files it needs, a list left or made empty included, and says so", async () => {
+    const pieces: JSONSchema7 = { type: "array", items: INVOICE, title: "Pièces" };
+    const form = await pressed({
+      input: input({ facture: INVOICE, pieces }, ["facture", "pieces"]),
+    });
+    await form.settle();
+    const asks = () => form.text().split("Ce champ est requis.").length - 1;
+    await form.submit();
+    expect(asks()).toBe(2);
+    await form.pick("root_facture", file("mars.pdf"));
+    await form.pick("root_pieces", file("avril.pdf"));
+    await form.settle();
+    await form.press("Retirer avril.pdf");
+    await form.submit();
+    expect(asks()).toBe(1);
+    expect(form.sent).toEqual([]);
+    await form.pick("root_pieces", file("mai.pdf"));
+    await form.settle();
+    await form.submit();
+    expect(form.sent).toEqual([
+      { input: { facture: "upload://mars.pdf", pieces: ["upload://mai.pdf"] } },
+    ]);
+  });
+
   it("asks for nothing when it has none, and launches at once", async () => {
     const form = await pressed({});
     expect(form.isOpen()).toBe(false);

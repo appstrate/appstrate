@@ -220,13 +220,13 @@ export type AgentLaunchInput = SchemaWrapper &
 
 /**
  * The required fields a launch with `values` would be refused for missing, `""` and `null` being no
- * value: `open`, which the caller can fill, and `locked`, which no launch can. A file field is
- * neither, the launch not requiring one and a conversation giving back those of its earlier messages,
- * nor is a field whose value the reader is not shown.
+ * value: `open`, which the caller can fill, and `locked`, which no launch can. A file field needs one
+ * file, a list included, unless the launch continues a run: that conversation gives back the files of
+ * its earlier requests. A field whose value the reader is not shown is not missing.
  */
 export function missingRequiredFields(
   input: AgentLaunchInput,
-  values: Record<string, unknown> = {},
+  { continuesRun, values = {} }: { continuesRun: boolean; values?: Record<string, unknown> },
 ): { open: string[]; locked: string[] } {
   const { schema, locked_fields, in_force } = input;
   const given: Record<string, unknown> = {
@@ -234,12 +234,15 @@ export function missingRequiredFields(
     ...values,
   };
   const missing = (schema.required ?? []).filter((field) => {
-    if (isFileField(schema.properties?.[field])) return false;
     if (field in in_force.sources && !(field in in_force.values)) return false;
-    return (given[field] ?? "") === "";
+    const value = given[field];
+    if (!isFileField(schema.properties?.[field])) return isEmpty(value);
+    return !continuesRun && (Array.isArray(value) ? value.every(isEmpty) : isEmpty(value));
   });
   return {
     open: missing.filter((field) => !locked_fields.includes(field)),
     locked: missing.filter((field) => locked_fields.includes(field)),
   };
 }
+
+const isEmpty = (value: unknown): boolean => (value ?? "") === "";

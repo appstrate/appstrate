@@ -267,6 +267,22 @@ describe("validateLocalInput", () => {
     expect(stdout()).toContain("topic");
   });
 
+  it("exits non-zero naming the required file field that names no file", () => {
+    const bundle = makeBundle({
+      schema: {
+        type: "object",
+        properties: {
+          contract: { type: "string", format: "uri", contentMediaType: "application/pdf" },
+        },
+        required: ["contract"],
+      },
+    });
+    const { io, stdout } = createMemoryIO();
+    validateLocalInput(bundle, { contract: "data:application/pdf;base64,AA==" }, io);
+    expect(() => validateLocalInput(bundle, {}, io)).toThrow(CommandExit);
+    expect(stdout()).toContain("contract");
+  });
+
   it("exits non-zero naming a field whose value violates the schema", () => {
     const bundle = makeBundle({
       schema: {

@@ -379,7 +379,10 @@ describe("firstMessageParameters", () => {
     const { first, next } = parametersOf({});
     expect(first.requiredFiles).toEqual(["piece"]);
     expect(next.requiredFiles).toEqual([]);
-    expect(next).toEqual({ ...first, requiredFiles: [] });
+    const { schema } = first.form;
+    expect(schema.required).toEqual(["piece"]);
+    const form = { ...first.form, schema: { ...schema, required: [] } };
+    expect(next).toEqual({ ...first, requiredFiles: [], form });
   });
 
   it("asks for a parameter called `message` like any other", () => {

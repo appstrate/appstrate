@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import type { JSONSchemaObject } from "@appstrate/core/form";
+import type { JSONSchema7, JSONSchemaObject } from "@appstrate/core/form";
 import { resolveParameters } from "../../src/services/request-resolution.ts";
 
 const SCHEMA: JSONSchemaObject = {
@@ -24,13 +24,17 @@ const SCHEMA: JSONSchemaObject = {
 
 const REQUIRES_SUBJECT: JSONSchemaObject = { ...SCHEMA, required: ["subject"] };
 
-type Asked = Parameters<typeof resolveParameters>[0];
+type Resolved = Parameters<typeof resolveParameters>[0];
+type Asked = Omit<Resolved, "continuesRun"> & Partial<Resolved>;
 
 const sent = (values?: Record<string, unknown>) => ({ origin: "input" as const, values });
 
+/** What the launch that asks `asked` is answered, of a run that continues none unless it says so. */
+const judged = (asked: Asked) => resolveParameters({ continuesRun: false, ...asked });
+
 /** The parameters `asked` resolves to; its schema errors fail the test. */
 function resolved(asked: Asked) {
-  const parameters = resolveParameters(asked);
+  const parameters = judged(asked);
   if (parameters.errors) throw new Error(JSON.stringify(parameters.errors));
   return parameters;
 }
@@ -38,7 +42,7 @@ function resolved(asked: Asked) {
 /** What `asked` throws. */
 function refusal(asked: Asked): unknown {
   try {
-    resolveParameters(asked);
+    judged(asked);
   } catch (err) {
     return err;
   }
@@ -132,7 +136,7 @@ describe("resolveParameters — three-layer precedence", () => {
 
 describe("resolveParameters — the verdict of the schema", () => {
   it("gives the errors back, naming the field, and throws nothing", () => {
-    const { errors } = resolveParameters({
+    const { errors } = judged({
       inputSchema: REQUIRES_SUBJECT,
       overlay: sent({ limit: "many" }),
     });
@@ -140,7 +144,7 @@ describe("resolveParameters — the verdict of the schema", () => {
   });
 
   it("gives back as an error a schema that cannot be compiled", () => {
-    const { errors } = resolveParameters({
+    const { errors } = judged({
       inputSchema: { ...SCHEMA, allOf: [] },
       overlay: sent({ subject: "hello" }),
     });
@@ -165,17 +169,56 @@ describe("resolveParameters — the verdict of the schema", () => {
     expect(err).toMatchObject({ status: 400, code: "locked_input_field" });
   });
 
-  it("leaves a file field to the resolution of the files", () => {
-    const inputSchema: JSONSchemaObject = {
+  describe("of a file field", () => {
+    const FILE: JSONSchema7 = { type: "string", format: "uri", contentMediaType: "text/plain" };
+    const taking = (contract: JSONSchema7, required = ["contract"]): JSONSchemaObject => ({
       type: "object",
-      properties: {
-        contract: { type: "string", format: "uri", contentMediaType: "application/pdf" },
-      },
-      required: ["contract"],
+      properties: { contract, topic: { type: "string" } },
+      required,
+    });
+    const MISSING = {
+      field: "contract",
+      message: "Field 'contract' takes a file, and none is given",
     };
-    expect(resolved({ inputSchema, overlay: sent() }).input).toEqual({});
-    expect(resolved({ inputSchema, overlay: sent({ contract: "not a file" }) }).input).toEqual({
-      contract: "not a file",
+
+    it.each<[string, JSONSchema7, unknown[], string | string[]]>([
+      ["one file", FILE, [undefined, null, ""], "upload://upl_1"],
+      ["a list", { type: "array", items: FILE }, [undefined, null, [], [""]], ["upload://upl_1"]],
+    ])(
+      "asks for %s when it is required and the launch opens an exchange",
+      (_, field, empty, file) => {
+        const inputSchema = taking(field);
+        for (const contract of empty) {
+          const overlay = sent(contract === undefined ? {} : { contract });
+          expect(judged({ inputSchema, overlay }).errors).toEqual([MISSING]);
+          expect(judged({ inputSchema, overlay, continuesRun: true }).errors).toBeUndefined();
+          expect(judged({ inputSchema: taking(field, []), overlay }).errors).toBeUndefined();
+        }
+        const overlay = sent({ contract: file });
+        expect(resolved({ inputSchema, overlay }).input).toEqual({ contract: file });
+      },
+    );
+
+    it("names it with the other errors of the schema", () => {
+      const { errors } = judged({
+        inputSchema: taking(FILE, ["contract", "topic"]),
+        overlay: sent(),
+      });
+      expect(errors?.map((error) => error.field).sort()).toEqual(["contract", "topic"]);
+    });
+
+    it("counts the file a level or the replayed run gives", () => {
+      const inputSchema = taking(FILE);
+      const given = { contract: "appfile://file_1" };
+      const settings = { values: given, locked: ["contract"] };
+      expect(resolved({ inputSchema, overlay: sent(), settings }).input).toEqual(given);
+      const replayed = { input: given, authoredFields: [] };
+      expect(resolved({ inputSchema, overlay: sent(), replayed }).input).toEqual(given);
+    });
+
+    it("leaves what it names to the resolution of the files", () => {
+      const overlay = sent({ contract: "not a file" });
+      expect(resolved({ inputSchema: taking(FILE), overlay }).input).toEqual(overlay.values!);
     });
   });
 
