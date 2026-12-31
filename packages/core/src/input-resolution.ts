@@ -245,4 +245,18 @@ export function missingRequiredFields(
   };
 }
 
+/**
+ * The {@link missingRequiredFields} that take a file, for a run whose `input` is resolved and that
+ * continues none.
+ */
+export function missingFileFields(
+  schema: JSONSchemaObject,
+  input: Record<string, unknown>,
+): string[] {
+  const resolved = { schema, locked_fields: [], in_force: { values: input, sources: {} } };
+  return missingRequiredFields(resolved, { continuesRun: false }).open.filter((field) =>
+    isFileField(schema.properties?.[field]),
+  );
+}
+
 const isEmpty = (value: unknown): boolean => (value ?? "") === "";

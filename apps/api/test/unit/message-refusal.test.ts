@@ -66,9 +66,10 @@ describe("messageRefusal", () => {
       );
       const open = requiring({ missing: TEXT }, {});
       expect(messageRefusal(open, SAID)).toBeNull();
-      expect(messageRefusal(open, { ...SAID, sendsParameters: false })?.code).toBe(
-        "agent_requires_parameters",
-      );
+      for (const text of ["Hello", "  \n"]) {
+        const said = { ...OPENS, message: { text }, sendsParameters: false };
+        expect(messageRefusal(open, said)?.code).toBe("agent_requires_parameters");
+      }
     });
 
     it("is none when each has a value", () => {
@@ -94,10 +95,10 @@ describe("messageRefusal", () => {
       }
     });
 
-    it("is none without a message, nor for what goes on with a request", () => {
-      const said = { sendsParameters: false, message: { text: "  \n" } };
-      expect(messageRefusal(requested, { ...said, ...OPENS })).toBeNull();
-      expect(messageRefusal(requested, { ...said, ...SAID, ...ANSWERS })).toBeNull();
+    it("is none without a message where `input` can be sent, nor for what goes on with a request", () => {
+      expect(messageRefusal(requested, { ...OPENS, message: { text: "  \n" } })).toBeNull();
+      const answer = { ...SAID, ...ANSWERS, sendsParameters: false };
+      expect(messageRefusal(requested, answer)).toBeNull();
     });
   });
 

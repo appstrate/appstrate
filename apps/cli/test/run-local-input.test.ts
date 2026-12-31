@@ -283,6 +283,21 @@ describe("validateLocalInput", () => {
     expect(stdout()).toContain("contract");
   });
 
+  it("refuses an empty required file list even without minItems", () => {
+    const file = { type: "string", format: "uri", contentMediaType: "application/pdf" };
+    const bundle = makeBundle({
+      schema: {
+        type: "object",
+        properties: { contracts: { type: "array", items: file } },
+        required: ["contracts"],
+      },
+    });
+    const { io, stdout } = createMemoryIO();
+    const resolved = resolveLocalInput(bundle, { contracts: [] });
+    expect(() => validateLocalInput(bundle, resolved, io)).toThrow(CommandExit);
+    expect(stdout()).toContain("contracts: takes a file, and none is given");
+  });
+
   it("exits non-zero naming a field whose value violates the schema", () => {
     const bundle = makeBundle({
       schema: {

@@ -53,7 +53,7 @@ const runConnectionOverrides = {
 const launchMessage = {
   type: "object",
   description:
-    "What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message.",
+    "What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest, at the version launched, declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message.",
   properties: {
     text: {
       type: "string",
@@ -613,8 +613,8 @@ const canonicalRunsPaths = {
         "400": {
           description:
             "The launch is refused as written:\n" +
-            "- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n" +
-            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;\n" +
+            "- `validation_failed`: an unknown or mistyped body field, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match the schema, a dependency override that is neither `draft` nor a version spec, or an override naming an integration or dependency the agent does not declare;\n" +
+            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, any other malformed file reference (`param` names its place), or an `agent_conversation_id` where the run continued takes no message from the caller;\n" +
             MESSAGE_REFUSALS +
             "- `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;\n" +
             "- `locked_input_field`: the input sets a locked field;\n" +
@@ -911,12 +911,11 @@ const canonicalRunsPaths = {
               },
               additionalProperties: false,
             },
-            // `input` is caller-defined JSON — nothing parses it, so this
-            // example is pure documentation: keep it clear of the platform's id
-            // vocabulary.
+            // `input` is caller-defined JSON — nothing parses it: keep it clear
+            // of the platform's id vocabulary.
             //
-            // Editing it obliges you to run `bun run openapi:baseline` AND
-            // `bun run generate:api`: `detect:breaking` fails while the
+            // Editing this example obliges you to run `bun run openapi:baseline`
+            // AND `bun run generate:api`: `detect:breaking` fails while the
             // committed baseline differs from the spec, and `verify:api-types`
             // while the copy embedded in `apps/web/src/api/schema.d.ts` does.
             example: {
@@ -928,8 +927,10 @@ const canonicalRunsPaths = {
                 type: "agent",
                 schema_version: "0.3",
                 dependencies: {},
+                _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
               },
               prompt: "Summarize the attached file in three bullet points.",
+              message: { text: "Keep the dates.", files: ["upload://upl_3f9c2a7b5d14"] },
               input: { audience: "engineering" },
             },
           },
@@ -965,7 +966,17 @@ const canonicalRunsPaths = {
                 spaceId: "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                 scheduleId: null,
                 status: "pending",
-                message: null,
+                message: {
+                  text: "Keep the dates.",
+                  files: [
+                    {
+                      uri: "appfile://file_8b1e6d4c2f70",
+                      name: "roadmap.pdf",
+                      mime_type: "application/pdf",
+                      size: 48213,
+                    },
+                  ],
+                },
                 message_withheld: false,
                 reported_history: null,
                 context_files: null,
@@ -1019,7 +1030,7 @@ const canonicalRunsPaths = {
                 connections_used: null,
                 integrations_unbound: null,
                 package_ephemeral: true,
-                file_counts: { input: 0, output: 0 },
+                file_counts: { input: 1, output: 0 },
                 origin_run: null,
                 previous_run: null,
                 answered: false,
@@ -1033,6 +1044,7 @@ const canonicalRunsPaths = {
                   type: "agent",
                   schema_version: "0.3",
                   dependencies: {},
+                  _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
                 },
                 inline_prompt: "Summarize the attached file in three bullet points.",
                 warnings: [],
@@ -1042,7 +1054,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a file reference of the wrong form, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
+            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (any other malformed file reference, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1220,7 +1232,8 @@ const canonicalRunsPaths = {
           },
         },
         "400": {
-          description: "Invalid manifest, schema mismatch, or missing connection readiness",
+          description:
+            "`validation_failed`, whose `errors[]` lists together what a launch would refuse, each under its code there: the manifest, `prompt`, the input, the message, `connection_overrides`, missing skills, and connections (a `409` of the launch). A body with an unknown or mistyped field is refused first, for that alone. Once all of it passes, `invalid_request` for an entry of `context_files` that is not an `appfile://` address.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1731,7 +1744,10 @@ const canonicalRunsPaths = {
               },
               additionalProperties: false,
             },
-            example: { answers: [{ choices: ["Monthly"] }, { text: "Send it to finance too" }] },
+            example: {
+              answers: [{ choices: ["Monthly"] }, { text: "Send it to finance too" }],
+              message: { text: "Add last year's figures" },
+            },
           },
         },
       },

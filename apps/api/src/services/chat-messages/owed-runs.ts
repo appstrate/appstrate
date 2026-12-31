@@ -230,6 +230,8 @@ export interface AgentRun {
   /** What a launch names as `version` to run what this run ran. */
   versionRef: string;
   status: string;
+  /** The message that launched it, when it names one. */
+  originRunId: string | null;
   /** What an inline run was composed with; absent, the run is a saved agent's. */
   inline?: InlineComposition;
   /** Of the last run of an agent: its others that wait for an answer, oldest first. */
@@ -276,6 +278,7 @@ export async function lastAgentRuns(
         spaceId: runs.spaceId,
         versionRef: runs.versionRef,
         status: runs.status,
+        originRunId: runs.originRunId,
       },
       ephemeral: packages.ephemeral,
       inline: {

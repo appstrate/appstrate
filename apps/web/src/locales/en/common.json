@@ -135,6 +135,7 @@
   "apiError.unauthorized": "Authentication refused: {{message}}",
   "apiError.forbidden": "You do not have permission to do this. Your rights are listed in Settings › Me here › My access.",
   "apiError.not_found": "Not found: {{message}}",
+  "error.launchFileNotFound": "A file no longer exists, or belongs to somebody else. Launch without it, or with your own.",
   "apiError.conflict": "Conflict: {{message}}",
   "apiError.method_not_allowed": "Operation not available: {{message}}",
   "apiError.operation_not_allowed": "Operation not allowed: {{message}}",

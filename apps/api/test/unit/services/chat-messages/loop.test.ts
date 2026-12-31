@@ -739,6 +739,7 @@ const agentRun = (id: string, over: Partial<AgentRun> = {}): AgentRun => ({
   spaceId: "spc_other",
   versionRef: "1.2.0",
   status: "success",
+  originRunId: "run_earlier",
   ...over,
 });
 /** What an agent takes as its detail serves it: by default a message, a text only, and its input. */
@@ -820,7 +821,7 @@ function runPlatform({
       if (launchRefusal) return Response.json(launchRefusal, { status: launchRefusal.status });
       const id = `run_new_${launches.length}`;
       const { status = "success", warnings = [] } = outcomeOf(packageId);
-      held.push(agentRun(id, { packageId, spaceId: space!, status }));
+      held.push(agentRun(id, { packageId, spaceId: space!, status, originRunId: "run_live" }));
       return Response.json({ id, packageId, status: "pending", warnings }, { status: 201 });
     }
     const read = held.find(({ id }) => pathname === `/api/runs/${id}`);
@@ -3560,7 +3561,7 @@ describe("the run tools of a turn", () => {
 
     // Chosen by trials with a real model: a change has to be tried again.
     expect(declared()[3]!.description).toBe(
-      "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. The files attached to that message go with it either way. When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
+      "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. The files attached to that message go with it either way, and with an `answer`, unless you launched that run in this same turn: it has those you gave it, and `appstrate_platform__start_run` gives it another. When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
     );
     const ANSWER_TO =
       "`user`: the user reads the agent's answer as it is and your turn ends there: you can write nothing more, and a question of theirs that you gave to no agent stays unanswered. It suits several agents called together too, and what must be explained (a failed run, a missing connection, a file the agent was not given) comes back to you all the same. `you`: the answer comes back to you and you go on. Never choose it only to present the answer: choose it when the user's message also asks you something, when another agent needs this answer, or when you are trying the agent yourself.";
@@ -4096,17 +4097,37 @@ describe("the run tools of a turn", () => {
       30_000,
     );
 
-    it("are a message by themselves, with the connection the model picks for it", async () => {
-      const connection_overrides = { "@acme/gmail": ["conn_2"] };
-      const message = { files: [uris[0]] };
-      const { launches } = await turnOf(
-        [toBrand, ["continue_run", { agent: "brand", answer_to: "you", connection_overrides }]],
-        { runs: [run("run_1")], text: " ", files: [pdf], detail: takingFiles },
-      );
+    it.each([
+      ["", {}],
+      [
+        ", with the connection the model picks for it",
+        { connection_overrides: { "@acme/gmail": ["conn_2"] } },
+      ],
+    ])(
+      "are a message by themselves%s",
+      async (_, picked) => {
+        const { launches } = await turnOf(
+          [["continue_run", { agent: "brand", answer_to: "you", ...picked }]],
+          { runs: [run("run_1")], text: " ", files: [pdf], detail: takingFiles },
+        );
+        expect(launches.map(({ body }) => body)).toEqual([
+          { message: { files: [uris[0]] }, ...picked, previous_response_id: "run_1" },
+        ]);
+      },
+      30_000,
+    );
+
+    it("are no message by themselves to a run the same message launched, which has them", async () => {
+      const { launches, results } = await turnOf([toBrand, toBrand], {
+        runs: [run("run_1")],
+        text: " ",
+        files: [pdf],
+        detail: takingFiles,
+      });
       expect(launches.map(({ body }) => body)).toEqual([
-        { message, previous_response_id: "run_1" },
-        { message, connection_overrides, previous_response_id: "run_new_1" },
+        { message: { files: [uris[0]] }, previous_response_id: "run_1" },
       ]);
+      expect(results[1]).toMatchObject({ code: "missing_argument", arguments: ["message"] });
     }, 30_000);
 
     describe("before an agent whose message is a text only, whatever its input takes", () => {
@@ -4137,6 +4158,23 @@ describe("the run tools of a turn", () => {
           "The user has not read this answer: give it to them whole.",
         );
         expect(turn.outcome.answerText).toBe(ANSWER);
+      }, 30_000);
+
+      it("neither hold back a run the same message launched, nor are named as left behind", async () => {
+        const start: Call = [
+          "start_run",
+          { kind: "agent", scope: "@acme", name: "brand", answer_to: "you", space_id: "spc_other" },
+        ];
+        const { launches, results } = await turnOf([start, toBrand], {
+          text: "Lis ceci",
+          files: [pdf],
+          detail: textOnly,
+        });
+        expect(launches[1]!.body).toEqual({
+          message: { text: "Lis ceci" },
+          previous_response_id: "run_new_1",
+        });
+        expect(results[1]).not.toHaveProperty("files_not_sent");
       }, 30_000);
     });
 

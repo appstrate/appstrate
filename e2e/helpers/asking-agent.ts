@@ -14,38 +14,55 @@ export const FOLDER = {
 };
 export const NAME = { question: "Comment nommer le fichier ?" };
 
-/** Runs `run` with a default model that asks `questions`, then says what it was told. */
+/**
+ * Runs `run` with a default model that asks `questions`, then `next` once they are answered, then says
+ * what it was told. `run` is given what the model read at each of its calls.
+ */
 export const withAskingModel = <T>(
   apiClient: Pick<ApiClient, "post" | "put">,
   questions: readonly object[],
-  run: () => Promise<T>,
-): Promise<T> =>
-  withLocalChatModel(
+  run: (read: readonly string[]) => Promise<T>,
+  next?: readonly object[],
+): Promise<T> => {
+  const calls: string[] = [];
+  return withLocalChatModel(
     apiClient,
     {
       modelId: "local-asking",
       input: ["text"],
       reply: ({ messages }) => {
         const read = JSON.stringify(messages.filter(({ role }) => role !== "system"));
+        calls.push(read);
         if (read.includes("Et maintenant ?")) return "Je continue.";
-        if (read.includes("Chosen: Clients")) return "Rangé dans Clients.";
-        if (read.includes('role":"tool')) return "C'est noté.";
-        return { name: "ask_user", arguments: { questions } };
+        const asked = messages.flatMap(({ tool_calls = [] }) => tool_calls).length;
+        const due = [questions, next][asked];
+        if (due) return { name: "ask_user", arguments: { questions: due } };
+        return read.includes("Chosen: Clients") ? "Rangé dans Clients." : "C'est noté.";
       },
     },
     async ({ presetId }) => {
       const set = await apiClient.put("/models/default", { modelId: presetId });
       if (!set.ok()) throw new Error(`Set default model failed: ${await set.text()}`);
-      return run();
+      return run(calls);
     },
   );
+};
 
-/** A published agent taking a message, which may ask; `requires`: an integration it cannot do without. */
+/**
+ * A published agent taking a message, which may ask; `requires`: an integration it cannot do without;
+ * `input`: its parameters.
+ */
 export async function createAskingAgent(
   client: Pick<ApiClient, "post">,
   scope: string,
   name: string,
-  requires?: string,
+  {
+    requires,
+    input,
+  }: {
+    requires?: string;
+    input?: { properties: Record<string, object>; required: string[] };
+  } = {},
 ): Promise<string> {
   const id = `${scope}/${name}`;
   const created = await client.post("/packages/agents", {
@@ -56,6 +73,7 @@ export async function createAskingAgent(
       version: "1.0.0",
       display_name: "Rangement",
       _meta: { "dev.appstrate/interaction": { message: {} } },
+      ...(input && { input: { schema: { type: "object", ...input } } }),
       dependencies: {
         integrations: { "@appstrate/platform": "^1.0.0", ...(requires && { [requires]: "1.0.0" }) },
       },

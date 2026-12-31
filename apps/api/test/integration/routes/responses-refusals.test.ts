@@ -360,8 +360,9 @@ describe("what the Responses API refuses", () => {
             required: ["topic", "tone"],
           },
         },
+        message: {},
       });
-      for (const input of ["Hi", '{"topic":"rain"}']) {
+      for (const input of ["Hi", '{"topic":"rain"}', " "]) {
         expect(await createOn(mixed, input)).toEqual({
           code: "agent_requires_parameters",
           message:

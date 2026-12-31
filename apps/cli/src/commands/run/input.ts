@@ -26,7 +26,7 @@ import {
   readAgentMessage,
 } from "@appstrate/core/agent-message";
 import type { JSONSchemaObject } from "@appstrate/core/form";
-import { resolveEffectiveInput } from "@appstrate/core/input-resolution";
+import { missingFileFields, resolveEffectiveInput } from "@appstrate/core/input-resolution";
 import { validateAgainstSchema } from "@appstrate/core/schema-validation";
 import { exitWithError } from "../../lib/ui.ts";
 import type { CommandIO } from "../../lib/io.ts";
@@ -145,10 +145,9 @@ export function resolveLocalInput(
  * the field rendered as an empty string with no error anywhere.
  *
  * Both sides go through `validateAgainstSchema` (`@appstrate/core/schema-validation`,
- * which the server's `validateInput` wraps), so the same `(input, schema)`
- * pair reaches the same verdict locally and on the platform. What a file field
- * names is judged there alone, when the run is reported: a `data:` URI, one at
- * least for a required list.
+ * which the server's `validateInput` wraps) and `missingFileFields`, so the same
+ * `(input, schema)` pair reaches the same verdict locally and on the platform. What
+ * a file field names is judged there alone, when the run is reported: a `data:` URI.
  *
  * An agent that declares no `input.schema` accepts anything — nothing to
  * validate against, so the gate is a no-op rather than a rejection.
@@ -164,8 +163,14 @@ export function validateLocalInput(
   const schema = readBundleInputSchema(bundle);
   if (!schema) return;
   const result = validateAgainstSchema(input, schema);
-  if (result.valid) return;
-  const summary = result.errors.map((e) => `  - ${e.field}: ${e.message}`).join("\n");
+  const errors = result.valid
+    ? missingFileFields(schema, input).map((field) => ({
+        field,
+        message: "takes a file, and none is given",
+      }))
+    : result.errors;
+  if (errors.length === 0) return;
+  const summary = errors.map((e) => `  - ${e.field}: ${e.message}`).join("\n");
   exitWithError(
     `Resolved input does not match the agent's manifest input schema:\n${summary}\n\n` +
       `The value checked is the resolved one — author defaults, then the\n` +

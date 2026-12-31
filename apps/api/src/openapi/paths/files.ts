@@ -174,7 +174,7 @@ const fileListQueryParameters = [
     required: false,
     schema: { type: "string" },
     description:
-      "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it.",
+      "Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input, in its `context_files` or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it.",
   },
   {
     name: "packageId",
@@ -344,7 +344,7 @@ export const filesPaths = {
         "Deletes a file and gives its size back to the storage quota.\n\n" +
         "**Who may do this.** A caller with `files:delete` in the file's space, or the person who created the file. An API key or a token whose scopes leave `files:delete` out may not, even for its creator's files.\n\n" +
         "The caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).\n\n" +
-        "A file given to a run of its own space, in its input or with its message, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.\n\n" +
+        "A file given to a run of its own space, in its input, in its `context_files` or with its message, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.\n\n" +
         FILE_BY_ID_REACH,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },

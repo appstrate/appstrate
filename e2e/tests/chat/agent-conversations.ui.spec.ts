@@ -152,10 +152,11 @@ async function scheduledReport(apiClient: ApiClient, agent: string) {
 }
 
 const parts = (page: Page) => page.getByRole("main").getByRole("article");
-const box = (page: Page) => page.getByRole("textbox", { name: "Message à Contrats", exact: true });
+const box = (page: Page, agent = "Contrats") =>
+  page.getByRole("textbox", { name: `Message à ${agent}`, exact: true });
 /** Sends `text`, once the box takes one: it reads the agent first, and waits for the run to end. */
-async function say(page: Page, text: string) {
-  await box(page).fill(text);
+async function say(page: Page, text: string, message = box(page)) {
+  await message.fill(text);
   await expect(page.getByRole("button", { name: "Envoyer", exact: true })).toBeEnabled();
   await page.keyboard.press("Enter");
 }
@@ -340,6 +341,96 @@ test("a question skipped in the chat is followed by the reply, in view", async (
     await expect(parts(page).last().getByText("C'est noté.", { exact: true })).toBeInViewport();
     await expectAtEnd(page);
   });
+});
+
+test("a message waits for its required parameter, and the answers its agent asks for need none", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  test.slow();
+  await withAskingModel(
+    apiClient,
+    [FOLDER],
+    async (read) => {
+      const agent = await createAskingAgent(apiClient, `@${org.orgSlug}`, "rangement", {
+        input: {
+          properties: {
+            periode: { type: "string", title: "Période" },
+            devise: { type: "string", title: "Devise", default: "EUR" },
+          },
+          required: ["periode"],
+        },
+      });
+      let launches = 0;
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().includes(`/${agent}/run`)) launches++;
+      });
+      await page.goto(addressesOf(org).chat(org.defaultSpaceId));
+      await page.getByRole("button", { name: "À : Mon assistant", exact: true }).click();
+      await page.getByRole("option", { name: "Rangement" }).click();
+
+      const message = box(page, "Rangement");
+      const period = page.getByRole("textbox", { name: /^Période/ });
+      const settings = page.getByRole("button", { name: /^Paramètres/ });
+      await message.fill("Range les factures");
+      await expect(page.getByText("À remplir : Période.", { exact: true })).toBeVisible();
+      await message.press("Enter");
+      await period.fill("mars");
+      await settings.click();
+      await page.getByRole("textbox", { name: /^Devise/ }).fill("CAD");
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveAccessibleName("Paramètres (1)");
+      expect(launches).toBe(0);
+      // Nothing left to fill, the tools are in the box, on the line of what sends.
+      const send = page.getByRole("button", { name: "Envoyer", exact: true });
+      const [frame, tools, sends] = await Promise.all(
+        [page.getByTestId("exchange-message"), settings, send].map(
+          async (of) => (await of.boundingBox())!,
+        ),
+      );
+      expect(tools!.x + tools!.width).toBeLessThanOrEqual(frame!.x + frame!.width);
+      expect(Math.abs(tools!.y - sends!.y)).toBeLessThanOrEqual(1);
+      await send.click();
+      await expect(page).toHaveURL(/\/chat\/chs_[0-9a-f]{32}$/);
+      const conversation = page.url();
+
+      const card = page.getByTestId("run-question").last();
+      const expectAsked = async (question: string) => {
+        await expect(card).toContainText(question);
+        await expect(message).toHaveAttribute("placeholder", "Répondre à la question…");
+        await expect(period.or(settings)).toHaveCount(0);
+      };
+      await expectAsked(FOLDER.question);
+      await card.getByText("Clients", { exact: true }).click();
+      await expect(parts(page)).toHaveCount(2);
+      await expect(parts(page).last()).toContainText(`${FOLDER.question}Clients`);
+      await expectAsked(NAME.question);
+      await say(page, "factures.pdf", message);
+      await expect(parts(page)).toHaveCount(3);
+      await expect(parts(page).last()).toContainText("Rangé dans Clients.");
+      await expect(page).toHaveURL(conversation);
+      // Nothing is asked any more: the next message is another request.
+      await expect(period).toHaveValue("");
+
+      const { data } = await (await apiClient.get(`/agents/${agent}/runs`)).json();
+      expect(data).toMatchObject([
+        { message: { text: "factures.pdf", files: [] }, input: null },
+        { message: null, input: null },
+        {
+          message: { text: "Range les factures", files: [] },
+          input: { periode: "mars", devise: "CAD" },
+        },
+      ]);
+      // The model has them at each run all the same.
+      expect(read.map((each) => each.includes("mars") && each.includes("CAD"))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    },
+    [NAME],
+  );
 });
 
 test("a reply on the page of a run stores nothing in the chat", async ({

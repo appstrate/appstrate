@@ -135,6 +135,7 @@
   "apiError.unauthorized": "Authentification refusée : {{message}}",
   "apiError.forbidden": "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Moi ici › Mon accès.",
   "apiError.not_found": "Introuvable : {{message}}",
+  "error.launchFileNotFound": "Un fichier n'existe plus, ou appartient à quelqu'un d'autre. Lancez sans lui, ou avec le vôtre.",
   "apiError.conflict": "Conflit : {{message}}",
   "apiError.method_not_allowed": "Opération indisponible : {{message}}",
   "apiError.operation_not_allowed": "Opération non autorisée : {{message}}",

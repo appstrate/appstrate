@@ -226,6 +226,7 @@ describe("runs owed to a conversation", () => {
       spaceId: ctx.defaultSpaceId,
       versionRef: "1.2.0",
       status: "running",
+      originRunId: null,
     };
     const conversation = { orgId: ctx.orgId, sessionId };
     expect(await lastAgentRuns(conversation, "writer")).toEqual([run]);
@@ -319,6 +320,7 @@ describe("runs owed to a conversation", () => {
             spaceId: ctx.defaultSpaceId,
             versionRef: "draft",
             status: "success",
+            originRunId: null,
             inline: {
               manifest: { display_name: "Relevé de juin" },
               prompt: "Write Relevé de juin.",

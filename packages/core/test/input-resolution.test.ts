@@ -11,6 +11,7 @@ import { describe, it, expect } from "bun:test";
 import type { JSONSchema7, JSONSchemaObject, SchemaWrapper } from "../src/form.ts";
 import {
   assertFieldsUnlocked,
+  missingFileFields,
   missingRequiredFields,
   partitionInputFields,
   resolveEffectiveInput,
@@ -410,6 +411,21 @@ describe("a message to an agent", () => {
         open: ["topic"],
         locked: ["tone"],
       });
+    });
+  });
+
+  describe("missingFileFields", () => {
+    const { schema } = served(
+      { contract: FILE, annexes: FILES, topic: TEXT, notes: FILES },
+      { required: ["contract", "annexes", "topic"] },
+    );
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ["no value", {}, ["contract", "annexes"]],
+      ["an empty list", { contract: "data:,a", annexes: [] }, ["annexes"]],
+      ["every file", { contract: "data:,a", annexes: ["data:,b"] }, []],
+    ])("names the required file fields a run is given no file for: %s", (_, input, missing) => {
+      expect(missingFileFields(schema, input)).toEqual(missing);
     });
   });
 });

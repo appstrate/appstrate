@@ -58,9 +58,9 @@ export function messageRefusal(
       if (!said.newRequest) {
         return presentOrUndefined(input) ? answerTakesNoParameters(requested) : null;
       }
-      return said.message && !isBlankMessage(said.message)
-        ? parametersRefusal(requested, { continuesRun, sendsParameters })
-        : null;
+      return sendsParameters && isBlankMessage(said.message ?? {})
+        ? null
+        : parametersRefusal(requested, { continuesRun, sendsParameters });
     case "agent_takes_no_message": {
       // Refused for the history alone: the caller did send the parameters.
       const onlyHistory = !takesNothing && isBlankMessage(said.message ?? {});

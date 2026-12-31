@@ -318,13 +318,26 @@ async function readAgentTakes(
   return (await response.json()) as AgentTakes;
 }
 
-const attached = ({ userParts }: RunToolsContext) =>
-  userParts.filter((part) => part.type === "file");
+/** What the user attached, for `run`: one this very message launched was given its files then. */
+const filesFor = ({ userParts, turnBudget }: RunToolsContext, { originRunId }: AgentRun) =>
+  originRunId === turnBudget.runId ? [] : userParts.filter((part) => part.type === "file");
 
-const messageOf = (
-  text: string | undefined,
-  files: ReturnType<typeof attached>,
-): LaunchMessage => ({
+type AttachedFiles = ReturnType<typeof filesFor>;
+
+/** Those of `files` that an agent which takes `takes` is given: all, or none and why. */
+function placeFiles(
+  files: AttachedFiles,
+  takes: AgentMessageDeclaration | null,
+): { files: AttachedFiles; filesNotSent: FileNotSent[] } {
+  if (takes?.attachments) return { files, filesNotSent: [] };
+  const reason = takes ? "the agent's message takes a text only" : "the agent takes no message";
+  return {
+    files: [],
+    filesNotSent: files.map(({ name: file, uri }) => ({ file: file ?? uri, reason })),
+  };
+}
+
+const messageOf = (text: string | undefined, files: AttachedFiles): LaunchMessage => ({
   ...(text !== undefined ? { text } : {}),
   ...(files.length > 0 ? { files: files.map(({ uri }) => uri) } : {}),
 });
@@ -336,21 +349,22 @@ const messageOf = (
  * holds. An answer the user reads as it is is a text: no `output` schema then.
  */
 function inlineLaunch(
-  ctx: RunToolsContext,
+  { inlineRunModel }: RunToolsContext,
   { manifest: composed, prompt, modelId, generation, connectionOverrides }: InlineComposition,
-  { text, answerTo }: { text: string | undefined; answerTo: AnswerTo },
+  {
+    text,
+    attached,
+    answerTo,
+  }: { text: string | undefined; attached: AttachedFiles; answerTo: AnswerTo },
 ): Payload {
-  const { inlineRunModel } = ctx;
   const { output, ...manifest } = continuedManifest(composed);
   const takes = readAgentMessage(composed);
-  const files = attached(ctx);
-  const beside = takes?.attachments ? [] : files.map(({ uri }) => uri);
+  const { files } = placeFiles(attached, takes);
+  const beside = files.length > 0 ? [] : attached.map(({ uri }) => uri);
   const level = generation?.reasoning_level;
   return {
     manifest: answerTo === "user" || output === undefined ? manifest : { ...manifest, output },
-    ...(takes
-      ? { prompt, message: messageOf(text, takes.attachments ? files : []) }
-      : { prompt: text }),
+    ...(takes ? { prompt, message: messageOf(text, files) } : { prompt: text }),
     ...(beside.length > 0 ? { context_files: beside } : {}),
     ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
     // The model the user chose for inline runs is the launch's to write.
@@ -385,7 +399,7 @@ function parametersRefusal(input: AgentLaunchInput, withStartRun: Payload): Payl
 /** What an answer to a run is, in the words of the user or of the model; none for a text it cannot be. */
 function replyTo(
   { questions }: AskedOfConversation,
-  ctx: RunToolsContext,
+  attached: AttachedFiles,
   { answer, message }: { answer: QuestionReply | undefined; message: string | undefined },
 ): QuestionReply | undefined {
   if (answer) return answer;
@@ -393,8 +407,8 @@ function replyTo(
     message !== undefined &&
     questions.length === 1 &&
     message.trim().length <= ANSWER_TEXT_MAX_CHARS &&
-    // An answer holds no file: with some, it is a message to an agent that takes one.
-    attached(ctx).length === 0;
+    // Beside files, a text may only announce them: it goes with them, as a message.
+    attached.length === 0;
   return answers ? { answers: [{ text: message.trim() }] } : undefined;
 }
 
@@ -486,6 +500,7 @@ async function planContinue(
   const named = saysSomething(call.connection_overrides) ? call.connection_overrides : undefined;
   const picked = named ? { connection_overrides: named } : {};
   const theirs = sentText(ctx.userParts);
+  const attached = filesFor(ctx, run);
   // Beside a connection, the user's last message may say nothing else.
   const message = written ?? (named ? undefined : theirs);
   const answer = saysSomething(call.answer) ? readQuestionReply(call.answer) : undefined;
@@ -508,7 +523,7 @@ async function planContinue(
       },
     };
   }
-  const reply = asked && replyTo(asked, ctx, { answer, message });
+  const reply = asked && replyTo(asked, attached, { answer, message });
   const { scope, name } = parseScopedName(run.packageId)!;
   const continuation = {
     ...(inline
@@ -520,21 +535,32 @@ async function planContinue(
   const withStartRun = {
     start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
   };
-  const leftOut = (reason: string): FileNotSent[] =>
-    attached(ctx).map(({ name: file, uri }) => ({ file: file ?? uri, reason }));
   if (reply) {
+    // A saved agent is read only when there are files to place.
+    const takes =
+      !inline && attached.length > 0
+        ? await readAgentTakes(ctx, run, signal)
+        : { message: readAgentMessage(inline?.manifest) };
+    if ("refusal" in takes) return takes;
+    const { files, filesNotSent } = placeFiles(attached, takes.message);
     return {
-      args: { kind: "answer", previous_response_id: run.id, answer: reply, ...picked },
+      args: {
+        kind: "answer",
+        previous_response_id: run.id,
+        answer: reply,
+        ...(files.length > 0 ? { message: messageOf(undefined, files) } : {}),
+        ...picked,
+      },
       at,
       answerTo: call.answer_to,
-      filesNotSent: leftOut("an answer to a question holds no file"),
+      filesNotSent,
       ...(inline ? { recompose: withStartRun } : {}),
     };
   }
   // Files sent alone are a message. A saved agent's version says below whether it takes them.
   const filesAlone =
     theirs === undefined &&
-    attached(ctx).length > 0 &&
+    attached.length > 0 &&
     (!inline || readAgentMessage(inline.manifest)?.attachments === true);
   if (message === undefined && !filesAlone) {
     if (asked) return { refusal: answerRequired(asked) };
@@ -553,7 +579,7 @@ async function planContinue(
     const launch = inlineLaunch(
       ctx,
       { ...inline, connectionOverrides },
-      { text: message, answerTo: call.answer_to },
+      { text: message, attached, answerTo: call.answer_to },
     );
     return {
       args: { ...continuation, ...launch },
@@ -577,8 +603,7 @@ async function planContinue(
   // An answer goes on with the parameters of the request it is about.
   const refusal = asked ? undefined : parametersRefusal(takes.input, withStartRun);
   if (refusal) return { refusal };
-  const takesFiles = takes.message.attachments;
-  const filesNotSent = takesFiles ? [] : leftOut("the agent's message takes a text only");
+  const { files, filesNotSent } = placeFiles(attached, takes.message);
   // The user's own message goes whole or not at all.
   if (written === undefined && filesNotSent.length > 0) {
     return {
@@ -590,11 +615,7 @@ async function planContinue(
     };
   }
   return {
-    args: {
-      ...continuation,
-      message: messageOf(message, takesFiles ? attached(ctx) : []),
-      ...picked,
-    },
+    args: { ...continuation, message: messageOf(message, files), ...picked },
     at,
     answerTo: call.answer_to,
     filesNotSent,
@@ -823,7 +844,7 @@ export function runToolExtensions(
         name: CONTINUE_RUN_TOOL,
         description:
           "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. " +
-          "The files attached to that message go with it either way. " +
+          `The files attached to that message go with it either way, and with an \`answer\`, unless you launched that run in this same turn: it has those you gave it, and ${START_RUN} gives it another. ` +
           "When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
         parameters: continueRunParameters(schema),
       },

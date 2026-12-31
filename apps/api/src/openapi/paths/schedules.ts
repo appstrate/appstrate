@@ -145,7 +145,7 @@ const scheduleReadResponses = {
           disabled_reason: null,
           cron_expression: "0 9 * * 1-5",
           timezone: "Europe/Paris",
-          message: null,
+          message: { text: "Sort the emails received since yesterday" },
           input: { folder: "inbox", maxEmails: 50 },
           generation_config_override: null,
           model_id_override: null,
@@ -388,7 +388,7 @@ Naming another member takes the org role owner or admin on the user's own creden
                 disabled_reason: null,
                 cron_expression: "0 9 * * 1-5",
                 timezone: "Europe/Paris",
-                message: null,
+                message: { text: "Sort the emails received since yesterday" },
                 input: { folder: "inbox", maxEmails: 50 },
                 generation_config_override: null,
                 model_id_override: null,
@@ -553,7 +553,7 @@ The authority rules are those of create. A schedule already running as another m
           },
         },
         "400": {
-          description: `Validation error. Possible causes: missing/invalid cron expression (\`code: invalid_cron_expression\`), a timezone \`cron-parser\` cannot schedule against (\`code: invalid_timezone\`, \`param: timezone\`), a message or an input that cannot launch a run (below), an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (\`code: schedule_actor_invalid\`, \`param: actor\`).${REQUEST_REFUSALS}`,
+          description: `Validation error. Possible causes: missing/invalid cron expression (\`code: invalid_cron_expression\`), a timezone \`cron-parser\` cannot schedule against (\`code: invalid_timezone\`, \`param: timezone\`), a message or an input that cannot launch a run (below), \`message\`, \`input\` or \`version_override\` sent for an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (\`code: schedule_actor_invalid\`, \`param: actor\`).${REQUEST_REFUSALS}`,
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },

@@ -898,6 +898,14 @@ describe("runRemote — attached files", () => {
     },
   });
 
+  /** What it answers to one request too many; `retryAfter`, in seconds: it is only delayed. */
+  const tooMany = (retryAfter?: string): FetchResponseSpec => ({
+    status: 429,
+    ...(retryAfter ? { headers: { "Retry-After": retryAfter } } : {}),
+    contentType: "application/problem+json",
+    body: { detail: "Too many requests. Please try again shortly." },
+  });
+
   /** A platform that takes two files; `onBytes` runs before the bytes of one are recorded. */
   function platform(
     calls: FetchCall[],
@@ -925,6 +933,8 @@ describe("runRemote — attached files", () => {
 
   const sent = (calls: FetchCall[]) => calls.map(({ method, url }) => `${method} ${url}`);
   const launches = (calls: FetchCall[]) => calls.filter(({ url }) => url.endsWith("/run"));
+  const reservations = (calls: FetchCall[]) =>
+    calls.filter(({ url }) => url.endsWith("/api/uploads"));
 
   it("uploads each file, then launches with their addresses in the order given", async () => {
     const calls: FetchCall[] = [];
@@ -981,8 +991,94 @@ describe("runRemote — attached files", () => {
 
     const [first, second] = launches(calls);
     expect(second!.body).toBe(first!.body);
-    expect(sent(calls).filter((call) => call.endsWith("/api/uploads"))).toHaveLength(1);
+    expect(reservations(calls)).toHaveLength(1);
   });
+
+  it("waits for as long as the platform asks, says so, then asks for the same file again", async () => {
+    const calls: FetchCall[] = [];
+    const [first, last] = [taken("a", "application/pdf"), taken("b", "text/plain")];
+    const fetchImpl = platform(calls, {
+      "POST /api/uploads": [first, tooMany("0.1"), tooMany("0.1"), last],
+    });
+    const attachments = await attach({ "report.pdf": "%PDF-1.7", "notes.txt": "hello" });
+    const startedAt = Date.now();
+
+    await run({ fetchImpl, attachments });
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(190);
+    expect(reservations(calls).map(({ body }) => JSON.parse(body!).name)).toEqual([
+      "report.pdf",
+      ...Array(3).fill("notes.txt"),
+    ]);
+    expect(calls.filter(({ method }) => method === "PUT").map(({ body }) => body)).toEqual([
+      "%PDF-1.7",
+      "hello",
+    ]);
+    expect(launches(calls).map(({ body }) => JSON.parse(body!).message.files)).toEqual([
+      ["upload://upl_a", "upload://upl_b"],
+    ]);
+    const told = `warn: upload of ${join(dir, "notes.txt")} delayed by the platform (will retry in 1s)\n`;
+    expect(writers.stderr.filter((line) => line.startsWith("warn:"))).toEqual([told, told]);
+  });
+
+  it("sends the bytes of a delayed file again, whole, on the same reservation", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = platform(calls, { [`PUT ${STORAGE}`]: [tooMany("0.01"), { body: "" }] });
+    const attachments = await attach({ "report.pdf": "%PDF-1.7" });
+
+    await run({ fetchImpl, attachments });
+
+    expect(sent(calls).slice(0, 4)).toEqual([
+      "POST https://app.example.com/api/uploads",
+      `PUT ${STORAGE}/a?signature=s`,
+      `PUT ${STORAGE}/a?signature=s`,
+      "POST https://app.example.com/api/agents/@system/hello-world/run",
+    ]);
+    expect(calls.slice(1, 3).map(({ body }) => body)).toEqual(["%PDF-1.7", "%PDF-1.7"]);
+  });
+
+  it("says nothing of a wait under --json", async () => {
+    const calls: FetchCall[] = [];
+    const fetchImpl = platform(calls, {
+      "POST /api/uploads": [tooMany("0.01"), taken("a", "application/pdf")],
+    });
+    const attachments = await attach({ "report.pdf": "%PDF-1.7" });
+
+    await run({ fetchImpl, attachments, json: true });
+
+    expect(launches(calls)).toHaveLength(1);
+    expect(writers.stderr).toEqual([]);
+  });
+
+  for (const route of ["POST /api/uploads", `PUT ${STORAGE}`]) {
+    for (const { name, refusal, waits } of [
+      { name: "refused without a time to come back, at once", refusal: tooMany(), waits: false },
+      { name: "delayed too many times in a row", refusal: tooMany("0.01"), waits: true },
+      {
+        name: "refused by an instance that is stopping, at once",
+        refusal: { ...tooMany("0.01"), status: 503 },
+        waits: false,
+      },
+    ]) {
+      it(`does not launch on a file ${name}: ${route}`, async () => {
+        const calls: FetchCall[] = [];
+        const fetchImpl = platform(calls, { [route]: refusal });
+        const attachments = await attach({ "report.pdf": "%PDF-1.7" });
+
+        await expect(run({ fetchImpl, attachments })).rejects.toMatchObject({
+          name: "RemoteRunError",
+          message: expect.stringContaining(
+            `Upload of ${join(dir, "report.pdf")} failed: ${refusal.status}`,
+          ),
+          hint: "Too many requests. Please try again shortly.",
+        });
+        const tries = sent(calls).filter((call, _, all) => call === all.at(-1)).length;
+        expect(tries > 1).toBe(waits);
+        expect(writers.stderr).toHaveLength(tries - 1);
+        expect(launches(calls)).toEqual([]);
+      });
+    }
+  }
 
   for (const { name, over, detail, refused } of [
     {
@@ -1052,6 +1148,19 @@ describe("runRemote — attached files", () => {
 
     await expect(run({ fetchImpl, attachments }, ctrl.signal)).rejects.toThrow("shutdown (SIGINT)");
     expect(sent(calls)).toHaveLength(2);
+  });
+
+  it("ends a wait on a signal, and sends nothing after it", async () => {
+    const calls: FetchCall[] = [];
+    const ctrl = new AbortController();
+    const fetchImpl = platform(calls, { "POST /api/uploads": tooMany("3600") });
+    const attachments = await attach({ "report.pdf": "%PDF-1.7" });
+    setTimeout(() => ctrl.abort(new Error("shutdown (SIGINT)")), 50);
+
+    await expect(run({ fetchImpl, attachments }, ctrl.signal)).rejects.toThrow(
+      /^shutdown \(SIGINT\)$/,
+    );
+    expect(sent(calls)).toEqual(["POST https://app.example.com/api/uploads"]);
   });
 
   for (const { name, wrong } of [

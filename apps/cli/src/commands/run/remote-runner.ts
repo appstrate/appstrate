@@ -66,6 +66,8 @@ const FINAL_DRAIN_ATTEMPTS = 5;
 const DEFAULT_RATE_LIMIT_WAIT_MS = 10_000;
 /** Longest wait of the final drain: a `Retry-After` is the platform's, and the CLI must exit. */
 const DEFAULT_MAX_DRAIN_WAIT_MS = 60_000;
+/** Attempts at each request of an upload, all but the first after the wait the platform asks for. */
+const UPLOAD_ATTEMPTS = 5;
 /** Entries asked per transcript page; a full page is followed at once by the next. */
 const TRANSCRIPT_PAGE_LIMIT = 200;
 /** The run ended `input_required`: neither done nor failed, it waits for an answer. */
@@ -267,8 +269,9 @@ export async function runRemote(
 
   // ─── 1. Upload the files, trigger the run ──────────────────────────
   const files: string[] = [];
+  const uploadDeps = { fetchImpl, requestTimeoutMs, writeStderr };
   for (const attachment of opts.attachments ?? []) {
-    files.push(await uploadAttachment(opts, attachment, signal, { fetchImpl, requestTimeoutMs }));
+    files.push(await uploadAttachment(opts, attachment, signal, uploadDeps));
     signal.throwIfAborted();
   }
   const { runId, warnings } = await triggerRun(opts, files, { fetchImpl, requestTimeoutMs });
@@ -586,21 +589,35 @@ async function uploadAttachment(
   opts: RunRemoteOptions,
   { path, name, size, mime, content }: Attachment,
   signal: AbortSignal,
-  deps: HttpDeps,
+  deps: HttpDeps & { writeStderr: (chunk: string) => void },
 ): Promise<string> {
   const failure = `Upload of ${path} failed`;
-  const accepted = async (res: Response): Promise<Response> => {
-    if (res.ok) return res;
-    const body = await safeReadBody(res);
-    throw new RemoteRunError(`${failure}: ${res.status} ${res.statusText}`, {
-      status: res.status,
-      body,
-      hint: problemFields(body).detail,
-    });
+  /** A request that is only delayed is sent again: a 429 does not spend the single-use `url`. */
+  const accepted = async (send: () => Promise<Response>): Promise<Response> => {
+    for (let attempt = 1; ; attempt++) {
+      const res = await send();
+      if (res.ok) return res;
+      const wait = res.status === 429 ? retryAfterMs(res) : undefined;
+      if (wait === undefined || attempt >= UPLOAD_ATTEMPTS) {
+        const body = await safeReadBody(res);
+        throw new RemoteRunError(`${failure}: ${res.status} ${res.statusText}`, {
+          status: res.status,
+          body,
+          hint: problemFields(body).detail,
+        });
+      }
+      if (!opts.json) {
+        deps.writeStderr(
+          `warn: upload of ${path} delayed by the platform (will retry in ${Math.ceil(wait / 1000)}s)\n`,
+        );
+      }
+      await sleepAbortable(wait, signal).catch(() => {});
+      signal.throwIfAborted();
+    }
   };
   try {
-    const upload = await accepted(
-      await timeoutFetch(deps, apiUrl(opts, "/api/uploads").toString(), {
+    const upload = await accepted(() =>
+      timeoutFetch(deps, apiUrl(opts, "/api/uploads").toString(), {
         method: "POST",
         headers: platformHeaders(opts, { "Content-Type": "application/json" }),
         body: JSON.stringify({ name, size, mime }),
@@ -613,7 +630,7 @@ async function uploadAttachment(
       method: string;
       headers: Record<string, string>;
     };
-    await accepted(await deps.fetchImpl(url, { method, headers, body: content, signal }));
+    await accepted(() => deps.fetchImpl(url, { method, headers, body: content, signal }));
     return uri;
   } catch (err) {
     if (err instanceof RemoteRunError || signal.aborted) throw err;

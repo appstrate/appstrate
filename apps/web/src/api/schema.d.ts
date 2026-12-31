@@ -1622,7 +1622,7 @@ export interface paths {
          *
          *     The caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).
          *
-         *     A file given to a run of its own space, in its input or with its message, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.
+         *     A file given to a run of its own space, in its input, in its `context_files` or with its message, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.
          *
          *     **Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:
          *
@@ -14820,7 +14820,7 @@ export interface operations {
                  *     }
                  */
                 "application/json": {
-                    /** @description What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message. */
+                    /** @description What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest, at the version launched, declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message. */
                     message?: {
                         /** @description At most 256 KiB in UTF-8. */
                         text?: string;
@@ -15033,8 +15033,8 @@ export interface operations {
             };
             /**
              * @description The launch is refused as written:
-             *     - `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;
-             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;
+             *     - `validation_failed`: an unknown or mistyped body field, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match the schema, a dependency override that is neither `draft` nor a version spec, or an override naming an integration or dependency the agent does not declare;
+             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, any other malformed file reference (`param` names its place), or an `agent_conversation_id` where the run continued takes no message from the caller;
              *     - `agent_takes_no_message`: the agent declares no message; the refusal names what it takes instead;
              *     - `agent_takes_no_attachment`: it takes a text only, and `message.files` holds some;
              *     - `message_required`: it needs a message to start;
@@ -15587,7 +15587,9 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
-                     *       "message": null,
+                     *       "message": {
+                     *         "text": "Sort the emails received since yesterday"
+                     *       },
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -19686,7 +19688,7 @@ export interface operations {
             query?: {
                 /** @description Filter by file purpose. */
                 purpose?: "user_upload" | "agent_output";
-                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
+                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input, in its `context_files` or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
                 runId?: string;
                 /** @description Filter to files produced by this agent package. */
                 packageId?: string;
@@ -33941,7 +33943,7 @@ export interface operations {
             query?: {
                 /** @description Filter by file purpose. */
                 purpose?: "user_upload" | "agent_output";
-                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
+                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input, in its `context_files` or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
                 runId?: string;
                 /** @description Filter to files produced by this agent package. */
                 packageId?: string;
@@ -36466,7 +36468,9 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
-                     *       "message": null,
+                     *       "message": {
+                     *         "text": "Sort the emails received since yesterday"
+                     *       },
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -40684,9 +40688,22 @@ export interface operations {
                  *         "version": "0.0.0",
                  *         "type": "agent",
                  *         "schema_version": "0.3",
-                 *         "dependencies": {}
+                 *         "dependencies": {},
+                 *         "_meta": {
+                 *           "dev.appstrate/interaction": {
+                 *             "message": {
+                 *               "attachments": true
+                 *             }
+                 *           }
+                 *         }
                  *       },
                  *       "prompt": "Summarize the attached file in three bullet points.",
+                 *       "message": {
+                 *         "text": "Keep the dates.",
+                 *         "files": [
+                 *           "upload://upl_3f9c2a7b5d14"
+                 *         ]
+                 *       },
                  *       "input": {
                  *         "audience": "engineering"
                  *       }
@@ -40697,7 +40714,7 @@ export interface operations {
                     manifest: components["schemas"]["InlineAgentManifest"];
                     /** @description Contents of prompt.md — the agent's system prompt. */
                     prompt: string;
-                    /** @description What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message. */
+                    /** @description What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest, at the version launched, declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message. */
                     message?: {
                         /** @description At most 256 KiB in UTF-8. */
                         text?: string;
@@ -40771,7 +40788,17 @@ export interface operations {
                      *       "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                      *       "scheduleId": null,
                      *       "status": "pending",
-                     *       "message": null,
+                     *       "message": {
+                     *         "text": "Keep the dates.",
+                     *         "files": [
+                     *           {
+                     *             "uri": "appfile://file_8b1e6d4c2f70",
+                     *             "name": "roadmap.pdf",
+                     *             "mime_type": "application/pdf",
+                     *             "size": 48213
+                     *           }
+                     *         ]
+                     *       },
                      *       "message_withheld": false,
                      *       "reported_history": null,
                      *       "context_files": null,
@@ -40828,7 +40855,7 @@ export interface operations {
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": true,
                      *       "file_counts": {
-                     *         "input": 0,
+                     *         "input": 1,
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
@@ -40843,7 +40870,14 @@ export interface operations {
                      *         "version": "0.0.0",
                      *         "type": "agent",
                      *         "schema_version": "0.3",
-                     *         "dependencies": {}
+                     *         "dependencies": {},
+                     *         "_meta": {
+                     *           "dev.appstrate/interaction": {
+                     *             "message": {
+                     *               "attachments": true
+                     *             }
+                     *           }
+                     *         }
                      *       },
                      *       "inline_prompt": "Summarize the attached file in three bullet points.",
                      *       "warnings": []
@@ -40852,7 +40886,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"] & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a file reference of the wrong form, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
+            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (any other malformed file reference, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -41000,7 +41034,7 @@ export interface operations {
                     } & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description Invalid manifest, schema mismatch, or missing connection readiness */
+            /** @description `validation_failed`, whose `errors[]` lists together what a launch would refuse, each under its code there: the manifest, `prompt`, the input, the message, `connection_overrides`, missing skills, and connections (a `409` of the launch). A body with an unknown or mistyped field is refused first, for that alone. Once all of it passes, `invalid_request` for an entry of `context_files` that is not an `appfile://` address. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -41456,7 +41490,10 @@ export interface operations {
                  *         {
                  *           "text": "Send it to finance too"
                  *         }
-                 *       ]
+                 *       ],
+                 *       "message": {
+                 *         "text": "Add last year's figures"
+                 *       }
                  *     }
                  */
                 "application/json": {
@@ -42459,7 +42496,9 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
-                     *       "message": null,
+                     *       "message": {
+                     *         "text": "Sort the emails received since yesterday"
+                     *       },
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -42605,7 +42644,7 @@ export interface operations {
                 };
             };
             /**
-             * @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).
+             * @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), `message`, `input` or `version_override` sent for an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).
              *
              *     The message and the input are refused as a launch refuses them:
              *

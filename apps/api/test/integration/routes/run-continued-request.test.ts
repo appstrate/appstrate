@@ -12,8 +12,6 @@ import { eq } from "drizzle-orm";
 import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { packages, runs, spacePackages } from "@appstrate/db/schema";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
-import { openingResponse } from "../../../src/services/run-question.ts";
-import { appendTranscriptEntry } from "../../../src/services/state/transcript.ts";
 import type { AgentManifest } from "../../../src/types/index.ts";
 import {
   declaring,
@@ -23,7 +21,7 @@ import {
 } from "../../helpers/agent-message-fixtures.ts";
 import { getTestApp } from "../../helpers/app.ts";
 import { authHeaders, type TestContext } from "../../helpers/auth.ts";
-import { PERIOD, seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { db } from "../../helpers/db.ts";
 import { waitForRunPipelineSettled } from "../../helpers/run-connection-fixtures.ts";
 import {
@@ -431,21 +429,6 @@ describe("a launch that continues a run", () => {
         expect(again).toMatchObject({ message: run.message, input: null });
         expect(await runEnded(again.id)).toMatchObject({ status: "success", modelId });
       }
-    });
-
-    it("keeps the parameters that the record of the answer holds", async () => {
-      const agent = await seedAgent(DEMANDING);
-      const asked = await seedAskingTurn(ctx, agent);
-      const input = { topic: "Monthly" };
-      const answer = { previous: asked, taskStored: false, status: "failed" as const, input };
-      const { orgId, id } = await seedTurn(ctx, agent, answer);
-      const response = openingResponse({ callId: "call_ask", questions: [PERIOD] });
-      await appendTranscriptEntry({ orgId }, { runId: id }, response);
-      expect(await created(await launch(agent, { rerun_from: id }))).toMatchObject({
-        previous_response_id: asked.id,
-        message: null,
-        input,
-      });
     });
 
     it("is a new request when it re-runs one: what it asked waits on its own", async () => {

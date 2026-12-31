@@ -384,6 +384,31 @@ describe("errorMessage", () => {
     expect(errorMessage(other)).not.toBe(errorMessage(err));
   });
 
+  it("says how to launch when a file of the launch cannot be reached, wherever it is named", async () => {
+    const notFound = (detail: string, param?: string) =>
+      problem({ code: "not_found", status: 404, detail, param });
+    for (const [language, sentence] of [
+      [
+        "en",
+        "A file no longer exists, or belongs to somebody else. Launch without it, or with your own.",
+      ],
+      [
+        "fr",
+        "Un fichier n'existe plus, ou appartient à quelqu'un d'autre. Lancez sans lui, ou avec le vôtre.",
+      ],
+    ] as const) {
+      await i18n.changeLanguage(language);
+      for (const param of ["message.files", "input.facture", "context_files"]) {
+        expect(errorMessage(await notFound("File 'file_1' not found", param))).toBe(sentence);
+      }
+    }
+    for (const param of [undefined, "agent_conversation_id"]) {
+      expect(errorMessage(await notFound("Run not found", param))).toBe(
+        "Introuvable : Run not found",
+      );
+    }
+  });
+
   it("falls back to the generic sentence for a failure that says nothing", async () => {
     await i18n.changeLanguage("fr");
     expect(errorMessage(new ApiError("", "", 0))).toBe(fr["error.generic"]);

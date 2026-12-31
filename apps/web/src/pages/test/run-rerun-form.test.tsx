@@ -2,8 +2,9 @@
 
 /** « Relancer » on a run's page: a form that opens on what the run was given, and sends what changed. */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
+import { toast } from "sonner";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
@@ -18,6 +19,7 @@ installSpaStorage({
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { queryClient: appClient } = await import("../../lib/query-client.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
 const { drafts } = await import("../../stores/composer-drafts.ts");
@@ -61,7 +63,7 @@ const TOLD: Partial<EnrichedRun> = {
 async function rerunning(
   run: Partial<EnrichedRun>,
   agent: (version?: string) => { message?: object | null; schema?: object },
-  answer?: "accepted",
+  answer: "accepted" | Error = new ApiError("message_too_large", "no", 400),
 ) {
   const sent: unknown[] = [];
   const page = await view([message(1, null, run)], {
@@ -82,8 +84,8 @@ async function rerunning(
     ],
     post: (_path, { params, body }) => {
       sent.push({ ...params.query, ...body });
-      if (answer) return { id: "run_2", spaceId: "spc_a", warnings: [] };
-      throw new ApiError("message_too_large", "no", 400);
+      if (answer === "accepted") return { id: "run_2", spaceId: "spc_a", warnings: [] };
+      throw answer;
     },
   });
   const open = async () => {
@@ -201,6 +203,32 @@ describe("« Relancer »", () => {
     const last = await form.reopen();
     expect(last.message()!.value).toBe("Trie mes courriels");
     expect(last.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
+  });
+
+  it("says what to do of a file that is somebody else's, and launches again without it", async () => {
+    const form = await rerunning(
+      TOLD,
+      () => ({ message: TAKES }),
+      new ApiError(
+        "not_found",
+        "File 'file_note' not found",
+        404,
+        undefined,
+        undefined,
+        undefined,
+        "message.files",
+      ),
+    );
+    form.page.queryClient.getMutationCache().config = appClient.getMutationCache().config;
+    const toasted = spyOn(toast, "error").mockReturnValue("");
+    await form.submit();
+    expect(toasted.mock.calls.map(([words]) => words)).toEqual([
+      "Un fichier n'existe plus, ou appartient à quelqu'un d'autre. Lancez sans lui, ou avec le vôtre.",
+    ]);
+    toasted.mockRestore();
+    await form.press("Retirer note.txt");
+    await form.submit();
+    expect(form.sent).toEqual([REPLAY, { ...REPLAY, message: { text: "Trie mes courriels" } }]);
   });
 
   it("is over once it launches", async () => {

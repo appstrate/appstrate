@@ -19,7 +19,7 @@ import {
   type JSONSchemaObject,
 } from "@appstrate/core/form";
 import {
-  missingRequiredFields,
+  missingFileFields,
   resolveEffectiveInput,
   withoutLockedFields,
   type InputOverlay,
@@ -90,17 +90,6 @@ function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
   });
 }
 
-function missingFiles(
-  schema: JSONSchemaObject,
-  input: Record<string, unknown>,
-  continuesRun: boolean,
-): SchemaErrors {
-  const resolved = { schema, locked_fields: [], in_force: { values: input, sources: {} } };
-  return missingRequiredFields(resolved, { continuesRun })
-    .open.filter((field) => isFileField(schema.properties?.[field]))
-    .map((field) => ({ field, message: `Field '${field}' takes a file, and none is given` }));
-}
-
 /**
  * The parameters a run executes with, or the errors of its schema, which each origin answers its own
  * way. What a file field names is not judged here: {@link collectFileRefs}.
@@ -140,9 +129,13 @@ export function resolveParameters({
   );
   const input = resolve(given);
   if (schema) {
+    const noFile = continuesRun ? [] : missingFileFields(schema, input);
     const errors = [
       ...validateInput(input, schema).errors,
-      ...missingFiles(schema, input, continuesRun),
+      ...noFile.map((field) => ({
+        field,
+        message: `Field '${field}' takes a file, and none is given`,
+      })),
     ];
     if (errors.length > 0) return { errors };
   }
@@ -348,11 +341,7 @@ export async function resolveRequest(
   const inputSchema = agent.manifest.input?.schema;
   const overlay: InputOverlay = { origin: "input", values: input };
   const parameters: ResolvedParameters = answers
-    ? // An answer brings none; launched again, it brings those its record holds, as they are.
-      {
-        input: replayed?.input ?? {},
-        authoredFields: [...(replayed?.authoredFields ?? [])],
-      }
+    ? { input: {}, authoredFields: [] }
     : resolveParameters({ ...layers, inputSchema, overlay, replayed, continuesRun });
   if (parameters.errors) throw validationFailed(inputFieldErrors(parameters.errors));
 

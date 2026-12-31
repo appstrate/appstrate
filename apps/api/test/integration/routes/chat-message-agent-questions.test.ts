@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { and, asc, eq } from "drizzle-orm";
 import { runs, transcriptEntries } from "@appstrate/db/schema";
+import { downloadFile } from "@appstrate/db/storage";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -27,6 +28,10 @@ import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts
 import { seedConnectionTestIntegration } from "../../helpers/run-connection-fixtures.ts";
 import { _setRunLimitsForTesting, initRunLimits } from "../../../src/services/run-limits.ts";
 import { runWatchdogTick } from "../../../src/services/run-watchdog.ts";
+import {
+  RUN_WORKSPACE_BUCKET,
+  runWorkspaceFileKey,
+} from "../../../src/services/run-workspace-manifest.ts";
 import { activatePackage, deactivatePackage } from "../../../src/services/space-packages.ts";
 import {
   chatOf,
@@ -46,6 +51,7 @@ import {
   seedProxyConnection,
   seedProxyIntegration,
 } from "../../helpers/credential-proxy-fixtures.ts";
+import { readRunFilesManifest } from "../../helpers/files.ts";
 import { apiIntegrationManifest } from "../../helpers/integration-manifests.ts";
 import { seedServedAgent } from "../../helpers/responses-api.ts";
 import { runEnded } from "../../helpers/scripted-model.ts";
@@ -113,6 +119,21 @@ describe("a question of an agent the assistant launched", () => {
       ...over,
     },
   });
+  const inline = (
+    prompt: string,
+    manifest: Record<string, unknown> = {},
+    over: Record<string, unknown> = {},
+  ): Call => ({
+    name: "appstrate_platform__start_run",
+    arguments: {
+      kind: "inline",
+      manifest: { display_name: "comptable", ...ASKS, ...manifest },
+      prompt,
+      space_id: ctx.defaultSpaceId,
+      answer_to: "user",
+      ...over,
+    },
+  });
   const goOn = (over: Record<string, unknown> = {}): Call => ({
     name: "appstrate_platform__continue_run",
     arguments: { agent: "comptable", answer_to: "user", ...over },
@@ -122,6 +143,13 @@ describe("a question of an agent the assistant launched", () => {
       .select()
       .from(runs)
       .where(and(eq(runs.originChatSessionId, id), eq(runs.packageId, agentId)))
+      .orderBy(asc(runs.startedAt), asc(runs.id));
+  /** Every run of the conversation: each inline one has a package of its own. */
+  const ofChat = () =>
+    db
+      .select()
+      .from(runs)
+      .where(eq(runs.originChatSessionId, id))
       .orderBy(asc(runs.startedAt), asc(runs.id));
   const entriesOf = async (turnId: string) =>
     (await chat.transcript(id)).filter((entry) => entry.turn_id === turnId);
@@ -704,23 +732,6 @@ describe("a question of an agent the assistant launched", () => {
   describe("of two runs of one agent, both waiting", () => {
     const MONTH = { answers: [{ choices: ["Par mois"] }] };
     const QUARTER = { answers: [{ choices: ["Par trimestre"] }] };
-    const inline = (prompt: string): Call => ({
-      name: "appstrate_platform__start_run",
-      arguments: {
-        kind: "inline",
-        manifest: { display_name: "comptable", ...ASKS },
-        prompt,
-        space_id: ctx.defaultSpaceId,
-        answer_to: "user",
-      },
-    });
-    /** Every run of the conversation: each inline one has a package of its own. */
-    const ofChat = () =>
-      db
-        .select()
-        .from(runs)
-        .where(eq(runs.originChatSessionId, id))
-        .orderBy(asc(runs.startedAt), asc(runs.id));
     const answersTo = async (run: { id: string }) =>
       (await ofChat()).filter((one) => one.previousRunId === run.id);
 
@@ -877,8 +888,13 @@ describe("a question of an agent the assistant launched", () => {
         [PERIOD, FORMAT],
         goOn({ answer: { answers: [{ choices: ["Par mois"] }, { text: "PDF" }] } }),
       );
+      const requests = spyOn(getTestApp(), "fetch");
       await chat.say(id, "par mois, en PDF");
+      const paths = requests.mock.calls.map(([{ url }]) => new URL(url).pathname);
+      requests.mockRestore();
       expect(readByAgent(agent)).toEndWith("Chosen: Par mois\n2. Quel format ?\nWritten: PDF");
+      // What the agent takes is read for a file to place alone.
+      expect(paths.filter((path) => path.startsWith("/api/packages/agents/"))).toEqual([]);
     });
 
     it("goes on with the text itself, when it asks several and takes a message", async () => {
@@ -926,6 +942,48 @@ describe("a question of an agent the assistant launched", () => {
       expect(await launched()).toHaveLength(1);
     });
 
+    it.each(["saved", "inline"])(
+      "is given the model's `answer`, with the files of the message when it takes some, agent %s",
+      async (kind) => {
+        const files = [expect.objectContaining({ name: "releve.txt" })];
+        for (const [name, takes, reason] of [
+          ["lecteur", { attachments: true }, undefined],
+          ["texte", {}, "the agent's message takes a text only"],
+          ["muet", null, "the agent takes no message"],
+        ] as const) {
+          if (kind === "saved") await seedServedAgent(ctx, name, { ...ASKS, message: takes });
+          const _meta = takes && { "dev.appstrate/interaction": { message: takes } };
+          const { agent } = converse(
+            [PERIOD],
+            kind === "saved"
+              ? start("user", { name, message: undefined })
+              : inline("Fais le bilan", { display_name: name, ...(_meta ? { _meta } : {}) }),
+            goOn({ agent: name, answer: "par mois" }),
+          );
+          await chat.say(id, "fais le bilan");
+          const { message } = await fileMessage(ctx, "par mois, voici le relevé", {
+            name: "releve.txt",
+            text: "x",
+          });
+          const turn = await chat.open(id, { message });
+
+          const [asking, answering] = (await ofChat()).slice(-2);
+          expect(answering, name).toMatchObject({ previousRunId: asking!.id, status: "success" });
+          expect(answering!.message, name).toEqual(reason ? null : { text: "", files });
+          expect(await readRunFilesManifest(answering!.id), name).toEqual(
+            reason ? null : { files },
+          );
+          expect(readByAgent(agent), name).toEndWith("Written: par mois");
+          const { response } = toolResult(await entriesOf(turn.id)) as {
+            response: { content: { text: string }[] };
+          };
+          expect(JSON.parse(response.content[0]!.text).files_not_sent, name).toEqual(
+            reason && [{ file: "releve.txt", reason }],
+          );
+        }
+      },
+    );
+
     it("shows the agent's next question all the same, when the user must also be told of a file", async () => {
       const { run } = await asked([PERIOD]);
       const assistant: ModelRequest[] = [];
@@ -940,7 +998,7 @@ describe("a question of an agent the assistant launched", () => {
       const { message } = await fileMessage(ctx, "par mois", { name: "a.txt", text: "x" });
       const turn = await chat.open(id, { message });
       const told = textOf(assistant[1]!.messages.at(-1));
-      expect(told).toContain("an answer to a question holds no file");
+      expect(told).toContain("the agent's message takes a text only");
       expect(told).toContain("Tell them only what `files_not_sent` or `warnings` says.");
       expect(toolResult(await entriesOf(turn.id)).response).toMatchObject({ shownToUser: true });
       const [, next] = await launched();
@@ -969,6 +1027,137 @@ describe("a question of an agent the assistant launched", () => {
       await chat.say(id, "merci");
       expect(textOf(assistant.at(-1)!.messages.at(-1))).toContain("run_not_awaiting_answer");
     });
+  });
+
+  describe("gone on with in the message that launched it, which brought files", () => {
+    type Reply = CompletionAnswer | ((request: ModelRequest) => Call | Promise<Call>);
+    /** The agent does `acts`, one for each result it reads, then ends; the assistant gives `replies`. */
+    const play = (acts: Call[], ...replies: Reply[]) =>
+      script((request) => {
+        if (!toolNames(request).includes("appstrate_platform__continue_run")) {
+          return acts[request.messages.filter(({ role }) => role === "tool").length] ?? "Lu.";
+        }
+        const reply = replies.shift()!;
+        return typeof reply === "function" ? reply(request) : reply;
+      });
+    const asking: Call = { name: "ask_user", arguments: { questions: [PERIOD] } };
+    const addressOf = (request: ModelRequest, name: string) =>
+      new RegExp(`${name} — (appfile://\\S+)`).exec(lastUserText(request))![1]!;
+    /** One message for two agents, with a file for each. */
+    const sendBoth = async () => {
+      const words = "contrat.txt est pour lecteur, salaires.txt pour acheteur seulement";
+      const { message } = await fileMessage(ctx, words, { name: "contrat.txt", text: "v1" });
+      const other = await fileMessage(ctx, "", { name: "salaires.txt", text: "secret" });
+      const parts = [...message.parts, other.message.parts.at(-1)!];
+      return chat.open(id, { message: { ...message, parts } });
+    };
+    /** What a run has to read, by the name of each file. */
+    const givenTo = async (run: { id: string }) => {
+      const { files } = (await readRunFilesManifest(run.id))!;
+      const texts = files.map(async ({ workspace_name: name }) => {
+        const bytes = await downloadFile(RUN_WORKSPACE_BUCKET, runWorkspaceFileKey(run.id, name));
+        return [name, new TextDecoder().decode(bytes!)];
+      });
+      return Object.fromEntries(await Promise.all(texts));
+    };
+
+    beforeEach(async () => {
+      await seedServedAgent(ctx, "lecteur", { ...ASKS, message: { attachments: true } });
+    });
+
+    const _meta = { "dev.appstrate/interaction": { message: { attachments: true } } };
+    const LAUNCHES: Record<string, (files: string[]) => Call> = {
+      saved: (files) => start("you", { name: "lecteur", message: { files } }),
+      inline: (files) =>
+        inline(
+          "Corrige.",
+          { display_name: "lecteur", _meta },
+          { answer_to: "you", message: { files } },
+        ),
+      "inline without a message": (context_files) =>
+        inline("Corrige.", { display_name: "lecteur" }, { answer_to: "you", context_files }),
+    };
+    it.each([
+      ["saved", "answer"],
+      ["saved", "message"],
+      ["inline", "answer"],
+      ["inline", "message"],
+      ["inline without a message", "message"],
+    ] as const)(
+      "keeps the files it was given then, and its own work: agent %s, by `%s`",
+      async (kind, how) => {
+        const correct = {
+          name: "publish_file",
+          arguments: { name: "contrat.txt", content: "v2" },
+        };
+        play(
+          how === "answer" ? [correct, asking] : [correct],
+          (request) => LAUNCHES[kind]!([addressOf(request, "contrat.txt")]),
+          goOn({ agent: "lecteur", answer_to: "you", [how]: "Par mois" }),
+          "Bien.",
+          goOn({ agent: "lecteur", answer_to: "you" }),
+          "Bien.",
+        );
+        const turn = await sendBoth();
+        const [opening, next] = await ofChat();
+        expect(next).toMatchObject({ previousRunId: opening!.id, originRunId: turn.id });
+        expect(await givenTo(next!)).toEqual({ "contrat.txt": "v2" });
+
+        // The file of a later message goes.
+        const added = { name: "avenant.txt", text: "v1" };
+        await chat.open(id, { message: (await fileMessage(ctx, "voici", added)).message });
+        const later = (await ofChat()).at(-1)!;
+        expect(later).toMatchObject({ previousRunId: next!.id });
+        expect(await givenTo(later)).toEqual({ "avenant.txt": "v1", "contrat.txt": "v2" });
+      },
+    );
+
+    it("is answered by a short `message` too, with nothing said of the files", async () => {
+      await seedServedAgent(ctx, "muet", { ...ASKS, message: null });
+      const { requests } = play(
+        [asking],
+        start("you", { name: "muet", message: undefined }),
+        goOn({ agent: "muet", answer_to: "you", message: "Par mois" }),
+        "Bien.",
+      );
+      await sendBoth();
+      const [opening, next] = await ofChat();
+      expect(next).toMatchObject({ previousRunId: opening!.id, status: "success" });
+      const told = textOf(requests.at(-1)!.messages.at(-1));
+      expect(told).toContain(next!.id);
+      expect(told).not.toContain("files_not_sent");
+    });
+
+    it.each(["saved", "inline"])(
+      "is given another of them by `start_run`, with an answer or a message: agent %s",
+      async (kind) => {
+        const giving =
+          (name: string, args: Record<string, unknown>) => async (request: ModelRequest) => ({
+            name: "appstrate_platform__start_run",
+            arguments: {
+              ...args,
+              previous_response_id: (await ofChat()).at(-1)!.id,
+              message: { files: [addressOf(request, name)] },
+              answer_to: "you",
+            },
+          });
+        const launch =
+          kind === "saved"
+            ? start("you", { name: "lecteur" })
+            : inline("Corrige.", { display_name: "lecteur", _meta }, { answer_to: "you" });
+        play(
+          [asking],
+          launch,
+          giving("contrat.txt", { kind: "answer", answer: "Par mois" }),
+          giving("salaires.txt", launch.arguments),
+          "Bien.",
+        );
+        await sendBoth();
+        const [, answering, next] = await ofChat();
+        expect(await givenTo(answering!)).toEqual({ "contrat.txt": "v1" });
+        expect(await givenTo(next!)).toEqual({ "contrat.txt": "v1", "salaires.txt": "secret" });
+      },
+    );
   });
 
   it("leaves the assistant's own question as it was, asked for the agent", async () => {

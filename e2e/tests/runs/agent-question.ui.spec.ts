@@ -268,7 +268,7 @@ async function askingWithAccounts(apiClient: ApiClient, scope: string) {
     expect(connected.ok(), await connected.text()).toBe(true);
     return ((await connected.json()) as { id: string }).id;
   };
-  const agent = await createAskingAgent(apiClient, scope, "rangement", integration);
+  const agent = await createAskingAgent(apiClient, scope, "rangement", { requires: integration });
   return { integration, agent, connect };
 }
 
