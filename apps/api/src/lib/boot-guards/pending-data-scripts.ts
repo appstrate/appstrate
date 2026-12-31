@@ -214,31 +214,39 @@ const HISTORY = sql`(CASE jsonb_typeof(r.input -> 'history') WHEN 'array' THEN N
   SELECT 1 FROM jsonb_array_elements(r.input -> 'history') line WHERE NOT ${HISTORY_LINE})
   ELSE false END)`;
 
-/** Over `packages p`: it declares no message, and holds a field the platform gave an assistant. */
-const ASSISTANT_FIELDS = sql`(p.draft_manifest #> '{_meta,dev.appstrate/interaction,message}' IS NULL
-  AND (p.draft_manifest @> '{"input": {"schema": {"properties": {
-      "message": {"type": "string", "maxLength": 100000}}}}}'
-    OR p.draft_manifest @> '{"input": {"schema": {"properties": {
-      "history": {"type": "array", "items": {"properties": {"role": {}, "text": {}}}}}}}}'))`;
+/**
+ * Every assistant, with its `former` fields: `message` and `history`, which the platform gave it, in
+ * its definition still or not. One that has another form there is a parameter its owner wrote instead.
+ */
+const ASSISTANTS = sql`(SELECT p.id, p.org_id, s.id AS space_id, p.draft_manifest AS manifest, ARRAY(
+    SELECT name FROM jsonb_each('{
+      "message": {"type": "string", "maxLength": 100000},
+      "history": {"type": "array", "items": {"properties": {"role": {}, "text": {}}}}}') given(name, form)
+    WHERE (p.draft_manifest #> '{input,schema,properties}' -> name @> form) IS NOT FALSE) AS former
+  FROM spaces s JOIN packages p ON p.id = s.assistant_package_id)`;
 
-/** Over `packages p`, an assistant: it requires a message, or will once `0081` has run. */
-const MESSAGE_REQUIRED = sql`COALESCE(${ASSISTANT_FIELDS} OR p.draft_manifest @>
-  '{"_meta": {"dev.appstrate/interaction": {"message": {"required": true}}}}', false)`;
+/** Over an assistant `a`: it declares no message, and holds a former field. */
+const ASSISTANT_DEFINITIONS = sql`(a.manifest #> '{_meta,dev.appstrate/interaction,message}' IS NULL
+  AND a.manifest #> '{input,schema,properties}' ?| a.former)`;
 
-/** Over `packages p`. The fields are told by their form: an owner may name a parameter `message`. */
-const ASSISTANT_DEFINITIONS = sql`(${ASSISTANT_FIELDS}
-  AND EXISTS (SELECT 1 FROM spaces s WHERE s.assistant_package_id = p.id))`;
+/** Over an assistant `a`: it requires a message, or will once `0081` has run. */
+const MESSAGE_REQUIRED = sql`(${ASSISTANT_DEFINITIONS} OR a.manifest @>
+  '{"_meta": {"dev.appstrate/interaction": {"message": {"required": true}}}}')`;
 
-/** Over `package_schedules ps`: one whose text, blank or not, is still in its input. */
-const ASSISTANT_SCHEDULES = sql`(jsonb_typeof(ps.input -> 'message') = 'string'
-  AND EXISTS (SELECT 1 FROM spaces s JOIN packages p ON p.id = s.assistant_package_id
-    WHERE p.id = ps.package_id AND ${MESSAGE_REQUIRED}))`;
+/** Over a schedule `ps` of an assistant `a`: its text, blank or not, is still in its input. */
+const ASSISTANT_SCHEDULES = sql`(ps.package_id = a.id AND ${MESSAGE_REQUIRED}
+  AND 'message' = ANY (a.former) AND jsonb_typeof(ps.input -> 'message') = 'string')`;
 
-/** Over `runs r`: outside the chat, its text or its history still in its input. */
-const ASSISTANT_RUNS = sql`(r.of_assistant AND r.message_session_id IS NULL
-  AND (jsonb_typeof(r.input -> 'message') = 'string' OR ${HISTORY})
-  AND NOT EXISTS (SELECT 1 FROM spaces s JOIN packages p ON p.id = s.assistant_package_id
-    WHERE p.id = r.package_id AND NOT ${MESSAGE_REQUIRED}))`;
+/**
+ * Each former field still in the input of a run outside the chat, both being former once its
+ * assistant is no more. `told`: it holds what the platform took there, a text or a list of messages.
+ */
+const ASSISTANT_RUN_FIELDS = sql`(SELECT r.id, name,
+    CASE name WHEN 'message' THEN jsonb_typeof(r.input -> name) = 'string' ELSE ${HISTORY} END AS told
+  FROM runs r LEFT JOIN ${ASSISTANTS} a ON a.id = r.package_id
+    CROSS JOIN LATERAL unnest(COALESCE(a.former, '{message,history}')) name
+  WHERE r.of_assistant AND r.message_session_id IS NULL AND r.input ? name
+    AND (a.id IS NULL OR ${MESSAGE_REQUIRED}))`;
 
 /**
  * What `scripts/migration/0081-assistant-message.ts` moves, which it imports: while it is `awaited`,
@@ -256,15 +264,15 @@ export const ASSISTANT_MESSAGE = {
   awaited: sql`(NOT EXISTS (SELECT 1 FROM package_schedules WHERE message IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM runs WHERE message IS NOT NULL
       OR reported_history IS NOT NULL OR context_files IS NOT NULL))`,
+  assistants: ASSISTANTS,
   definitions: ASSISTANT_DEFINITIONS,
-  schedules: ASSISTANT_SCHEDULES,
-  runs: ASSISTANT_RUNS,
-  /** How many rows are in the old form, awaited or not. */
-  left: sql`((SELECT count(*) FROM packages p WHERE ${ASSISTANT_DEFINITIONS})
-    + (SELECT count(*) FROM package_schedules ps WHERE ${ASSISTANT_SCHEDULES})
-    + (SELECT count(*) FROM runs r WHERE ${ASSISTANT_RUNS}))::int`,
-  history: HISTORY,
   required: MESSAGE_REQUIRED,
+  schedules: ASSISTANT_SCHEDULES,
+  runFields: ASSISTANT_RUN_FIELDS,
+  /** How many rows are in the old form, awaited or not. */
+  left: sql`((SELECT count(*) FROM ${ASSISTANTS} a WHERE ${ASSISTANT_DEFINITIONS})
+    + (SELECT count(*) FROM package_schedules ps, ${ASSISTANTS} a WHERE ${ASSISTANT_SCHEDULES})
+    + (SELECT count(DISTINCT id) FROM ${ASSISTANT_RUN_FIELDS} field WHERE told))::int`,
 };
 
 /**

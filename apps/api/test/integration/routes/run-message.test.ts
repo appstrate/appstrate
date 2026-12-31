@@ -19,6 +19,7 @@ import { fileLinks, files, runs, spacePackages, uploads } from "@appstrate/db/sc
 import { listObjects } from "@appstrate/db/storage";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { createFileFromStream } from "../../../src/services/files.ts";
+import { setDefaultModel } from "../../../src/services/org-models.ts";
 import { RUN_WORKSPACE_BUCKET } from "../../../src/services/run-workspace-manifest.ts";
 import { processStorageDeletionJobs } from "../../../src/services/storage-deletion.ts";
 import {
@@ -359,6 +360,22 @@ describe("the message of a launch", () => {
       expect(run.file_counts.input).toBe(3);
     });
 
+    it("counts the bytes of an upload taken into both the message and a field", async () => {
+      const agent = await seedAgent({ message: { attachments: true }, properties: DOCUMENTS });
+      const uri = await upload("same.txt", "1234");
+      const body = { message: { files: [uri] }, input: { documents: [uri] } };
+      const under = (limit: string) =>
+        withEnv({ WORKSPACE_MAX_FILES_BYTES: limit }, async () => launch(agent, body));
+      const before = await workspaces();
+      const refused = await under("7");
+      expect(await refused.json()).toMatchObject({ status: 413, code: "payload_too_large" });
+      expect(await workspaces()).toEqual(before);
+      expect(await db.$count(files)).toBe(0);
+      expect(await db.$count(runs)).toBe(0);
+      const run = await created<EnrichedRun>(await under("8"));
+      expect(run.file_counts.input).toBe(2);
+    });
+
     it("leaves none behind when one of them cannot be taken in", async () => {
       const agent = await seedAgent({ message: { attachments: true }, properties: DOCUMENTS });
       const input = { documents: [await upload("whole.txt")] };
@@ -366,6 +383,19 @@ describe("the message of a launch", () => {
       await db.update(uploads).set({ size: 8 }).where(eq(uploads.name, "cut.txt"));
       const before = await workspaces();
       expect((await launch(agent, { message, input })).status).toBe(400);
+      expect(await workspaces()).toEqual(before);
+      expect(await db.$count(files)).toBe(0);
+      expect(await db.$count(runs)).toBe(0);
+    });
+
+    it("leaves none behind when the launch is refused once they are all taken in", async () => {
+      const agent = await seedAgent({ message: { attachments: true }, properties: DOCUMENTS });
+      const message = { files: [await upload()] };
+      const input = { documents: [await upload("whole.txt")] };
+      await setDefaultModel(ctx.orgId, null);
+      const before = await workspaces();
+      const refused = await launch(agent, { message, input });
+      expect(await refused.json()).toMatchObject({ status: 400, code: "model_not_configured" });
       expect(await workspaces()).toEqual(before);
       expect(await db.$count(files)).toBe(0);
       expect(await db.$count(runs)).toBe(0);

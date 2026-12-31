@@ -22,6 +22,9 @@
  *   field, and its history its `reported_history`. A deleted assistant's too: its runs are read.
  * - A blank text is no message. A history that holds a line other than
  *   `{ role: user or assistant, text }` stays whole in the input, and is counted.
+ * - Each field is told by the form the platform gave it, and goes on its own. A property of either
+ *   name in another form is a parameter its owner wrote: it stays, with its values, its lock and what
+ *   schedules and runs hold under that name.
  *
  * An assistant whose owner removed or changed both fields takes no message: it is counted and left,
  * with its schedules and runs. No other agent is touched, nor any of its versions, schedules or runs.
@@ -42,19 +45,23 @@ import { table } from "./lib/report-table.ts";
 
 class DryRunRollback extends Error {}
 
-const FIELDS = sql`'{message,history}'::text[]`;
-
 /** The JSON value `text` is a text that says something: `isBlankMessage` trims the same characters. */
 const says = (text: SQL) =>
   sql`(jsonb_typeof(${text}) = 'string' AND (${text} #>> '{}') ~ ${sql.raw(
     String.raw`'[^\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]'`,
   )})`;
 
-/** The manifest `m` without the two fields in the list it holds at `path`, or without an emptied one. */
-const withoutFields = (m: SQL, path: SQL) => sql`CASE
-  WHEN jsonb_typeof(${m} #> ${path}) IS DISTINCT FROM 'array' THEN ${m}
-  WHEN (${m} #> ${path}) - ${FIELDS} = '[]' THEN ${m} #- ${path}
-  ELSE jsonb_set(${m}, ${path}, (${m} #> ${path}) - ${FIELDS}) END`;
+/** The manifest of the assistant `a` without its former fields, nor a list they leave empty. */
+const WITHOUT_FORMER = [
+  sql`'{input,schema,properties}'`,
+  sql`'{input,schema,required}'`,
+  sql`'{input,ui_hints}'`,
+  sql`'{input,property_order}'`,
+].reduce(
+  (manifest, path) => sql`jsonb_set_lax(${manifest}, ${path},
+    NULLIF((a.manifest #> ${path}) - a.former, '[]'), false, 'delete_key')`,
+  sql`a.manifest`,
+);
 
 export interface AssistantMessageReport {
   /** The assistants converted; `settings`: the levels whose stored values or locks went with it. */
@@ -80,14 +87,10 @@ export async function runAssistantMessage(options: {
   // The boot guard's own predicates: what it counts is exactly what this script changes.
   const { ASSISTANT_MESSAGE } =
     await import("../../apps/api/src/lib/boot-guards/pending-data-scripts.ts");
-  const { definitions, schedules, runs, history, required } = ASSISTANT_MESSAGE;
+  const { assistants, definitions, required, schedules, runFields } = ASSISTANT_MESSAGE;
   out(await describeDatabaseTarget());
 
-  const text = sql`(r.input -> 'message')`;
-  const authored = sql`COALESCE('message' = ANY(r.authored_fields), false)`;
-  const moved = sql`array_remove(ARRAY[
-    CASE jsonb_typeof(${text}) WHEN 'string' THEN 'message' END,
-    CASE WHEN ${history} THEN 'history' END], NULL)`;
+  const said = sql`('message' = ANY (moved.fields) AND ${says(sql`(r.input -> 'message')`)})`;
 
   let report: AssistantMessageReport | undefined;
   try {
@@ -103,17 +106,20 @@ export async function runAssistantMessage(options: {
 
       const changedRuns = await row<AssistantMessageReport["runs"]>(sql`WITH changed AS (
           UPDATE runs r SET
-            message = CASE WHEN ${says(text)}
-              THEN jsonb_build_object('text', ${text}, 'files', '[]'::jsonb) END,
-            message_authored = CASE WHEN ${says(text)} THEN ${authored} END,
-            reported_history = CASE WHEN ${history} THEN (SELECT jsonb_agg(
+            message = CASE WHEN ${said}
+              THEN jsonb_build_object('text', r.input -> 'message', 'files', '[]'::jsonb) END,
+            message_authored = CASE WHEN ${said}
+              THEN COALESCE('message' = ANY (r.authored_fields), false) END,
+            reported_history = CASE WHEN 'history' = ANY (moved.fields) THEN (SELECT jsonb_agg(
                 jsonb_build_object('role', line -> 'role', 'content', line -> 'text') ORDER BY n)
-              FROM jsonb_array_elements(r.input -> 'history') WITH ORDINALITY told(line, n)) END,
-            input = NULLIF(r.input - ${moved}, '{}'),
+              FROM jsonb_array_elements(r.input -> 'history') WITH ORDINALITY lines(line, n)) END,
+            input = NULLIF(r.input - moved.fields, '{}'),
             authored_fields = CASE WHEN r.authored_fields IS NOT NULL THEN
               ARRAY(SELECT field FROM unnest(r.authored_fields) WITH ORDINALITY given(field, n)
-                WHERE field <> ALL (${moved}) ORDER BY n) END
-          WHERE ${runs}
+                WHERE field <> ALL (moved.fields) ORDER BY n) END
+          FROM (SELECT id, array_agg(name) AS fields
+            FROM ${runFields} field WHERE told GROUP BY id) moved
+          WHERE r.id = moved.id
           RETURNING r.message IS NOT NULL AS said, r.message_authored AS authored,
             r.reported_history IS NOT NULL AS reported
         )
@@ -123,21 +129,19 @@ export async function runAssistantMessage(options: {
         FROM changed`);
       const { keptHistories } = await row<{ keptHistories: number }>(sql`SELECT
           count(*)::int AS "keptHistories"
-        FROM runs r
-        WHERE r.of_assistant AND r.message_session_id IS NULL AND r.input ? 'history'`);
+        FROM ${runFields} field WHERE name = 'history'`);
 
       // Before the texts move: a schedule whose own is blank gives one.
       const stored = await rows(sql`UPDATE package_schedules ps SET
           updated_at = now(), message = jsonb_build_object('text', given.text)
-        FROM (SELECT p.id, COALESCE(
+        FROM (SELECT a.id, COALESCE(
               sp.input_settings #> '{values,message}',
               op.input_values -> 'message',
-              p.draft_manifest #> '{input,schema,properties,message,default}') AS text
-            FROM packages p
-            LEFT JOIN space_packages sp ON sp.package_id = p.id AND sp.space_id =
-              (SELECT s.id FROM spaces s WHERE s.assistant_package_id = p.id)
-            LEFT JOIN org_package_settings op ON op.package_id = p.id AND op.org_id = p.org_id
-            WHERE ${definitions}) given
+              a.manifest #> '{input,schema,properties,message,default}') AS text
+            FROM ${assistants} a
+            LEFT JOIN space_packages sp ON sp.package_id = a.id AND sp.space_id = a.space_id
+            LEFT JOIN org_package_settings op ON op.package_id = a.id AND op.org_id = a.org_id
+            WHERE ${definitions} AND 'message' = ANY (a.former)) given
         WHERE ps.package_id = given.id
           AND NOT COALESCE(ps.input ? 'message', false) AND ${says(sql`given.text`)}
         RETURNING ps.id`);
@@ -145,53 +149,45 @@ export async function runAssistantMessage(options: {
         SET updated_at = now(), input = ps.input - 'message',
           message = CASE WHEN ${says(sql`(ps.input -> 'message')`)}
             THEN jsonb_build_object('text', ps.input -> 'message') END
-        WHERE ${schedules}
+        FROM ${assistants} a WHERE ${schedules}
         RETURNING ps.message IS NOT NULL AS said`);
 
       const settings = await rows<{ id: string; level: string }>(sql`WITH space AS (
-          UPDATE space_packages sp SET updated_at = now(), input_settings = jsonb_set(
-            sp.input_settings #- '{values,message}' #- '{values,history}',
-            '{locked}', COALESCE(sp.input_settings -> 'locked', '[]') - ${FIELDS})
-          FROM packages p WHERE sp.package_id = p.id AND ${definitions}
-            AND (sp.input_settings -> 'values' ?| ${FIELDS}
-              OR sp.input_settings -> 'locked' ?| ${FIELDS})
-          RETURNING p.id
+          UPDATE space_packages sp SET updated_at = now(), input_settings = jsonb_build_object(
+            'values', (sp.input_settings -> 'values') - a.former,
+            'locked', (sp.input_settings -> 'locked') - a.former)
+          FROM ${assistants} a WHERE sp.package_id = a.id AND ${definitions}
+            AND (sp.input_settings -> 'values' ?| a.former
+              OR sp.input_settings -> 'locked' ?| a.former)
+          RETURNING a.id
         ), organization AS (
           UPDATE org_package_settings op SET updated_at = now(),
-            input_values = op.input_values - ${FIELDS}
-          FROM packages p WHERE op.package_id = p.id AND ${definitions}
-            AND op.input_values ?| ${FIELDS}
-          RETURNING p.id
+            input_values = op.input_values - a.former
+          FROM ${assistants} a WHERE op.package_id = a.id AND ${definitions}
+            AND op.input_values ?| a.former
+          RETURNING a.id
         )
         SELECT id, 'space' AS level FROM space
         UNION ALL SELECT id, 'organization' FROM organization`);
       // Last: which schedules, runs and settings are an assistant's to change is told by its fields.
       const converted = await rows<{ orgId: string; id: string }>(sql`WITH converted AS (
-          UPDATE packages p SET lock_version = p.lock_version + 1, draft_manifest = (
-            SELECT jsonb_set(d.m, '{_meta}', COALESCE(d.m -> '_meta', '{}') || jsonb_build_object(
+          UPDATE packages p SET lock_version = p.lock_version + 1, draft_manifest = jsonb_set(
+            CASE (a.manifest #> '{input,schema,properties}') - a.former
+              WHEN '{}' THEN a.manifest - 'input' ELSE ${WITHOUT_FORMER} END,
+            '{_meta}', COALESCE(a.manifest -> '_meta', '{}') || jsonb_build_object(
               'dev.appstrate/interaction',
-              COALESCE(d.m #> '{_meta,dev.appstrate/interaction}', '{}')
+              COALESCE(a.manifest #> '{_meta,dev.appstrate/interaction}', '{}')
                 || '{"message": {"required": true, "attachments": true}}'))
-            FROM (SELECT p.draft_manifest
-                #- '{input,schema,properties,message}' #- '{input,schema,properties,history}'
-                #- '{input,ui_hints,message}' #- '{input,ui_hints,history}' AS m) a
-              CROSS JOIN LATERAL
-                (SELECT ${withoutFields(sql`a.m`, sql`'{input,schema,required}'`)} AS m) b
-              CROSS JOIN LATERAL
-                (SELECT ${withoutFields(sql`b.m`, sql`'{input,property_order}'`)} AS m) c
-              CROSS JOIN LATERAL (SELECT CASE c.m #> '{input,schema,properties}'
-                WHEN '{}' THEN c.m - 'input' ELSE c.m END AS m) d)
-          WHERE ${definitions}
+          FROM ${assistants} a WHERE p.id = a.id AND ${definitions}
           RETURNING p.org_id, p.id
         )
         SELECT org_id AS "orgId", id FROM converted ORDER BY org_id, id`);
       const { takeNone } = await row<{ takeNone: number }>(sql`SELECT count(*)::int AS "takeNone"
-        FROM packages p JOIN spaces s ON s.assistant_package_id = p.id
-        WHERE p.draft_manifest #> '{_meta,dev.appstrate/interaction,message}' IS NULL`);
+        FROM ${assistants} a
+        WHERE a.manifest #> '{_meta,dev.appstrate/interaction,message}' IS NULL`);
       const silent = await rows<AssistantMessageReport["silent"][number]>(sql`SELECT
           ps.org_id AS "orgId", ps.id, ps.enabled
-        FROM package_schedules ps JOIN spaces s ON s.assistant_package_id = ps.package_id
-          JOIN packages p ON p.id = ps.package_id
+        FROM package_schedules ps JOIN ${assistants} a ON a.id = ps.package_id
         WHERE ps.message IS NULL AND ${required} ORDER BY ps.org_id, ps.id`);
 
       report = {

@@ -119,6 +119,14 @@ function movedDependencyOverrides(
   return moved;
 }
 
+/** A schedule sends no file. Only its writer is told so: a run does without an optional one. */
+function assertNoFileField({ manifest }: LoadedPackage): void {
+  const inputSchema = manifest.input?.schema;
+  if (schemaHasFileFields(inputSchema ? asJSONSchemaObject(inputSchema) : undefined)) {
+    throw invalidRequest("Cannot schedule agents with file inputs");
+  }
+}
+
 /**
  * Validates a schedule's stored message and input against the manifest its fires replay, never the
  * editor's working copy: a disagreement accepted here fails at every tick. Who may choose the draft
@@ -131,12 +139,6 @@ function assertScheduleTargetValid(args: {
   message: ScheduleWireDto["message"];
   input: Record<string, unknown> | null;
 }): void {
-  const inputSchema = args.definition.manifest.input?.schema;
-
-  if (schemaHasFileFields(inputSchema ? asJSONSchemaObject(inputSchema) : undefined)) {
-    throw invalidRequest("Cannot schedule agents with file inputs");
-  }
-
   // The editor's stored values sit under the schedule's own, so a required field they answer is not
   // demanded again; a schedule value naming a locked field is refused (400 `locked_input_field`).
   const { errors } = resolveScheduledRequest(args.definition, args.packageSettings, args);
@@ -337,6 +339,7 @@ export async function prepareScheduleCreate(
   // A creation chooses every selector it carries, so each is judged.
   await assertDraftSelectorAllowed(c, agent.id, data.version_override);
   const effectiveAgent = (await resolveAgentRunVersion(agent, data.version_override)).agent;
+  assertNoFileField(effectiveAgent);
   assertScheduleTargetValid({
     definition: effectiveAgent,
     packageSettings,
@@ -509,13 +512,11 @@ export async function prepareScheduleUpdate(
   // Only when the patch moves the message, the input or the manifest, judged together, or turns the
   // row back on: a patch that reduces what the row does (`enabled: false`) must apply even to an
   // agent whose version no longer resolves.
+  const rewritten =
+    data.message !== undefined || data.input !== undefined || data.version_override !== undefined;
   const turnedOn = data.enabled === true && !existing.enabled;
-  if (
-    data.message !== undefined ||
-    data.input !== undefined ||
-    data.version_override !== undefined ||
-    turnedOn
-  ) {
+  if (rewritten) assertNoFileField(await firedDefinition());
+  if (rewritten || turnedOn) {
     assertScheduleTargetValid({
       definition: await firedDefinition(),
       packageSettings,

@@ -78,6 +78,15 @@ describe("the message of a schedule", () => {
   const stored = async (id: string) =>
     (await db.select().from(schedules).where(eq(schedules.id, id)))[0]!;
 
+  /** The run the schedule fires, once over. */
+  async function fired(id: string) {
+    await triggerScheduledRun(id);
+    await waitForRunPipelineSettled();
+    const [run, ...rest] = await db.select().from(runs).where(eq(runs.scheduleId, id));
+    expect(rest).toEqual([]);
+    return run!;
+  }
+
   it("is kept as it was written, beside the parameter that bears its name", async () => {
     const agent = await seedAgent({ message: {}, properties: { message: TEXT } });
     const holds = { message: { text: "  Every morning.\n" }, input: { message: "a parameter" } };
@@ -265,6 +274,62 @@ describe("the message of a schedule", () => {
         errors: [{ field: "input.folder" }],
       });
     });
+
+    it("without regard to an optional file field its agent gained, when it is only turned back on", async () => {
+      const properties = { folder: TEXT };
+      const agent = await seedAgent({ message: {}, properties });
+      const { id } = await scheduled(agent);
+      await publish(agent, "2.0.0", { message: {}, properties: { ...properties, document: FILE } });
+      expect(await fired(id)).toMatchObject({ status: "success", versionRef: "2.0.0" });
+
+      await patched(id, { enabled: false });
+      const on = { enabled: true };
+      for (const written of [
+        { message: HELLO },
+        { input: { folder: "inbox" } },
+        { version_override: "2.0.0" },
+      ]) {
+        for (const body of [written, { ...written, ...on }]) {
+          expect(await refusal(() => patch(id, body)), JSON.stringify(body)).toMatchObject({
+            status: 400,
+            detail: "Cannot schedule agents with file inputs",
+          });
+        }
+      }
+      expect(await patched(id, on)).toMatchObject(on);
+    });
+
+    it("as its next run would be, when it is only turned back on", async () => {
+      const properties = { folder: TEXT, customer: TEXT, document: FILE };
+      const agent = await seedAgent({ properties: { folder: TEXT } });
+      const { id } = await scheduled(agent, { input: { folder: "inbox" } });
+      await patched(id, { enabled: false });
+      /** Why it stays off once `next` is what it fires. */
+      const refusedBy = async (version: string, next: Declared) => {
+        await publish(agent, version, { properties, ...next });
+        return refusal(() => patch(id, { enabled: true }));
+      };
+      expect(await refusedBy("2.0.0", { message: { required: true } })).toMatchObject({
+        status: 400,
+        code: "message_required",
+      });
+      for (const [version, field] of [
+        ["3.0.0", "customer"],
+        ["4.0.0", "document"],
+      ] as const) {
+        expect(await refusedBy(version, { required: [field] })).toMatchObject({
+          status: 400,
+          code: "validation_failed",
+          errors: [{ field: `input.${field}` }],
+        });
+      }
+      await lock(agent, ["folder"]);
+      expect(await refusedBy("5.0.0", {})).toMatchObject({
+        status: 400,
+        code: "locked_input_field",
+        param: "input.folder",
+      });
+    });
   });
 
   it("is under the version of the schedule and in its audit trail", async () => {
@@ -296,15 +361,6 @@ describe("the message of a schedule", () => {
   });
 
   describe("at each fire", () => {
-    /** The run the schedule fires, once over. */
-    async function fired(id: string) {
-      await triggerScheduledRun(id);
-      await waitForRunPipelineSettled();
-      const [run, ...rest] = await db.select().from(runs).where(eq(runs.scheduleId, id));
-      expect(rest).toEqual([]);
-      return run!;
-    }
-
     it("is said to the run word for word, which holds it as nobody wrote it from the app", async () => {
       const tasks: string[] = [];
       scriptModel(async (body) => {

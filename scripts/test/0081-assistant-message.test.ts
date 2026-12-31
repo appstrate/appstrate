@@ -131,6 +131,21 @@ async function toldTo(id: string) {
   const { message, messageAuthored, reportedHistory, input, authoredFields } = await runOf(id);
   return { message, messageAuthored, reportedHistory, input, authoredFields };
 }
+const NOTHING = {
+  message: null,
+  messageAuthored: null,
+  reportedHistory: null,
+  input: null,
+  authoredFields: null,
+};
+
+/** Stores values for the assistant's launches, at the level of its space and of its organization. */
+const settle = async (values: Manifest, locked: string[], ofOrg: Manifest = {}) => {
+  await db.update(spacePackages).set({ inputSettings: { values, locked } });
+  await db
+    .insert(orgPackageSettings)
+    .values({ orgId: ctx.orgId, packageId: assistant.packageId, inputValues: ofOrg });
+};
 
 /** Every row the script could reach, as the database holds it. */
 const everything = async () =>
@@ -244,8 +259,9 @@ describe("0081 — the definition of an assistant", () => {
     expect(await pending()).toBe(0);
   });
 
-  it("is told by either field, as its owner left it", async () => {
+  it("is told by either field, each assistant by its own", async () => {
     const lara = await assistantOf(await memberContext(ctx, "member"));
+    const message = { type: "string", maxLength: 500 };
     await asBefore(assistant, {
       input: { schema: { type: "object", properties: { message: { ...MESSAGE, title: "Ask" } } } },
     });
@@ -253,28 +269,34 @@ describe("0081 — the definition of an assistant", () => {
       input: {
         schema: {
           type: "object",
-          properties: { message: { type: "string", maxLength: 500 }, history: HISTORY },
+          properties: { message, history: HISTORY },
+          required: ["history"],
         },
+        property_order: ["history"],
       },
     });
     expect(await pending()).toBe(2);
     expect((await convert()).assistants).toHaveLength(2);
+    expect((await manifestOf(assistant)).input).toBeUndefined();
+    expect((await manifestOf(lara)).input).toEqual({
+      schema: { type: "object", properties: { message } },
+    });
     for (const converted of [assistant, lara]) {
-      const manifest = await manifestOf(converted);
-      expect(manifest).not.toHaveProperty("input");
-      expect(manifest._meta).toEqual({ [INTERACTION]: DECLARED });
+      expect((await manifestOf(converted))._meta).toEqual({ [INTERACTION]: DECLARED });
     }
   });
 
   /** An assistant that holds no field of the platform's, and rows of its own under the same names. */
-  const LEFT: [string, (created: Manifest) => Manifest][] = [
-    ["whose owner removed its fields", ({ _meta, ...rest }) => rest],
+  type Counted = { takeNone: number; silent: number };
+  const LEFT: [string, (created: Manifest) => Manifest, Counted][] = [
+    ["whose owner removed its fields", ({ _meta, ...rest }) => rest, { takeNone: 1, silent: 0 }],
     [
       "whose owner removed its message for a parameter of that name",
       ({ _meta, ...rest }) => ({
         ...rest,
         input: { schema: { type: "object", properties: { message: { type: "string" } } } },
       }),
+      { takeNone: 1, silent: 0 },
     ],
     [
       "that may be launched without a message, and has parameters of these names",
@@ -283,18 +305,29 @@ describe("0081 — the definition of an assistant", () => {
         input: INPUT,
         _meta: { [INTERACTION]: { message: { attachments: true } } },
       }),
+      { takeNone: 0, silent: 0 },
+    ],
+    [
+      "that requires a message, and has parameters of these names in another form",
+      (manifest) => ({
+        ...manifest,
+        input: {
+          schema: { type: "object", properties: { message: TONE, history: { type: "array" } } },
+        },
+      }),
+      { takeNone: 0, silent: 1 },
     ],
   ];
-  it.each(LEFT)("leaves one %s, its schedules and its runs", async (_, change) => {
+  it.each(LEFT)("leaves one %s, its schedules and its runs", async (_, change, counted) => {
     await redefine(assistant, change(await manifestOf(assistant)));
     const input = { message: "Mine", history: [{ role: "user", text: "Before" }] };
     await plan({ input });
     await pastRun({ input, authoredFields: ["message"] });
     const before = await everything();
     await assertNoPendingDataScripts(null, [ENTRY]);
-    const { takeNone, silent } = await convert();
-    expect(takeNone).toBe(change({ _meta: {} })._meta ? 0 : 1);
-    expect(silent).toEqual([]);
+    const { takeNone, silent, keptHistories } = await convert();
+    expect({ takeNone, silent: silent.length }).toEqual(counted);
+    expect(keptHistories).toBe(0);
     expect(await everything()).toEqual(before);
   });
 
@@ -309,13 +342,6 @@ describe("0081 — the definition of an assistant", () => {
 });
 
 describe("0081 — what is stored for an assistant's launches", () => {
-  const settle = async (values: Manifest, locked: string[], ofOrg: Manifest = {}) => {
-    await db.update(spacePackages).set({ inputSettings: { values, locked } });
-    await db
-      .insert(orgPackageSettings)
-      .values({ orgId: ctx.orgId, packageId: assistant.packageId, inputValues: ofOrg });
-  };
-
   it("loses the values and the locks of the two fields, at both levels, and nothing else", async () => {
     await asBefore();
     await settle({ message: "Stored", history: [], tone: "dry" }, ["message", "tone", "history"], {
@@ -360,10 +386,12 @@ describe("0081 — what is stored for an assistant's launches", () => {
   ])("falls back as a launch did: %s", async (_, values, ofOrg, text) => {
     const message = { ...MESSAGE, default: "Of the field" };
     await asBefore(assistant, { input: { schema: { type: "object", properties: { message } } } });
-    await settle(values, [], ofOrg);
+    await settle(values, ["message"], ofOrg);
     const { id } = await plan({ input: {} });
     await convert();
     expect((await planOf(id)).message).toEqual(text === null ? null : { text });
+    const [space] = await db.select().from(spacePackages);
+    expect(space!.inputSettings).toEqual({ values: {}, locked: [] });
   });
 });
 
@@ -417,13 +445,6 @@ describe("0081 — an assistant's runs", () => {
   ];
   const REPORTED = LINES.map(({ role, text }) => ({ role, content: text }));
   const said = (text: string) => ({ text, files: [] });
-  const NOTHING = {
-    message: null,
-    messageAuthored: null,
-    reportedHistory: null,
-    input: null,
-    authoredFields: null,
-  };
 
   const CASES: [string, Partial<typeof runs.$inferInsert>, object][] = [
     [
@@ -561,6 +582,166 @@ describe("0081 — an assistant's runs", () => {
       alone.filter((text) => !isBlankMessage({ text })).toSorted(),
     );
   });
+});
+
+/** What each of the platform's two fields holds, and what a run of it becomes. */
+const PLATFORM: Record<"message" | "history", { field: object; held: unknown; told: object }> = {
+  message: {
+    field: MESSAGE,
+    held: "Go on",
+    told: { message: { text: "Go on", files: [] }, messageAuthored: true },
+  },
+  history: {
+    field: HISTORY,
+    held: [{ role: "user", text: "Before" }],
+    told: { reportedHistory: [{ role: "user", content: "Before" }] },
+  },
+};
+
+// The last two hold what the platform's own field could: only the definition tells them from it.
+describe.each<[string, "message" | "history", Manifest, unknown]>([
+  ["a number", "message", { type: "number" }, 4],
+  ["a text of another limit", "message", { type: "string", maxLength: 500 }, "Mine"],
+  [
+    "a list of another form",
+    "history",
+    { type: "array", items: { type: "object" } },
+    [{ role: "user", text: "Mine" }],
+  ],
+])("0081 — %s its owner named `%s`", (_, name, form, value) => {
+  const other = name === "message" ? "history" : "message";
+  const { field, held, told } = PLATFORM[other];
+  const mine = { [name]: value };
+  const both = { ...mine, [other]: held };
+  /** What only its owner can write: no text of the platform's is left to become its message. */
+  const lacks = name === "message" ? { text: "Go on" } : undefined;
+  const input = {
+    schema: { type: "object", properties: { [name]: form, [other]: field }, required: [name] },
+  };
+
+  it("stays in the definition, which loses the platform's other field", async () => {
+    const own = { ...form, title: "Mine", default: value };
+    const rest = await asBefore(assistant, {
+      input: {
+        schema: {
+          type: "object",
+          properties: { [other]: field, [name]: own, tone: TONE },
+          required: [other, name],
+        },
+        ui_hints: { [other]: { placeholder: "Theirs" }, [name]: { placeholder: "Mine" } },
+        property_order: [name, other, "tone"],
+      },
+    });
+    expect((await convert()).assistants).toHaveLength(1);
+    expect(await manifestOf(assistant)).toEqual({
+      ...rest,
+      input: {
+        schema: {
+          type: "object",
+          properties: { [name]: own, tone: TONE },
+          required: [name],
+        },
+        ui_hints: { [name]: { placeholder: "Mine" } },
+        property_order: [name, "tone"],
+      },
+      _meta: { [INTERACTION]: DECLARED },
+    });
+    // No message is stored yet, so the check still counts, and the script still looks.
+    const before = await everything();
+    expect(await pending()).toBe(0);
+    expect((await convert()).assistants).toEqual([]);
+    expect(await everything()).toEqual(before);
+  });
+
+  it("keeps its values, its lock, and what a schedule and a run gave it", async () => {
+    await asBefore(assistant, { input });
+    await settle(both, [name, other], both);
+    const plans = [await plan({ input: mine }), await plan({ input: {} })];
+    const past = await pastRun({ input: both, authoredFields: [name, other] });
+    const alone = await pastRun({ input: mine, authoredFields: [name] });
+    // The assistant and the run that holds the platform's field.
+    expect(await pending()).toBe(2);
+    const { schedules: changed, silent, keptHistories } = await convert();
+
+    const [space] = await db.select().from(spacePackages);
+    expect(space!.inputSettings).toEqual({ values: mine, locked: [name] });
+    const [org] = await db.select().from(orgPackageSettings);
+    expect(org!.inputValues).toEqual(mine);
+    // Its stored value was never a message: only the platform's becomes one.
+    const message = lacks ? null : { text: held };
+    expect(await Promise.all(plans.map(({ id }) => planOf(id)))).toMatchObject([
+      { message, input: mine },
+      { message, input: {} },
+    ]);
+    expect(changed).toEqual({ texts: 0, blank: 0, stored: lacks ? 0 : 2 });
+    expect(silent).toHaveLength(lacks ? 2 : 0);
+    expect(await toldTo(past.id)).toEqual({
+      ...NOTHING,
+      ...told,
+      input: mine,
+      authoredFields: [name],
+    });
+    expect(await toldTo(alone.id)).toEqual({ ...NOTHING, input: mine, authoredFields: [name] });
+    expect(keptHistories).toBe(0);
+    await expectNothingAwaited();
+  });
+
+  describe("launched again", () => {
+    const tasks = serving();
+
+    it("is given by the schedule and by the run, once each has a message", async () => {
+      await asBefore(assistant, { input });
+      const planned = await plan({ input: both });
+      const past = await pastRun({ input: both, authoredFields: [name, other] });
+      await convert();
+      if (lacks) await db.update(schedules).set({ message: lacks });
+      await triggerScheduledRun(planned.id);
+      const [fired] = await db.select().from(runs).where(eq(runs.scheduleId, planned.id));
+      const again = await created(
+        await launch(assistant.packageId, assistant.scope.spaceId, {
+          rerun_from: past.id,
+          message: lacks,
+        }),
+      );
+      for (const id of [fired!.id, again.id]) {
+        expect((await runEnded(id)).status).toBe("success");
+        expect(await toldTo(id)).toMatchObject({ message: { text: "Go on" }, input: mine });
+      }
+      expect(tasks).toHaveLength(2);
+      await expectNothingAwaited();
+    });
+  });
+});
+
+describe("0081 — a field its owner removed", () => {
+  it.each(["message", "history"] as const)(
+    "`%s`: what is left under it goes too",
+    async (removed) => {
+      const { [removed]: _, ...properties } = INPUT.schema.properties;
+      await asBefore(assistant, { input: { schema: { type: "object", properties } } });
+      const both = { message: PLATFORM.message.held, history: PLATFORM.history.held };
+      await settle(both, Object.keys(both), both);
+      const plans = [await plan({ input: both }), await plan({ input: {} })];
+      const past = await pastRun({ input: both, authoredFields: Object.keys(both) });
+      expect(await pending()).toBe(3);
+      await convert();
+      const [space] = await db.select().from(spacePackages);
+      expect(space!.inputSettings).toEqual({ values: {}, locked: [] });
+      const [org] = await db.select().from(orgPackageSettings);
+      expect(org!.inputValues).toEqual({});
+      const message = { text: both.message };
+      expect(await Promise.all(plans.map(({ id }) => planOf(id)))).toMatchObject([
+        { message, input: { history: both.history } },
+        { message, input: {} },
+      ]);
+      expect(await toldTo(past.id)).toEqual({
+        ...NOTHING,
+        ...PLATFORM.message.told,
+        ...PLATFORM.history.told,
+        authoredFields: [],
+      });
+    },
+  );
 });
 
 describe("0081 — as a whole", () => {

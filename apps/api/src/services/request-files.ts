@@ -313,9 +313,11 @@ async function placeNamedFiles(
           { orgId, spaceId, actor },
         )
       : new Map();
+  // One for each place that names an upload: the run is given a copy in each.
+  const staged = uploads.map(({ id }) => metas.get(id)!);
   assertDocsWithinCap(
     [
-      ...metas.values(),
+      ...staged,
       ...inline.map(({ file }) => ({ size: file.bytes.byteLength })),
       ...storedFiles.map(({ row }) => ({ size: row.size })),
     ],
@@ -326,7 +328,7 @@ async function placeNamedFiles(
   if (uploads.length > 0) {
     await assertWithinFileLimits(
       orgId,
-      uploads.map(({ id }) => metas.get(id)!.size),
+      staged.map(({ size }) => size),
     );
   }
 

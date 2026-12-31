@@ -569,6 +569,19 @@ describe("0078 — run twice, cut, refused", () => {
     expect(printed).toContain(`${id}: its next message would not read 2 of its 4 entries`);
   });
 
+  it("refuses to start, dry run included, on a database that stopped at migration 0155", async () => {
+    await turn(await conversation(), [said("a"), end("stop")]);
+    await db.execute(sql`ALTER TABLE runs RENAME COLUMN message TO not_yet`);
+    try {
+      for (const apply of [false, true]) {
+        const { error } = await convert({ apply });
+        expect(error).toBe("migration 0156 is not applied: run the migrations first");
+      }
+    } finally {
+      await db.execute(sql`ALTER TABLE runs RENAME COLUMN not_yet TO message`);
+    }
+  });
+
   it("refuses to start, dry run included, on what no release wrote", async () => {
     const id = await conversation();
     await turn(id, [said("a"), end("stop")]);
