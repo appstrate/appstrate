@@ -100,7 +100,7 @@ jobs:
             '.prettierrc', 'turbo.json', 'tsconfig.base.json') }}-
 
       # No platform secret here, on purpose: the gate must pass in a checkout
-      # without an `.env` (`scripts/lib/placeholder-secrets.ts`).
+      # without an `.env` (`scripts/lib/openapi-build-env.ts`).
       - name: Run checks
         run: bun run check
         env:

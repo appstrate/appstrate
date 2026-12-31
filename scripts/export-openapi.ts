@@ -10,33 +10,18 @@
  * every module in the tree, found on the filesystem (not through `MODULES`),
  * which is also the operation set the production instance serves.
  *
- * Importing the modules opens the embedded database (PGlite) when
- * `DATABASE_URL` is unset; it is pointed at a throwaway directory so the export
- * leaves no `data/pglite` behind in the caller's working directory.
- *
  * Usage: bun scripts/export-openapi.ts <output.json>
  */
 
-import "./lib/placeholder-secrets.ts";
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import "./lib/openapi-build-env.ts";
+import { buildOpenApiSpec } from "../apps/api/src/openapi/index.ts";
+import { collectModuleOpenApi } from "./lib/module-openapi.ts";
 
 const output = process.argv[2];
 if (!output) {
   process.stderr.write("usage: bun scripts/export-openapi.ts <output.json>\n");
   process.exit(1);
 }
-
-const scratchDb =
-  !process.env.DATABASE_URL && !process.env.PGLITE_DATA_DIR
-    ? join(tmpdir(), `appstrate-export-openapi-${process.pid}`)
-    : null;
-if (scratchDb) process.env.PGLITE_DATA_DIR = scratchDb;
-
-// Imported once the database directory is set: the env schema runs at import time.
-const { buildOpenApiSpec } = await import("../apps/api/src/openapi/index.ts");
-const { collectModuleOpenApi } = await import("./lib/module-openapi.ts");
 
 const { paths, componentSchemas, tags } = await collectModuleOpenApi();
 const spec = buildOpenApiSpec(paths, componentSchemas, tags);
@@ -45,7 +30,6 @@ await Bun.write(output, `${JSON.stringify(spec, null, 2)}\n`);
 process.stdout.write(
   `OpenAPI ${spec.openapi}: ${Object.keys(spec.paths).length} paths -> ${output}\n`,
 );
-if (scratchDb) rmSync(scratchDb, { recursive: true, force: true });
 // Importing the modules opens handles (timers, pools) that would keep the
 // process alive; the document is written, so leave.
 process.exit(0);
