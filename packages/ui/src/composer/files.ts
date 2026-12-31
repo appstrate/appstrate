@@ -18,14 +18,14 @@ export type FilePlace =
 export type FileMark =
   /** A field could take it: its person says which. */
   | { kind: "unplaced" }
-  /** Nothing here takes it. */
   | { kind: "untaken" }
   | { kind: "type"; accept: string }
   | { kind: "size" | "count"; max: number }
   /** It was not added to this space. */
   | { kind: "elsewhere" }
   | { kind: "uploading" }
-  | { kind: "failed"; code: string };
+  | { kind: "failed"; code: string }
+  | { kind: "unread" };
 
 /** Either what keeps it, or its address. */
 type Verdict = { mark: FileMark } | { mark: null; uri: string };
@@ -37,7 +37,6 @@ export type JudgedFile = DraftFile & { to?: PlaceId } & Verdict;
 export const placeFor = (recipient: string, id: PlaceId): PlaceId =>
   id === null ? null : `${recipient} ${id}`;
 
-/** Whether a place takes a file, by its type and its size. */
 export const takesFile = ({ limits }: FilePlace, { source }: Pick<DraftFile, "source">) =>
   fileRefusal(source, limits) === undefined;
 
@@ -59,15 +58,15 @@ function verdictIn(spaceId: string | undefined, { source, in: stays }: DraftFile
     : { mark: { kind: "failed", code: stay.refused } };
 }
 
-/** `spaceId` absent: there is none to upload in. */
+/** `places` absent: not read yet. `spaceId` absent: there is none to upload in. */
 export function judgeFiles(
   files: readonly DraftFile[],
-  places: readonly FilePlace[],
+  places: readonly FilePlace[] | undefined,
   { recipient, spaceId }: { recipient: string; spaceId: string | undefined },
 ): JudgedFile[] {
-  /** How many each place took so far. */
   const taken = new Map<PlaceId, number>();
   return files.map((file) => {
+    if (!places) return { ...file, mark: { kind: "unread" } };
     const place =
       places.find(({ id }) => placeFor(recipient, id) === file.place) ??
       places.find(({ id }) => id === null);

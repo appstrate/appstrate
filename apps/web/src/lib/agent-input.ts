@@ -11,6 +11,7 @@
 import { jsonText } from "@appstrate/afps-shared/json-text";
 import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import {
+  fileFieldLimits,
   getOrderedKeys,
   isFileField,
   isMultipleFileField,
@@ -24,6 +25,8 @@ import {
   type AgentInputSettings,
   type AgentLaunchInput,
 } from "@appstrate/core/input-resolution";
+import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
+import type { FilePlace } from "@appstrate/ui/composer/files";
 
 /** Narrows a wrapper to `keys` with its per-field metadata; a `required` naming an absent property would make the subset unsatisfiable, so it is dropped. `null` when empty. */
 export function subsetWrapper(
@@ -181,73 +184,67 @@ export interface MessageTakes {
   parameters: MessageParameters | null;
 }
 
-/** Where a file of a message goes: with the message itself (`null`), or to a file field, by its key. */
-export type FilePlace = string | null;
-
+/** Where the files of a message may go: with the message itself, and to each file field. */
 export const filePlaces = ({ message, parameters }: MessageTakes): FilePlace[] => [
-  ...(message?.attachments ? [null] : []),
-  ...(parameters?.files ?? []),
+  ...(message?.attachments
+    ? [{ id: null, limits: { multiple: true, maxSize: UPLOAD_MAX_BYTES } } as const]
+    : []),
+  ...(parameters?.files ?? []).map((id) => {
+    const { input, requiredFiles } = parameters!;
+    const limits = fileFieldLimits(input.schema.properties[id]!, input.file_constraints?.[id]);
+    return {
+      id,
+      label: fieldTitle(input, id),
+      limits: { maxSize: UPLOAD_MAX_BYTES, ...limits },
+      required: requiredFiles.includes(id),
+    };
+  }),
 ];
 
-/** The place a file goes to without being asked: with the message if it takes files, else the only field. */
-export function ownPlace(takes: MessageTakes): FilePlace | undefined {
-  const places = filePlaces(takes);
-  return places[0] === null || places.length === 1 ? places[0] : undefined;
-}
-
 /**
- * What was prepared of a message that still goes with it (all of it while `takes` is not known): the
- * agent may have changed since, or asked a question. A file for no place does not, nor an emptied
- * setting.
+ * Those of the `settings` prepared that still go with a message, all while `takes` is not known: the
+ * agent may have changed since, or asked a question. An emptied one does not.
  */
-export function takenByMessage<F extends { place?: FilePlace }>(
+export function takenSettings(
   takes: MessageTakes | undefined,
-  { files, settings }: { files: readonly F[]; settings: Record<string, unknown> },
-): { files: readonly (F & { place: FilePlace })[]; settings: Record<string, unknown> } {
-  const places = takes && filePlaces(takes);
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
   const open = takes && [...(takes.parameters?.asked ?? []), ...(takes.parameters?.settings ?? [])];
-  const goes = (file: F): file is F & { place: FilePlace } =>
-    file.place !== undefined && (!places || places.includes(file.place));
-  return {
-    files: files.filter(goes),
-    settings: Object.fromEntries(
-      Object.entries(settings).filter(
-        ([key, value]) => value !== undefined && (!open || open.includes(key)),
-      ),
+  return Object.fromEntries(
+    Object.entries(settings).filter(
+      ([key, value]) => value !== undefined && (!open || open.includes(key)),
     ),
-  };
+  );
 }
 
 /**
  * The launch input that goes with a message: the fields `asked` with what fills them, the settings
- * that differ from their value, the files of the fields that are up. `filled` is what the forms fill
- * in by themselves, `settings` what the person set.
+ * that differ from their value, the files of the `fields`. `filled` is what the forms fill in by
+ * themselves, `settings` what the person set.
  */
 export function messageInputValues(
   { input, asked }: Pick<MessageParameters, "input" | "asked">,
   {
-    files,
+    fields = {},
     filled,
     settings,
   }: {
-    files: readonly { place: FilePlace; uri?: string | undefined }[];
+    /** The addresses each file field holds. */
+    fields?: Readonly<Record<string, string[]>>;
     filled: Record<string, unknown>;
     settings: Record<string, unknown>;
   },
 ): Record<string, unknown> {
-  const values: Record<string, unknown> = {
+  return {
     ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
     ...changedInputValues(input, input, settings),
+    ...Object.fromEntries(
+      Object.entries(fields).map(([key, uris]) => [
+        key,
+        isMultipleFileField(input.schema.properties[key]!) ? uris : uris[0],
+      ]),
+    ),
   };
-  for (const { place, uri } of files) {
-    if (place === null || !uri) continue;
-    const property = input.schema.properties[place];
-    values[place] =
-      property && isMultipleFileField(property)
-        ? [...((values[place] as string[] | undefined) ?? []), uri]
-        : uri;
-  }
-  return values;
 }
 
 /** Compact rendering of a resolved value for read-only display; `undefined` = no layer supplies one. */

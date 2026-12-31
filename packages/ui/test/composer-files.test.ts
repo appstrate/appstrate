@@ -29,7 +29,7 @@ const file = (name: string, id?: PlaceId, over: Partial<DraftFile> & { size?: nu
   return { id: name, source, place, in: HERE, ...rest } satisfies DraftFile;
 };
 /** Where each goes for the agent, and its mark. */
-const judged = (files: DraftFile[], places: FilePlace[]) =>
+const judged = (files: DraftFile[], places?: FilePlace[]) =>
   judgeFiles(files, places, { recipient: "agent", spaceId: "here" }).map(({ to, mark }) => ({
     to,
     mark,
@@ -50,6 +50,13 @@ describe("where a file goes", () => {
       { to: null, mark: null },
       { to: null, mark: null },
     ]);
+  });
+
+  it("is not said while what takes files is not read", () => {
+    const mark = { kind: "unread" } as const;
+    expect(judged([file("a.pdf", null), file("b.csv", "contract")])).toEqual(
+      Array(2).fill({ to: undefined, mark }),
+    );
   });
 
   it("is never a field by itself: its person says which, even of one", () => {

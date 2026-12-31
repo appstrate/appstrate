@@ -5,13 +5,14 @@
  * that names no run. What differs from that page is listed in `DESIGN_SYSTEM.md`.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { Link } from "react-router";
 import {
+  NEW_DRAFT_KEY,
   ChatConversationMenu,
   type NewMessage,
   type RecipientSlot,
@@ -32,7 +33,11 @@ import { RunTab } from "../../components/run-detail/run-tab";
 import { useRunView } from "../../components/run-detail/use-run-view";
 import { ExchangeScope } from "../../components/run-thread/exchange-scope";
 import { RunJournal } from "../../components/run-thread/run-journal";
-import { ThreadConversationContext } from "../../components/run-thread/thread-drafts";
+import {
+  moveMessage,
+  ThreadConversationContext,
+  useThreadDrafts,
+} from "../../components/run-thread/thread-drafts";
 import { useBranch } from "../../components/run-thread/use-thread";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { shownPage } from "../../components/side-panel/stacked-page";
@@ -48,6 +53,7 @@ import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";
 import { lineRead, NO_PAGES, type RunPanelPage } from "../../lib/run-panel";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
+import { drafts } from "../../stores/composer-drafts";
 import { renderSpaces } from "./render-spaces";
 import { AgentWelcome } from "./agent-welcome";
 import {
@@ -80,11 +86,30 @@ interface Opened {
   first?: FirstMessage;
 }
 
+/** Where its message is written until it is sent: with the new conversation, or what starts from a run. */
+const startKey = ({ runId }: OpenAgentConversation) =>
+  runId === null ? NEW_DRAFT_KEY : `from:${runId}`;
+
+/** Writes `given` in the draft `key`, unless it is what is there. */
+function fill(key: string, { text, files }: NewMessage) {
+  const held = drafts.get(key);
+  if (held.text === text && held.files.length === files.length) return;
+  drafts.end(key);
+  drafts.write(key, text, null);
+  for (const file of files) drafts.add(key, file, { after: null });
+}
+
 /** Keyed by its conversation. Read in the space of its runs, whatever the address's scope. */
 export function AgentConversation(opened: Opened) {
+  const { conversation, draft, first } = opened;
+  const draftKey = first ? startKey(conversation) : conversation.id;
+  const onOpen = useEffectEvent(() => {
+    if (draft) fill(draftKey, draft);
+  });
+  useLayoutEffect(() => onOpen(), []);
   return (
-    <ReadSpaceProvider spaceId={opened.conversation.spaceId}>
-      <ExchangeScope draft={opened.draft}>
+    <ReadSpaceProvider spaceId={conversation.spaceId}>
+      <ExchangeScope draftKey={draftKey}>
         <OpenedConversation {...opened} />
       </ExchangeScope>
     </ReadSpaceProvider>
@@ -112,20 +137,33 @@ function OpenedConversation({ conversation, recipient, first }: Opened) {
   useEffect(() => {
     if (lost) refreshChatSession(qc, id);
   }, [lost, qc, id]);
+  const thread = useThreadDrafts();
+  const stored = !first;
+  // Its first message may be stored though its answer was lost.
+  useLayoutEffect(() => {
+    if (stored) moveMessage(thread, id);
+  }, [stored, thread, id]);
   // One frame, whatever is read: a dialog its header opened stays.
   return (
-    <ConversationFrame conversation={conversation} stored={!first} lastId={lastId} panel={panel}>
+    <ConversationFrame conversation={conversation} stored={stored} lastId={lastId} panel={panel}>
       <ThreadConversationContext
         value={{
           id,
-          stored: !first,
-          onSending: () => first?.onSending(),
+          stored,
+          onSending: () => {
+            if (!first) return;
+            moveMessage(thread, id);
+            first.onSending();
+          },
           onSent: (run) => {
             setSent({ after: runId, runId: run.id });
             first?.onStored(run);
           },
           onFailed: () => {
-            first?.onFailed();
+            if (first) {
+              moveMessage(thread, startKey(conversation));
+              first.onFailed();
+            }
             refreshChatSession(qc, id);
           },
         }}

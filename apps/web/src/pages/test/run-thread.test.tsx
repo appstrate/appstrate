@@ -1900,13 +1900,16 @@ describe("the message box", () => {
   const field = (page: Page) =>
     elementsOf(boxOf(page)!).find(({ tagName }) => tagName === "TEXTAREA")!;
   const note = (page: Page) => boxOf(page)!.textContent;
+  /** What its main action is called. */
+  const action = (page: Page) =>
+    nameOf(elementsOf(boxOf(page)!).find(({ attributes }) => attributes.get("type") === "submit")!);
   /** The key, in the field; `page.submit` is the button. */
   const enter = (page: Page) =>
     act(async () => {
       const { onKeyDown } = propsOf(field(page)) as unknown as {
         onKeyDown: (event: object) => void;
       };
-      onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} });
+      onKeyDown({ nativeEvent: { key: "Enter" }, preventDefault() {} });
     });
   /** Its button, where a question's form is drawn too. */
   const submitBox = (page: Page) =>
@@ -1918,6 +1921,7 @@ describe("the message box", () => {
         .indexOf(boxOf(page)!),
     );
   const MOVED = "La conversation a changé pendant que vous écriviez.";
+  const CLOSED = "Ce run ne prend plus de message. Votre texte reste ici.";
 
   it("stands under the last run of the thread, which it follows, whichever the page is of", async () => {
     const runs = [message(1, null), message(2, 1)];
@@ -1932,7 +1936,8 @@ describe("the message box", () => {
         return launched(next);
       },
     });
-    expect(note(page)).toBe("Envoyer");
+    expect(note(page)).toBe("");
+    expect(action(page)).toBe("Envoyer");
     await page.type("Question 3", page.area());
     expect(sending(page)).toBe(true);
     await page.submit();
@@ -2062,7 +2067,8 @@ describe("the message box", () => {
     };
     /** Nothing leaves by the key; the button names run `n`, and sends after it. */
     const asksFor = async (page: Reading, n: number) => {
-      expect(note(page)).toContain(`${MOVED}Envoyer après le run #${n}`);
+      expect(note(page)).toContain(MOVED);
+      expect(action(page)).toBe(`Envoyer après le run #${n}`);
       await enter(page);
       expect(page.sent).toEqual([]);
       expect(page.written()).toEqual(["Et là ?"]);
@@ -2153,7 +2159,7 @@ describe("the message box", () => {
         async (page) => {
           await page.arrive([4, 2]);
           await page.moves(() => void page.runs.push(mute(5, 3)));
-          expect(boxOf(page)).toBeUndefined();
+          expect(note(page)).toContain(CLOSED);
           await page.press("Version suivante");
           await page.settle();
         },
@@ -2193,7 +2199,7 @@ describe("the message box", () => {
       await page.type("Et là ?", field(page));
       await change(page);
       expect(note(page)).not.toContain(MOVED);
-      expect(note(page)).toMatch(/Envoyer$/);
+      expect(action(page)).toBe("Envoyer");
       await enter(page);
       expect(page.sent).toEqual([`run_${after}`]);
     });
@@ -2205,7 +2211,7 @@ describe("the message box", () => {
       await page.arrive([4, 3]);
       expect(page.questions()).toContain("Question 4");
       expect(note(page)).not.toContain(MOVED);
-      expect(note(page)).not.toContain("Envoyer après");
+      expect(action(page)).toBe("Envoyer");
     });
 
     it("asks for no click when its reader answered the card meanwhile, until another run follows", async () => {
@@ -2229,9 +2235,10 @@ describe("the message box", () => {
       await page.settle();
       expect(page.address()).toBe("REPLACE run_2");
       expect(page.written().slice(-1)).toEqual(["Et là ?"]);
-      expect(note(page)).toMatch(/Envoyer$/);
+      expect(action(page)).toBe("Envoyer");
       await page.moves(() => void runs.push(message(3, 2)));
-      expect(note(page)).toContain(`${MOVED}Envoyer après le run #3`);
+      expect(note(page)).toContain(MOVED);
+      expect(action(page)).toBe("Envoyer après le run #3");
     });
 
     it("asks for the click before it answers a question that took the place of its last run", async () => {
@@ -2239,7 +2246,8 @@ describe("the message box", () => {
       await page.type("Oui, envoie", field(page));
       const asks = asking({ question: question({ can_answer: true }) }, 4, 2);
       await page.moves(() => void page.runs.splice(2, 1, asks));
-      expect(note(page)).toContain(`${MOVED}Envoyer après le run #4`);
+      expect(note(page)).toContain(MOVED);
+      expect(action(page)).toBe("Envoyer après le run #4");
       await enter(page);
       expect(page.sent).toEqual([]);
       await submitBox(page);
@@ -2270,13 +2278,15 @@ describe("the message box", () => {
       expect(sent).toEqual(["run_2", "run_4"]);
     });
 
-    it("unless no message may follow its last run: the box is where one may", async () => {
+    it("unless no message may follow its last run: it waits where one may", async () => {
       const page = await reading();
       await page.type("Et là ?", field(page));
       await page.moves(() => void page.runs.push(mute(4, 3)));
       // Nowhere else to go.
       expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3", "Question 4"]);
-      expect(page.written()).toEqual([]);
+      expect(page.written()).toEqual(["Et là ?"]);
+      expect(note(page)).toContain(CLOSED);
+      expect(sending(page)).toBe(false);
       await page.arrive([5, 2]);
       expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 5"]);
       expect(page.written()).toEqual(["Et là ?"]);
@@ -2626,9 +2636,7 @@ describe("the message box", () => {
         await page.settle();
         expect(!!boxOf(page)).toBe(may);
         if (!may) continue;
-        // What was being written leaves with the page.
-        expect(propsOf(writes()!)).toHaveProperty("value", at === 0 ? "Et là ?" : "");
-        await page.type("Et là ?", writes());
+        expect(propsOf(writes()!)).toHaveProperty("value", "Et là ?");
         expect(sending(page)).toBe(false);
       }
       expect(page.reads).not.toContain("run run_2");
@@ -2652,6 +2660,30 @@ describe("the message box", () => {
       }
     },
   );
+
+  it.each<[string, EnrichedRun, Partial<EnrichedRun>, string]>([
+    ["its run takes no more message", message(1, null), {}, CLOSED],
+    [
+      "its question was answered out of sight",
+      asking({ question: question({ can_answer: true }) }),
+      { ...settled, answered_by_run_id: null } as Partial<EnrichedRun>,
+      "Répondu dans un run que vous ne pouvez pas lire",
+    ],
+  ])("keeps what is written once %s, to be read and erased", async (_what, run, over, says) => {
+    const page = await view([run], { permissions: WRITER });
+    await page.type("Et là ?", field(page));
+    await page.moves(() => Object.assign(run, { can_message: false }, over));
+    await page.go("/o/acme/s/spc_a/runs");
+    await page.settle();
+    await page.go(agentPage("run_1"));
+    await page.settle();
+    expect(note(page)).toContain(says);
+    expect(propsOf(field(page))).toMatchObject({ value: "Et là ?", readOnly: false });
+    expect(sending(page)).toBe(false);
+    await page.type("", field(page));
+    await page.settle();
+    expect(boxOf(page)).toBeUndefined();
+  });
 
   describe("on a page opened from a list, its run still to be read", () => {
     /** The page of `run` drawn off its row; `read` lets its own read answer. */
@@ -2687,7 +2719,7 @@ describe("the message box", () => {
       const box = boxOf(page);
       await page.type("Et là ?", page.area());
       expect(sending(page)).toBe(false);
-      const enter = { key: "Enter", nativeEvent: {}, preventDefault() {} };
+      const enter = { nativeEvent: { key: "Enter" }, preventDefault() {} };
       const press = () =>
         act(async () =>
           (propsOf(page.area()!) as unknown as { onKeyDown: (event: object) => void }).onKeyDown(

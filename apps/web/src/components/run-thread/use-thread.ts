@@ -10,8 +10,8 @@ const alone = ({ runs: [run] }: Exchange): ConversationTurn<MessageRun>[] => [
 ];
 
 /**
- * The branch of `exchange` its run `on` is on, from the first run to the `last`. `moved`: what is
- * written would go after another run than the one it was written for.
+ * The branch of `exchange` its run `on` is on, from the first run to the `last`. `end`: the one a
+ * message would follow, once that is known.
  */
 export function useThread(exchange: Exchange, on: string) {
   const { runs, known } = exchange;
@@ -26,11 +26,12 @@ export function useThread(exchange: Exchange, on: string) {
     if (!has(turns, on)) turns = branchOf(on);
   }
   const last = turns[turns.length - 1]!.message;
-  const moved = useDrawnEnd(
-    known ? last.id : null,
-    (end) => runs.some(({ id }) => id === end) && !has(branchOf(end), on),
+  const end = useDrawnEnd(
+    last.id,
+    known,
+    (drawn) => runs.some(({ id }) => id === drawn) && !has(branchOf(drawn), on),
   );
-  return { ...exchange, turns, last, moved };
+  return { ...exchange, turns, last, end };
 }
 
 export type Thread = ReturnType<typeof useThread>;
@@ -39,5 +40,5 @@ export type Thread = ReturnType<typeof useThread>;
 export function useBranch(exchange: Exchange, last: MessageRun): Thread {
   const { runs, known } = exchange;
   const turns = known ? branchTo(runs, last.id) : alone(exchange);
-  return { ...exchange, turns, last, moved: useDrawnEnd(known ? last.id : null, () => false) };
+  return { ...exchange, turns, last, end: useDrawnEnd(last.id, known, () => false) };
 }

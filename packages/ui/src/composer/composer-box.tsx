@@ -3,6 +3,8 @@
 /** The box a message is written in. What one surface has and another has not stands in its slots. */
 
 import {
+  useEffect,
+  useEffectEvent,
   useId,
   useRef,
   type ClipboardEvent,
@@ -18,7 +20,7 @@ import { FieldError } from "../components/field.tsx";
 import { Spinner } from "../components/spinner.tsx";
 import { AttachButton } from "./attach-button.tsx";
 import { ComposerFiles, type FileSlots } from "./composer-files.tsx";
-import { shouldAutofocusComposer } from "./composer-focus.ts";
+import { isFocusInSidePanel, shouldAutofocusComposer } from "./composer-focus.ts";
 import {
   COMPOSER_ACTIONS_CLASS,
   COMPOSER_BOX_CLASS,
@@ -60,6 +62,7 @@ export function ComposerBox({
   stop,
   note,
   refusal,
+  autoFocus,
   noteOf,
   mediaOf,
   onOpenFile,
@@ -67,11 +70,9 @@ export function ComposerBox({
 }: Field &
   FileSlots & {
     composer: Composer;
-    /** Over all it holds, each on its line. */
     head?: ReactNode;
     /** In place of `AttachButton`. */
     attach?: ReactNode;
-    /** The parameters asked with the message. */
     parameters?: ReactNode;
     tools?: ReactNode;
     /** Before the action. */
@@ -88,6 +89,8 @@ export function ComposerBox({
     note?: ReactNode;
     /** The server's, in a sentence. */
     refusal?: ReactNode;
+    /** Its field takes the focus as it appears, on a computer; `"if-free"`: unless something has it. */
+    autoFocus?: boolean | "if-free";
     "data-testid"?: string;
   }) {
   const { sending, waiting, moved, submit, says } = composer;
@@ -103,6 +106,15 @@ export function ComposerBox({
   const giveFocusBack = () => {
     if (shouldAutofocusComposer()) focusField();
   };
+  const onAppear = useEffectEvent(() => {
+    if (!autoFocus || !shouldAutofocusComposer() || isFocusInSidePanel()) return;
+    const { activeElement, body } = document;
+    if (autoFocus === "if-free" && activeElement && activeElement !== body) return;
+    focusField();
+    const { length } = composer.read();
+    cell.current?.querySelector("textarea")?.setSelectionRange(length, length);
+  });
+  useEffect(() => onAppear(), []);
   const said = says || note;
   /** For what only holds others: a press on it, not on them, is for the field. */
   const beside = {
@@ -162,7 +174,13 @@ export function ComposerBox({
           )}
         </div>
         <div className={COMPOSER_PARAMETERS_CLASS}>{parameters}</div>
-        <div className={COMPOSER_TOOLS_CLASS} {...beside}>
+        <div
+          className={cn(
+            COMPOSER_TOOLS_CLASS,
+            said && "@md/composer:md-short:basis-auto @md/composer:flex-initial",
+          )}
+          {...beside}
+        >
           {attach ?? <AttachButton composer={composer} />}
           {tools}
         </div>
@@ -201,14 +219,19 @@ export function ComposerBox({
           )}
           {stop}
         </div>
+        {/* Wide, it comes and goes between its buttons: the box stays as tall. */}
+        <p
+          id={saysId}
+          role="status"
+          className={
+            said
+              ? "text-muted-foreground @md/composer:md-short:order-5 order-5 basis-full text-sm md:text-xs @md/composer:order-4 @md/composer:line-clamp-2 @md/composer:min-w-0 @md/composer:flex-1 @md/composer:basis-48"
+              : "sr-only"
+          }
+        >
+          {said}
+        </p>
       </div>
-      <p
-        id={saysId}
-        role="status"
-        className={said ? "text-muted-foreground text-sm md:text-xs" : "sr-only"}
-      >
-        {said}
-      </p>
       <FieldError>{refusal}</FieldError>
     </>
   );

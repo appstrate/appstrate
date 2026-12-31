@@ -8,11 +8,13 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import type { NewMessage } from "@appstrate/module-chat/ui";
+import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { nameOf } from "../../test/mount-node.tsx";
 
 const container = installPlainDocument();
+const { focused } = installComposerDocument();
 /** Its reader has a wide screen and a mouse. */
 let desktop = false;
 installSpaStorage({
@@ -178,10 +180,6 @@ const step = (page: Page) => page.propsOf(SpaceStepDialog)[0];
 const params = () => new URLSearchParams(window.location.search);
 /** The agent and the space the address names. */
 const addressed = () => [params().get("agent"), params().get("space")];
-/** What asks which field the files are for. */
-const fieldMenu = (page: Page) =>
-  page.propsOf(DropdownMenuContent).find(({ title }) => typeof title === "string");
-
 describe("the list of « À : »", () => {
   it("is the assistant, then by name the agents that take a message", async () => {
     const page = await open({
@@ -301,9 +299,9 @@ describe("another recipient", () => {
     expect(page.address()).toBe("REPLACE chat");
     expect(line(page)).toBe("À : Veille");
     expect(page.written()).toEqual(["Relis tone"]);
-    // Its one file field took it.
-    expect(chips(page)).toHaveLength(1);
-    expect(page.uploads).toHaveLength(1);
+    // Neither its one file field nor its space takes it by itself.
+    expect(chips(page)).toEqual([expect.stringContaining("Aucun champ choisi")]);
+    expect(page.uploads).toHaveLength(0);
     expect(page.byTestId("assistant")).toHaveLength(0);
 
     await page.type("Relis encore", page.area());
@@ -311,8 +309,8 @@ describe("another recipient", () => {
     expect(window.location.search).toBe("");
     expect(composer!.newConversationId).toBe(assistantId);
     expect(forAssistant()).toEqual(["Relis encore", mars]);
-    // The upload is that agent's: given up with it. The assistant's goes to the personal space.
-    expect(page.uploads.map((signal) => signal!.aborted)).toEqual([true, false]);
+    // The agent's box uploads nothing before it is told where; the assistant's, to the personal space.
+    expect(page.uploads.map((signal) => signal!.aborted)).toEqual([false]);
   });
 
   it("keeps the text and drops the fields from an agent to another, and finds its first again", async () => {
@@ -348,7 +346,7 @@ describe("another recipient", () => {
     expect(composer!.newConversationId).toBe(newConversationId);
   });
 
-  it("is not remembered: another new conversation is for the assistant, with nothing written", async () => {
+  it("is not remembered: another new conversation is for the assistant, with what is written", async () => {
     const page = await open();
     const { newConversationId } = composer!;
     written = { text: "Bonjour", files: [] };
@@ -356,7 +354,7 @@ describe("another recipient", () => {
     await page.startsOver();
     expect(line(page)).toBe("À : Mon assistant");
     expect(composer!.newConversationId).not.toBe(newConversationId);
-    expect(forAssistant()).toEqual([""]);
+    expect(forAssistant()).toEqual(["Bonjour"]);
   });
 
   it("gives what was written back to the assistant when the agent is no longer available", async () => {
@@ -389,67 +387,36 @@ describe("another recipient", () => {
     ["the line, on touch: no keyboard comes up", false, "BUTTON"],
   ])("leaves the focus in the box: on %s", async (_where, mouse, tag) => {
     desktop = mouse;
-    const create = document.createElement;
-    const focused: string[] = [];
-    document.createElement = (name: string) => {
-      const element = create.call(document, name);
-      element.focus = () => void focused.push(element.tagName);
-      return element;
-    };
-    try {
-      const page = await open();
-      focused.length = 0;
-      await choose(page, "Veille");
-      expect(focused).toEqual([tag]);
-    } finally {
-      document.createElement = create;
-    }
+    const page = await open();
+    focused();
+    await choose(page, "Veille");
+    expect(focused().map(({ tagName }) => tagName)).toEqual([tag]);
   });
 });
 
-describe("the files another recipient is given", () => {
-  const given = async (asks: object, ...files: File[]) => {
+it.each<[string, object, string[]]>([
+  ["its one field", FACTURE, ["Facture"]],
+  ["one of its fields", { ...FACTURE, ...NOTE }, ["Facture", "Note"]],
+])(
+  "a file another recipient is given waits for %s, then for its space",
+  async (_which, asks, all) => {
     const page = await open({ asks: { veille: asks } });
-    written = { text: "Bonjour", files };
+    written = { text: "Bonjour", files: [pdf("mars.pdf")] };
     await choose(page, "Veille");
-    return page;
-  };
-
-  it("are asked about when several fields take one, and stay when none is chosen", async () => {
-    const page = await given({ ...FACTURE, ...NOTE }, pdf("mars.pdf"));
-    expect(fieldMenu(page)?.title).toBe("Où mettre ce fichier ?");
-    expect(page.uploads).toHaveLength(0);
-    expect(chips(page)[0]).toContain("mars.pdf");
-    expect(box(page).textContent).toContain("sans cela, il ne sera pas envoyé");
-    // What they are not in goes without them.
     await page.submit();
-    await page.settle();
-    expect(page.sent).toEqual([{ id: page.sent[0]!.id, message: { text: "Bonjour" } }]);
-    const items = heldBy(fieldMenu(page)!.children).filter(({ type }) => type === DropdownMenuItem);
-    const facture = items.find(({ props }) => props.children === "Facture")!;
-    await act(async () => (facture.props as { onClick: () => void }).onClick());
+    expect(page.sent).toEqual([]);
+    await page.press("Choisir un champ");
+    const [menu] = page.propsOf(DropdownMenuContent).filter(({ title }) => title);
+    expect(menu!.title).toBe("Où mettre ce fichier ?");
+    const fields = heldBy(menu!.children).filter(({ type }) => type === DropdownMenuItem);
+    expect(fields.map(({ props }) => props.children)).toEqual(all);
+    await act(async () => (fields[0]!.props as { onClick: () => void }).onClick());
+    expect(page.uploads).toHaveLength(0);
+    await page.press("Ajouter dans ");
     await page.settle();
     expect(page.uploads).toHaveLength(1);
-    expect(fieldMenu(page)).toBeUndefined();
-    expect(chips(page)).toHaveLength(1);
-  });
-
-  it("stay, said once not to be sent, when the agent takes none", async () => {
-    const page = await given({}, pdf("mars.pdf"), pdf("avril.pdf"));
-    expect(chips(page)[0]).toContain("mars.pdf");
-    expect(box(page).textContent?.split("L’agent ne prend pas de fichier")).toHaveLength(2);
-    expect(box(page).textContent).toContain("ceux-ci ne seront pas envoyés");
-    await page.submit();
-    await page.settle();
-    expect(page.sent).toEqual([{ id: page.sent[0]!.id, message: { text: "Bonjour" } }]);
-  });
-
-  it("say why its field refuses one, which stays", async () => {
-    const page = await given(FACTURE, new File(["x"], "photo.png", { type: "image/png" }));
-    expect(chips(page)[0]).toContain("Extension non autorisée");
-    expect(page.uploads).toHaveLength(0);
-  });
-});
+  },
+);
 
 describe("in « Tous les espaces »", () => {
   const BOTH = {

@@ -493,6 +493,7 @@
   "composer.whichField_other": "Where do these files go?",
   "composer.chooseField": "Choose a field",
   "composer.addHere": "Add to {{space}}",
+  "composer.dropHere": "Drop your files here",
   "composer.removeFile": "Remove {{name}}",
   "composer.file.unplaced": "No field chosen",
   "composer.file.untaken": "Cannot be attached here",

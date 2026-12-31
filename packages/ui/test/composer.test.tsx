@@ -19,6 +19,7 @@ import { SendHorizontalIcon } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent } from "../src/components/dropdown-menu.tsx";
 import { AttachButton } from "../src/composer/attach-button.tsx";
 import { ComposerBox } from "../src/composer/composer-box.tsx";
+import { ComposerDropArea } from "../src/composer/drop-area.tsx";
 import { createDrafts, type StoredFile } from "../src/composer/drafts.ts";
 import type { FilePlace } from "../src/composer/files.ts";
 import { MessageField } from "../src/composer/message-field.tsx";
@@ -26,9 +27,11 @@ import { isSendKey } from "../src/composer/send-key.ts";
 import { createUploads } from "../src/composer/uploads.ts";
 import { useComposer, type Composer, type ComposerGiven } from "../src/composer/use-composer.ts";
 import { useFileDrop } from "../src/composer/use-file-drop.ts";
+import { dropOn, fire, installComposerDocument } from "./composer-document.ts";
 import { elementsOf, installPlainDocument, propsOf, type Drawn } from "./plain-document.ts";
 
 const container = installPlainDocument();
+const { focused, picker, choose } = installComposerDocument();
 
 const SALES = { id: "sales", name: "Ventes" };
 const ACCOUNTS = { id: "accounts", name: "Comptabilité" };
@@ -179,37 +182,17 @@ const STORED = { ...uploaded(0, "bilan.pdf"), uri: "appfile://file_1" };
 
 const IN_MESSAGE = "composer.attachToMessage";
 
-let focused: Drawn[] = [];
-/** The file picker that is open. */
-let picker: (Drawn & Partial<HTMLInputElement>) | undefined;
 let desktop = true;
-
 beforeAll(() => {
   Object.assign(window, {
     innerWidth: 375,
     matchMedia: () => ({ matches: desktop, addEventListener() {}, removeEventListener() {} }),
   });
-  const create = document.createElement;
-  document.createElement = (tag: string) => {
-    const node = create(tag) as Drawn;
-    const is = (each: string, at: Drawn) =>
-      each === at.tagName.toLowerCase() ||
-      [...at.attributes.keys()].some((name) => `[${name.toLowerCase()}]` === each);
-    return Object.assign(node, {
-      focus: () => void focused.push(node),
-      click: () => void (picker = node),
-      remove: () => void node.parentNode?.removeChild(node),
-      querySelector: (selector: string) =>
-        elementsOf(node).find((at) => selector.split(", ").some((each) => is(each, at))) ?? null,
-    });
-  };
 });
 
 const mounted: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const leave of mounted.splice(0)) await leave();
-  focused = [];
-  picker = undefined;
   desktop = true;
 });
 
@@ -223,28 +206,6 @@ function mount() {
 }
 
 const nameOf = (node: Drawn) => node.attributes.get("aria-label") ?? node.textContent ?? "";
-
-/** What a browser does with an event: from its element up, until a handler stops it. */
-async function fire(node: Drawn, handler: string, native: object = {}) {
-  let prevented = false;
-  let stopped = false;
-  await act(async () => {
-    for (let at: Drawn | null = node; at && !stopped; at = at.parentNode as Drawn | null) {
-      const props = propsOf(at) as Record<string, ((event: object) => void) | undefined>;
-      props?.[handler]?.({
-        button: 0,
-        detail: 1,
-        ...native,
-        nativeEvent: native,
-        target: node,
-        currentTarget: at,
-        preventDefault: () => (prevented = true),
-        stopPropagation: () => (stopped = true),
-      });
-    }
-  });
-  return { prevented, stopped };
-}
 
 /** What React last gave `component` under `at`: no popup is drawn here, so a menu is read from it. */
 function givenTo<P>(at: HTMLElement, component: (props: P) => ReactNode): P | undefined {
@@ -353,12 +314,6 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     // The browser would load the page again.
     expect((await fire(all()[0]!, "onSubmit")).prevented).toBe(true);
   };
-  const choose = (...files: File[]) =>
-    act(async () => {
-      const input = picker!;
-      picker = undefined;
-      Object.assign(input, { files }).onchange!(new Event("change"));
-    });
   return {
     ...on,
     draftKey: given.draftKey,
@@ -385,7 +340,7 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
       return props.readOnly ?? props["aria-readonly"];
     },
     /** What was given the focus since the last time: the field, or something else. */
-    focused: () => focused.splice(0).map((node) => (node === field() ? "field" : nameOf(node))),
+    focused: () => focused().map((node) => (node === field() ? "field" : nameOf(node))),
     key: (key: string, native: object = {}) => fire(field(), "onKeyDown", { key, ...native }),
     write: async (text: string) => {
       if (field().tagName === "TEXTAREA")
@@ -401,12 +356,7 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
       await menu()?.choose(place);
       await choose(...files);
     },
-    drop: async (...files: File[]) => {
-      const dataTransfer = { types: ["Files"], files, dropEffect: "copy" };
-      await fire(field(), "onDragOver", { dataTransfer });
-      const { prevented } = await fire(field(), "onDrop", { dataTransfer });
-      return { prevented, effect: dataTransfer.dropEffect };
-    },
+    drop: (...files: File[]) => dropOn(field(), ...files),
     paste: (...files: File[]) => fire(field(), "onPasteCapture", { clipboardData: { files } }),
   };
 }
@@ -710,9 +660,9 @@ describe("a file goes", () => {
     const box = await open(surface, { places: [MESSAGE] });
     await box.press("composer.attach");
     expect(box.menu()).toBeUndefined();
-    picker!.oncancel!(new Event("cancel"));
+    picker()!.oncancel!(new Event("cancel"));
     await box.press("composer.attach");
-    expect(picker).toMatchObject({ type: "file", multiple: true });
+    expect(picker()).toMatchObject({ type: "file", multiple: true });
     await box.choose(file("a.pdf"));
     // The page keeps nothing of the picker.
     expect(elementsOf(document.body)).toEqual([]);
@@ -728,7 +678,7 @@ describe("a file goes", () => {
   it.each(THREADS)("in the one field there is, by its limits: %s", async (surface) => {
     const box = await open(surface, { places: [CONTRACT] });
     await box.press("composer.attach");
-    expect(picker).toMatchObject({ accept: ".pdf", multiple: false });
+    expect(picker()).toMatchObject({ accept: ".pdf", multiple: false });
     await box.choose(file("a.pdf"));
     // There is no other to tell it from.
     expect(box.by("role", "group").map(nameOf)).toEqual([]);
@@ -756,7 +706,7 @@ describe("a file goes", () => {
       rows: [IN_MESSAGE, "Contrat", "Relevés"],
     });
     await box.menu()!.choose("Relevés");
-    expect(picker).toMatchObject({ accept: ".csv,.pdf", multiple: true });
+    expect(picker()).toMatchObject({ accept: ".csv,.pdf", multiple: true });
     await box.choose(file("mars.csv"), file("avril.csv"));
     // Dropped, it is an attachment: nothing is asked.
     await box.drop(file("a.pdf"));
@@ -781,7 +731,7 @@ describe("a file goes", () => {
     await box.menu()!.choose("Contrat");
     // The one it does not take waits for another.
     expect(box.says()).toEqual(["composer.files.place 1"]);
-    expect(picker).toBeUndefined();
+    expect(picker()).toBeUndefined();
     await box.press("composer.chooseField");
     expect(box.menu()).toMatchObject({ title: "composer.whichField 1", rows: ["Relevés"] });
     await box.menu()!.choose("Relevés");
@@ -849,6 +799,28 @@ describe("a file goes", () => {
     await draw(<Area name="page" shut />);
     await fire(outer, "onDragOver", { dataTransfer });
     expect(names()).toEqual(["page"]);
+  });
+});
+
+describe("a whole conversation", () => {
+  it("takes the files dropped on it for its box, and says so while they are over it", async () => {
+    const { at, draw } = mount();
+    const taken: string[] = [];
+    const attach: Composer["attach"] = (files) => taken.push(...files.map(({ name }) => name));
+    const conversation = (takes: Composer["attach"]) =>
+      draw(<ComposerDropArea attach={takes} label="Déposez" children={<p>Bonjour</p>} />);
+    const veiled = () =>
+      elementsOf(at).some(({ attributes }) => / opacity-100$/.test(attributes.get("class") ?? ""));
+    await conversation(attach);
+    const words = elementsOf(at).find(({ tagName }) => tagName === "P")!;
+    const dataTransfer = { types: ["Files"], files: [file("a.pdf")] };
+    await fire(words, "onDragOver", { dataTransfer });
+    expect(veiled()).toBe(true);
+    await fire(words, "onDrop", { dataTransfer });
+    expect([veiled(), taken]).toEqual([false, ["a.pdf"]]);
+    await conversation(null);
+    expect(await dropOn(words, file("b.pdf"))).toEqual({ prevented: true, effect: "none" });
+    expect([veiled(), taken]).toEqual([false, ["a.pdf"]]);
   });
 });
 
@@ -937,6 +909,27 @@ describe("where no message leaves", () => {
     expect([box.text(), box.chips()]).toEqual(["", []]);
   });
 
+  it.each(THREADS)("nor while its recipient is read, which says nothing: %s", async (surface) => {
+    const note = "Suit le run 1.";
+    const box = await open(surface, {}, { note });
+    const waits = async (chips: string[]) => {
+      for (const unread of [{ places: undefined }, { blocked: true }]) {
+        await box.show(unread);
+        await box.key("Enter");
+        expect([box.says(), box.chips(), box.ready()]).toEqual([[note], chips, false]);
+      }
+      expect(box.sent).toEqual([]);
+      await box.show();
+    };
+    await box.write("Relis");
+    await waits([]);
+    await box.attach("Contrat", file("a.pdf"));
+    await box.land(0);
+    await waits(["a.pdf1 o"]);
+    await box.submit();
+    expect(box.sent[0]!.fields).toEqual({ contract: ["upload://0"] });
+  });
+
   it("the draft is there on return, its files where they went", async () => {
     const box = await open("studio");
     await box.write("Relis");
@@ -1013,6 +1006,29 @@ describe("the keyboard", () => {
     // A browser hands it to the action.
     await box.press("Envoyer", 0);
     expect([box.sent.length, box.focused()]).toEqual([1, []]);
+  });
+
+  it.each<[string, Slots["autoFocus"], object, string[]]>([
+    ["asks for it", true, {}, ["field"]],
+    ["does not ask", undefined, {}, []],
+    ["asks for it over what has it", true, { elsewhere: null }, ["field"]],
+    ["leaves it to what has it", "if-free", { elsewhere: null }, []],
+    ["finds it free", "if-free", {}, ["field"]],
+    ["finds its person in the side panel", true, { elsewhere: {} }, []],
+    ["is on a touch screen", true, { touch: true }, []],
+  ])("opens in a box that %s", async (_which, autoFocus, at, given) => {
+    const { elsewhere, touch } = at as { elsewhere?: object | null; touch?: true };
+    const { activeElement } = document;
+    if (elsewhere !== undefined)
+      Object.assign(document, { activeElement: { closest: () => elsewhere } });
+    desktop = !touch;
+    const on = page();
+    on.drafts.write("exchange:run_1", "Relis", "run_1");
+    const box = await open("runs", {}, { autoFocus }, on);
+    Object.assign(document, { activeElement });
+    // Once per effect: React runs them twice here.
+    expect([...new Set(box.focused())]).toEqual(given);
+    expect(box.field().selectionStart).toBe(given.length && "Relis".length);
   });
 
   it.each(ALL)("is back in the field after a press, or a file gone: %s", async (surface) => {

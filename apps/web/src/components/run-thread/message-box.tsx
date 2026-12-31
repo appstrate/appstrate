@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useMemo, useState } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useStore } from "zustand";
@@ -23,28 +23,30 @@ import { authStore } from "../../stores/auth-store";
 import { RetryAlert } from "../retry-alert";
 import { SpaceReadersNote } from "../space-readers";
 import { MessageForm } from "./message-form";
-import { ThreadConversationContext, useMessageDraft, useThreadDrafts } from "./thread-drafts";
-import { useOpeningFocus } from "./use-opening-focus";
+import {
+  ThreadConversationContext,
+  useEndMessage,
+  useIsWritten,
+  useThreadDrafts,
+} from "./thread-drafts";
 import type { Thread } from "./use-thread";
 
 /**
  * Where the reader goes on with an exchange by a message: after the last run of `thread`, at the
- * version that run executed, when the API says they may (`can_message`). It stays, out of use, while
- * that run goes or is read. A question that waits for the reader takes the message as its answer,
- * without parameters; where its card alone answers it, that is said in the box's place. A message
- * that `moved` leaves by the button alone, which names the run it goes after. It takes what the agent
- * declares at that version: nothing leaves before that is read.
+ * version that run executed, when the API says they may (`can_message`); what is written stays when it
+ * says they may not, and there is no box otherwise. A question that waits for the reader takes the
+ * message as its answer, without parameters; where its card alone answers it, that is said.
  */
 export function MessageBox({ thread, agentName }: { thread: Thread; agentName: string }) {
   const { t } = useTranslation(["agents", "chat"]);
-  const { can } = usePermissions();
+  const { can, ready } = usePermissions();
   const inChat = useContext(ThreadConversationContext) !== null;
   const writesInChat = useWritesInChat();
   const mayLaunch = can("agents:run") && (!inChat || writesInChat);
   const runPage = useRunPageLink();
   const launched = useStore(useThreadDrafts(), (held) => held.launched);
   const viewerId = useStore(authStore, (s) => s.user?.id);
-  const { last: row, known } = thread;
+  const { last: row, known, end } = thread;
   const query = useRun(mayLaunch ? row.id : undefined);
   // A list's row may stand in for the run, without what is asked here.
   const read = query.isPlaceholderData ? undefined : query.data;
@@ -73,11 +75,12 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
     () => input && { message: declared, parameters: answers ? null : messageParameters(input) },
     [input, declared, answers],
   );
-  const area = useOpeningFocus();
-  const { clear } = useMessageDraft();
-  const sender = useSendMessage({ ...last, after: last.id }, { onSent: clear });
+  const sender = useSendMessage({ ...last, after: last.id }, { onSent: useEndMessage() });
+  const drawn = useIsWritten() || (mayLaunch && may);
+  const [opening] = useState(drawn);
 
-  if (answers && !may) {
+  if (!drawn) {
+    if (!answers) return null;
     return (
       <div className={cn("pb-4", THREAD_COLUMN_CLASS)}>
         <p className="text-muted-foreground bg-card rounded-xl border px-3 py-3 text-center text-sm">
@@ -86,7 +89,6 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
       </div>
     );
   }
-  if (!mayLaunch || !may) return null;
   /** Where the question of `run` has its answer; the run this page launched for it is about to be drawn. */
   const answeredElsewhere = (run: EnrichedRun) => {
     if (!run.answered_by_run_id) return answeredUnseen(run, t);
@@ -99,27 +101,28 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
       </Link>
     );
   };
-  const waits = thread.failure
-    ? t("run.thread.exchangeError")
-    : read && !isTerminalRunStatus(read.status)
-      ? t("run.message.wait")
-      : known && read?.answered
-        ? answeredElsewhere(read)
-        : null;
+  const blocked = (): ReactNode => {
+    if (known && read?.answered) return answeredElsewhere(read);
+    if (answers && !may) return t("run.message.answerOnCard");
+    if (read ? !may : ready && !mayLaunch) return t("run.message.closed");
+    if (thread.failure) return t("run.thread.exchangeError");
+    if (read && !isTerminalRunStatus(read.status)) return t("run.message.wait");
+    return !read || !known || !(isAtRest(last) || answers);
+  };
   return (
     <div className={cn("pb-4", THREAD_COLUMN_CLASS)}>
       <MessageForm
-        ref={area}
         agentName={agentName}
         packageId={last.packageId}
+        spaceId={last.spaceId}
         takes={takes}
         sender={sender}
-        ready={!!read?.can_message && known && (isAtRest(last) || answers)}
-        waits={waits}
-        hint={last.version_ref === VERSION_DRAFT ? t("run.question.draft") : null}
-        // The run it launches may be drawn before its launch is answered.
-        after={thread.moved && !sender.isPending ? row.runNumber : null}
+        blocked={blocked()}
+        note={last.version_ref === VERSION_DRAFT ? t("run.question.draft") : null}
+        after={end === undefined ? undefined : { id: end, runNumber: row.runNumber }}
         placeholder={answers ? t("chat:composer.placeholderAnswer") : undefined}
+        // Under a run just launched, it comes in place of the box that sent, whose focus went with it.
+        autoFocus={inChat && (opening && launched === null ? true : "if-free")}
       />
       {/* Not `error`, which is empty while a run's event has the agent read again. */}
       {!input && agent.errorUpdateCount > 0 && (

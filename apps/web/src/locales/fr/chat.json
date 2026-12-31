@@ -493,6 +493,7 @@
   "composer.whichField_other": "Où mettre ces fichiers ?",
   "composer.chooseField": "Choisir un champ",
   "composer.addHere": "Ajouter dans {{space}}",
+  "composer.dropHere": "Déposez vos fichiers ici",
   "composer.removeFile": "Retirer {{name}}",
   "composer.file.unplaced": "Aucun champ choisi",
   "composer.file.untaken": "Ne peut pas être joint ici",

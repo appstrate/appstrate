@@ -25,16 +25,18 @@ export interface ComposerGiven extends Pick<TranscriptText, "t" | "locale"> {
   recipient: string;
   /** What it would follow now, an opaque id; `null` before anything, absent where nothing is followed. */
   after?: string | null;
-  /** The message when it takes attachments, and each file field; none: it takes no file. */
-  places: readonly FilePlace[];
+  /**
+   * The message when it takes attachments, and each file field; none: it takes no file. Absent while
+   * that is not read: nothing leaves, and no file is refused.
+   */
+  places?: readonly FilePlace[];
   /** Where its files go up, or why nowhere. */
   space: { id: string; name: string } | { unavailable: string };
   /** What is enough to leave: a word or any file, a word or an attachment, or nothing. */
   needs?: "something" | "message" | "nothing";
-  /** Why nothing leaves now: what is written stays, and can be emptied. */
+  /** Why nothing leaves now, unsaid when `true`: what is written stays, and can be emptied. */
   blocked?: ReactNode;
   parameters?: {
-    /** The names of those to fill in. */
     missing: readonly string[];
     /** One was set: a message is prepared, though nothing is written. */
     changed?: boolean;
@@ -49,10 +51,11 @@ export interface ComposerGiven extends Pick<TranscriptText, "t" | "locale"> {
   ) => void;
 }
 
-export interface Composer extends Pick<ComposerGiven, "places" | "space" | "t" | "locale"> {
+export interface Composer extends Pick<ComposerGiven, "space" | "t" | "locale"> {
+  places: readonly FilePlace[];
   text: string;
   write: (text: string) => void;
-  /** The text now, for an editor that writes between two renders. */
+  /** The text now, which an editor may have written since the last render. */
   read: () => string;
   files: readonly JudgedFile[];
   /** Puts files in a place, or where they go by themselves; `null` while it takes none. */
@@ -83,7 +86,6 @@ const REFUSED: ReadonlySet<FileMark["kind"]> = new Set(["type", "size", "untaken
 
 const spaceOf = ({ space }: Pick<ComposerGiven, "space">) => ("id" in space ? space.id : undefined);
 
-/** The draft for who it goes to: its files judged, what is missing, whether it may leave. */
 function weigh(given: ComposerGiven, draft: Draft) {
   const { recipient, places, needs = "something", parameters, blocked, sending, t } = given;
   const files = judgeFiles(draft.files, places, { recipient, spaceId: spaceOf(given) });
@@ -96,13 +98,14 @@ function weigh(given: ComposerGiven, draft: Draft) {
     // Not named while nothing is prepared.
     ...(!writes && (files.length > 0 || parameters?.changed) ? [t("composer.message")] : []),
     ...(parameters?.missing ?? []),
-    ...places.flatMap((place) =>
+    ...(places ?? []).flatMap((place) =>
       place.id !== null && place.required && !files.some(({ to }) => to === place.id)
         ? [place.label]
         : [],
     ),
   ];
   const sendable =
+    places !== undefined &&
     !sending &&
     !blocked &&
     writes &&
@@ -122,7 +125,6 @@ const pressOf = (given: ComposerGiven, { text, files }: Draft) =>
     text,
   ]);
 
-/** What the marks ask of its person, one thing at a time. */
 function askedOf(marks: readonly FileMark[], { space, t }: ComposerGiven): string | undefined {
   const count = (...kinds: FileMark["kind"][]) =>
     marks.filter(({ kind }) => kinds.includes(kind)).length;
@@ -156,7 +158,7 @@ function openPicker({ accept, multiple }: FileFieldLimits, take: (files: File[])
 }
 
 export function useComposer(given: ComposerGiven): Composer {
-  const { drafts, draftKey, recipient, after = null, places, space, t, locale } = given;
+  const { drafts, draftKey, recipient, after = null, places = [], space, t, locale } = given;
   const spaceId = spaceOf(given);
   const now = () => drafts.get(draftKey);
   const draft = useSyncExternalStore(drafts.subscribe, now, now);
@@ -210,7 +212,6 @@ export function useComposer(given: ComposerGiven): Composer {
       taken.map(({ id }) => id).filter((id) => ids?.includes(id) ?? true),
     );
   };
-  /** The message, or the one field there is. */
   const own = places.find(({ id }) => id === null) ?? (places.length === 1 ? places[0] : undefined);
   const takesFiles = places.length > 0 && !given.sending && !waiting;
   const attach = (chosen: readonly File[], id = own?.id) => {
@@ -251,7 +252,7 @@ export function useComposer(given: ComposerGiven): Composer {
     waiting,
     moved: given.after !== undefined && isWritten(draft) && draft.after !== given.after,
     says:
-      given.blocked ||
+      (given.blocked !== true && given.blocked) ||
       askedOf(marks, given) ||
       (waiting && t("composer.files.wait", { count: marks.length })) ||
       (missing.length > 0 && t("composer.missing", { fields: missing.join(", ") })) ||

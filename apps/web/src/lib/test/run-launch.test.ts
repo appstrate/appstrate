@@ -132,21 +132,17 @@ describe("launchFromMessage", () => {
     asked: [],
     settings: ["message"],
   };
-  const NOTHING = { text: "", files: [], filled: {}, settings: {} };
+  const NOTHING = { filled: {}, settings: {} };
   const bodyOf = (...given: Parameters<typeof launchFromMessage>): Record<string, unknown> =>
     runAgentRequest("@acme/agent", launchFromMessage(...given), null).body;
 
   it("sends what is said apart from the parameters, one called `message` included", () => {
     expect(
-      bodyOf(PARAMETERS, {
-        ...NOTHING,
-        text: "  Et en mars ?\n",
-        files: [
-          { place: null, uri: "upload://upl_note" },
-          { place: "releve", uri: "upload://upl_mars" },
-        ],
-        settings: { message: "T2" },
-      }),
+      bodyOf(
+        PARAMETERS,
+        { text: "  Et en mars ?\n", files: [{ uri: "upload://upl_note" }] },
+        { ...NOTHING, fields: { releve: ["upload://upl_mars"] }, settings: { message: "T2" } },
+      ),
     ).toEqual({
       message: { text: "Et en mars ?", files: ["upload://upl_note"] },
       input: { message: "T2", releve: "upload://upl_mars" },
@@ -154,22 +150,20 @@ describe("launchFromMessage", () => {
   });
 
   it("names nothing it does not hold", () => {
-    expect(Object.keys(bodyOf(PARAMETERS, { ...NOTHING, text: "Bonjour" }))).toEqual(["message"]);
-    expect(bodyOf(PARAMETERS, { ...NOTHING, text: "Bonjour" })).toEqual({
-      message: { text: "Bonjour" },
+    const said = bodyOf(PARAMETERS, { text: "Bonjour", files: [] }, NOTHING);
+    expect(Object.keys(said)).toEqual(["message"]);
+    expect(said).toEqual({ message: { text: "Bonjour" } });
+    expect(bodyOf(PARAMETERS, { text: " ", files: [{ uri: "upload://a" }] }, NOTHING)).toEqual({
+      message: { files: ["upload://a"] },
     });
-    expect(
-      bodyOf(PARAMETERS, { ...NOTHING, text: " ", files: [{ place: null, uri: "upload://a" }] }),
-    ).toEqual({ message: { files: ["upload://a"] } });
-    const releve = { place: "releve", uri: "upload://upl_mars" };
-    expect(Object.keys(bodyOf(PARAMETERS, { ...NOTHING, text: " ", files: [releve] }))).toEqual([
-      "input",
-    ]);
+    const releve = { ...NOTHING, fields: { releve: ["upload://upl_mars"] } };
+    expect(Object.keys(bodyOf(PARAMETERS, { text: " ", files: [] }, releve))).toEqual(["input"]);
   });
 
   it("answers a question by the message alone", () => {
+    const settings = { message: "T2" };
     expect(
-      Object.keys(bodyOf(null, { ...NOTHING, text: "En PDF", settings: { message: "T2" } })),
+      Object.keys(bodyOf(null, { text: "En PDF", files: [] }, { ...NOTHING, settings })),
     ).toEqual(["message"]);
   });
 });

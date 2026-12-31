@@ -167,6 +167,9 @@ export function installPlainDocument(): () => HTMLElement {
     Element: PlainNode,
     HTMLElement: PlainNode,
     HTMLIFrameElement: class {},
+    KeyboardEvent: class {},
+    FocusEvent: class {},
+    MouseEvent: class {},
     getComputedStyle: () => ({
       animationName: "none",
       animationDuration: "0s",

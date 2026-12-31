@@ -9,12 +9,16 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
+import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { mountNode, nameOf } from "../../test/mount-node.tsx";
 import { testSpace } from "../../test/space-context.ts";
 
 const container = installPlainDocument();
+const { focused, choose: chooseFiles } = installComposerDocument();
+/** The fields given the focus since the last time. */
+const fieldsFocused = () => focused().filter(({ tagName }) => tagName === "TEXTAREA");
 /** The window is wide enough for the panel beside the thread. */
 let docks = false;
 installSpaStorage({
@@ -40,6 +44,7 @@ const { orgModelFixture } = await import("../../test/org-model-fixture.ts");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
+const { drafts } = await import("../../stores/composer-drafts.ts");
 const { handleSSEMessage, refreshChatSession } = await import("../../hooks/use-global-run-sync.ts");
 const { publishRunStreamOpen } = await import("../../lib/run-updates.ts");
 const { AlertDialogContent } = await import("@appstrate/ui/components/alert-dialog");
@@ -47,6 +52,7 @@ const { DropdownMenuContent, DropdownMenuItem } =
   await import("@appstrate/ui/components/dropdown-menu");
 const { ChatPage } = await import("@appstrate/module-chat/ui");
 const { chatOn, message, runPage, said } = await import("../../test/run-page.tsx");
+const { attachWith } = await import("../../test/attach-files.ts");
 const { ChatModulePage } = await import("./chat-page.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { within } = await import("../../test/mount-node.tsx");
@@ -128,8 +134,7 @@ const signalled = async (page: Page, id = "chs_1") => {
 const enter = (page: Page) =>
   act(async () =>
     (propsOf(page.area()!) as unknown as { onKeyDown: (event: object) => void }).onKeyDown({
-      key: "Enter",
-      nativeEvent: {},
+      nativeEvent: { key: "Enter" },
       preventDefault() {},
     }),
   );
@@ -650,35 +655,21 @@ describe("« Relancer » under the last message of a conversation", () => {
 });
 
 describe("the focus", () => {
-  /** How many times the box took it since the call. */
-  const taken = () => {
-    const create = document.createElement;
-    let times = 0;
-    const spy = spyOn(document, "createElement").mockImplementation((name: string) => {
-      const element = create(name);
-      if (name === "textarea") element.focus = () => void (times += 1);
-      return element;
-    });
-    return { times: () => times, [Symbol.dispose]: () => spy.mockRestore() };
-  };
-
   it("goes to the box as a conversation opens, and never again", async () => {
     docks = true;
-    using focus = taken();
     const runs = [...EXCHANGE];
     const list = [chatOn(3)];
     const page = await chat(runs, { chat: list });
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([page.area()!]);
     runs.push(message(4, 3));
     list[0] = chatOn(4);
     await signalled(page);
     expect(page.questions()).toHaveLength(4);
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([]);
   });
 
   it("goes to it as one starts, which its first message stored takes nothing from", async () => {
     docks = true;
-    using focus = taken();
     const runs = [...EXCHANGE];
     const list: ReturnType<typeof chatOn>[] = [];
     const page = await view(runs, {
@@ -691,20 +682,19 @@ describe("the focus", () => {
         return { ...structuredClone(runs[3]!), warnings: [] };
       },
     });
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([page.area()!]);
     await page.type("Question 4", page.area());
     await page.submit();
     await page.settle();
     expect(page.address()).toMatch(/^REPLACE chs_/);
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([]);
   });
 
   it("is left where it is on a touch screen, and on the page of a run", async () => {
-    using focus = taken();
     await chat();
     docks = true;
     await view(EXCHANGE, { permissions: WRITER });
-    expect(focus.times()).toBe(0);
+    expect(fieldsFocused()).toEqual([]);
   });
 });
 
@@ -998,10 +988,9 @@ describe("a new conversation with an agent, at its address", () => {
   };
   const STORAGE = "https://storage.test/put";
   const says = (page: Page) => page.byTestId("exchange-message")[0]?.textContent ?? "";
-  const pick = async (page: Page, field: string, name: string) => {
-    const picker = page.elements().find((at) => at.tagName === "INPUT" && nameOf(at) === field)!;
-    const files = [new File(["x"], name, { type: "application/pdf" })];
-    await act(async () => propsOf(picker).onChange({ target: { files, value: "" } }));
+  const attach = attachWith({ choose: chooseFiles });
+  const pick = async (page: Page, place: string, name: string) => {
+    await attach(page, place, new File(["x"], name, { type: "application/pdf" }));
     await page.settle();
   };
   const isUnavailable = (page: Page) => {
@@ -1115,25 +1104,10 @@ describe("a new conversation with an agent, at its address", () => {
 
   it("holds the focus from the box that sent to the one under the run", async () => {
     docks = true;
-    const create = document.createElement;
-    const focused: unknown[] = [];
-    using _spy = Object.assign(
-      spyOn(document, "createElement").mockImplementation((name: string) => {
-        const element = create(name);
-        if (name === "textarea") element.focus = () => void focused.push(element);
-        return element;
-      }),
-      {
-        [Symbol.dispose]() {
-          document.createElement = create;
-        },
-      },
-    );
     const page = await open();
-    expect(focused).toEqual([page.area()]);
+    expect(fieldsFocused()).toEqual([page.area()!]);
     await page.send("Question 1");
-    expect(focused).toHaveLength(2);
-    expect(focused[1]).toBe(page.area());
+    expect(fieldsFocused()).toEqual([page.area()!]);
   });
 
   it("asks for the file it must have, once, and not after a run", async () => {
@@ -1195,6 +1169,8 @@ describe("a new conversation with an agent, at its address", () => {
     expect(page.written()).toEqual(["Question 1"]);
     expect(says(page)).toContain("mars.pdf");
     expect(says(page)).toContain("Agent désactivé");
+    // Where who leaves and starts a new conversation again finds it.
+    expect(drafts.get("new").text).toBe("Question 1");
     await page.send();
     const [one, two] = page.sent;
     expect(two).toEqual(one);
@@ -1245,6 +1221,8 @@ describe("a new conversation with an agent, at its address", () => {
     expect(page.area()!.selectionStart).toBe("Question 1".length);
     expect(page.text()).toContain("Envoyer après le run #1");
     expect(page.sent).toHaveLength(1);
+    // The next new conversation starts empty.
+    expect(drafts.get("new").text).toBe("");
   });
 
   it("keeps what is written after its answer was lost, in the conversation then opened", async () => {
@@ -1722,7 +1700,8 @@ describe("who else reads it", () => {
   it.each(places)("is said by the box and in the header of a shared space, %s", async (_, open) => {
     const page = await open(undefined);
     // Its text is the line under the box; the header's is an icon.
-    expect(page.text()).toMatch(/EnvoyerVisible par les membres autorisés de l’espace Atelier/);
+    const under = page.byTestId("exchange-message")[0]!.parentNode!;
+    expect(under.textContent).toBe("Visible par les membres autorisés de l’espace Atelier");
     expect(mentions(page)).toHaveLength(1);
   });
 

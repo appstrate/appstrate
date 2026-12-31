@@ -47,6 +47,7 @@ function reasonOf(mark: FileMark, { t, locale, space }: Composer): string | unde
     case "failed":
       return t(REFUSALS.get(mark.code) ?? "upload.failed");
     case "uploading":
+    case "unread":
       return undefined;
   }
 }

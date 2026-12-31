@@ -196,16 +196,15 @@ export const takenMessage = (
   takes ? launchMessage({ text, files: takes.attachments ? files : [] }) : undefined;
 
 /** What a message to an agent launches: what it says and, apart, the `parameters` that go with it. */
-export function launchFromMessage(
+export const launchFromMessage = (
   parameters: MessageParameters | null,
-  { text, files, ...given }: { text: string } & Parameters<typeof messageInputValues>[1],
-): LaunchContent {
-  const attached = files.flatMap(({ place, uri }) => (place === null && uri ? [uri] : []));
-  return launchContent(
-    launchMessage({ text, files: attached }),
-    parameters ? messageInputValues(parameters, { files, ...given }) : {},
+  { text, files }: { text: string; files: readonly { uri: string }[] },
+  given: Parameters<typeof messageInputValues>[1],
+): LaunchContent =>
+  launchContent(
+    launchMessage({ text, files: files.map(({ uri }) => uri) }),
+    parameters ? messageInputValues(parameters, given) : {},
   );
-}
 
 /** What a launch form sends: the message written in it, and the parameters it changes. */
 export const launchFromForm = (

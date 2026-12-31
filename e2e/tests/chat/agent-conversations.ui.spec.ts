@@ -585,7 +585,11 @@ test("a file and a required setting go with one message, and the next one starts
     await box(page).fill("Demande deux sur contrat.txt");
     await expect(send).toBeDisabled();
     await period.fill("T2");
-    await form.locator('input[type="file"]').setInputFiles({
+    const chooser = page.waitForEvent("filechooser");
+    await form.getByRole("button", { name: "Joindre des fichiers" }).click();
+    await (
+      await chooser
+    ).setFiles({
       name: "contrat.txt",
       mimeType: "text/plain",
       buffer: Buffer.from("Contrat Dupont"),

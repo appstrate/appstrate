@@ -21,6 +21,7 @@ import { runExchangeKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
+import { drafts, uploads } from "../stores/composer-drafts.ts";
 import { agentConversationRow } from "../../../../packages/module-chat/test/test-host.ts";
 import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { mountNode, nameOf } from "./mount-node.tsx";
@@ -216,16 +217,22 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       return { data: {}, response: new Response() };
     }) as never);
   });
-  afterEach(() => {
+  /** As its tab closes: with what is mounted go the drafts and the uploads, which outlive it. */
+  const close = () => {
     leave();
     leave = () => {};
+    drafts.clear();
+    uploads.clear();
+  };
+  afterEach(() => {
+    close();
     put.mockRestore();
     globalThis.fetch = real.fetch;
   });
 
   /** The page of the last of `messages`, given oldest first, answered. */
   async function view(messages: EnrichedRun[], shown: Shown = {}) {
-    leave();
+    close();
     streams.length = 0;
     put.mockClear();
     ({ stream, onRead } = shown);

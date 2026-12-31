@@ -40,10 +40,10 @@ import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import {
-  AgentTurn,
-  COMPOSER_FRAME_CLASS,
-  THREAD_COLUMN_CLASS,
-} from "@appstrate/ui/transcript/turn";
+  COMPOSER_HEAD_CLASS,
+  ComposerSkeleton as MessageBoxSkeleton,
+} from "@appstrate/ui/composer/composer-skeleton";
+import { AgentTurn, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
@@ -1646,15 +1646,11 @@ export function RecipientLineSkeleton({ children }: { children?: ReactNode }) {
 function MessageBoxBlocks({ spaceId, head }: { spaceId: string | null; head?: ReactNode }) {
   return (
     <>
-      <div className={cn(COMPOSER_FRAME_CLASS, "gap-2")}>
-        {head}
-        <div className="min-h-14 px-2 py-2">
-          <SkeletonLine className="w-40 text-sm" />
-        </div>
-        <div className="desktop-pointer:min-h-9 flex min-h-12 items-center justify-end">
-          <Skeleton className="h-10 w-20 rounded-md sm:h-9" />
-        </div>
-      </div>
+      <MessageBoxSkeleton
+        head={head && <div className={COMPOSER_HEAD_CLASS}>{head}</div>}
+        placeholder={<SkeletonLine className="w-40" />}
+        attaches={false}
+      />
       <SpaceReadersNote spaceId={spaceId} />
     </>
   );

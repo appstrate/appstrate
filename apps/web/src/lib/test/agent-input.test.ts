@@ -18,17 +18,18 @@ import {
   resolvedInputDefaults,
   type AgentInputSettings,
 } from "@appstrate/core/input-resolution";
+import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
 import {
   formatInputValue,
   hasInputFields,
   initialInputValues,
   inputValuesPatch,
-  launchInput,
+  filePlaces,
   firstMessageParameters,
+  launchInput,
   messageInputValues,
   messageParameters,
-  ownPlace,
-  takenByMessage,
+  takenSettings,
   toggleInputLock,
   changedInputValues,
   storedInputValues,
@@ -331,7 +332,7 @@ describe("messageInputValues", () => {
     locked_fields: [],
     in_force: { values: {}, sources: {} },
   };
-  const NOTHING = { files: [], filled: {}, settings: {} };
+  const NOTHING = { filled: {}, settings: {} };
 
   it("fills a required field as the person does, over what its form fills in", () => {
     const filled = { query: "a", folder: "b" };
@@ -346,18 +347,11 @@ describe("messageInputValues", () => {
     ).toEqual({ query: "c" });
   });
 
-  it("gives each field its files, never those of the message", () => {
-    const files = [
-      { place: null, uri: "upload://upl_note" },
-      { place: "releve", uri: "upload://upl_mars" },
-      { place: "pieces", uri: "upload://upl_a" },
-      { place: "pieces", uri: "upload://upl_b" },
-      // Still going up.
-      { place: "pieces" },
-    ];
-    expect(messageInputValues({ input, asked: [] }, { ...NOTHING, files })).toEqual({
+  it("gives a field its file, and one that takes several their list", () => {
+    const fields = { releve: ["upload://upl_mars"], pieces: ["upload://upl_a"] };
+    expect(messageInputValues({ input, asked: [] }, { ...NOTHING, fields })).toEqual({
       releve: "upload://upl_mars",
-      pieces: ["upload://upl_a", "upload://upl_b"],
+      pieces: ["upload://upl_a"],
     });
   });
 });
@@ -409,38 +403,37 @@ describe("firstMessageParameters", () => {
     expect(parametersOf(several).first.requiredFiles).toEqual(["piece"]);
   });
 
-  describe("the place of a file", () => {
-    const { first: parameters } = parametersOf({});
+  describe("a message", () => {
+    const { first: parameters } = parametersOf({ title: "Pièce" });
     const ATTACHES = { required: false, attachments: true };
 
-    it("is the message where it takes files, else the only field", () => {
-      expect(ownPlace({ message: ATTACHES, parameters })).toBeNull();
-      expect(ownPlace({ message: null, parameters })).toBe("piece");
-      const two = { ...parameters, files: ["piece", "releve"] };
-      expect(ownPlace({ message: null, parameters: two })).toBeUndefined();
-      expect(ownPlace({ message: ATTACHES, parameters: two })).toBeNull();
-      expect(ownPlace({ message: null, parameters: null })).toBeUndefined();
+    it("has a place for files with it, and one by file field, under its name and its limits", () => {
+      const maxSize = UPLOAD_MAX_BYTES;
+      const own = { id: null, limits: { multiple: true, maxSize } } as const;
+      const piece = {
+        id: "piece",
+        label: "Pièce",
+        required: true,
+        limits: { accept: "application/pdf,.pdf", maxSize },
+      };
+      expect(filePlaces({ message: ATTACHES, parameters })).toEqual([own, piece]);
+      expect(filePlaces({ message: null, parameters })).toEqual([piece]);
+      expect(filePlaces({ message: ATTACHES, parameters: null })).toEqual([own]);
+      expect(filePlaces({ message: null, parameters: null })).toEqual([]);
     });
 
-    it("goes with what the message still takes: an answer takes no field", () => {
-      const files = [{ place: null }, { place: "piece" }, { place: "gone" }, {}];
+    it("takes a file as large as its field says", () => {
+      const limited = { ...parameters.input, file_constraints: { piece: { max_size: 5 } } };
+      const [place] = filePlaces({ message: null, parameters: { ...parameters, input: limited } });
+      expect(place!.limits.maxSize).toBe(5);
+    });
+
+    it("goes with the parameters it still takes, an answer with none", () => {
       const settings = { message: "T2", gone: 1, emptied: undefined };
-      const taken = (takes: Parameters<typeof takenByMessage>[0]) =>
-        takenByMessage(takes, { files, settings });
-      expect(taken({ message: ATTACHES, parameters })).toEqual({
-        files: [{ place: null }, { place: "piece" }],
-        settings: { message: "T2" },
-      });
-      expect(taken({ message: ATTACHES, parameters: null })).toEqual({
-        files: [{ place: null }],
-        settings: {},
-      });
-      expect(taken({ message: null, parameters }).files).toEqual([{ place: "piece" }]);
+      expect(takenSettings({ message: ATTACHES, parameters }, settings)).toEqual({ message: "T2" });
+      expect(takenSettings({ message: ATTACHES, parameters: null }, settings)).toEqual({});
       // Not read yet: nothing is given up.
-      expect(taken(undefined)).toEqual({
-        files: [{ place: null }, { place: "piece" }, { place: "gone" }],
-        settings: { message: "T2", gone: 1 },
-      });
+      expect(takenSettings(undefined, settings)).toEqual({ message: "T2", gone: 1 });
     });
   });
 });
