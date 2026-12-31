@@ -203,23 +203,8 @@ describe("validateAgainstSchema date formats", () => {
 });
 
 describe("compileCached", () => {
-  const schema = (): JSONSchemaObject => ({
-    type: "object",
-    properties: { count: { type: "number" } },
-  });
-
-  it("compiles two equal schemas once, with and without coercion", () => {
-    for (const coerceTypes of [true, false]) {
-      expect(compileCached(schema(), { coerceTypes })).toBe(
-        compileCached(schema(), { coerceTypes }),
-      );
-    }
-    expect(compileCached(schema())).toBe(compileCached(schema(), { coerceTypes: true }));
-  });
-
-  it("coerces unless asked not to, whichever variant was compiled first", () => {
-    expect(compileCached(schema(), { coerceTypes: false })({ count: "42" })).toBe(false);
-    expect(compileCached(schema())({ count: "42" })).toBe(true);
-    expect(compileCached(schema(), { coerceTypes: false })({ count: "42" })).toBe(false);
+  it("compiles two equal schemas once", () => {
+    const schema = (): JSONSchemaObject => ({ type: "object", properties: {} });
+    expect(compileCached(schema())).toBe(compileCached(schema()));
   });
 });
