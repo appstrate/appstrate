@@ -84,7 +84,7 @@ jobs:
         id: run
         env:
           # Opt-in credentials: JSON map of package id → bearer access token,
-          # e.g. {"@appstrate/stripe":"sk_test_..."}. Absent → auth-gated
+          # e.g. {"@appstrate/brevo":"xkeysib-..."}. Absent → auth-gated
           # servers report a "skipped" WARN instead of being tested.
           CONFORMANCE_TOKENS: ${{ secrets.CONFORMANCE_TOKENS }}
           # Instances for integrations whose remote URL is a connection-variable

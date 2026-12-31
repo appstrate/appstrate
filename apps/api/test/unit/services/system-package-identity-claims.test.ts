@@ -44,12 +44,6 @@ interface Case {
 }
 
 const CASES: Record<string, Case> = {
-  "@appstrate/airtable": {
-    authKey: "primary",
-    source: { id: "usrL2PNC5o3H4lBEi", email: "pierre@example.com", scopes: ["data.records:read"] },
-    accountId: "pierre@example.com",
-    source_doc: "airtable.com/developers/web/api/get-user-id-scopes",
-  },
   "@appstrate/asana": {
     authKey: "primary",
     source: {
@@ -242,12 +236,6 @@ const CASES: Record<string, Case> = {
     source: { sub: "1076915035000615071", email: "user@gmail.com", name: "User" },
     accountId: "user@gmail.com",
     source_doc: "accounts.google.com/.well-known/openid-configuration (id_token claims)",
-  },
-  "@appstrate/intercom": {
-    authKey: "primary",
-    source: { type: "admin", id: "2001", email: "wash@serenity.io", name: "Hoban Washburn" },
-    accountId: "wash@serenity.io",
-    source_doc: "developers.intercom.com — GET https://api.intercom.io/me",
   },
   "@appstrate/linkedin": {
     authKey: "primary",

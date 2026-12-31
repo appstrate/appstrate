@@ -899,16 +899,17 @@ Rollback: select the tool again in the agent's editor, on a build that offers it
 ## `0080`: the retired API integrations
 
 **Ships in the release after `v1.0.0-beta.77`. Run on every instance with the app STOPPED, after `0079`:
-the release refuses to boot while one of the eleven packages is left (the `0080` entry of
+the release refuses to boot while one of the fourteen packages is left (the `0080` entry of
 `PENDING_DATA_SCRIPTS`).** Staging applies it unattended.
 
-The release no longer ships `@appstrate/calendly`, `@appstrate/canva`, `@appstrate/dropbox`,
-`@appstrate/fathom`, `@appstrate/firecrawl`, `@appstrate/github`, `@appstrate/google-calendar`,
-`@appstrate/google-sheets`, `@appstrate/jira`, `@appstrate/mailchimp` and `@appstrate/notion`: the
-package of the same name followed by `-mcp` replaces each. Removing an archive leaves its row, which
-every organization would keep seeing, so the script deletes the eleven. An organization that uses one
-first gets it as a package of its own. An instance that ran a build of `main` whose `0080` retired
-fewer runs it again: it hands over what is left.
+The release no longer ships `@appstrate/airtable`, `@appstrate/calendly`, `@appstrate/canva`,
+`@appstrate/dropbox`, `@appstrate/fathom`, `@appstrate/firecrawl`, `@appstrate/github`,
+`@appstrate/google-calendar`, `@appstrate/google-sheets`, `@appstrate/intercom`, `@appstrate/jira`,
+`@appstrate/mailchimp`, `@appstrate/notion` and `@appstrate/stripe`: the package of the same name
+followed by `-mcp` replaces each. Removing an archive leaves its row, which every organization would
+keep seeing, so the script deletes the fourteen. An organization that uses one first gets it as a
+package of its own. An instance that ran a build of `main` whose `0080` retired fewer runs it again:
+it hands over what is left.
 
 `set -a && . ./.env && set +a && bun scripts/migration/0080-retire-api-integrations.ts [--apply]`;
 under PGlite, the database named (`lib/database-target.ts`). It copies archives, so it needs the
@@ -949,20 +950,21 @@ names the former id or its tools: the script corrects none. Correct them, then p
 agent runs its latest published version.
 
 **It refuses, changing nothing,** while an organization uses the platform's OAuth client
-(`SYSTEM_INTEGRATIONS`) of one of the eleven, and names it: that client serves the id it is declared
+(`SYSTEM_INTEGRATIONS`) of one of the fourteen, and names it: that client serves the id it is declared
 for, so the connections would no longer renew. On the release that runs, that organization registers
 an OAuth client of its own, its members reconnect with it, and it deletes the platform's. Then remove
 the entry of the retired id from `SYSTEM_INTEGRATIONS`.
 
 `--apply` runs in one transaction, prints `0080: APPLIED — committed.` and exits 1 while one of the
-eleven is left; run again, it writes nothing. Two queries say the same before and after:
+fourteen is left; run again, it writes nothing. Two queries say the same before and after:
 
 ```sql
 -- 0 once applied
 SELECT count(*) FROM packages WHERE org_id IS NULL
-  AND id IN ('@appstrate/calendly', '@appstrate/canva', '@appstrate/dropbox', '@appstrate/fathom',
-    '@appstrate/firecrawl', '@appstrate/github', '@appstrate/google-calendar',
-    '@appstrate/google-sheets', '@appstrate/jira', '@appstrate/mailchimp', '@appstrate/notion');
+  AND id IN ('@appstrate/airtable', '@appstrate/calendly', '@appstrate/canva', '@appstrate/dropbox',
+    '@appstrate/fathom', '@appstrate/firecrawl', '@appstrate/github', '@appstrate/google-calendar',
+    '@appstrate/google-sheets', '@appstrate/intercom', '@appstrate/jira', '@appstrate/mailchimp',
+    '@appstrate/notion', '@appstrate/stripe');
 -- the same count before and after, under the copies' ids
 SELECT integration_package_id, count(*) FROM integration_connections GROUP BY 1 ORDER BY 1;
 ```
@@ -1110,4 +1112,4 @@ rows.
 | 0077 | not yet             | stored `run_and_wait` calls renamed `start_run`; display only ([section](#0077-run_and_wait-calls-renamed-start_run))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0078 | not yet             | chat messages converted to runs of their author's assistant; boot guard ([section](#0078-chat-messages-as-runs))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0079 | not yet             | `call_integration_tool` taken out of agent drafts; boot guard ([section](#0079-the-direct-call-out-of-agent-drafts))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 0080 | not yet             | `@appstrate/calendly`, `@appstrate/canva`, `@appstrate/dropbox`, `@appstrate/fathom`, `@appstrate/firecrawl`, `@appstrate/github`, `@appstrate/google-calendar`, `@appstrate/google-sheets`, `@appstrate/jira`, `@appstrate/mailchimp` and `@appstrate/notion` handed to the organizations that use them; boot guard ([section](#0080-the-retired-api-integrations))                                                                                                                                                                                                                                                                                                                                       |
+| 0080 | not yet             | `@appstrate/airtable`, `@appstrate/calendly`, `@appstrate/canva`, `@appstrate/dropbox`, `@appstrate/fathom`, `@appstrate/firecrawl`, `@appstrate/github`, `@appstrate/google-calendar`, `@appstrate/google-sheets`, `@appstrate/intercom`, `@appstrate/jira`, `@appstrate/mailchimp`, `@appstrate/notion` and `@appstrate/stripe` handed to the organizations that use them; boot guard ([section](#0080-the-retired-api-integrations))                                                                                                                                                                                                                                                                    |
