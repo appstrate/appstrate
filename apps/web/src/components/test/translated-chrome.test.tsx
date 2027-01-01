@@ -35,6 +35,7 @@ describe("a refused file in French", () => {
   it.each<[FileRefusal, string]>([
     [{ kind: "type", accept: "application/pdf,.pdf" }, "Formats acceptés : .pdf"],
     [{ kind: "size", max: 2048 }, "Trop volumineux : 2,0 Ko maximum"],
+    [{ kind: "empty" }, "Ce fichier est vide."],
     [{ kind: "count", max: 1 }, "Maximum 1 fichier"],
     [{ kind: "count", max: 2 }, "Maximum 2 fichiers"],
     [{ kind: "failed", message: "Failed to fetch" }, "Échec du téléversement."],

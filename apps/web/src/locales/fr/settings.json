@@ -248,6 +248,7 @@
   "file.formats": "Formats acceptés : {{formats}}",
   "file.maxSize": "Max : {{size}}",
   "file.tooLarge": "Trop volumineux : {{max}} maximum",
+  "file.empty": "Ce fichier est vide.",
   "file.maxFiles_one": "Maximum {{count}} fichier",
   "file.maxFiles_other": "Maximum {{count}} fichiers",
   "file.failed": "Échec du téléversement.",

@@ -248,6 +248,7 @@
   "file.formats": "Accepted formats: {{formats}}",
   "file.maxSize": "Max: {{size}}",
   "file.tooLarge": "Too large: {{max}} maximum",
+  "file.empty": "This file is empty.",
   "file.maxFiles_one": "Maximum {{count}} file",
   "file.maxFiles_other": "Maximum {{count}} files",
   "file.failed": "File upload failed.",

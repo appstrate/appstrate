@@ -56,6 +56,11 @@ describe("the size of a file", () => {
     expect(judge(file("a.txt", "", 101))).toEqual({ kind: "type", accept: ".pdf" });
   });
 
+  it("is refused at 0, which a stored one also says while its size is not known", () => {
+    expect(judgeOf({})(new File([], "a.pdf"))).toEqual({ kind: "empty" });
+    expect(judgeOf({})(file("a.pdf", PDF, 0))).toBeUndefined();
+  });
+
   it.each([[undefined], [0], [2 * UPLOAD_MAX_BYTES]])(
     "is never above what the platform takes, when its place declares %p",
     (maxSize) => {
@@ -85,10 +90,11 @@ describe("the number of files", () => {
     expect(taken({ multiple: true }, 100)).toEqual([5, undefined]);
   });
 
-  it("leaves out those of another type, or too large", () => {
+  it("leaves out those of another type, too large or empty", () => {
     const judge = judgeOf({ accept: ".pdf", maxSize: 10 });
     judge(file("a.txt"));
     judge(file("a.pdf", PDF, 11));
+    judge(new File([], "a.pdf"));
     expect(judge(file("a.pdf", PDF))).toBeUndefined();
     expect(judge(file("b.pdf", PDF))).toEqual({ kind: "count", max: 1 });
   });
@@ -101,6 +107,7 @@ it.each<[FileRefusal, string]>([
   [{ kind: "type", accept: "application/pdf, .pdf" }, "settings:file.formats .pdf"],
   [{ kind: "type", accept: "image/*,application/pdf" }, "settings:file.formats image/*, " + PDF],
   [{ kind: "size", max: 2048 }, "settings:file.tooLarge 2,0 Ko"],
+  [{ kind: "empty" }, "settings:file.empty"],
   [{ kind: "count", max: 2 }, "settings:file.maxFiles 2"],
   // In the app's own sentence, which may quote the server's words.
   [{ kind: "failed", code: "unauthorized", message: "no" }, "common:apiError.unauthorized no"],

@@ -10,7 +10,10 @@ import type { Words } from "../words.ts";
 import type { UploadRefusal } from "./uploads.ts";
 
 export type FileRefusal =
-  { kind: "type"; accept: string } | { kind: "size" | "count"; max: number } | UploadRefusal;
+  | { kind: "type"; accept: string }
+  | { kind: "size" | "count"; max: number }
+  | { kind: "empty" }
+  | UploadRefusal;
 
 /**
  * Whether `accept`, an HTML attribute, names a file: by its extension (`.ext`), its media type
@@ -40,7 +43,7 @@ export const boundsOf = ({ multiple, maxFiles = Infinity, maxSize }: FileFieldLi
 
 /**
  * Judges the files of one place in the order they were chosen, `held` being there already. One of
- * another type or too large takes no room, unless it is `kept`: the number alone refuses that one.
+ * another type, too large or empty takes no room, unless it is `kept`: the number alone refuses it.
  */
 export function judgeOf(limits: FileFieldLimits, held = 0) {
   const { accept } = limits;
@@ -49,6 +52,8 @@ export function judgeOf(limits: FileFieldLimits, held = 0) {
   return (file: Pick<File, "name" | "type" | "size">, kept = false): FileRefusal | undefined => {
     if (!kept && accept && !matchesAccept(file, accept)) return { kind: "type", accept };
     if (!kept && file.size > size) return { kind: "size", max: size };
+    // A stored one says 0 while its size is not known.
+    if (file instanceof File && file.size === 0) return { kind: "empty" };
     taken += 1;
     return taken > count ? { kind: "count", max: count } : undefined;
   };
@@ -69,6 +74,8 @@ export function refusalText(refusal: FileRefusal, { t, locale }: Words): string 
       return t("settings:file.formats", { formats: readableAccept(refusal.accept) });
     case "size":
       return t("settings:file.tooLarge", { max: formatBytes(refusal.max, locale) });
+    case "empty":
+      return t("settings:file.empty");
     case "count":
       return t("settings:file.maxFiles", { count: refusal.max });
     case "failed": {
