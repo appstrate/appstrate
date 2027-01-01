@@ -104,6 +104,16 @@ export function initialInputValues(
   );
 }
 
+/**
+ * What a launch form shows, less the values `set` for a field its version of the agent lacks. A
+ * schedule keeps those: its form may not read the version it fires.
+ */
+export const launchInputValues = (
+  input: MessageInput,
+  set: Record<string, unknown>,
+): Record<string, unknown> =>
+  initialInputValues(input, input, pickKeys(set, new Set(Object.keys(input.schema.properties))));
+
 /** An input field's name for a person. */
 export function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): string {
   return wrapper?.schema?.properties?.[key]?.title || key;

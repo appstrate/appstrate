@@ -84,7 +84,13 @@ export function AgentInputForm({
   };
 
   return (
-    <div ref={root} className="flex flex-col gap-3" data-testid="agent-input-form">
+    <div
+      // RJSF tells what it fills in as it mounts, then only when that changes: another input is another form.
+      key={JSON.stringify([wrapper, settings])}
+      ref={root}
+      className="flex flex-col gap-3"
+      data-testid="agent-input-form"
+    >
       <LockedFields wrapper={wrapper} settings={settings} />
 
       {partition.prompted.length > 0 && (

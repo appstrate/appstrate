@@ -11,9 +11,8 @@ import { useIsLaunching } from "../hooks/use-mutations";
 import {
   filePlaces,
   fileValues,
-  initialInputValues,
   inputChanges,
-  sameInputValue,
+  launchInputValues,
   subsetWrapper,
   type launchTakes,
 } from "../lib/agent-input";
@@ -79,19 +78,17 @@ export function LaunchForm({
   const isPending = useIsLaunching(draftKey);
   const { message, parameters } = takes;
   const { input, files } = parameters;
-  // Held: what the person set (`undefined` once emptied), and what the form made by itself of a
-  // value (of none, a `const`) while that stands. The agent's own values may change meanwhile.
+  // Held: what the person set (`undefined` once emptied), and what the form made by itself of each
+  // input of the agent: its version and its settings may change meanwhile.
   const [own, setOwn] = useState<Values>({});
-  const [filled, setFilled] = useState<{ key: string; of: unknown; value: unknown }[]>([]);
-  const start = initialInputValues(input, input, given);
-  const standing = filled.filter(({ key, of }) => sameInputValue(of, start[key]));
-  const made = Object.fromEntries(standing.map(({ key, value }) => [key, value]));
-  const values = initialInputValues(input, input, { ...given, ...made, ...own });
+  const [filled, setFilled] = useState<Record<string, Values>>({});
+  const inputKey = JSON.stringify(input);
+  const values = launchInputValues(input, { ...given, ...filled[inputKey], ...own });
   const set = (next: Values, byPerson: boolean) => {
     for (const [key, value] of Object.entries(inputChanges(values, next))) {
       // What the form makes of a value of the person's stays theirs.
       if (byPerson || key in own) setOwn((held) => ({ ...held, [key]: value }));
-      else setFilled((held) => [...held, { key, of: start[key], value }]);
+      else setFilled((held) => ({ ...held, [inputKey]: { ...held[inputKey], [key]: value } }));
     }
   };
   // A list of files the run was given is what the box holds: left out, the settings would fill it.

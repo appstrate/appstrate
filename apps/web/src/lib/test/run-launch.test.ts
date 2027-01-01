@@ -117,7 +117,11 @@ describe("changedFromRun", () => {
   const mars = "appfile://file_mars2026";
   const avril = "appfile://file_avril2026";
   const input = { lang: "fr", facture: mars, pieces: [] };
-  const ran = makeRun({ message: { text: "Bonjour\n", files: [note] }, input });
+  /** `ancien`: a value no field of its agent holds. */
+  const ran = makeRun({
+    message: { text: "Bonjour\n", files: [note] },
+    input: { ...input, ancien: "x" },
+  });
   const asSent = { text: "Bonjour\n", files: [{ uri: note.uri }] };
   /** Beside `rerun_from`, what the server does not take from the run, whose agent has the `settings` by now. */
   const sent = (values: Record<string, unknown>, settings: Record<string, unknown> = {}) => {

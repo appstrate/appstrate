@@ -456,6 +456,7 @@ describe("the parameters of « Lancer »", () => {
       properties: { rue: { type: "string" }, ville: { type: "string", default: "Lyon" } },
     };
     const at = (rue: string) => ({
+      message: { required: false, attachments: false },
       input: input({ genre: { const: "facture" }, adresse }, [], { adresse: { rue } }),
     });
     const form = await pressed(at("Rue A"));

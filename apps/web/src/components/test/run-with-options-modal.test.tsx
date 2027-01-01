@@ -27,6 +27,7 @@ const { inAcme } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { drafts } = await import("../../stores/composer-drafts.ts");
 const { uploads } = await import("../../stores/uploads.ts");
+const { AgentInputForm } = await import("../agent-input-form.tsx");
 const { AgentActions } = await import("../package-detail/agent-actions.tsx");
 const { PackageActionsMenu } = await import("../package-detail/package-actions-menu.tsx");
 const { AgentVersionField, PackageVersionSelect } = await import("../package-version-select.tsx");
@@ -44,6 +45,12 @@ afterEach(() => {
 });
 const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
 const SUBJECT: JSONSchema7 = { type: "string", title: "Sujet" };
+const INVOICE: JSONSchema7 = {
+  type: "string",
+  format: "uri",
+  contentMediaType: "application/pdf",
+  title: "Facture",
+};
 /** `sources`: the fields a level gives, whose values this reader is not shown. */
 const input = (
   properties: Record<string, JSONSchema7>,
@@ -209,16 +216,10 @@ describe("« Lancer avec options… »", () => {
   });
 
   it("asks for the files and the parameters of the last version read, until another is", async () => {
-    const facture: JSONSchema7 = {
-      type: "string",
-      format: "uri",
-      contentMediaType: "application/pdf",
-      title: "Facture",
-    };
     const tone: JSONSchema7 = { type: "string", title: "Ton" };
     const form = await opened(
       { published: TAKES, "1.0.0": TAKES },
-      { "1.0.0": input({ facture, ton: tone }, ["facture"]) },
+      { "1.0.0": input({ facture: INVOICE, ton: tone }, ["facture"]) },
     );
     expect(placesOf(form)).toEqual([]);
     await form.pickVersion("1.0.0");
@@ -285,6 +286,76 @@ describe("« Lancer avec options… »", () => {
     await form.submit();
     const adresse = { rue: "Rue A", ville: "Lyon" };
     expect(form.sent).toEqual([{ version: "1.0.0", body: { input: { adresse } } }]);
+  });
+
+  const address = (ville: string): JSONSchema7 => ({
+    type: "object",
+    properties: { ville: { type: "string", default: ville } },
+  });
+  it.each<[string, Record<string, JSONSchema7>, Record<string, JSONSchema7>, object]>([
+    [
+      "the one value a field may have",
+      { genre: { const: "facture" } },
+      { genre: { const: "devis" } },
+      { input: { genre: "devis" } },
+    ],
+    [
+      "the default of a field in a group",
+      { adresse: address("Lyon") },
+      { adresse: address("Nantes") },
+      { input: { adresse: { ville: "Nantes" } } },
+    ],
+    [
+      "the value it wrote before, in a field called otherwise",
+      { genre: { const: "facture", title: "Genre" } },
+      { genre: { const: "facture", title: "Type" } },
+      { input: { genre: "facture" } },
+    ],
+    [
+      "nothing of a field it lacks",
+      { sujet: SUBJECT, genre: { const: "facture" } },
+      { sujet: SUBJECT },
+      {},
+    ],
+  ])("sends what the form writes for the version picked: %s", async (_, left, picked, body) => {
+    const form = await opened({}, { published: input(left), "1.0.0": input(picked) });
+    await form.pickVersion("1.0.0");
+    await form.submit();
+    expect(form.sent).toEqual([{ version: "1.0.0", body }]);
+  });
+
+  it("leaves out what was typed in a field the version picked lacks, until the field is back", async () => {
+    const form = await opened({}, { "1.0.0": input({ ton: { type: "string" } }) });
+    await form.type("Mars", "root_sujet");
+    await form.pickVersion("1.0.0");
+    await form.pickVersion("published");
+    expect(form.field("root_sujet")!.value).toBe("Mars");
+    await form.pickVersion("1.0.0");
+    await form.submit();
+    expect(form.sent).toEqual([{ version: "1.0.0", body: {} }]);
+  });
+
+  it("leaves the focus on its select, whatever form the version picked has", async () => {
+    const form = await opened({}, { "1.0.0": input({ ton: { type: "string" } }) });
+    const takesFocus = () => form.propsOf(AgentInputForm)[0]!.autoFocus;
+    expect(takesFocus()).toBe(true);
+    await form.pickVersion("1.0.0");
+    expect(takesFocus()).toBe(false);
+  });
+
+  it("lets the file of a field go up while the version picked has the same fields", async () => {
+    const fields = input({ facture: INVOICE });
+    const form = await opened({}, { published: fields, "1.0.0": structuredClone(fields) });
+    const upload = Promise.withResolvers<Response>();
+    spyOn(globalThis, "fetch").mockReturnValueOnce(upload.promise);
+    await form.pick("root_facture", note);
+    await form.settle();
+    await form.pickVersion("1.0.0");
+    upload.resolve(new Response());
+    await form.settle();
+    await form.submit();
+    const body = { input: { facture: "upload://note.pdf" } };
+    expect(form.sent).toEqual([{ version: "1.0.0", body }]);
   });
 
   it("offers the draft of a skill to who may write that skill", async () => {
