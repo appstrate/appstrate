@@ -864,9 +864,8 @@ one alone has goes in a slot.
   else the menu asks.
 - **A file goes up as it is chosen**, in the message's space. One that cannot go stays, with the reason
   under it, read out as it appears, and holds the message.
-- **One line says what holds the message**, in place of the surface's `note`. Sent while a file goes up, it
-  leaves by itself, unless its words, its files, whom it is for (the version included), what it follows or
-  its space changed meanwhile.
+- **One line says what holds the message**, in place of the surface's `note`. While a file goes up its
+  person writes on, the button is off and Enter does nothing: a press is never kept to send later.
 - **Enter sends**, on a phone too; Shift+Enter breaks a line (`isSendKey`).
 - **Its field takes the focus** where the surface asks (`autoFocus`), never from the side panel, and on a
   touch screen only when its person just asked to write (`composer-focus.ts`): a sent message being edited

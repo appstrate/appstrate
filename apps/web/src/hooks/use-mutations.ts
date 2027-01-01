@@ -590,7 +590,6 @@ export function useSendMessage(
     isPending: launcher.isPending || isLaunching,
     refusal: here ? launcher.refusal : null,
     error: here ? error : null,
-    version: version_ref,
     send: (said: LaunchContent) =>
       launcher.launch(
         { ...said, previous_response_id: after ?? undefined, version: version_ref },

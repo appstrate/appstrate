@@ -2,14 +2,7 @@
 
 /** What a message being written may do: what its files wait for, what it lacks, when it leaves. */
 
-import {
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import type { FileFieldLimits } from "@appstrate/core/form";
 import type { TranscriptText } from "../transcript/transcript-text.ts";
 import { isWritten, type Draft, type Drafts, type PlaceId, type StoredFile } from "./drafts.ts";
@@ -18,13 +11,8 @@ import { judgeFiles, placeFor, type FileMark, type FilePlace, type JudgedFile } 
 export interface ComposerGiven extends Pick<TranscriptText, "t" | "locale"> {
   drafts: Drafts;
   draftKey: string;
-  /**
-   * Whom it is for, an opaque id: a press held for one never leaves for another, and the files of
-   * its fields never fill another's.
-   */
+  /** Whom it is for, an opaque id: the files of its fields never fill another's. */
   recipient: string;
-  /** The version of it that is read: a press is held for one alone too, but the files stay. */
-  version?: string;
   /** What it would follow now, an opaque id; `null` before anything, absent where nothing is followed. */
   after?: string | null;
   /**
@@ -72,13 +60,9 @@ export interface Composer extends Pick<ComposerGiven, "space" | "t" | "locale"> 
   /** Uploads in this space the files that are not there. */
   addHere: () => void;
   submit: () => void;
-  /** A press sends, at once or as soon as its files are uploaded. */
   sendable: boolean;
+  /** A request is in flight: what is written stands as it is. */
   sending: boolean;
-  /** Pressed while a file goes up: it leaves by itself. */
-  waiting: boolean;
-  /** Either: what is written stands as it is. */
-  leaving: boolean;
   /** Written after something else than what it would follow. */
   moved: boolean;
   /** What keeps it, in one sentence. */
@@ -114,23 +98,15 @@ function weigh(given: ComposerGiven, draft: Draft) {
     !blocked &&
     writes &&
     missing.length === 0 &&
-    marks.every(({ kind }) => kind === "uploading");
+    marks.length === 0;
   return { files, marks, missing, sendable };
 }
 
-/** All a press answers for: another word, file, recipient, version, space or run is another press. */
-const pressOf = (given: ComposerGiven, { text, files }: Draft) =>
-  JSON.stringify([
-    given.draftKey,
-    given.recipient,
-    given.version,
-    given.after,
-    spaceOf(given),
-    files.map(({ id, place }) => [id, place]),
-    text,
-  ]);
-
-function askedOf(marks: readonly FileMark[], { space, t }: ComposerGiven): string | undefined {
+function askedOf(
+  marks: readonly FileMark[],
+  missing: readonly string[],
+  { space, t }: ComposerGiven,
+): string | undefined {
   const count = (...kinds: FileMark["kind"][]) =>
     marks.filter(({ kind }) => kinds.includes(kind)).length;
   const refused = count("type", "size", "count", "untaken");
@@ -143,7 +119,11 @@ function askedOf(marks: readonly FileMark[], { space, t }: ComposerGiven): strin
       ? t("composer.files.add", { count: elsewhere, space: space.name })
       : space.unavailable;
   const failed = count("failed");
-  return failed > 0 ? t("composer.files.retry", { count: failed }) : undefined;
+  if (failed > 0) return t("composer.files.retry", { count: failed });
+  if (missing.length > 0) return t("composer.missing", { fields: missing.join(", ") });
+  // Last: it ends by itself.
+  const uploading = count("uploading");
+  return uploading > 0 ? t("composer.files.wait", { count: uploading }) : undefined;
 }
 
 /** Hung from the page: a phone's menu, whose row opened it, is gone once it answers. */
@@ -169,12 +149,11 @@ export function useComposer(given: ComposerGiven): Composer {
   const draft = useSyncExternalStore(drafts.subscribe, now, now);
   const { files, marks, missing, sendable } = weigh(given, draft);
 
-  /** Sends what is written now, unless something keeps it; answers whether its uploads alone do. */
-  const leave = (): boolean => {
+  /** Sends what is written now, unless something keeps it. */
+  const submit = () => {
     const { text } = now();
     const ready = weigh(given, now());
-    if (!ready.sendable || !(given.parameters?.check() ?? true)) return false;
-    if (ready.marks.length > 0) return true;
+    if (!ready.sendable || !(given.parameters?.check() ?? true)) return;
     const sent = ready.files.filter((file) => file.mark === null);
     const fields: Record<string, string[]> = {};
     for (const { to, uri } of sent) if (typeof to === "string") (fields[to] ??= []).push(uri);
@@ -186,25 +165,7 @@ export function useComposer(given: ComposerGiven): Composer {
       },
       fields,
     );
-    return false;
   };
-
-  const [held, setHeld] = useState<{ press: string } | null>(null);
-  const holds = held !== null && sendable && held.press === pressOf(given, draft);
-  // For good: the message may come back to what was pressed, not the press.
-  if (held !== null && !holds) setHeld(null);
-  const waiting = holds && marks.length > 0;
-  const due = holds && marks.length === 0;
-  const left = useRef(held);
-  const release = useEffectEvent(() => {
-    // Once: React may run an effect again.
-    if (left.current === held) return;
-    left.current = held;
-    leave();
-  });
-  useEffect(() => {
-    if (due) release();
-  }, [due]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   /** Uploads here those of `ids` that something takes, all by default. */
@@ -218,8 +179,7 @@ export function useComposer(given: ComposerGiven): Composer {
     );
   };
   const own = places.find(({ id }) => id === null) ?? (places.length === 1 ? places[0] : undefined);
-  const leaving = !!given.sending || waiting;
-  const takesFiles = places.length > 0 && !leaving;
+  const takesFiles = places.length > 0 && !given.sending;
   const attach = (chosen: readonly File[], id = own?.id) => {
     const place = id === undefined ? undefined : placeFor(recipient, id);
     const added = chosen.map((file) => drafts.add(draftKey, file, { place, after }));
@@ -250,19 +210,10 @@ export function useComposer(given: ComposerGiven): Composer {
     setMenuOpen,
     remove: (fileId) => drafts.remove(draftKey, fileId),
     addHere: () => bring(),
-    submit: () => {
-      if (leave()) setHeld({ press: pressOf(given, now()) });
-    },
+    submit,
     sendable,
     sending: !!given.sending,
-    waiting,
-    leaving,
     moved: given.after !== undefined && isWritten(draft) && draft.after !== given.after,
-    says:
-      (given.blocked !== true && given.blocked) ||
-      askedOf(marks, given) ||
-      (waiting && t("composer.files.wait", { count: marks.length })) ||
-      (missing.length > 0 && t("composer.missing", { fields: missing.join(", ") })) ||
-      null,
+    says: (given.blocked !== true && given.blocked) || askedOf(marks, missing, given) || null,
   };
 }

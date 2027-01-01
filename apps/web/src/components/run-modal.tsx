@@ -6,7 +6,6 @@ import { fileUri } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { LaunchForm } from "./launch-form";
 import { formInput, initialInputValues, launchInput } from "../lib/agent-input";
-import { servedVersion } from "../lib/version-selector";
 import {
   changedFromRun,
   launchDraftKey,
@@ -83,7 +82,6 @@ function RunModalForm({
       onClose={onClose}
       agentName={name}
       packageId={agent.id}
-      version={servedVersion(agent)}
       spaceId={spaceId}
       draftKey={replayed ? rerunDraftKey(replayed.id) : launchDraftKey(agent.id, spaceId)}
       takes={agent.message}

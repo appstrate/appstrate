@@ -36,7 +36,7 @@ export function MessageForm({
   packageId,
   spaceId,
   takes,
-  sender: { send, error, version, ...launcher },
+  sender: { send, error, ...launcher },
   after,
   blocked,
   note,
@@ -70,7 +70,6 @@ export function MessageForm({
     spaceId,
     draftKey,
     recipient: packageId ?? "",
-    version,
     after: follows && follows.id,
     places: takes && filePlaces(takes),
     needs: takes?.message?.required ? "message" : "something",
@@ -107,7 +106,7 @@ export function MessageForm({
     wrapper: parameters?.form,
     value: values,
     onChange: set,
-    disabled: composer.leaving,
+    disabled: isPending,
     // A re-run's form may ask for the same fields on the same page.
     idPrefix: "message",
     // An empty list no one chose is no value.

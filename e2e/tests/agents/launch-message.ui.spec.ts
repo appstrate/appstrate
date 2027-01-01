@@ -91,6 +91,7 @@ test("a launch leaves with a text and a file, and keeps everything when it is re
   await page.keyboard.type("Compare avec le contrat joint");
   await agent.attach();
   await expect(file).toContainText("contrat.txt");
+  await expect(launch).toBeEnabled();
 
   // What its fields lack is said on them, whichever way it is launched.
   await message.press("Enter");

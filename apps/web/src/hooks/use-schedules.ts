@@ -17,7 +17,6 @@ import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { scheduleKeys } from "../lib/query-keys";
 import { scopeHeader } from "../lib/scoping-headers";
 import { launchInput } from "../lib/agent-input";
-import { servedVersion } from "../lib/version-selector";
 import type { ScheduleCreateBody, ScheduleUpdateBody } from "../lib/schedule-payload";
 import type { AgentDetail, EnrichedSchedule } from "@appstrate/shared-types";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
@@ -192,8 +191,6 @@ export function useDeleteSchedule() {
 }
 
 interface ScheduleFormDeps {
-  /** Which definition all of it is read from. */
-  version: string | undefined;
   message: AgentDetail["message"];
   /** Full input wrapper (schema + ui_hints + …) for `<SchemaForm>`; also carries the stored layers as a launch reads them (`launchInput`: `values` + `locked_fields`). */
   inputWrapper: AgentDetail["input"];
@@ -246,7 +243,6 @@ export function useScheduleFormDeps(
   }));
   return {
     deps: {
-      version: servedVersion(agentDetail),
       message: agentDetail.message,
       // One object per detail (`launchInput`): a fresh literal would defeat the launch form's
       // memoized partition.

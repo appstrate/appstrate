@@ -142,40 +142,33 @@ describe("« Lancer » of an agent that takes a message", () => {
     expect(form.sent).toEqual([{ message: { text: " Trie mes courriels\n" } }]);
   });
 
-  it("joins files to the message, one alone being a message, and leaves by itself once they are up", async () => {
-    const form = await pressed({
-      message: { required: true, attachments: true },
-      input: input({ facture: INVOICE }),
-    });
-    let uploaded = () => {};
-    form.held["photo.png"] = new Promise<void>((land) => (uploaded = land));
-    await form.attach(file("photo.png", "image/png"));
-    await form.settle();
-    expect(form.files()).toEqual(["Retirer photo.png"]);
-    expect(form.launches()).toBe(true);
-    await form.submit();
-    expect(form.waits()).toBe(true);
-    expect(form.field("root_facture")!.getAttribute("aria-disabled")).toBe("true");
-    expect(form.sent).toEqual([]);
-    uploaded();
-    await form.settle();
-    expect(form.sent).toEqual([{ message: { files: ["upload://photo.png"] } }]);
-  });
-
-  it("asks for another press once a version is published while a file goes up", async () => {
-    const form = await pressed({ message: { required: false, attachments: true } });
-    let uploaded = () => {};
-    form.held["note.pdf"] = new Promise<void>((land) => (uploaded = land));
-    await form.write("Trie");
-    await form.attach(file("note.pdf"));
-    await form.submit();
-    await form.publish("2.0.0");
-    uploaded();
-    await form.settle();
-    expect(form.sent).toEqual([]);
-    await form.submit();
-    expect(form.sent).toEqual([{ message: { text: "Trie", files: ["upload://note.pdf"] } }]);
-  });
+  it.each(["1.0.0", "2.0.0"])(
+    "joins files to the message, one alone being a message, and waits for a press once they are up, at version %s",
+    async (version) => {
+      const form = await pressed({
+        message: { required: true, attachments: true },
+        input: input({ facture: INVOICE }),
+      });
+      let uploaded = () => {};
+      form.held["photo.png"] = new Promise<void>((land) => (uploaded = land));
+      await form.attach(file("photo.png", "image/png"));
+      await form.settle();
+      expect(form.files()).toEqual(["Retirer photo.png"]);
+      expect(form.text()).toContain("Un fichier est en cours de téléversement.");
+      expect(form.launches()).toBe(false);
+      await form.enter();
+      await form.submit();
+      expect(form.isPending()).toBe(false);
+      expect(form.field("root_facture")!.getAttribute("aria-disabled")).not.toBe("true");
+      await form.publish(version);
+      uploaded();
+      await form.settle();
+      expect(form.sent).toEqual([]);
+      expect(form.launches()).toBe(true);
+      await form.submit();
+      expect(form.sent).toEqual([{ message: { files: ["upload://photo.png"] } }]);
+    },
+  );
 
   it("keeps its parameters under it, sent apart once they change, whatever they are called", async () => {
     const form = await pressed({

@@ -235,6 +235,7 @@ test("a file taken out, a press and the end of a reply leave the person in the f
   release();
   await expect(page.getByText("C'est noté.")).toBeVisible();
   await expect(composer(page)).toBeFocused();
+  await expect(button(page, "Envoyer")).toBeEnabled();
   await page.keyboard.press("Enter");
   await expect.poll(() => sent.at(-1)).toEqual({ text: "Et lui", files: ["trois.txt"] });
 });

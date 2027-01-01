@@ -3,8 +3,8 @@
 /**
  * The composer's field: assistant-ui's Lexical input, which keeps a skill or agent directive as an
  * atomic inline chip in the text. The library leaves the rest of what the textarea did to its host,
- * which this adds: Enter submits, the phone's soft-keyboard hint, a field that waits read-only, and
- * the focus at mount and when the thread takes away what held it.
+ * which this adds: Enter submits, the phone's soft-keyboard hint, and the focus at mount and when the
+ * thread takes away what held it.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -27,12 +27,10 @@ import { useLatest } from "./use-latest.ts";
 function KeysPlugin({
   onEnter,
   autofocus,
-  readOnly,
 }: {
   onEnter: () => void;
   /** `false` on a phone: nothing but the user's tap puts the keyboard up. */
   autofocus: boolean;
-  readOnly: boolean;
 }) {
   const [editor] = useLexicalComposerContext();
   const getOnEnter = useLatest(onEnter);
@@ -65,16 +63,6 @@ function KeysPlugin({
     });
     return () => cancelAnimationFrame(frame);
   }, [editor, autofocus]);
-  useEffect(() => {
-    if (!readOnly) return;
-    const root = editor.getRootElement();
-    const focused = document.activeElement === root;
-    editor.setEditable(false);
-    return () => {
-      editor.setEditable(true);
-      if (focused && document.activeElement === document.body) editor.focus();
-    };
-  }, [editor, readOnly]);
   return null;
 }
 
@@ -99,7 +87,6 @@ export function ComposerEditor({
   label,
   placeholder,
   autofocus,
-  readOnly,
   inThread = false,
   onEnter,
 }: {
@@ -107,7 +94,6 @@ export function ComposerEditor({
   /** What a screen reader hears while the field is empty; the visible one is drawn beside it. */
   placeholder: string;
   autofocus: boolean;
-  readOnly: boolean;
   /** The one the thread gives the focus to. */
   inThread?: boolean;
   onEnter: () => void;
@@ -134,7 +120,7 @@ export function ComposerEditor({
       className={cn(COMPOSER_INPUT_CLASS, "[&_.aui-lexical-placeholder]:hidden")}
     >
       <KeepPlace />
-      <KeysPlugin onEnter={onEnter} autofocus={autofocus} readOnly={readOnly} />
+      <KeysPlugin onEnter={onEnter} autofocus={autofocus} />
       {inThread && <RefocusPlugin />}
     </LexicalComposerInput>
   );

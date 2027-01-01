@@ -6,14 +6,7 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import {
-  act,
-  Activity,
-  StrictMode,
-  type ComponentProps,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { act, StrictMode, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { SendHorizontalIcon } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent } from "../src/components/dropdown-menu.tsx";
@@ -64,7 +57,6 @@ const GIVEN = {
   studio: {
     draftKey: "launch:comparator:sales",
     recipient: "comparator",
-    version: "1.0.0",
     places: [MESSAGE],
     space: SALES,
     needs: "message",
@@ -73,7 +65,6 @@ const GIVEN = {
   runs: {
     draftKey: "exchange:run_1",
     recipient: "comparator",
-    version: "1.0.0",
     after: "run_1",
     places: [MESSAGE, CONTRACT, STATEMENTS],
     space: SALES,
@@ -82,7 +73,6 @@ const GIVEN = {
   agent: {
     draftKey: "new",
     recipient: "comparator",
-    version: "1.0.0",
     after: null,
     places: [MESSAGE, CONTRACT, STATEMENTS],
     space: SALES,
@@ -101,17 +91,11 @@ const THREADS: Surface[] = ["runs", "agent"];
 const ADDRESSED: Surface[] = ["agent", "assistant"];
 
 /** An editor that keeps no text of its own, as the assistant's: it has nothing but these. */
-function Editor({
-  read,
-  write,
-  submit,
-  leaving,
-}: Pick<Composer, "read" | "write" | "submit" | "leaving">) {
+function Editor({ read, write, submit }: Pick<Composer, "read" | "write" | "submit">) {
   return (
     <div
       role="textbox"
       aria-label="Message Appstrate…"
-      aria-readonly={leaving}
       contentEditable
       suppressContentEditableWarning
       onKeyDown={(event) => {
@@ -257,12 +241,10 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     return DRAWN[surface](composer, slots);
   }
   const given: Given = { ...GIVEN[surface], ...over };
-  const show = (now: Partial<Given> = {}, slots = box, mode?: "hidden") =>
+  const show = (now: Partial<Given> = {}, slots = box) =>
     draw(
       <StrictMode>
-        <Activity mode={mode}>
-          <Host given={{ ...given, ...now }} slots={slots} />
-        </Activity>
+        <Host given={{ ...given, ...now }} slots={slots} />
       </StrictMode>,
     );
   await show();
@@ -343,10 +325,7 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     submit: () => press(actionOf(surface)),
     /** Whether a press would send. */
     ready: () => !isOff(actionOf(surface)),
-    readOnly: () => {
-      const props = propsOf(field()) as { readOnly?: boolean; "aria-readonly"?: boolean };
-      return props.readOnly ?? props["aria-readonly"];
-    },
+    readOnly: () => (propsOf(field()) as { readOnly?: boolean }).readOnly,
     /** What was given the focus since the last time: the field, or something else. */
     focused: () => focused().map((node) => (node === field() ? "field" : nameOf(node))),
     key: (key: string, native: object = {}) => fire(field(), "onKeyDown", { key, ...native }),
@@ -495,8 +474,9 @@ describe("a file keeps the message", () => {
     const box = await open(surface);
     await box.write("Relis");
     await box.attach(IN_MESSAGE, file("a.pdf"));
+    await box.key("Enter");
     await box.refuse(0, "storage_limit_exceeded");
-    expect(box.chips()).toEqual(["a.pdf1 oa.pdf. upload.storageLimit"]);
+    expect([box.text(), box.chips()]).toEqual(["Relis", ["a.pdf1 oa.pdf. upload.storageLimit"]]);
     expect(box.says()).toEqual(["composer.files.retry 1"]);
     expect(box.ready()).toBe(false);
     await box.press("common:btn.retry");
@@ -505,8 +485,10 @@ describe("a file keeps the message", () => {
     expect(box.chips()).toEqual(["a.pdf1 oa.pdf. upload.failed"]);
     await box.press("common:btn.retry");
     await box.land(2);
+    expect(box.sent).toEqual([]);
     await box.submit();
-    expect(box.sent[0]!.message.files).toEqual([uploaded(2, "a.pdf")]);
+    const message = { text: "Relis", files: [uploaded(2, "a.pdf")] };
+    expect(box.sent).toEqual([{ message, fields: {} }]);
   });
 
   it.each(THREADS)("of another type, or one too many, its limit said: %s", async (surface) => {
@@ -589,99 +571,71 @@ describe("a file keeps the message", () => {
   });
 });
 
-describe("pressed while a file goes up", () => {
-  it.each(ALL)("it leaves by itself, once: %s", async (surface) => {
+describe("while a file goes up", () => {
+  it.each(ALL)("the message may change, not leave, then waits for a press: %s", async (surface) => {
     const box = await open(surface);
-    await box.write("Relis");
     await box.attach(IN_MESSAGE, file("a.pdf"), file("b.pdf"));
     expect(box.chips()[0]).toBe("settings:file.uploadinga.pdf1 o");
-    expect(box.says()).toEqual([""]);
-    await box.submit();
-    expect(box.says()).toEqual(["composer.files.wait 2"]);
-    expect([box.readOnly(), box.isOff("composer.attach")]).toEqual([true, true]);
-    await box.land(0);
-    expect(box.sent).toEqual([]);
-    await box.land(1);
-    const message = { text: "Relis", files: [uploaded(0, "a.pdf"), uploaded(1, "b.pdf")] };
-    expect(box.sent).toEqual([{ message, fields: {} }]);
-    // React runs the effects of a page again when it is shown again.
-    await box.show({}, {}, "hidden");
-    await box.show();
-    expect(box.sent).toHaveLength(1);
-  });
-
-  it.each(ALL)("it stays when the file is removed, or fails: %s", async (surface) => {
-    const box = await open(surface);
+    expect(box.readOnly()).toBeFalsy();
     await box.write("Relis");
-    await box.attach(IN_MESSAGE, file("a.pdf"), file("b.pdf"));
-    await box.submit();
     await box.press("composer.removeFile a.pdf");
-    expect(box.readOnly()).toBe(false);
-    await box.land(1);
-    expect(box.sent).toEqual([]);
-
     await box.attach(IN_MESSAGE, file("c.pdf"));
-    await box.submit();
-    await box.refuse(2);
-    expect(box.readOnly()).toBe(false);
-    await box.press("common:btn.retry");
-    await box.land(3);
+    expect(box.says()).toEqual(["composer.files.wait 2"]);
+    expect(box.ready()).toBe(false);
+    await box.key("Enter");
+    await box.land(1);
+    expect([box.says(), box.ready()]).toEqual([["composer.files.wait 1"], false]);
+    await box.land(2);
+    expect([box.says(), box.ready()]).toEqual([[""], true]);
     expect(box.sent).toEqual([]);
     await box.submit();
-    expect(box.sent).toHaveLength(1);
+    const message = { text: "Relis", files: [uploaded(1, "b.pdf"), uploaded(2, "c.pdf")] };
+    expect(box.sent).toEqual([{ message, fields: {} }]);
   });
 
-  it.each<[string, Partial<Given>]>([
-    ["recipient", { recipient: "other" }],
-    ["run to follow", { after: "run_2" }],
-  ])("it stays when the %s changes, even back to the first", async (_, over) => {
+  it.each<[string, (box: Awaited<ReturnType<typeof open>>) => Promise<unknown>]>([
+    ["another text", (box) => box.write("Relis tout")],
+    ["a file more", (box) => box.attach(IN_MESSAGE, file("b.pdf"))],
+    ["a file less", (box) => box.press("composer.removeFile")],
+    ["another recipient", (box) => box.show({ recipient: "other" })],
+    ["another run to follow", (box) => box.show({ after: "run_2" })],
+    [
+      "another space",
+      async (box) => {
+        await box.show({ space: ACCOUNTS });
+        await box.press("composer.addHere");
+      },
+    ],
+    [
+      "another conversation",
+      async (box) => {
+        await box.show({ draftKey: "other" });
+        await box.write("Bonjour");
+      },
+    ],
+  ])("a press sends nothing later, with %s or back to the first", async (_, change) => {
     const box = await open("agent");
     await box.write("Relis");
     await box.attach(IN_MESSAGE, file("a.pdf"));
-    await box.submit();
-    await box.show(over);
+    await box.key("Enter");
+    await change(box);
+    for (const at of box.uploads().keys()) await box.land(at);
+    expect([box.ready(), box.sent]).toEqual([true, []]);
     await box.show();
-    await box.land(0);
-    expect(box.sent).toEqual([]);
-    expect(box.ready()).toBe(true);
+    expect([box.ready(), box.sent]).toEqual([true, []]);
   });
 
-  it.each(THREADS)("it stays for another version, its files in place: %s", async (surface) => {
+  it.each(THREADS)("another version leaves it in its field: %s", async (surface) => {
     const box = await open(surface);
-    await box.write("Relis");
     await box.attach("Contrat", file("a.pdf"));
-    await box.submit();
-    await box.show({ version: "2.0.0" });
-    expect(box.readOnly()).toBe(false);
+    await box.key("Enter");
+    await box.show({ places: [MESSAGE, { ...CONTRACT, required: true }] });
     await box.land(0);
     expect(box.sent).toEqual([]);
-    expect([box.text(), box.chips()]).toEqual(["Relis", ["a.pdf1 o"]]);
     expect(box.by("role", "group").map(nameOf)).toEqual(["Contrat"]);
     await box.submit();
-    const message = { text: "Relis", files: [] };
+    const message = { text: "", files: [] };
     expect(box.sent).toEqual([{ message, fields: { contract: ["upload://0"] } }]);
-  });
-
-  it("it stays when the space changes, though its files go up in both", async () => {
-    const box = await open("agent");
-    await box.write("Relis");
-    await box.attach(IN_MESSAGE, file("a.pdf"));
-    await box.show({ space: ACCOUNTS });
-    await box.press("composer.addHere");
-    await box.submit();
-    await box.show();
-    for (const at of [0, 1]) await box.land(at);
-    expect(box.sent).toEqual([]);
-  });
-
-  it("it stays when more is put in it", async () => {
-    const box = await open("assistant");
-    await box.write("Relis");
-    await box.attach(IN_MESSAGE, file("a.pdf"));
-    await box.submit();
-    await act(async () => box.drafts.put(box.draftKey, { text: "Et ceci" }));
-    await box.land(0);
-    expect(box.sent).toEqual([]);
   });
 });
 
@@ -903,7 +857,7 @@ describe("for another recipient", () => {
     await box.attach(IN_MESSAGE, file("a.pdf"), file("b.pdf"));
     await box.land(0);
     await box.show({ recipient: "other", places: [MESSAGE] });
-    expect(box.says()).toEqual([""]);
+    expect(box.says()).toEqual(["composer.files.wait 1"]);
     await box.land(1);
     await box.submit();
     const files = [uploaded(0, "a.pdf"), uploaded(1, "b.pdf")];
@@ -1100,6 +1054,7 @@ describe("the keyboard", () => {
     await box.drop(file("a.pdf"), file("b.pdf"));
     await box.press("composer.removeFile a.pdf");
     expect(box.focused()).toEqual(["field"]);
+    await box.land(1);
     await box.submit();
     // A dialog's own action is not the box's.
     expect(box.focused()).toEqual(surface === "studio" ? [] : ["field"]);
@@ -1179,7 +1134,6 @@ describe("what the box says", () => {
     await box.press("common:btn.retry");
     expect(box.says()).toEqual(["composer.missing Période"]);
     await box.show({ parameters: FILLED });
-    await box.submit();
     expect(box.says()).toEqual(["composer.files.wait 2"]);
   });
 

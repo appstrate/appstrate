@@ -29,7 +29,6 @@ export function LaunchForm({
   onClose,
   agentName,
   packageId,
-  version,
   spaceId,
   draftKey,
   takes,
@@ -45,8 +44,6 @@ export function LaunchForm({
   onClose: () => void;
   agentName: string;
   packageId: string;
-  /** Of the agent, an opaque id: a press held for one never launches another. */
-  version: string | undefined;
   /** Where it launches, and where its files go up. */
   spaceId: string;
   draftKey: string;
@@ -74,7 +71,6 @@ export function LaunchForm({
     spaceId,
     draftKey: takes ? draftKey : NO_DRAFT,
     recipient: packageId,
-    version,
     places: filePlaces({ message: takes, parameters: null }),
     needs: takes && needed ? "message" : "nothing",
     // A field shows its own uploads.
@@ -93,7 +89,6 @@ export function LaunchForm({
         composer.submit();
       }}
       isPending={isPending}
-      isWaiting={composer.waiting}
       submitLabel={t("input.run")}
       submitDisabled={!composer.sendable}
       // Its fields say what is wrong with them, whichever key or button launches.
@@ -115,8 +110,7 @@ export function LaunchForm({
         {...parameters}
         ref={form}
         onUploads={countUpload}
-        // What leaves by itself is what was there at the press.
-        disabled={composer.leaving}
+        disabled={isPending}
         autoFocus={autoFocus && !takes && shouldAutofocusComposer()}
       />
       {children}

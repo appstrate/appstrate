@@ -45,7 +45,7 @@ type Field =
       field?: undefined;
     }
   | {
-      /** In place of the `Textarea`, over the same `composer`: read-only while it is `leaving`. */
+      /** In place of the `Textarea`, over the same `composer`. */
       field: ReactNode;
       label?: undefined;
       placeholder?: undefined;
@@ -99,7 +99,7 @@ export function ComposerBox({
     autoFocus?: boolean | "if-free";
     "data-testid"?: string;
   }) {
-  const { leaving, moved, submit, says } = composer;
+  const { sending, moved, submit, says } = composer;
   const cell = useRef<HTMLDivElement>(null);
   const saysId = useId();
   const { over, area } = useFileDrop(composer.attach);
@@ -166,7 +166,7 @@ export function ComposerBox({
               aria-label={label}
               placeholder={placeholder ?? label}
               value={composer.text}
-              readOnly={leaving}
+              readOnly={sending}
               enterKeyHint="send"
               className={cn(
                 "field-sizing-content max-h-40 resize-none border-0 bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0",
@@ -207,9 +207,9 @@ export function ComposerBox({
               variant={action.variant}
               size={action.icon ? "icon-sm" : "sm"}
               // Never `disabled` while it is under way: that drops the focus.
-              disabled={!composer.sendable && !leaving}
-              aria-disabled={leaving || undefined}
-              aria-busy={leaving || undefined}
+              disabled={!composer.sendable && !sending}
+              aria-disabled={sending || undefined}
+              aria-busy={sending || undefined}
               aria-label={action.icon ? action.label : undefined}
               aria-describedby={says ? saysId : undefined}
               className={cn(
@@ -222,7 +222,7 @@ export function ComposerBox({
                   giveFocusBack();
               }}
             >
-              {leaving ? <Spinner /> : action.icon}
+              {sending ? <Spinner /> : action.icon}
               {!action.icon && action.label}
             </Button>
           )}

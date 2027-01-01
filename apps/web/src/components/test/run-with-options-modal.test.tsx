@@ -26,6 +26,8 @@ const { drafts, uploads } = await import("../../stores/composer-drafts.ts");
 const { AgentActions } = await import("../package-detail/agent-actions.tsx");
 const { PackageActionsMenu } = await import("../package-detail/package-actions-menu.tsx");
 const { AgentVersionField } = await import("../package-version-select.tsx");
+const { RunOverridesPanel } = await import("../run-overrides-panel.tsx");
+const { DependencyOverridesSection } = await import("../dependency-overrides-section.tsx");
 // Loaded here: the first test that draws a form would wait for it.
 await import("@appstrate/ui/schema-form");
 
@@ -176,19 +178,35 @@ describe("« Lancer avec options… »", () => {
     expect(form.launches()).toBe(true);
   });
 
-  it("asks for another press once a version is published while a file goes up", async () => {
+  it.each<[string, (form: Awaited<ReturnType<typeof opened>>) => Promise<unknown>, object]>([
+    ["a version is published", (form) => form.publish("2.0.0"), {}],
+    [
+      "its model and a skill's version change",
+      async (form) => {
+        const [panel] = form.propsOf(RunOverridesPanel);
+        const [skills] = form.propsOf(DependencyOverridesSection);
+        await act(async () => {
+          panel!.onChange({ ...panel!.value, model_id_override: "autre-modele" });
+          skills!.onChange({ "@acme/methode": "1.0.0" });
+        });
+      },
+      { modelId: "autre-modele", dependency_overrides: { "@acme/methode": "1.0.0" } },
+    ],
+  ])("launches nothing by a press while a file goes up, then %s", async (_, change, chosen) => {
     const form = await opened({ published: TAKES });
     const upload = Promise.withResolvers<Response>();
     spyOn(globalThis, "fetch").mockReturnValueOnce(upload.promise);
     await form.attach(note);
+    await form.settle();
+    expect(form.launches()).toBe(false);
     await form.submit();
-    await form.publish("2.0.0");
+    await change(form);
     upload.resolve(new Response());
     await form.settle();
     expect(form.sent).toEqual([]);
     await form.submit();
     const message = { files: ["upload://note.pdf"] };
-    expect(form.sent).toEqual([{ version: "published", body: { message } }]);
+    expect(form.sent).toEqual([{ version: "published", body: { message, ...chosen } }]);
   });
 
   it("finds there what was written in « Lancer », and the other way round", async () => {

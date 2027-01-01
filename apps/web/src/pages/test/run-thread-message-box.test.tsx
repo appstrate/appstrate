@@ -527,7 +527,6 @@ describe("while a question waits for its reader", () => {
 });
 
 describe("what the box holds", () => {
-  const MOVED = "La conversation a changé pendant que vous écriviez.";
   const FULL = input({ periode: { ...PERIOD, default: "T1" }, releve: STATEMENT });
   const write = async (page: Page) => {
     await page.type("Et là ?", text(page));
@@ -625,15 +624,22 @@ describe("what the box holds", () => {
     expect(files(page)).toEqual(["mars.csv"]);
   });
 
-  it.each<[string, (page: Awaited<ReturnType<typeof opened>>) => Promise<unknown>, string]>([
-    ["a file alone", (page) => pick(page, "Relevé CSV", file("mars.csv", "text/csv")), MOVED],
+  type Opened = Awaited<ReturnType<typeof opened>>;
+  it.each<[string, (page: Opened) => Promise<unknown>, string, string]>([
+    [
+      "a file alone",
+      (page) => pick(page, "Relevé CSV", file("mars.csv", "text/csv")),
+      "Envoyer après le run #4",
+      "La conversation a changé pendant que vous écriviez.",
+    ],
     [
       "a file still going up",
       (page) => {
         page.held["mars.csv"] = new Promise(() => {});
         return pick(page, "Relevé CSV", file("mars.csv", "text/csv"));
       },
-      MOVED,
+      "Envoyer après le run #4",
+      "Un fichier est en cours de téléversement.",
     ],
     [
       // No message yet: it goes with the one written after.
@@ -641,9 +647,10 @@ describe("what the box holds", () => {
       async (page) => {
         await set(page, { periode: "T2" });
       },
+      "Envoyer",
       "À remplir : Message.",
     ],
-  ])("%s keeps to the run it was prepared for, else says so", async (_what, prepare, said) => {
+  ])("%s keeps to the run it was prepared for, else says so", async (_, prepare, action, said) => {
     const runs = [message(1, null), message(2, 1), message(3, 2)];
     const page = await opened(FULL, { runs, at: "run_1" });
     await prepare(page);
@@ -654,7 +661,7 @@ describe("what the box holds", () => {
     // The run it was to follow takes no more message.
     await page.moves(() => Object.assign(runs[2]!, { can_message: false }));
     expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 4"]);
-    expect(buttons(page).slice(-1)[0]).toBe(said === MOVED ? "Envoyer après le run #4" : "Envoyer");
+    expect(buttons(page).slice(-1)[0]).toBe(action);
     expect(says(page)).toBe(said);
   });
 

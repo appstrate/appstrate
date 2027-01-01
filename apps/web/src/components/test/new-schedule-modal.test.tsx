@@ -31,7 +31,6 @@ await i18nModule.default.changeLanguage("fr");
 const t = (key: string) => i18nModule.default.t(`agents:${key}`);
 
 const DEPS = {
-  version: "1.0.0",
   inputWrapper: {
     schema: { type: "object", properties: {} },
     values: {},

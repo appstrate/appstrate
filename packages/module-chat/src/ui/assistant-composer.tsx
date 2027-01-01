@@ -110,7 +110,6 @@ export function AssistantComposer({
                   placeholder={placeholder}
                   autofocus={autofocus}
                   inThread={inThread}
-                  readOnly={composer.leaving}
                   onEnter={composer.submit}
                 />
               </>
