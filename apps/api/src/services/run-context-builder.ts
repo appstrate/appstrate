@@ -98,7 +98,7 @@ export async function buildRunContext(params: {
   orgId: string;
   spaceId: string;
   actor: Actor | null;
-  input?: Record<string, unknown>;
+  input: Record<string, unknown>;
   files?: FileReference[];
   /** The files of the conversation it continues that it goes without. */
   leftOutFiles?: readonly LeftOutFile[];
@@ -329,7 +329,7 @@ export async function buildRunContext(params: {
   // Step 4: assemble AFPS execution context + platform plan
   const context: ExecutionContext = {
     runId,
-    input: input ?? {},
+    input,
     // No memories enter the prompt; archive memories load via the
     // `recall_memory` tool on demand.
     memories: [],

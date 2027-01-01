@@ -601,11 +601,11 @@ export function createRunsRouter() {
   );
 
   // POST /api/runs/inline/validate — dry-run validator for inline manifests.
-  // Runs the full preflight (manifest + input + agent readiness)
-  // WITHOUT inserting a shadow package or firing a pipeline. Lets developers
-  // iterate on a manifest without creating phantom runs or burning credits.
-  // Shares 100% of its validation with POST /api/runs/inline via
-  // runInlinePreflight().
+  // Runs the preflight of POST /api/runs/inline and judges the request too
+  // (parameters, then message), every problem told at once, WITHOUT inserting
+  // a shadow package or firing a pipeline. Lets developers iterate on a
+  // manifest without creating phantom runs or burning credits. What only a
+  // launch reads, such as the files it names, is not judged here.
   //
   // Same rate_per_min cap as /runs/inline, in a bucket of its own.
   router.post(

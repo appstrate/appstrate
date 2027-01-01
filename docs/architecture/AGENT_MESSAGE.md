@@ -67,8 +67,11 @@ request or an answer: the agent is given back the files of the runs before it. `
 (`@appstrate/core/input-resolution`) is that judgement for the API, the tools of the chat and the web
 app, and for the CLI by `missingFileFields`; each caller says whether the launch continues a run.
 Refused with `validation_failed` on `input.<field>`, or with `agent_requires_parameters` when a message
-is sent and nobody can give the file. For a saved agent executed elsewhere (`POST /api/runs/remote`),
-the first is `invalid_input`, and its text names the field.
+is sent and nobody can give the file.
+
+**The API judges a request by one function, in one order at every door**: the message, then the
+parameters, every error of theirs told (`judgeRequest`, `services/request-resolution.ts`). A launch asks
+it once its agent is ready. The dry run of an inline run launches nothing, and tells all it finds.
 
 A schedule is judged as the new request of its next run (`resolveScheduledRequest`,
 `services/scheduler.ts`): when its message, its input or its version is written, when it is turned back

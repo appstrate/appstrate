@@ -1144,40 +1144,6 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(run!.dependencyOverrides).toEqual({ "@acme/helper": "draft" });
   });
 
-  it("rejects an appfile:// file input with an explanatory 400", async () => {
-    await seedFileInputAgent(ctx, "3.0.0");
-
-    const res = await post({
-      source: { kind: "registry", packageId: "@acme/briefing", stage: "published", spec: "3.0.0" },
-      spaceId: ctx.defaultSpaceId,
-      input: { file: "appfile://file_abc123" },
-    });
-
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { code?: string; detail?: string; param?: string };
-    expect(body.code).toBe("invalid_request");
-    expect(body.param).toBe("input.file");
-    // The message must explain WHY (remote host) and point at the fix (data:).
-    expect(body.detail).toContain("not supported on remote runs");
-    expect(body.detail).toContain("data:");
-  });
-
-  it("rejects an upload:// file input with an explanatory 400", async () => {
-    await seedFileInputAgent(ctx, "3.0.0");
-
-    const res = await post({
-      source: { kind: "registry", packageId: "@acme/briefing", stage: "published", spec: "3.0.0" },
-      spaceId: ctx.defaultSpaceId,
-      input: { file: "upload://upl_abc123" },
-    });
-
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { code?: string; detail?: string; param?: string };
-    expect(body.code).toBe("invalid_request");
-    expect(body.param).toBe("input.file");
-    expect(body.detail).toContain("not supported on remote runs");
-  });
-
   it("passes the file-input gate for a self-contained data: URI", async () => {
     await seedFileInputAgent(ctx, "3.0.0");
 
@@ -1193,7 +1159,7 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(res.status).toBe(201);
   });
 
-  describe.each(["registry", "inline"])("message (%s source)", (kind) => {
+  describe.each(["registry", "inline"])("the request (%s source)", (kind) => {
     const declaring = (message: object | null, input?: object) => ({
       ...publishedManifest("4.0.0"),
       ...(message && { _meta: { "dev.appstrate/interaction": { message } } }),
@@ -1208,6 +1174,14 @@ describe("POST /api/runs/remote — kind: registry", () => {
       return post({ source, spaceId: ctx.defaultSpaceId, ...body });
     }
     const TOPIC = { properties: { topic: { type: "string" } }, required: ["topic"] };
+
+    /** The refusal of a launch that left neither run nor inline agent behind. */
+    async function refused(manifest: Record<string, unknown>, body: object) {
+      const problem = await expectProblem(await launch(manifest, body), 400);
+      expect(await db.select().from(runs)).toEqual([]);
+      expect(await db.select().from(packages).where(eq(packages.ephemeral, true))).toEqual([]);
+      return problem;
+    }
 
     it.each([
       ["a text, to the letter", { text: " Résume le document \n" }],
@@ -1228,8 +1202,15 @@ describe("POST /api/runs/remote — kind: registry", () => {
     it.each([{ text: " \n" }, {}])("takes %j for no message", async (message) => {
       expect((await launch(declaring(null), { message })).status).toBe(201);
       expect(await db.select().from(runs)).toMatchObject([
-        { message: null, messageAuthored: null },
+        { message: null, messageAuthored: null, input: null },
       ]);
+    });
+
+    it("records the author's default of a parameter that is not sent", async () => {
+      const properties = { tone: { type: "string", default: "formal" } };
+      const manifest = declaring(null, { properties, required: ["tone"] });
+      expect((await launch(manifest, {})).status).toBe(201);
+      expect(await db.select().from(runs)).toMatchObject([{ input: { tone: "formal" } }]);
     });
 
     it.each<[string, object | null, object, string, string | undefined]>([
@@ -1244,15 +1225,37 @@ describe("POST /api/runs/remote — kind: registry", () => {
         "262144",
       ],
     ])("answers %s, and leaves nothing behind", async (code, message, body, param, detail) => {
-      const res = await launch(declaring(message, { properties: TOPIC.properties }), body);
-      expect(await expectProblem(res, 400)).toMatchObject({
+      const manifest = declaring(message, { properties: TOPIC.properties });
+      expect(await refused(manifest, body)).toMatchObject({
         code,
         param,
         detail: expect.stringContaining(detail ?? ""),
       });
-      expect(await db.select().from(runs)).toEqual([]);
-      expect(await db.select().from(packages).where(eq(packages.ephemeral, true))).toEqual([]);
     });
+
+    it("tells every error of the parameters, and leaves nothing behind", async () => {
+      const properties = { ...TOPIC.properties, limit: { type: "integer" } };
+      const manifest = declaring(null, { ...TOPIC, properties });
+      expect(await refused(manifest, { input: { limit: "many" } })).toMatchObject({
+        code: "validation_failed",
+        errors: [
+          { field: "input.topic", code: "invalid_input" },
+          { field: "input.limit", code: "invalid_input" },
+        ],
+      });
+    });
+
+    it.each(["appfile://file_abc123", "upload://upl_abc123"])(
+      "refuses %s, which would never reach the caller's host, and says how to send it",
+      async (file) => {
+        const manifest = declaring(null, fileInputManifest().input.schema);
+        expect(await refused(manifest, { input: { file } })).toMatchObject({
+          code: "invalid_request",
+          param: "input.file",
+          detail: expect.stringMatching(/not supported on remote runs.* as a 'data:/),
+        });
+      },
+    );
 
     it("refuses its files, which would never reach the caller's host", async () => {
       const res = await launch(declaring({ attachments: true }), {
@@ -1335,41 +1338,10 @@ describe("POST /api/runs/remote — kind: registry", () => {
     expect(await db.select({ id: runs.id }).from(runs)).toHaveLength(0);
   });
 
-  it("carries an author default into the run the inline shape creates", async () => {
-    // Regression: the inline preflight used to validate the RESOLVED input
-    // and return the RAW body, so a required field satisfied only by a schema
-    // `default` passed the gate and reached the runner absent. Assert on what
-    // the run actually stores, not on the validation verdict — the whole
-    // defect is that the two disagreed.
-    const res = await post({
-      source: {
-        kind: "inline",
-        manifest: {
-          ...publishedManifest("0.0.1"),
-          input: {
-            schema: {
-              type: "object",
-              required: ["tone"],
-              properties: { tone: { type: "string", default: "formal" } },
-            },
-          },
-        },
-        prompt: PROMPT,
-      },
-      spaceId: ctx.defaultSpaceId,
-      input: {},
-    });
-
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as { id: string };
-    const [run] = await db.select().from(runs).where(eq(runs.id, body.id)).limit(1);
-    expect(run!.input).toEqual({ tone: "formal" });
-  });
-
   // ─── Locked input fields on the remote registry launch ───
   //
   // `POST /api/runs/remote` does not go through `launchRun`: it passes the
-  // settings in force into `resolveParameters` itself (`routes/runs-remote.ts`).
+  // settings in force into `judgeRequest` itself (`routes/runs-remote.ts`).
   // Nothing else in this suite touches locks — delete the `settings` argument
   // and the file still compiles, every other case here still passes, and a CLI
   // or GitHub-Action runner silently overrides a field an admin pinned for the

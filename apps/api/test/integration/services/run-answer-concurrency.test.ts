@@ -76,7 +76,7 @@ describeRequiresPostgres("a run that asked, settled by two at once", () => {
         id: `run_${crypto.randomUUID()}`,
         packageId: agent,
         actor: person(),
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
         versionRef: "draft",

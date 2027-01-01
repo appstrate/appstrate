@@ -5,6 +5,7 @@
 import { asJSONSchemaObject, authorDefaults, type JSONSchemaObject } from "@appstrate/core/form";
 import { missingRequiredFields } from "@appstrate/core/input-resolution";
 import { ApiError, validationFailed } from "../lib/errors.ts";
+import { inputFieldErrors } from "../lib/field-errors.ts";
 import { validateAgainstSchema, validateInput } from "./schema.ts";
 
 /**
@@ -21,16 +22,7 @@ export function storedInputValues(
   const declared = new Set(Object.keys(schema.properties ?? {}));
   const kept = Object.fromEntries(Object.entries(values).filter(([key]) => declared.has(key)));
   const validation = validateAgainstSchema(kept, { ...schema, required: [] });
-  if (!validation.valid) {
-    throw validationFailed(
-      validation.errors.map((e) => ({
-        field: e.field ? `values.${e.field}` : "values",
-        code: "invalid_input",
-        title: "Invalid Input",
-        message: e.message,
-      })),
-    );
-  }
+  if (!validation.valid) throw validationFailed(inputFieldErrors("values", validation.errors));
   return kept;
 }
 

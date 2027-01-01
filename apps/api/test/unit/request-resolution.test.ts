@@ -2,7 +2,8 @@
 
 /**
  * Unit tests for the one resolution of a launch's parameters: the order of the layers, the locks, a
- * replay, which fields the caller gave, and schema errors given back rather than thrown.
+ * replay, which fields the caller gave, and schema errors given back rather than thrown. Then for the
+ * one judgement of a request, which every door that launches asks.
  *
  * The merge itself (absent-vs-null, the injected refusal) is covered in
  * `packages/core/test/input-resolution.test.ts`.
@@ -10,7 +11,9 @@
 
 import { describe, it, expect } from "bun:test";
 import type { JSONSchema7, JSONSchemaObject } from "@appstrate/core/form";
-import { resolveParameters } from "../../src/services/request-resolution.ts";
+import type { ApiError } from "../../src/lib/errors.ts";
+import { judgeRequest, resolveParameters } from "../../src/services/request-resolution.ts";
+import { requestedAgent } from "../helpers/requested-agent.ts";
 
 const SCHEMA: JSONSchemaObject = {
   type: "object",
@@ -39,15 +42,17 @@ function resolved(asked: Asked) {
   return parameters;
 }
 
-/** What `asked` throws. */
-function refusal(asked: Asked): unknown {
+/** What `call` throws. */
+function thrown(call: () => unknown): unknown {
   try {
-    judged(asked);
+    call();
   } catch (err) {
     return err;
   }
   throw new Error("nothing was thrown");
 }
+
+const refusal = (asked: Asked) => thrown(() => judged(asked));
 
 describe("resolveParameters — three-layer precedence", () => {
   it("applies author < editor < overlay, last one wins", () => {
@@ -275,4 +280,52 @@ describe("resolveParameters — the fields the caller gave", () => {
     });
     expect(authoredFields).toEqual(["tone", "subject"]);
   });
+});
+
+describe("judgeRequest", () => {
+  const { agent } = requestedAgent(REQUIRES_SUBJECT);
+  const _meta = { "dev.appstrate/interaction": { message: { required: true } } };
+  const requested = { agent: { ...agent, manifest: { ...agent.manifest, _meta } } };
+  const said = { message: { text: "Hello" }, newRequest: true, continuesRun: false };
+
+  it("judges the message first, then the parameters, every error of theirs told", () => {
+    const input = { limit: "many" };
+    const unsaid = { ...said, message: { text: " " }, input };
+    expect(thrown(() => judgeRequest(requested, unsaid))).toMatchObject({
+      code: "message_required",
+    });
+
+    const refused = thrown(() => judgeRequest(requested, { ...said, input })) as ApiError;
+    expect(refused).toMatchObject({ status: 400, code: "validation_failed" });
+    expect(refused.fieldErrors?.map(({ field, code }) => [field, code]).sort()).toEqual([
+      ["input.limit", "invalid_input"],
+      ["input.subject", "invalid_input"],
+    ]);
+  });
+
+  it("gives the parameters in force, and which of them the caller gave", () => {
+    const settings = { values: { folder: "archive" }, locked: [] };
+    const asked = { ...said, input: { subject: "hello" } };
+    expect(judgeRequest({ ...requested, settings }, asked)).toEqual({
+      input: { tone: "neutral", folder: "archive", limit: 10, subject: "hello" },
+      authoredFields: ["subject"],
+    });
+  });
+
+  it("gives an answer none, whatever the agent requires or defaults", () => {
+    const answers = { ...said, newRequest: false, continuesRun: true };
+    expect(judgeRequest(requested, answers)).toEqual({ input: {}, authoredFields: [] });
+  });
+
+  it.each(["input", "schedule input"] as const)(
+    "names the %s a locked field is sent in",
+    (origin) => {
+      const settings = { values: {}, locked: ["folder"] };
+      const asked = { ...said, input: { folder: "sent" }, origin };
+      expect(thrown(() => judgeRequest({ ...requested, settings }, asked))).toMatchObject({
+        code: "locked_input_field",
+        message: expect.stringContaining(`remove it from the ${origin}.`),
+      });
+    },
+  );
 });

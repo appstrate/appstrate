@@ -15,13 +15,7 @@ import type { ScheduleWireDto } from "@appstrate/shared-types";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor, actorFromIds, type Actor } from "../lib/actor.ts";
 import { computeNextRun, isValidCron } from "../lib/cron.ts";
-import {
-  ApiError,
-  invalidRequest,
-  notFound,
-  validationFailed,
-  type ResolutionFieldError,
-} from "../lib/errors.ts";
+import { ApiError, invalidRequest, notFound, type ResolutionFieldError } from "../lib/errors.ts";
 import {
   assertConnectionOverridesAllowed,
   assertDependencyOverrideKeysDeclared,
@@ -50,7 +44,6 @@ import {
 import { getOrgMember } from "./organizations.ts";
 import { getPackage } from "./package-catalog.ts";
 import { getPackageSettingsInForce, type PackageSettingsInForce } from "./package-settings.ts";
-import { inputFieldErrors } from "./request-resolution.ts";
 import {
   assertScheduleConnectionsChosen,
   withScheduleFallback,
@@ -125,24 +118,6 @@ function assertNoFileField({ manifest }: LoadedPackage): void {
   if (schemaHasFileFields(inputSchema ? asJSONSchemaObject(inputSchema) : undefined)) {
     throw invalidRequest("Cannot schedule agents with file inputs");
   }
-}
-
-/**
- * Validates a schedule's stored message and input against the manifest its fires replay, never the
- * editor's working copy: a disagreement accepted here fails at every tick. Who may choose the draft
- * is judged by the caller, at the write: a fire has no request to judge it from.
- */
-function assertScheduleTargetValid(args: {
-  /** The agent at the version every fire replays ({@link scheduledDefinition}). */
-  definition: LoadedPackage;
-  packageSettings: PackageSettingsInForce;
-  message: ScheduleWireDto["message"];
-  input: Record<string, unknown> | null;
-}): void {
-  // The editor's stored values sit under the schedule's own, so a required field they answer is not
-  // demanded again; a schedule value naming a locked field is refused (400 `locked_input_field`).
-  const { errors } = resolveScheduledRequest(args.definition, args.packageSettings, args);
-  if (errors) throw validationFailed(inputFieldErrors(errors));
 }
 
 /** The agent definition a schedule on `packageId` fires: `versionOverride` resolved as each tick does. */
@@ -340,12 +315,7 @@ export async function prepareScheduleCreate(
   await assertDraftSelectorAllowed(c, agent.id, data.version_override);
   const effectiveAgent = (await resolveAgentRunVersion(agent, data.version_override)).agent;
   assertNoFileField(effectiveAgent);
-  assertScheduleTargetValid({
-    definition: effectiveAgent,
-    packageSettings,
-    message: data.message ?? null,
-    input: data.input,
-  });
+  resolveScheduledRequest(effectiveAgent, packageSettings, data);
   // Refused here, not at every tick: a key the effective manifest does not declare.
   assertConnectionOverridesAllowed(
     effectiveAgent.manifest as unknown as Record<string, unknown>,
@@ -516,9 +486,7 @@ export async function prepareScheduleUpdate(
   const turnedOn = data.enabled === true && !existing.enabled;
   if (rewritten) assertNoFileField(await firedDefinition());
   if (rewritten || turnedOn) {
-    assertScheduleTargetValid({
-      definition: await firedDefinition(),
-      packageSettings,
+    resolveScheduledRequest(await firedDefinition(), packageSettings, {
       message: data.message === undefined ? existing.message : data.message,
       input: data.input ?? existing.input,
     });

@@ -797,7 +797,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
-  it("replays a run with null input as no input (collapsed to undefined)", async () => {
+  it("replays a run with null input as no input", async () => {
     const ctx = await createTestContext({ orgSlug: "org-rerun-null" });
     const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
     const priorRunId = `run_${crypto.randomUUID()}`;
@@ -810,9 +810,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
       // No file fields required — empty input passes an empty schema.
       { type: "object", properties: {} },
     );
-    // An effectively-empty replayed input collapses to `undefined` so it
-    // persists as SQL NULL, matching a fresh input-less trigger.
-    expect(result.input).toBeUndefined();
+    expect(result.input).toEqual({});
     expect(result.uploadedFiles).toBeUndefined();
   });
 

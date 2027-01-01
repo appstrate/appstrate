@@ -7,8 +7,8 @@
  *   1. Manifest shape (AFPS + inline caps)
  *   1b. Integration tool/scope selections against each integration's PINNED catalog
  *   1c. `connection_overrides` keys against the integrations the manifest declares
- *   2. input against the manifest's own AJV schema, unless the run answers a question and takes none;
- *      in a dry run, the message too, which a launch judges with the rest of its request
+ *   2. In a dry run alone, the request: its parameters, unless the run answers a question and takes
+ *      none, then its message. A launch has its own judged once its agent is ready (`judgeRequest`)
  *   3. Agent readiness (prompt, skills, tools, integrations — a `[]` override on a `required`
  *      integration nothing imposes a set on is judged here, as `required_integration_unbound`)
  *
@@ -39,10 +39,10 @@ import {
   type ResolutionFieldError,
   type ValidationFieldError,
 } from "../lib/errors.ts";
-import { parsePathMessage } from "../lib/field-errors.ts";
+import { inputFieldErrors, parsePathMessage } from "../lib/field-errors.ts";
 import { logger } from "../lib/logger.ts";
 import { messageRefusal } from "./message-refusal.ts";
-import { inputFieldErrors, resolveParameters } from "./request-resolution.ts";
+import { resolveParameters } from "./request-resolution.ts";
 import { continuedTurn, type RunContinuation } from "./run-continuation.ts";
 import { validateInlineManifest } from "./inline-manifest-validation.ts";
 import { validateAgentIntegrationSelections } from "./integration-scope-validation.ts";
@@ -60,7 +60,6 @@ import { connectionOverrideRefusals } from "../lib/launch-schemas.ts";
 export interface InlineRunPreflightResult {
   /** The definition under its shadow package's id, whose row the launch inserts. */
   agent: LoadedPackage;
-  effectiveInput: Record<string, unknown> | null;
   /**
    * Caller's per-integration connection picks (the launch override), read off
    * the body ONCE below and carried here. Nothing else on the inline path feeds
@@ -89,6 +88,7 @@ export async function runInlinePreflight(params: {
   actor: Actor;
   body: InlineRunBody;
   mode?: Mode;
+  /** The run it goes on with: a dry run judges the request by it. */
   continuation?: RunContinuation | undefined;
   /** The transport must authorize caller-selected sources before readiness reads their metadata. */
   authorizeDependencies: (manifest: AgentManifest) => Promise<void>;
@@ -214,48 +214,27 @@ export async function runInlinePreflight(params: {
 
   const launchOverrides = toLaunchOverrides(body.connection_overrides, "run_override");
 
-  // ----- 2. input against manifest schema (AJV) -----
-  // Prompt validation is delegated entirely to agent readiness (stage 3).
-  // Only `input` is validated here, since readiness has no notion of run
-  // input. An inline agent runs on an ephemeral shadow package with no
-  // `space_packages` row, so the only layer below the caller's input
-  // is the manifest's own author defaults.
-  const callerInput =
-    body.input && typeof body.input === "object" && !Array.isArray(body.input)
-      ? (body.input as Record<string, unknown>)
-      : null;
-
-  // With no schema there is nothing to resolve, and an input-less inline run
-  // stays `null` so the runner records "no input" rather than an empty map.
-  let effectiveInput = callerInput;
-
-  const { continuation } = params;
-  const answers = !!continuation && continuedTurn(continuation).status === "input_required";
-  const continuesRun = continuation !== undefined;
-  const inputSchema = manifest?.input?.schema;
-  if (inputSchema && !answers) {
-    const parameters = resolveParameters({
-      inputSchema,
-      overlay: { origin: "input", values: callerInput ?? undefined },
-      continuesRun,
-    });
-    if (parameters.errors) {
-      const entries = inputFieldErrors(parameters.errors);
-      if (mode === "fail-fast") throw validationFailed(entries);
-      push(entries);
-    } else {
-      effectiveInput = parameters.input;
-    }
-  }
-
+  // ----- 2. The request, in a dry run -----
+  // An inline agent runs on an ephemeral shadow package with no `space_packages` row, so the only
+  // layer below the caller's input is the manifest's own author defaults.
   const agent = manifest && buildShadowLoadedPackage(manifest, prompt);
   if (agent && mode === "accumulate") {
     const { message, input } = body;
-    const said = { message, input, newRequest: !answers, continuesRun };
-    const refusal = messageRefusal({ agent }, said);
+    const { continuation } = params;
+    const continuesRun = continuation !== undefined;
+    const newRequest = !continuation || continuedTurn(continuation).status !== "input_required";
+    if (newRequest) {
+      const { errors = [] } = resolveParameters({
+        inputSchema: agent.manifest.input?.schema,
+        overlay: { origin: "input", values: input },
+        continuesRun,
+      });
+      push(inputFieldErrors("input", errors));
+    }
+    const refusal = messageRefusal({ agent }, { message, input, newRequest, continuesRun });
     if (refusal) {
-      const { param = "message", code, title, message } = refusal;
-      push([{ field: param, code, title, message }]);
+      const { param = "message", code, title } = refusal;
+      push([{ field: param, code, title, message: refusal.message }]);
     }
   }
 
@@ -331,7 +310,6 @@ export async function runInlinePreflight(params: {
 
   return {
     agent,
-    effectiveInput,
     launchOverrides,
     manifestCache,
     warnings,

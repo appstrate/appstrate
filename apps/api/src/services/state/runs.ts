@@ -786,7 +786,7 @@ export interface CreateRunParams {
   message?: RecordedMessage | null;
   messageAuthored?: boolean;
   reportedHistory?: readonly ReportedMessage[] | null;
-  input: Record<string, unknown> | null;
+  input: Record<string, unknown>;
   /** The fields of `input` the person gave themselves (`runs.authored_fields`); null = not recorded. */
   authoredFields?: string[] | null;
   contextFiles?: readonly string[] | null;
@@ -1191,7 +1191,8 @@ export async function createRun(scope: SpaceScope, params: CreateRunParams): Pro
       message: params.message ?? null,
       messageAuthored: params.message ? (params.messageAuthored ?? false) : null,
       reportedHistory: params.reportedHistory ? [...params.reportedHistory] : null,
-      input,
+      // `{}` says no more than no input at all: one form for both in the record.
+      input: Object.keys(input).length > 0 ? input : null,
       authoredFields: params.authoredFields ?? null,
       contextFiles: params.contextFiles ? [...params.contextFiles] : null,
       startedAt,

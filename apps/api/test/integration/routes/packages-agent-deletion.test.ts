@@ -214,7 +214,7 @@ describe("DELETE /api/packages/agents/:scope/:name — observability preservatio
         packageId,
         versionRef: "1.0.0",
         actor: null,
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
       });

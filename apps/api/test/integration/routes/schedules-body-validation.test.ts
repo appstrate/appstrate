@@ -638,7 +638,7 @@ describe("schedule writes — `dependency_overrides` draft authority", () => {
  * dependencies, and the row stayed ARMED with a map that can no longer be
  * honoured: `freezeRunSpawnDependencies` raises the same 400 at every tick,
  * forever, with nothing but a failure record to show for it. That is the exact
- * silent-permanent-failure shape `assertScheduleTargetValid` exists to refuse,
+ * silent-permanent-failure shape `prepareScheduleUpdate` exists to refuse,
  * and it has to be refused at the WRITE.
  *
  * The AUTHORITY half is deliberately not exercised here: no value below is

@@ -690,13 +690,11 @@ async function launchComposedChild(
       ...asRecord(scope.manifest),
     },
     prompt: request.prompt,
-    ...(request.input ? { input: request.input } : {}),
     connection_overrides: scope.connectionOverrides,
   };
   const definition = await inlineDefinition(
     {
       body,
-      continuation,
       dependencyOverrides: scope.dependencyOverrides,
       orgId,
       spaceId: place.spaceId,

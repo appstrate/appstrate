@@ -53,7 +53,7 @@ describe("nextRunNumber isolation per space", () => {
         id: "run_aaaabbbbcccc0001",
         packageId: agentId,
         actor,
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
       },
@@ -64,7 +64,7 @@ describe("nextRunNumber isolation per space", () => {
         id: "run_aaaabbbbcccc0002",
         packageId: agentId,
         actor,
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
       },
@@ -94,7 +94,7 @@ describe("nextRunNumber isolation per space", () => {
       id: "run_aaaa000000000001",
       packageId: agentId,
       actor,
-      input: null,
+      input: {},
       modelId: null,
       inferenceRoute: null,
     });
@@ -102,7 +102,7 @@ describe("nextRunNumber isolation per space", () => {
       id: "run_aaaa000000000002",
       packageId: agentId,
       actor,
-      input: null,
+      input: {},
       modelId: null,
       inferenceRoute: null,
     });
@@ -110,7 +110,7 @@ describe("nextRunNumber isolation per space", () => {
       id: "run_bbbb000000000001",
       packageId: agentId,
       actor,
-      input: null,
+      input: {},
       modelId: null,
       inferenceRoute: null,
     });
@@ -118,7 +118,7 @@ describe("nextRunNumber isolation per space", () => {
       id: "run_aaaa000000000003",
       packageId: agentId,
       actor,
-      input: null,
+      input: {},
       modelId: null,
       inferenceRoute: null,
     });
@@ -126,7 +126,7 @@ describe("nextRunNumber isolation per space", () => {
       id: "run_bbbb000000000002",
       packageId: agentId,
       actor,
-      input: null,
+      input: {},
       modelId: null,
       inferenceRoute: null,
     });

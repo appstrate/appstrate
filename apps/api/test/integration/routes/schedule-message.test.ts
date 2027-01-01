@@ -328,6 +328,7 @@ describe("the message of a schedule", () => {
         status: 400,
         code: "locked_input_field",
         param: "input.folder",
+        detail: expect.stringContaining("remove it from the schedule input"),
       });
     });
   });
@@ -388,7 +389,12 @@ describe("the message of a schedule", () => {
 
     it("is none for a run whose schedule holds none", async () => {
       const run = await fired((await scheduled(await seedAgent({ message: {} }))).id);
-      expect(run).toMatchObject({ status: "success", message: null, messageAuthored: null });
+      expect(run).toMatchObject({
+        status: "success",
+        message: null,
+        messageAuthored: null,
+        input: null,
+      });
     });
 
     it("fails the run when the agent has changed under it, and leaves the schedule on", async () => {
@@ -399,7 +405,7 @@ describe("the message of a schedule", () => {
       for (const [name, message, next, error] of [
         ["needing", null, { message: { required: true } }, "needs a message to start"],
         ["silent", HELLO, { properties }, "takes no message"],
-        ["both", HELLO, { message: {}, properties, required }, "required"],
+        ["both", HELLO, { message: {}, properties, required }, "input.customer: "],
         ["locked", HELLO, { message: {}, properties, required }, "requires `customer`, locked"],
         ["reading", null, reading, noFile],
         ["told", HELLO, { message: { attachments: true }, ...reading }, noFile],

@@ -112,7 +112,7 @@ export interface RunPipelineParams {
   messageAuthored?: boolean;
   /** See `LaunchRequest.reportedHistory`. */
   reportedHistory?: readonly ReportedMessage[] | null;
-  input?: Record<string, unknown> | null;
+  input: Record<string, unknown>;
   /** See `ResolvedRequest.authoredFields`. */
   authoredFields?: string[] | null;
   /** See `LaunchRequest.contextFiles`. */
@@ -507,7 +507,7 @@ export async function prepareAndExecuteRun(
         spaceId,
         actor,
         modelCascade,
-        input: input ?? undefined,
+        input,
         files,
         leftOutFiles: params.leftOutFiles,
         modelIds,
@@ -628,7 +628,7 @@ export async function prepareAndExecuteRun(
         message: params.message,
         messageAuthored: params.messageAuthored,
         reportedHistory: params.reportedHistory,
-        input: input ?? null,
+        input,
         authoredFields: params.authoredFields,
         contextFiles: params.contextFiles,
         scheduleId,

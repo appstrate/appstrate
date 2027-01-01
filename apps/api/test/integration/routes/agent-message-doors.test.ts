@@ -200,6 +200,6 @@ describe("the message of a run", () => {
 
   it.each(Object.entries(TEXT_ALONE))("is the same from %s", async (_, launch) => {
     await launch();
-    expect(await lastRun()).toMatchObject({ message: { text: TEXT, files: [] } });
+    expect(await lastRun()).toMatchObject({ message: { text: TEXT, files: [] }, input: null });
   });
 });

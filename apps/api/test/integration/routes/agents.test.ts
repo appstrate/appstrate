@@ -908,6 +908,10 @@ describe("Agents API", () => {
       });
 
       expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        code: "validation_failed",
+        errors: [{ field: "values.count", code: "invalid_input" }],
+      });
     });
 
     // ── Pruning undeclared keys (regression of `mergeWithDefaults`) ────────

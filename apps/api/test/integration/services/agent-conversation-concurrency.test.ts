@@ -68,7 +68,7 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
         id: `run_${crypto.randomUUID()}`,
         packageId: agent,
         actor,
-        input: null,
+        input: {},
         message: { text: "Go on", files: [] },
         messageAuthored: true,
         modelId: null,

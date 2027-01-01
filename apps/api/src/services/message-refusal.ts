@@ -5,9 +5,9 @@
 import {
   AGENT_MESSAGE_MAX_BYTES,
   REPORTED_MESSAGE_WEIGHT,
-  isBlankMessage,
   judgeMessage,
   readAgentMessage,
+  sentMessage,
 } from "@appstrate/core/agent-message";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import { asJSONSchemaObject, isFileField, type JSONSchema7 } from "@appstrate/core/form";
@@ -32,7 +32,7 @@ function openFields(requested: RequestedAgent, kept: (field: JSONSchema7) => boo
   );
 }
 
-interface Said
+export interface Said
   extends
     Partial<Pick<LaunchRequest, "input" | "sendsParameters">>,
     Omit<Parameters<typeof judgeMessage>[0], "declaration"> {
@@ -56,12 +56,12 @@ export function messageRefusal(
       if (!said.newRequest) {
         return presentOrUndefined(input) ? answerTakesNoParameters(requested) : null;
       }
-      return sendsParameters && isBlankMessage(said.message ?? {})
+      return sendsParameters && !sentMessage(said.message)
         ? null
         : parametersRefusal(requested, { continuesRun, sendsParameters });
     case "agent_takes_no_message": {
       // Refused for the history alone: the caller did send the parameters.
-      const onlyHistory = !takesNothing && isBlankMessage(said.message ?? {});
+      const onlyHistory = !takesNothing && !sentMessage(said.message);
       return new ApiError({
         status: 400,
         code: "agent_takes_no_message",

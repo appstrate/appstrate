@@ -11,8 +11,8 @@ import {
 
 // --- AJV runtime validation ---
 //
-// The Ajv2020 instances, their dialect and the compiled-validator cache in
-// front of them all live in `@appstrate/core/schema-validation`, so nothing
+// The Ajv2020 instance, its dialect and the compiled-validator cache in
+// front of it all live in `@appstrate/core/schema-validation`, so nothing
 // here grows a schema registry of its own. `validateAgainstSchema` is
 // re-exported below from the same module, a published core export so
 // out-of-tree consumers apply the same gate. What stays HERE is the three

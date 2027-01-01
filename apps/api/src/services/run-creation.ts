@@ -54,7 +54,7 @@ interface CreateRunInput {
   actor: Actor | null;
   agent: LoadedPackage;
   message?: RecordedMessage | null;
-  input?: Record<string, unknown> | null;
+  input: Record<string, unknown>;
   apiKeyId?: string;
   overrideVersionLabel?: string;
   /**
@@ -250,7 +250,7 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
       packageId: agent.id,
       actor,
       message,
-      input: runInput ?? null,
+      input: runInput,
       apiKeyId,
       agentScope: agentDenorm.scope,
       agentName: agentDenorm.name,

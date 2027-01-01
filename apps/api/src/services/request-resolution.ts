@@ -3,7 +3,7 @@
 /** What a launch asks, resolved: its parameters for any run, all of it for one hosted here. */
 
 import {
-  isBlankMessage,
+  sentMessage,
   type LaunchMessage,
   type RecordedMessage,
   type ReportedMessage,
@@ -25,15 +25,11 @@ import {
 import type { QuestionOutcome } from "@appstrate/core/question";
 import type { SchemaValidationResult } from "@appstrate/core/schema-validation";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
-import {
-  ApiError,
-  invalidRequest,
-  validationFailed,
-  type ValidationFieldError,
-} from "../lib/errors.ts";
+import { ApiError, invalidRequest, validationFailed } from "../lib/errors.ts";
+import { inputFieldErrors } from "../lib/field-errors.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
-import { answerRequired, messageRefusal } from "./message-refusal.ts";
+import { answerRequired, messageRefusal, type Said } from "./message-refusal.ts";
 import type { PackageSettingsInForce } from "./package-settings.ts";
 import type { ReplayedRun } from "./replayed-run.ts";
 import {
@@ -64,15 +60,13 @@ export interface RequestedAgent extends Omit<ParameterLayers, "inputSchema"> {
   agent: Pick<LoadedPackage, "id" | "manifest">;
 }
 
-type SchemaErrors = SchemaValidationResult["errors"];
-
 type ResolvedParameters =
   | {
       input: Record<string, unknown>;
       authoredFields: string[];
       errors?: undefined;
     }
-  | { errors: SchemaErrors };
+  | { errors: SchemaValidationResult["errors"] };
 
 function lockedFieldError(field: string, origin: InputOverlayOrigin): ApiError {
   return new ApiError({
@@ -133,13 +127,32 @@ export function resolveParameters({
   return { input, authoredFields };
 }
 
-export function inputFieldErrors(errors: SchemaErrors): ValidationFieldError[] {
-  return errors.map(({ field, message }) => ({
-    field: field ? `input.${field}` : "input",
-    code: "invalid_input",
-    title: "Invalid Input",
-    message,
-  }));
+/**
+ * What a request says, then the parameters it sends: throws the first refusal. A launch asks once its
+ * agent is ready, and is refused for that first.
+ */
+export function judgeRequest(
+  requested: RequestedAgent,
+  {
+    origin = "input",
+    replayed,
+    ...said
+  }: Said & Pick<LaunchRequest, "replayed"> & { origin?: InputOverlayOrigin },
+): { input: Record<string, unknown>; authoredFields: string[] } {
+  const refusal = messageRefusal(requested, said);
+  if (refusal) throw refusal;
+  // An answer goes on with the parameters of the request it is given about.
+  if (!said.newRequest) return { input: {}, authoredFields: [] };
+  const { agent, settings } = requested;
+  const parameters = resolveParameters({
+    inputSchema: agent.manifest.input?.schema,
+    settings,
+    overlay: { origin, values: said.input },
+    replayed,
+    continuesRun: said.continuesRun,
+  });
+  if (parameters.errors) throw validationFailed(inputFieldErrors("input", parameters.errors));
+  return parameters;
 }
 
 function getArrayItems(prop: JSONSchema7): JSONSchema7 | undefined {
@@ -235,9 +248,6 @@ export interface LaunchRequest {
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
 }
 
-export const sentMessage = (message: LaunchMessage | undefined): LaunchMessage | undefined =>
-  message && !isBlankMessage(message) ? message : undefined;
-
 function messageOf({ message, replayed, fromDashboard }: LaunchRequest) {
   const sent = sentMessage(message);
   if (sent) return { text: sent.text ?? "", files: sent.files ?? [], authored: !!fromDashboard };
@@ -279,8 +289,8 @@ export interface ResolvedRequest
   /** The person the run acts for wrote it from the dashboard. */
   messageAuthored: boolean;
   reportedHistory: readonly ReportedMessage[] | null;
-  /** Its parameters, each file under the address to record; `undefined` when there are none. */
-  input: Record<string, unknown> | undefined;
+  /** Its parameters, each file under the address to record. */
+  input: Record<string, unknown>;
   /** The fields of `input` the person gave (`runs.authored_fields`); `null` = not recorded. */
   authoredFields: string[] | null;
   contextFiles: readonly string[] | null;
@@ -307,25 +317,17 @@ export async function resolveRequest(
   const history = request.reportedHistory ?? replayed?.reportedHistory ?? [];
   const message = messageOf(request);
   const { answers, response } = await answerOf(caller.orgId, requested, request, !!message);
-  const continuesRun = continuation !== undefined;
-  const refusal = messageRefusal(requested, {
+  const parameters = judgeRequest(requested, {
     message,
     history,
     input,
+    replayed,
     newRequest: !answers,
-    continuesRun,
+    continuesRun: continuation !== undefined,
     sendsParameters: request.sendsParameters,
   });
-  if (refusal) throw refusal;
 
-  const { agent, ...layers } = requested;
-  const inputSchema = agent.manifest.input?.schema;
-  const overlay: InputOverlay = { origin: "input", values: input };
-  const parameters: ResolvedParameters = answers
-    ? { input: {}, authoredFields: [] }
-    : resolveParameters({ ...layers, inputSchema, overlay, replayed, continuesRun });
-  if (parameters.errors) throw validationFailed(inputFieldErrors(parameters.errors));
-
+  const inputSchema = requested.agent.manifest.input?.schema;
   const fieldRefs = inputSchema
     ? collectFileRefs(asJSONSchemaObject(inputSchema), parameters.input)
     : [];
@@ -337,15 +339,13 @@ export async function resolveRequest(
     [...fieldRefs, ...attachmentRefs, ...contextRefs],
     { isReplay: replayed !== undefined, continuation },
   );
-  const recordedInput = withAddresses(parameters.input, recorded);
   const attached = attachmentRefs.map((ref) => recorded.get(ref)!);
   return {
     ...files,
     message: message ? { text: message.text, files: attached } : null,
     messageAuthored: !!message?.authored,
     reportedHistory: history.length > 0 ? history : null,
-    // `{}` says no more than no input at all: one form for both in the record.
-    input: Object.keys(recordedInput).length > 0 ? recordedInput : undefined,
+    input: withAddresses(parameters.input, recorded),
     authoredFields: fromDashboard ? parameters.authoredFields : null,
     // Stored files alone: their addresses are recorded as they were given.
     contextFiles: contextFiles.length > 0 ? contextFiles : null,

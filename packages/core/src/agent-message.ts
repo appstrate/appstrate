@@ -126,6 +126,10 @@ export function isBlankMessage(message: { text?: string; files?: readonly unknow
   return !message.text?.trim() && !message.files?.length;
 }
 
+/** What a launch says: its message, unless it is blank. */
+export const sentMessage = (message: LaunchMessage | undefined): LaunchMessage | undefined =>
+  message && !isBlankMessage(message) ? message : undefined;
+
 export type AgentMessageRefusal =
   "agent_takes_no_message" | "agent_takes_no_attachment" | "message_required" | "message_too_large";
 
@@ -142,7 +146,7 @@ export function judgeMessage({
   /** False for what goes on with a request (an answer, tool results), which needs no message. */
   newRequest: boolean;
 }): AgentMessageRefusal | null {
-  const said = message && !isBlankMessage(message) ? message : undefined;
+  const said = sentMessage(message);
   if (!declaration) return said || history.length > 0 ? "agent_takes_no_message" : null;
   if (!declaration.attachments && said?.files?.length) return "agent_takes_no_attachment";
   if (declaration.required && newRequest && !said) return "message_required";

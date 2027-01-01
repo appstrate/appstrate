@@ -10,6 +10,7 @@ import {
   judgeMessage,
   launchMessageSchema,
   readAgentMessage,
+  sentMessage,
 } from "../src/agent-message.ts";
 
 const KEY = "dev.appstrate/interaction";
@@ -171,20 +172,23 @@ describe("launchMessageSchema", () => {
   });
 });
 
-describe("isBlankMessage", () => {
-  it("is blank with no file and nothing written", () => {
+describe("isBlankMessage and sentMessage", () => {
+  it("is blank with no file and nothing written: a launch then says nothing", () => {
     for (const message of [{}, { text: "" }, { text: " \n\t" }, { text: "", files: [] }]) {
       expect(isBlankMessage(message)).toBe(true);
+      expect(sentMessage(message)).toBeUndefined();
     }
+    expect(sentMessage(undefined)).toBeUndefined();
   });
 
-  it("is not with a text, or with a file alone", () => {
+  it("is not with a text, or with a file alone: a launch says it as it is", () => {
     for (const message of [
       { text: " a " },
       { files: ["upload://upl_12345678"] },
       { text: " ", files: ["upload://upl_12345678"] },
     ]) {
       expect(isBlankMessage(message)).toBe(false);
+      expect(sentMessage(message)).toBe(message);
     }
   });
 });

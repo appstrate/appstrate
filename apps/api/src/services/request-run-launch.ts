@@ -5,7 +5,7 @@
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
-import { readAgentMessage, type LaunchMessage } from "@appstrate/core/agent-message";
+import { readAgentMessage, sentMessage, type LaunchMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
@@ -45,7 +45,7 @@ import { assertExplicitModelExists } from "./org-models.ts";
 import { requestLaunchedFrom, type LaunchedFrom } from "./platform-ceiling.ts";
 import { resolveReplayedRun } from "./replayed-run.ts";
 import { requestInputCaller } from "./request-files.ts";
-import { sentMessage, type LaunchRequest } from "./request-resolution.ts";
+import type { LaunchRequest } from "./request-resolution.ts";
 import { assertAwaits, type AnswerDoor } from "./run-answer.ts";
 import {
   previousContextUnavailable,

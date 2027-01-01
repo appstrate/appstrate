@@ -147,7 +147,7 @@ describe("resolveRequest — context files", () => {
 
     // Their addresses are recorded apart from the input, which there is none of.
     expect(parsed.contextFiles).toEqual(contextFiles);
-    expect(parsed.input).toBeUndefined();
+    expect(parsed.input).toEqual({});
   });
 
   /**

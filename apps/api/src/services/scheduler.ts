@@ -27,8 +27,7 @@ import { assertScheduleAgentActive } from "./space-packages.ts";
 import { assertAssistantWrite, type AgentWriter } from "./assistant/lock.ts";
 import { getPackageSettingsInForce, type PackageSettingsInForce } from "./package-settings.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
-import { messageRefusal } from "./message-refusal.ts";
-import { resolveParameters } from "./request-resolution.ts";
+import { judgeRequest } from "./request-resolution.ts";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
 import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
@@ -392,23 +391,25 @@ export async function shutdownScheduleWorker(): Promise<void> {
 // Run trigger
 // ---------------------------------------------------------------------------
 
-/** Judged at its write, then at each fire, as the new request a fire makes. */
+/**
+ * Judged at its write, then at each fire, as the new request a fire makes. `agent` is at the version
+ * the fires replay: a disagreement with it, accepted at the write, would fail at every tick.
+ */
 export function resolveScheduledRequest(
   agent: LoadedPackage,
   settings: PackageSettingsInForce,
-  { message, input }: Pick<ScheduleWireDto, "message" | "input">,
+  { message, input }: Partial<Pick<ScheduleWireDto, "message" | "input">>,
 ) {
-  const refusal = messageRefusal(
+  return judgeRequest(
     { agent, settings },
-    { message: message ?? undefined, newRequest: true, continuesRun: false },
+    {
+      message: message ?? undefined,
+      input: input ?? undefined,
+      origin: "schedule input",
+      newRequest: true,
+      continuesRun: false,
+    },
   );
-  if (refusal) throw refusal;
-  return resolveParameters({
-    inputSchema: agent.manifest.input?.schema,
-    settings,
-    overlay: { origin: "schedule input", values: input ?? undefined },
-    continuesRun: false,
-  });
 }
 
 /**
@@ -632,39 +633,6 @@ export async function triggerScheduledRun(
       return row;
     }
 
-    // Judged again at each fire: the layers and the manifest can drift after the
-    // schedule was written (a field locked since, a tightened schema, a message
-    // now required). A cron fire has no caller to answer, so a refusal becomes
-    // `failSchedule` + a visible failed run rather than a throw into the worker.
-    let resolvedInput: Record<string, unknown>;
-    try {
-      const resolution = resolveScheduledRequest(agent, packageSettings, { message, input });
-      if (resolution.errors) {
-        logger.warn("Scheduled input validation failed, skipping run", {
-          scheduleId,
-          packageId,
-          errors: resolution.errors,
-        });
-        await failSchedule(
-          `Input validation failed: ${resolution.errors.map((e) => e.message).join(", ")}`,
-        );
-        return row;
-      }
-      resolvedInput = resolution.input;
-    } catch (err) {
-      if (err instanceof ApiError) {
-        logger.warn("Scheduled request refused, skipping run", {
-          scheduleId,
-          packageId,
-          code: err.code,
-          detail: err.message,
-        });
-        await failSchedule(err.message);
-        return row;
-      }
-      throw err;
-    }
-
     const runId = prefixedId("run");
 
     const finalModelIds = [
@@ -672,7 +640,12 @@ export async function triggerScheduledRun(
       ...packageSettings.modelIds,
     ];
 
+    // Judged again at each fire: the layers and the manifest can drift after the
+    // schedule was written (a field locked since, a tightened schema, a message
+    // now required). A cron fire has no caller to answer, so a refusal becomes
+    // `failSchedule` + a visible failed run rather than a throw into the worker.
     try {
+      const request = resolveScheduledRequest(agent, packageSettings, { message, input });
       await prepareAndExecuteRun({
         runId,
         agent,
@@ -681,7 +654,7 @@ export async function triggerScheduledRun(
         // A schedule never spends a personal credential: organization credentials only.
         payerUserId: null,
         message: message && { text: message.text, files: [] },
-        input: resolvedInput,
+        input: request.input,
         modelIds: finalModelIds,
         generationConfig: packageSettings.generationConfig,
         generationConfigOverride: row.generationConfigOverride ?? null,
@@ -694,12 +667,13 @@ export async function triggerScheduledRun(
       });
     } catch (err) {
       if (err instanceof ApiError) {
-        logger.warn("Scheduled run pipeline failed", {
+        logger.warn("Scheduled run refused", {
           scheduleId,
           packageId,
           orgId,
           code: err.code,
           detail: err.message,
+          errors: err.fieldErrors,
         });
         await failSchedule(err.message);
         return row;

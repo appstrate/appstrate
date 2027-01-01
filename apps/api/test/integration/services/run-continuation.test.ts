@@ -79,7 +79,7 @@ describe("resolveRunContinuation", () => {
         id: "run_next",
         packageId: agentId,
         actor: { type: "user", id: ctx.user.id },
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
         continuation,

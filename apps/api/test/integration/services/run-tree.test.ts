@@ -658,22 +658,32 @@ describe("run trees", () => {
       expect(deletions).toContainEqual({ reason: "run_workspace_deleted" });
     });
 
-    it("asks a child for the file its agent requires, unless it continues a run", async () => {
+    it("asks a child, named or inline, for the file its agent requires, unless it continues a run", async () => {
       const document = { type: "string", format: "uri", contentMediaType: "text/plain" };
-      const schema = { type: "object", properties: { document }, required: ["document"] };
-      const reader = await seedServedAgent(ctx, "reader", { input: { schema }, message: null });
-      const parent = await hostedParent();
-      const read = (more: Partial<ChildRunRequest>) =>
-        launch(parent.id, { kind: "agent", packageId: reader, ...more } as ChildRunRequest);
-      expect(await refusalCode(read({}))).toBe("validation_failed");
-      const { runId } = await read({
-        input: { document: fileUri(await publishedIn(ctx.defaultSpaceId)) },
+      const input = {
+        schema: { type: "object", properties: { document }, required: ["document"] },
+      };
+      const reader = await seedServedAgent(ctx, "reader", { input, message: null });
+      const manifest = { ...inlineAgentManifest(), input };
+      const shadow = await seedInlineAgent({
+        orgId: ctx.orgId,
+        createdBy: ctx.user.id,
+        manifest: manifest as unknown as AgentManifest,
+        prompt: "Liste.",
       });
-      expect((await rowOf(runId)).originRunId).toBe(parent.id);
-      const earlier = await seedTurn(ctx, reader, { originRunId: parent.id });
-      expect(
-        (await rowOf((await read({ previousResponseId: earlier.id })).runId)).input,
-      ).toBeNull();
+      const parent = await hostedParent();
+      const given = { document: fileUri(await publishedIn(ctx.defaultSpaceId)) };
+      for (const [request, agent] of [
+        [{ kind: "agent" as const, packageId: reader }, reader],
+        [inline(manifest), shadow],
+      ] as const) {
+        expect(await refusalCode(launch(parent.id, request))).toBe("validation_failed");
+        const { runId } = await launch(parent.id, { ...request, input: given });
+        expect(await rowOf(runId)).toMatchObject({ originRunId: parent.id, input: given });
+        const { id: previousResponseId } = await seedTurn(ctx, agent, { originRunId: parent.id });
+        const next = await launch(parent.id, { ...request, previousResponseId });
+        expect((await rowOf(next.runId)).input).toBeNull();
+      }
     });
 
     it("refuses a working copy of a named agent", async () => {

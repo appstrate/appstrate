@@ -2,9 +2,10 @@
 
 /**
  * The file an agent requires, at each door that launches a run: asked of a request that opens an
- * exchange, never of one that goes on with a run. The same rule for the runs of a schedule:
- * `schedule-message.test.ts`; for the Responses API: `responses-refusals.test.ts`; for a run that
- * launches another: `integration/services/run-tree.test.ts`.
+ * exchange, never of one that goes on with a run, once its agent is ready and its message taken. The
+ * same rule for the runs of a schedule: `schedule-message.test.ts`; for the Responses API:
+ * `responses-refusals.test.ts`; for a run that launches another:
+ * `integration/services/run-tree.test.ts`.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -20,6 +21,11 @@ import {
   type Declared,
 } from "../../helpers/agent-message-fixtures.ts";
 import { db } from "../../helpers/db.ts";
+import {
+  inlineAgentManifest,
+  seedConnectionTestIntegration,
+  seedIntegrationConnection,
+} from "../../helpers/run-connection-fixtures.ts";
 import { RUNNER_PROTOCOL_HEADERS } from "../../helpers/runner-protocol.ts";
 import { created, postJson, runEnded, scriptModel, taskOf } from "../../helpers/scripted-model.ts";
 import { seedUpload } from "../../helpers/seed.ts";
@@ -29,11 +35,12 @@ const FILES = { type: "array", items: FILE };
 const DATA = "data:text/plain;name=notes.txt;base64,TXkgbm90ZXM=";
 const MESSAGE = { message: { text: "Read it" } };
 
-const MISSING = "Field 'document' takes a file, and none is given";
 const REFUSED = {
   status: 400,
   code: "validation_failed",
-  errors: [{ field: "input.document", message: MISSING }],
+  errors: [
+    { field: "input.document", message: "Field 'document' takes a file, and none is given" },
+  ],
 };
 
 type Body = Record<string, unknown>;
@@ -87,32 +94,29 @@ describe("a file an agent requires", () => {
   }
 
   type Send = (body: Body) => Response | Promise<Response>;
-  /** The doors that take parameters: each, once its agent of `manifest` is there, sends a body. */
-  const doors: [string, (manifest: object) => Send | Promise<Send>, object][] = [
+  type Door = [string, (manifest: object) => Send | Promise<Send>];
+  /** The doors that launch with parameters: each seeds its agent of `manifest`, then sends a body. */
+  const launches: Door[] = [
     [
       "the launch of an agent",
       async (manifest) => {
         const agent = await seedAgent(manifest);
         return (body) => launch(agent, body);
       },
-      REFUSED,
     ],
-    ["an inline run", (manifest) => inline("/api/runs/inline", manifest), REFUSED],
-    [
-      "the dry run of an inline run",
-      (manifest) => inline("/api/runs/inline/validate", manifest),
-      REFUSED,
-    ],
+    ["an inline run", (manifest) => inline("/api/runs/inline", manifest)],
     [
       "a run of an agent reported from another host",
       async (manifest) => remote({ kind: "registry", packageId: await seedAgent(manifest) }),
-      { status: 400, code: "invalid_input", detail: `document: ${MISSING}` },
     ],
     [
       "an inline run reported from another host",
       (manifest) => remote({ kind: "inline", manifest, prompt: "Read." }),
-      REFUSED,
     ],
+  ];
+  const dryRun: Door = [
+    "the dry run of an inline run",
+    (manifest) => inline("/api/runs/inline/validate", manifest),
   ];
   const inline =
     (path: string, manifest: object): Send =>
@@ -134,7 +138,26 @@ describe("a file an agent requires", () => {
     await db.delete(runs).where(eq(runs.runOrigin, "remote"));
   }
 
-  describe.each(doors)("at the door of %s", (_, open, refused) => {
+  it.each(launches)(
+    "is the last thing %s asks for, after a connection and a message",
+    async (_, open) => {
+      const id = `@${ctx.org.slug}/mail`;
+      await seedConnectionTestIntegration(ctx, id);
+      const connected = inlineAgentManifest([id], { required: [id] });
+      const { dependencies, integrations_configuration } = connected;
+      const asking = taking(FILE, { message: { required: true } });
+      const send = await open({ ...asking, dependencies, integrations_configuration });
+      expect(await refusal(() => send({}))).toMatchObject({
+        status: 409,
+        code: "missing_integration_connection",
+      });
+      await seedIntegrationConnection(ctx, id);
+      expect(await refusal(() => send({}))).toMatchObject({ code: "message_required" });
+      expect(await refusal(() => send(MESSAGE))).toMatchObject(REFUSED);
+    },
+  );
+
+  describe.each([...launches, dryRun])("at the door of %s", (_, open) => {
     it.each<[string, object, unknown[], unknown]>([
       ["a file", FILE, [undefined, null, ""], DATA],
       ["a list of files", FILES, [undefined, null, [], [""]], [DATA]],
@@ -142,7 +165,7 @@ describe("a file an agent requires", () => {
       const send = await open(taking(field));
       for (const none of empty) {
         const input = none === undefined ? {} : { document: none };
-        expect(await refusal(() => send({ input }))).toMatchObject(refused);
+        expect(await refusal(() => send({ input }))).toMatchObject(REFUSED);
       }
       await taken(await send({ input: { document } }));
     });
@@ -154,7 +177,7 @@ describe("a file an agent requires", () => {
 
     it("is asked for beside a message", async () => {
       const send = await open(taking(FILE));
-      expect(await refusal(() => send(MESSAGE))).toMatchObject(refused);
+      expect(await refusal(() => send(MESSAGE))).toMatchObject(REFUSED);
     });
   });
 
