@@ -281,7 +281,7 @@ describe("the parts of a thread", () => {
       const agents = [{ id: "@acme/reporter", message: takes }];
       page.queryClient.setQueryData(agentsKeys.list("org_1", "spc_a"), agents);
       await act(async () => exchange.resolve());
-      await page.settle();
+      await page.settle(1);
       return page.skeletons();
     };
     expect(await places(null)).toBeLessThan(await places({ required: false, attachments: false }));
