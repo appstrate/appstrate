@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "sdk_version": "1.8.0",
-  "source_version": "sha256-5f1d943ffe8169eff28418a3c8ccbd629e51435dfd433543851a2337174f392a",
-  "serial": 1798786824,
+  "source_version": "sha256-f9f34ee15fbbec6767c61bab91331fba9274c15bfc0533c45bd8fc22f2ccdae4",
+  "serial": 1798833349,
   "records": [
     {
       "provider": "amazon-bedrock",
@@ -83,6 +83,38 @@
       },
       "compat": {
         "supportsStrictMode": true
+      }
+    },
+    {
+      "provider": "amazon-bedrock",
+      "api": "bedrock-converse-stream",
+      "id": "global.moonshotai.kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash (Global)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.36,
+        "output": 1.44,
+        "cacheRead": 0.0072,
+        "cacheWrite": 0.54
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       }
     },
     {
@@ -316,6 +348,38 @@
       },
       "compat": {
         "supportsStrictMode": true
+      }
+    },
+    {
+      "provider": "amazon-bedrock",
+      "api": "bedrock-converse-stream",
+      "id": "us.moonshotai.kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash (US)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.396,
+        "output": 1.584,
+        "cacheRead": 0.00792,
+        "cacheWrite": 0.594
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
       }
     },
     {
@@ -2710,9 +2774,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.105,
-        "output": 0.3,
-        "cacheRead": 0.0125,
+        "input": 0.21,
+        "output": 0.6,
+        "cacheRead": 0.025,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -2741,9 +2805,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.0525,
-        "output": 0.15,
-        "cacheRead": 0.00625,
+        "input": 0.105,
+        "output": 0.3,
+        "cacheRead": 0.0125,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -4195,8 +4259,8 @@
         "text"
       ],
       "cost": {
-        "input": 0.44,
-        "output": 1.317,
+        "input": 0.409,
+        "output": 1.226,
         "cacheRead": 0.015,
         "cacheWrite": 0
       },
@@ -6473,6 +6537,62 @@
       }
     },
     {
+      "provider": "radius",
+      "api": "pi-messages",
+      "id": "mistral-5-flash",
+      "name": "Mistral 5 Flash",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.21,
+        "output": 0.6,
+        "cacheRead": 0.025,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 262144,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      }
+    },
+    {
+      "provider": "radius",
+      "api": "pi-messages",
+      "id": "mistral-5-nano",
+      "name": "Mistral 5 Nano",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.105,
+        "output": 0.3,
+        "cacheRead": 0.0125,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 262144,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      }
+    },
+    {
       "provider": "together",
       "api": "openai-completions",
       "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot",
@@ -6579,8 +6699,8 @@
         "image"
       ],
       "cost": {
-        "input": 0.075,
-        "output": 0.3,
+        "input": 0.09,
+        "output": 0.36,
         "cacheRead": 0.0015,
         "cacheWrite": 0
       },
