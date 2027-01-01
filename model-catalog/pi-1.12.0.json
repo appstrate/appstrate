@@ -1,9 +1,73 @@
 {
   "schema": 1,
   "sdk_version": "1.12.0",
-  "source_version": "sha256-5f1d943ffe8169eff28418a3c8ccbd629e51435dfd433543851a2337174f392a",
-  "serial": 1798786848,
+  "source_version": "sha256-f9f34ee15fbbec6767c61bab91331fba9274c15bfc0533c45bd8fc22f2ccdae4",
+  "serial": 1798833374,
   "records": [
+    {
+      "provider": "amazon-bedrock",
+      "api": "bedrock-converse-stream",
+      "id": "global.moonshotai.kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash (Global)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.36,
+        "output": 1.44,
+        "cacheRead": 0.0072,
+        "cacheWrite": 0.54
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
+      }
+    },
+    {
+      "provider": "amazon-bedrock",
+      "api": "bedrock-converse-stream",
+      "id": "us.moonshotai.kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash (US)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.396,
+        "output": 1.584,
+        "cacheRead": 0.00792,
+        "cacheWrite": 0.594
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsReasoningReplay": false
+      }
+    },
     {
       "provider": "fireworks",
       "api": "openai-completions",
