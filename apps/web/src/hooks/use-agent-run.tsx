@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { AgentDetail } from "@appstrate/shared-types";
@@ -14,7 +14,7 @@ import { recoverableInDialog } from "../lib/connection-choice";
 import { isNeverPublishedForReader } from "./use-agent-readiness";
 import { useAgentSpaceAction } from "./use-agent-run-space";
 import { useRunLauncher } from "./use-mutations";
-import { packageDetailQueryOptions, usePackageDetail } from "./use-packages";
+import { packageDetailQueryOptions } from "./use-packages";
 import { ReadSpaceProvider } from "./read-space";
 import { useCurrentOrgId, useCurrentSpaceId } from "./use-scope";
 import { useSpacesFor } from "./use-space-action";
@@ -30,7 +30,7 @@ export interface AgentLaunch {
   displayName?: string;
   /** The agent's home space: the step opens on it (the agent's own page); else on the personal space. */
   ownerSpaceId?: string | null;
-  /** When provided, skips the lazy fetch (detail page case). */
+  /** As the working space reads it (the agent's own page); read at the click otherwise. */
   detail?: AgentDetail;
   disabled?: boolean;
   disabledTitle?: string;
@@ -70,24 +70,19 @@ export function useAgentRun({
   // A reader who runs agents somewhere sees a blocked button with its reason, even where this
   // agent runs in none of the spaces offered.
   const runsAgents = useSpacesFor({ permission: "agents:run" }).offered;
-  // A row not of the working space: the detail query below reads the working space, so nothing
-  // it holds is this row's until a click enters the row's space.
-  const elsewhere = spaceIds.length > 0 && !spaceIds.includes(workingSpaceId ?? "");
   const [inputOpen, setInputOpen] = useState(false);
   const launcher = useRunLauncher(packageId, () => setInputOpen(false));
   // The space the last click acts in: its input form and its launch name it.
   const [target, setTarget] = useState<string | null>(null);
 
-  // Given by the page, or fetched at the click: a list draws many of these buttons.
-  const { data: fetchedHere, isFetching: fetchingHere } = usePackageDetail(
-    "agent",
-    providedDetail ? undefined : packageId,
-    { enabled: inputOpen },
-  );
-  const fetchedDetail = elsewhere ? undefined : fetchedHere;
-  const isFetching = !elsewhere && fetchingHere;
-
-  const detail: AgentDetail | undefined = providedDetail ?? fetchedDetail;
+  // Read in that space, unless the page did, and from the click on: a list draws many such buttons.
+  const space = target ?? workingSpaceId;
+  const given = space === workingSpaceId ? providedDetail : undefined;
+  const { data, isFetching } = useQuery({
+    ...packageDetailQueryOptions("agent", { orgId, spaceId: space }, packageId),
+    enabled: inputOpen && !given,
+  });
+  const detail: AgentDetail | undefined = given ?? data;
   const runVersion = defaultRunVersion(detail?.home_writable);
 
   /** Start the run in `spaceId`: the input modal when the agent takes something, else fire directly. */
@@ -119,11 +114,12 @@ export function useAgentRun({
   const startIn = (spaceId: string) => {
     setTarget(spaceId);
     const inTarget = packageDetailQueryOptions("agent", { orgId, spaceId }, packageId);
-    const known =
-      spaceId === workingSpaceId ? detail : qc.getQueryData<AgentDetail>(inTarget.queryKey);
+    // Not `detail`, which is still of the space the click before this one acted in.
+    const here = spaceId === workingSpaceId;
+    const known = (here && providedDetail) || qc.getQueryData<AgentDetail>(inTarget.queryKey);
     if (known) {
       // The known verdict was read in the working space: a click acting in another asks the launch.
-      startRun(known, spaceId, spaceId === workingSpaceId ? knownRefusal : null);
+      startRun(known, spaceId, here ? knownRefusal : null);
       return;
     }
     // On the key the detail query reads, whose `isFetching` drives the spinner meanwhile.
@@ -140,7 +136,7 @@ export function useAgentRun({
     canRun,
     detail,
   });
-  const isPending = isFetching || runAction.entering || launcher.isPending;
+  const isPending = (!given && isFetching) || runAction.entering || launcher.isPending;
   const isDisabled = disabled || isPending || neverPublished || !runAction.ready;
   const blockedTitle =
     disabled && disabledTitle

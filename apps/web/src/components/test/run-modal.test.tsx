@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** What « Lancer » asks for, then sends: the agent's message and, apart, its parameters. */
+/**
+ * What « Lancer » asks for, then sends: the agent's message and, apart, its parameters; and what each
+ * door of a launch shows and sends in the space picked from « Tous les espaces ».
+ */
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { createStore, useStore } from "zustand";
 import type { JSONSchema7 } from "@appstrate/core/form";
@@ -22,13 +25,18 @@ installSpaStorage({
 
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
+const { ReadSpaceProvider } = await import("../../hooks/read-space.tsx");
+const { usePackageDetail } = await import("../../hooks/use-packages.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { placesOf, PLUS, toldOf } = await import("../../test/attach-files.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { drafts, uploads } = await import("../../stores/composer-drafts.ts");
+const { AgentActions } = await import("../package-detail/agent-actions.tsx");
+const { PackageActionsMenu } = await import("../package-detail/package-actions-menu.tsx");
 const { RunAgentButton } = await import("../run-agent-button.tsx");
+const { SpaceStepDialog } = await import("../space-step-dialog.tsx");
 // Loaded here: the first test that draws a form would wait for it.
 await import("@appstrate/ui/schema-form");
 
@@ -36,7 +44,7 @@ await i18nReady;
 await i18n.changeLanguage("fr");
 
 const { mount, spies } = inAcme(container);
-const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
+const SPACES = ["spc_a", "spc_b"].map((id) => testSpace(id, ["agents:read", "agents:run"]));
 /** The app's: as the drafts do, it outlives each page of a test. */
 let queryClient: QueryClient;
 beforeEach(() => {
@@ -46,6 +54,7 @@ afterEach(() => {
   drafts.clear();
   uploads.clear();
 });
+const AGENT = "/api/packages/agents/{scope}/{name}";
 const NOTHING = { object: "list", data: [], total: 0, hasMore: false };
 const DRAFT = "launch:@acme/reporter:spc_a";
 const NEEDS = "Cet agent a besoin d’un message pour démarrer : écrivez-en un.";
@@ -58,26 +67,37 @@ const INVOICE: JSONSchema7 = {
   contentMediaType: "application/pdf",
   title: "Facture",
 };
-const input = (properties: Record<string, JSONSchema7>, required: string[] = []) => ({
+const NOTE: JSONSchema7 = { type: "string", title: "Note" };
+const RECIPIENT: JSONSchema7 = { type: "string", title: "Destinataire" };
+const input = (
+  properties: Record<string, JSONSchema7>,
+  required: string[] = [],
+  /** In force in the space. */
+  values: Record<string, unknown> = {},
+) => ({
   schema: { type: "object" as const, properties, required },
   values: {},
   locked_fields: [],
   organization: { values: {} },
-  in_force: { values: {}, sources: {} },
+  in_force: { values, sources: {} },
 });
 
 /** The reader on « Lancer » of an agent, pressed: its form, and what was sent. */
 async function pressed(over: Partial<AgentDetail>, { answer }: { answer?: () => unknown } = {}) {
   const sent: unknown[] = [];
+  const reads: string[] = [];
   /** Held uploads, by the name of their file. */
   const held: Record<string, Promise<unknown>> = {};
   spies.push(
-    spyOn(client, "GET").mockImplementation((async (path: string) => ({
-      data: path.endsWith("/model")
-        ? { in_force: { value: { modelId: null, generation: null } } }
-        : NOTHING,
-      response: new Response(),
-    })) as never),
+    spyOn(client, "GET").mockImplementation((async (path: string) => {
+      reads.push(path);
+      return {
+        data: path.endsWith("/model")
+          ? { in_force: { value: { modelId: null, generation: null } } }
+          : NOTHING,
+        response: new Response(),
+      };
+    }) as never),
     spyOn(client, "POST").mockImplementation((async (
       path: string,
       { body }: { body: { name: string } },
@@ -105,8 +125,8 @@ async function pressed(over: Partial<AgentDetail>, { answer }: { answer?: () => 
     await page.press("Lancer");
     return dialogForm(page, mount, SPACES, composer);
   };
-  const publish = (version: string) => act(async () => agent.setState({ version }));
-  return { ...(await open()), sent, held, reopen: open, publish, leave: page.unmount };
+  const change = (now: Partial<AgentDetail>) => act(async () => agent.setState(now));
+  return { ...(await open()), sent, reads, held, reopen: open, change, leave: page.unmount };
 }
 
 const file = (name: string, type = "application/pdf") => new File(["x"], name, { type });
@@ -159,7 +179,7 @@ describe("« Lancer » of an agent that takes a message", () => {
       await form.enter();
       await form.submit();
       expect(form.isPending()).toBe(false);
-      await form.publish(version);
+      await form.change({ version });
       uploaded();
       await form.settle();
       expect(form.sent).toEqual([]);
@@ -381,4 +401,170 @@ describe("« Lancer » of an agent that takes no message", () => {
     expect(form.isOpen()).toBe(false);
     expect(form.sent).toEqual([{}]);
   });
+});
+
+describe("the parameters of « Lancer »", () => {
+  const sentTo = (destinataire: string) => ({
+    input: input({ destinataire: RECIPIENT, sujet: TOPIC, note: NOTE }, [], { destinataire }),
+  });
+
+  it("show the values in force as its page reads them, and follow them beside what is typed", async () => {
+    const form = await pressed(sentTo("compta@acme.test"));
+    await form.press("Avancé");
+    await form.type("Urgent", "root_note");
+    await form.change(sentTo("direction@acme.test"));
+    await form.settle();
+    expect(form.field("root_destinataire")!.value).toBe("direction@acme.test");
+    expect(form.field("root_note")!.value).toBe("Urgent");
+    await form.submit();
+    expect(form.sent).toEqual([{ input: { note: "Urgent" } }]);
+    expect(form.reads).not.toContain(AGENT);
+  });
+
+  it("stay empty once emptied, though their value in force changes", async () => {
+    const form = await pressed(sentTo("compta@acme.test"));
+    await form.press("Avancé");
+    await form.type("", "root_destinataire");
+    await form.change(sentTo("direction@acme.test"));
+    await form.settle();
+    expect(form.field("root_destinataire")!.value).toBe("");
+    await form.submit();
+    expect(form.sent).toEqual([{ input: {} }]);
+  });
+
+  it("are sent with what the form fills in by itself, which goes with the value it completes", async () => {
+    const adresse: JSONSchema7 = {
+      type: "object",
+      properties: { rue: { type: "string" }, ville: { type: "string", default: "Lyon" } },
+    };
+    const at = (rue: string) => ({
+      input: input({ genre: { const: "facture" }, adresse }, [], { adresse: { rue } }),
+    });
+    const form = await pressed(at("Rue A"));
+    await form.press("Avancé");
+    await form.change(at("Rue B"));
+    await form.settle();
+    await form.submit();
+    expect(form.sent).toEqual([
+      { input: { genre: "facture", adresse: { rue: "Rue B", ville: "Lyon" } } },
+    ]);
+  });
+});
+
+/** « Lancer » as the agent's page draws it: with what it read of the agent. */
+const PageButton = () => {
+  const { data } = usePackageDetail("agent", "@acme/reporter");
+  return data ? (
+    <RunAgentButton packageId={data.id} detail={data} spaceIds={data.space_ids} />
+  ) : null;
+};
+const onPageOfA = (door: ReactNode) => (
+  <ReadSpaceProvider spaceId="spc_a">{door}</ReadSpaceProvider>
+);
+const PAGE = onPageOfA(<PageButton />);
+const OPTIONS = onPageOfA(<AgentActions packageId="@acme/reporter" />);
+const LIST = <RunAgentButton packageId="@acme/reporter" spaceIds={["spc_a", "spc_b"]} />;
+
+/** The `door` of an agent two spaces run, in « Tous les espaces »: a press picks one in its step. */
+async function spanning(door: ReactNode) {
+  const recipients: Record<string, string> = {
+    spc_a: "compta@acme.test",
+    spc_b: "direction@acme.test",
+  };
+  const sent: unknown[] = [];
+  /** Held reads of the agent, by the version they ask: "" when they ask none. */
+  const held: Record<string, Promise<unknown>> = {};
+  type Init = { params?: { header?: Record<string, string>; query?: { version?: string } } };
+  spies.push(
+    spyOn(client, "GET").mockImplementation((async (path: string, { params }: Init = {}) => {
+      const response = new Response();
+      if (path !== AGENT) {
+        const in_force = { value: { modelId: null, generation: null } };
+        return { data: { ...NOTHING, spaces: [], packages: {}, in_force }, response };
+      }
+      await held[params?.query?.version ?? ""];
+      const destinataire = recipients[params!.header!["X-Space-Id"]!];
+      const data = reporter({
+        space_ids: ["spc_a", "spc_b"],
+        home_space_id: "spc_a",
+        active: true,
+        input: input({ destinataire: RECIPIENT, note: NOTE }, [], { destinataire }),
+      });
+      return { data, response };
+    }) as never),
+    spyOn(client, "POST").mockImplementation((async (
+      _path: string,
+      { params, body }: Init & { body: object },
+    ) => {
+      sent.push([params!.header!["X-Space-Id"], JSON.parse(JSON.stringify(body))]);
+      return { data: { id: "run_1", spaceId: "spc_b", warnings: [] } };
+    }) as never),
+  );
+  const page = await mount(door, SPACES, "/o/acme/s/all/agents/@acme/reporter", queryClient);
+  const openIn = async (spaceId: string) => {
+    const options = page
+      .propsOf(PackageActionsMenu)[0]
+      ?.sections!.flatMap(({ entries }) => entries)
+      .find(({ label }) => label === "Lancer avec options…");
+    if (options) await act(async () => options.onSelect!());
+    else await page.press("Lancer");
+    await act(async () => page.propsOf(SpaceStepDialog)[0]!.onConfirm(spaceId));
+    await page.settle();
+    const form = await dialogForm(page, mount, SPACES, composer);
+    await form.press("Avancé");
+    return { ...form, recipient: () => form.field("root_destinataire")!.value };
+  };
+  /** The setting of « spc_b » changes, and every read of the agent is made again. */
+  const change = async (recipient: string) => {
+    recipients.spc_b = recipient;
+    await act(async () => void queryClient.invalidateQueries({ queryKey: ["packages"] }));
+  };
+  return { page, openIn, change, sent, held };
+}
+
+describe("a launch in the space picked from « Tous les espaces »", () => {
+  describe.each([
+    ["« Lancer » on the agent's page", PAGE],
+    ["« Lancer avec options… »", OPTIONS],
+    ["« Lancer » in a list", LIST],
+  ] as [string, ReactNode][])("%s", (_, door) => {
+    it("shows the values in force there, from the first and while it is open, and sends none", async () => {
+      const { openIn, change, sent, held } = await spanning(door);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held.published = promise;
+      const form = await openIn("spc_b");
+      expect(form.recipient()).toBe("direction@acme.test");
+      resolve();
+      await form.settle();
+      await change("paie@acme.test");
+      await form.settle();
+      expect(form.recipient()).toBe("paie@acme.test");
+      await form.submit();
+      expect(sent).toEqual([["spc_b", {}]]);
+    });
+
+    it("keeps nothing of a space picked before, and sends what is typed alone", async () => {
+      const { openIn, sent } = await spanning(door);
+      const before = await openIn("spc_b");
+      await before.type("Oublié", "root_note");
+      await before.close();
+      const there = await openIn("spc_a");
+      expect(there.recipient()).toBe("compta@acme.test");
+      expect(there.field("root_note")!.value).toBe("");
+      await there.close();
+      const form = await openIn("spc_b");
+      await form.type("Urgent", "root_note");
+      await form.submit();
+      expect(sent).toEqual([["spc_b", { input: { note: "Urgent" } }]]);
+    });
+  });
+});
+
+it("« Lancer » stays ready while the agent's page reads it again", async () => {
+  const { page, change, held } = await spanning(PAGE);
+  held[""] = new Promise(() => {});
+  await change("paie@acme.test");
+  await page.settle();
+  expect(queryClient.isFetching()).toBe(1);
+  expect(page.buttons().map(({ attributes }) => attributes.has("aria-busy"))).toEqual([false]);
 });

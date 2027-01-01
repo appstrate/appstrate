@@ -209,14 +209,15 @@ their own run they are served those and nothing else (`readableInput`, `services
 NULL, hence `input: null`, for every other caller: an API key, an MCP client, the CLI, an application,
 a chat message, a schedule, a parent run.
 
-One rule says which fields are theirs (`resolveParameters`, `services/request-resolution.ts`): those given
-another value than the one the field had without them. A launch form sends every value it shows, so
-the request alone does not tell. That value is the one of the run they replay (`rerun_from`), else
-the default in force: the author's, the space's or the organization's. A field left as the replayed
-run had it keeps that run's record: theirs if they gave it there, nobody's if it is another person's
-run or records none. It is no oracle on a default, which the form shows, nor on a locked field, which
-no launch may send. A replay of one's own run confirms a guess: a field they are not shown, sent with
-the value it had there, reads as not theirs. Continuing that run can tell more (`RUN_TREES.md`).
+One rule says which fields are theirs (`resolveParameters`, `services/request-resolution.ts`): those
+given another value than the one the field had without them. The form of a re-run sends every value once
+one is changed, so the request alone does not tell. That value is the one of the run they replay
+(`rerun_from`), else the default in force: the author's, the space's or the organization's. A field left
+as the replayed run had it keeps that run's record: theirs if they gave it there, nobody's if it is
+another person's run or records none. It is no oracle on a default, which the form shows, nor on a
+locked field, which no launch may send. A replay of one's own run confirms a guess: a field they are not
+shown, sent with the value it had there, reads as not theirs. Continuing that run can tell more
+(`RUN_TREES.md`).
 
 **The message of a run follows its own rule**
 ([AGENT_MESSAGE.md](./AGENT_MESSAGE.md#who-reads-what)): without `agents:read`, a person reads only the

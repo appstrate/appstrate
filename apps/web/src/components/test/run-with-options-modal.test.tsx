@@ -241,6 +241,51 @@ describe("« Lancer avec options… »", () => {
     ]);
   });
 
+  it("gives a field the default of the version picked, beside what was typed for another", async () => {
+    const tone = (value: string): JSONSchema7 => ({ type: "string", title: "Ton", default: value });
+    const form = await opened(
+      {},
+      {
+        published: input({ sujet: SUBJECT, ton: tone("Chaleureux") }),
+        "1.0.0": input({ sujet: SUBJECT, ton: tone("Sec") }),
+      },
+    );
+    await form.press("Avancé");
+    await form.type("Mars", "root_sujet");
+    await form.pickVersion("1.0.0");
+    expect(form.field("root_ton")!.value).toBe("Sec");
+    expect(form.field("root_sujet")!.value).toBe("Mars");
+    await form.submit();
+    expect(form.sent).toEqual([{ version: "1.0.0", body: { input: { sujet: "Mars" } } }]);
+  });
+
+  it("leaves a field emptied under another version, whatever default it gives", async () => {
+    const tone = (value: string): JSONSchema7 => ({ type: "string", title: "Ton", default: value });
+    const form = await opened(
+      {},
+      { published: input({ ton: tone("Chaleureux") }), "1.0.0": input({ ton: tone("Sec") }) },
+    );
+    await form.press("Avancé");
+    await form.type("", "root_ton");
+    await form.pickVersion("1.0.0");
+    expect(form.field("root_ton")!.value).toBe("");
+    await form.submit();
+    expect(form.sent).toEqual([{ version: "1.0.0", body: { input: {} } }]);
+  });
+
+  it("sends what was typed with what the version picked adds to it", async () => {
+    const address = (more: Record<string, JSONSchema7> = {}) =>
+      input({ adresse: { type: "object", properties: { rue: { type: "string" }, ...more } } });
+    const ville: JSONSchema7 = { type: "string", default: "Lyon" };
+    const form = await opened({}, { published: address(), "1.0.0": address({ ville }) });
+    await form.type("Rue A", "root_adresse_rue");
+    await form.pickVersion("1.0.0");
+    expect(form.field("root_adresse_ville")!.value).toBe("Lyon");
+    await form.submit();
+    const adresse = { rue: "Rue A", ville: "Lyon" };
+    expect(form.sent).toEqual([{ version: "1.0.0", body: { input: { adresse } } }]);
+  });
+
   it("offers the draft of a skill to who may write that skill", async () => {
     const form = await opened({}, {}, { published: [METHOD, TONE] });
     expect(form.text()).toContain("Méthode");

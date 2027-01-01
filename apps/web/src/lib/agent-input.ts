@@ -92,7 +92,7 @@ export function hasInputFields(wrapper: SchemaWrapper | undefined): boolean {
   return !!wrapper?.schema?.properties && Object.keys(wrapper.schema.properties).length > 0;
 }
 
-/** Seed for a launch form: author `default` overlaid by the stored value, then `seed` (a re-run's input or a schedule's frozen values). Locked keys are dropped (the run route refuses them). */
+/** What a launch form shows: author `default` overlaid by the stored value, then `seed` (a re-run's input, a schedule's frozen values, what was set in the form). Locked keys are dropped (the run route refuses them). */
 export function initialInputValues(
   wrapper: SchemaWrapper | undefined,
   settings: AgentInputSettings,
@@ -102,15 +102,6 @@ export function initialInputValues(
     { ...resolvedInputDefaults(wrapper, settings), ...(seed ?? {}) },
     settings.locked_fields,
   );
-}
-
-/**
- * Seed for a form whose SCHEMA can change under it (the run-with-options version selector). Stored
- * `values` are version-independent but an author `default` belongs to the launched version;
- * seeding it would freeze the version selected at open time, so the wrapper supplies defaults itself.
- */
-export function storedInputValues(settings: AgentInputSettings): Record<string, unknown> {
-  return withoutLockedFields(settings.values, settings.locked_fields);
 }
 
 /** An input field's name for a person. */
@@ -273,6 +264,16 @@ export function sameInputValue(a: unknown, b: unknown): boolean {
   return leftKeys.every((key) => key in right && sameInputValue(left[key], right[key]));
 }
 
+/** The fields whose value differs, each with the one it has in `to`: `undefined` once emptied. */
+export function inputChanges(
+  from: Record<string, unknown>,
+  to: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = [...new Set([...Object.keys(from), ...Object.keys(to)])];
+  const changed = keys.filter((key) => !sameInputValue(from[key], to[key]));
+  return Object.fromEntries(changed.map((key) => [key, to[key]]));
+}
+
 /**
  * The organization's input values as a merge patch (RFC 7396, `PATCH …/settings`) from `saved` to
  * `draft`: a changed field carries its value, a removed one `null`, an unchanged one nothing.
@@ -281,12 +282,8 @@ export function inputValuesPatch(
   saved: Record<string, unknown>,
   draft: Record<string, unknown>,
 ): Record<string, unknown> {
-  const keys = new Set([...Object.keys(saved), ...Object.keys(draft)]);
-  return Object.fromEntries(
-    [...keys]
-      .filter((key) => !sameInputValue(saved[key], draft[key]))
-      .map((key) => [key, draft[key] === undefined ? null : draft[key]]),
-  );
+  const changes = Object.entries(inputChanges(saved, draft));
+  return Object.fromEntries(changes.map(([key, value]) => [key, value ?? null]));
 }
 
 /**

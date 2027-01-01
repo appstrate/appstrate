@@ -4,12 +4,7 @@ import { defaultRunVersion, VERSION_DRAFT, VERSION_PUBLISHED } from "../lib/vers
 import { Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LaunchForm } from "./launch-form";
-import {
-  changedInputValues,
-  launchInput,
-  launchTakes,
-  storedInputValues,
-} from "../lib/agent-input";
+import { changedInputValues, launchTakes } from "../lib/agent-input";
 import { launchContent, launchDraftKey, type LaunchContent } from "../lib/run-launch";
 import { RunOverridesPanel } from "./run-overrides-panel";
 import { withConnectionOverride } from "../lib/connection-set";
@@ -66,7 +61,7 @@ export function RunWithOptionsModal({ open, ...props }: RunWithOptionsModalProps
   );
 }
 
-/** Mounted afresh at each opening, so the fields seed from the agent again. */
+/** Mounted afresh at each opening: it holds nothing set in the last one. */
 function RunWithOptionsForm({
   onClose,
   agent,
@@ -75,14 +70,6 @@ function RunWithOptionsForm({
 }: Omit<RunWithOptionsModalProps, "open">) {
   const { t } = useTranslation(["agents"]);
   const name = agent.display_name ?? agent.id;
-  // Seeded from the STORED values only (the space's, else the organization's) — they do not
-  // move with the version pick. Author `default`s deliberately stay out: they
-  // belong to the selected version's schema, and seeding the draft's here would
-  // send them as caller input (the top precedence layer) for whatever version
-  // the user later selects. The version-pinned wrapper supplies its own.
-  const [inputData, setInputData] = useState<Record<string, unknown>>(() =>
-    storedInputValues(launchInput(agent.input)),
-  );
   // Draft is the author's working copy and the server refuses it to anyone who
   // cannot WRITE the package in its home (403 `draft_not_writable`), so the
   // modal neither defaults to it nor offers it outside that circle. Everyone
@@ -95,11 +82,14 @@ function RunWithOptionsForm({
   // Deps follow the selected version: the integrations the modal renders match
   // what the run will execute, not the draft.
   const { deps, error } = useScheduleFormDeps(agent.id, version);
-  // While the version picked is read, the box, the form and the skills stay as they were.
+  // While the version picked is read, the box, the form and the skills stay as they were: at first,
+  // the agent as entering this space read it (`agent` is the page's, read in its own space).
   const { data } = usePackageDetail("agent", agent.id, { version });
-  const [read, setRead] = useState(agent);
+  const { data: entered = agent } = usePackageDetail("agent", agent.id, { enabled: false });
+  const [read, setRead] = useState(entered);
   if (data && data !== read) setRead(data);
   const takes = useMemo(() => launchTakes(read, false), [read]);
+  const { input } = takes.parameters;
 
   return (
     <LaunchForm
@@ -111,16 +101,11 @@ function RunWithOptionsForm({
       draftKey={launchDraftKey(agent.id, spaceId)}
       takes={takes}
       isRead={!!deps || !!error}
-      value={inputData}
-      onChange={setInputData}
       // What a version just picked asks for leaves the focus on its select.
       autoFocus={!picked}
       onLaunch={(said, values) =>
         onSubmit({
-          ...launchContent(
-            said,
-            changedInputValues(takes.parameters.input, takes.parameters.input, values),
-          ),
+          ...launchContent(said, changedInputValues(input, input, values)),
           version,
           overrides,
           declaredIntegrations: deps?.agentIntegrations.map((i) => i.id),

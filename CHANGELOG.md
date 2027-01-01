@@ -409,6 +409,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The filters of every list stay behind their **Filters** button until one presses it. They opened by themselves on the runs page, in an agent's runs and on an address already filtered, and took one to four lines above the list. The button counts what narrows the list, and **Reset** is now beside it.
 - A launch or a re-run refused because one of its files was deleted, or belongs to somebody else, says so and how to go on (#2964). It showed the server's English detail.
 - When a chat message is refused because its model was deleted, the picker drops that model, and the next message goes to the one it shows (#2964). It could keep it, and the next message was refused too.
+- An agent launched from **All spaces** opens its form on the values of the space it is launched in (#2964). The form showed those of another space, which the run did not use, or sent them with **Run with options…**. **Run** on a card or in the list, which opened nothing there when the agent asks something, opens the form.
 
 ## [1.0.0-beta.77] - 2026-12-21
 

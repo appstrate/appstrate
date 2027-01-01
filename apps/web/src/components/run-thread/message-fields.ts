@@ -2,7 +2,12 @@
 
 import { useState } from "react";
 import { useStore } from "zustand";
-import { changedInputValues, initialInputValues, type MessageInput } from "../../lib/agent-input";
+import {
+  changedInputValues,
+  initialInputValues,
+  inputChanges,
+  type MessageInput,
+} from "../../lib/agent-input";
 import { useThreadDrafts } from "./thread-drafts";
 
 const NO_VALUES: Record<string, unknown> = {};
@@ -19,12 +24,9 @@ export function useSettings(input: MessageInput | undefined) {
   const start = { values: { ...filled, ...input?.values }, locked_fields };
   const values = initialInputValues(input, start, settings);
   const set = (next: Record<string, unknown>, byPerson: boolean) => {
-    if (!byPerson) {
-      const more = changedInputValues(input, { values, locked_fields }, next);
-      return setFilled((held) => ({ ...held, ...more }));
-    }
-    const emptied = Object.fromEntries(Object.keys(values).map((key) => [key, undefined]));
-    thread.setState({ settings: changedInputValues(input, start, { ...emptied, ...next }) });
+    const changed = inputChanges(values, next);
+    if (!byPerson) return setFilled((held) => ({ ...held, ...changed }));
+    thread.setState({ settings: changedInputValues(input, start, { ...settings, ...changed }) });
   };
   /** Gives an emptied field its value back: it is what a launch would use. */
   const refill = () =>

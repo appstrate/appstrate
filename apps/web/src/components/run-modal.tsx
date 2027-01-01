@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { asRecord } from "@appstrate/core/safe-json";
 import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { LaunchForm } from "./launch-form";
-import { changedInputValues, initialInputValues, launchTakes } from "../lib/agent-input";
+import { changedInputValues, launchTakes } from "../lib/agent-input";
 import {
   changedFromRun,
   launchContent,
@@ -37,7 +37,7 @@ interface RunModalProps {
   onSubmit: (content: LaunchContent) => void;
 }
 
-/** Mounted afresh at each opening, so the fields seed from the agent again. */
+/** Mounted afresh at each opening: it holds nothing set in the last one. */
 export function RunModal({ open, ...props }: RunModalProps) {
   if (!open) return null;
   return (
@@ -64,10 +64,6 @@ function RunModalForm({
   // organization's) + the space's locks.
   const { input, files } = takes.parameters;
   const name = agent.display_name ?? agent.id;
-  const [values, setValues] = useState<Record<string, unknown>>(() =>
-    initialInputValues(input, input, asRecord(replayed?.input)),
-  );
-  const [edited, setEdited] = useState(false);
 
   return (
     <LaunchForm
@@ -84,17 +80,13 @@ function RunModalForm({
           ? t(agent.message ? "run.message.rerunKeeps" : "run.message.rerunNotTaken")
           : undefined
       }
-      value={values}
-      onChange={(next, byPerson) => {
-        setValues(next);
-        if (byPerson) setEdited(true);
-      }}
+      given={replayed && asRecord(replayed.input)}
       stored={stored}
-      onLaunch={(said, given) =>
+      onLaunch={(said, values, edited) =>
         onSubmit(
           replayed
-            ? changedFromRun(replayed, said, { values: given, edited, files })
-            : launchContent(said, changedInputValues(input, input, given)),
+            ? changedFromRun(replayed, said, { values, edited, files })
+            : launchContent(said, changedInputValues(input, input, values)),
         )
       }
       head={<ResolvedModelHint packageId={agent.id} />}

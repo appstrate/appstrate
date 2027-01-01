@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useReducer, useRef, type ReactNode } from "react";
+import { useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FieldError } from "@appstrate/ui/components/field";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
 import { useAgentComposer } from "../hooks/use-agent-composer";
 import { useIsLaunching } from "../hooks/use-mutations";
-import { filePlaces, fileValues, subsetWrapper, type launchTakes } from "../lib/agent-input";
+import {
+  filePlaces,
+  fileValues,
+  initialInputValues,
+  inputChanges,
+  sameInputValue,
+  subsetWrapper,
+  type launchTakes,
+} from "../lib/agent-input";
 import type { Said } from "../lib/run-launch";
 import {
   AgentInputForm,
@@ -15,6 +23,8 @@ import {
   type AgentInputFormProps,
 } from "./agent-input-form";
 import { FormModal } from "./form-modal";
+
+type Values = AgentInputFormProps["value"];
 
 /** No draft is written under it. */
 const NO_DRAFT = "";
@@ -34,14 +44,13 @@ export function LaunchForm({
   takes,
   isRead = true,
   kept,
-  value,
-  onChange,
+  given,
   stored,
   autoFocus = true,
   onLaunch,
   head,
   children,
-}: Pick<AgentInputFormProps, "value" | "onChange" | "stored"> & {
+}: Pick<AgentInputFormProps, "stored"> & {
   title: string;
   onClose: () => void;
   agentName: string;
@@ -55,9 +64,11 @@ export function LaunchForm({
   isRead?: boolean;
   /** Why a message is needed though the agent can go without, or takes none: nothing leaves then. */
   kept?: string;
+  /** The parameters of the run launched again, which it opens on. */
+  given?: Values;
   autoFocus?: boolean;
-  /** With every value, whether the box or the form holds it. */
-  onLaunch: (said: Said, values: AgentInputFormProps["value"]) => void;
+  /** With every value, whether the box or the form holds it; `edited`: the person set some. */
+  onLaunch: (said: Said, values: Values, edited: boolean) => void;
   head?: ReactNode;
   children?: ReactNode;
 }) {
@@ -67,6 +78,22 @@ export function LaunchForm({
   const isPending = useIsLaunching(draftKey);
   const { message, parameters } = takes;
   const { input, files } = parameters;
+  // Held: what the person set (`undefined` once emptied), and what the form made by itself of a
+  // value (of none, a `const`) while that stands. The agent's own values may change meanwhile.
+  const [own, setOwn] = useState<Values>({});
+  const [filled, setFilled] = useState<{ key: string; of: unknown; value: unknown }[]>([]);
+  const start = initialInputValues(input, input, given);
+  const standing = filled.filter(({ key, of }) => sameInputValue(of, start[key]));
+  const made = Object.fromEntries(standing.map(({ key, value }) => [key, value]));
+  const values = initialInputValues(input, input, { ...given, ...made, ...own });
+  const edited = Object.keys(own).length > 0;
+  const set = (next: Values, byPerson: boolean) => {
+    for (const [key, value] of Object.entries(inputChanges(values, next))) {
+      // What the form makes of a value of the person's stays theirs.
+      if (byPerson || key in own) setOwn((held) => ({ ...held, [key]: value }));
+      else setFilled((held) => [...held, { key, of: start[key], value }]);
+    }
+  };
   const needed = message?.required ? t("common:apiError.message_required") : kept;
   const composer = useAgentComposer({
     spaceId,
@@ -80,9 +107,9 @@ export function LaunchForm({
     parameters: { missing: [], check: () => form.current?.validate() ?? true },
     sending: isPending,
     send: (said, fields) => {
-      if (!message) return onLaunch(null, value);
-      const others = Object.entries(value).filter(([key]) => !files.includes(key));
-      onLaunch(said, { ...Object.fromEntries(others), ...fileValues(input, fields) });
+      if (!message) return onLaunch(null, values, edited);
+      const others = Object.entries(values).filter(([key]) => !files.includes(key));
+      onLaunch(said, { ...Object.fromEntries(others), ...fileValues(input, fields) }, edited);
     },
   });
   const wrapper = useMemo(() => {
@@ -121,8 +148,8 @@ export function LaunchForm({
         ref={form}
         wrapper={wrapper}
         settings={input}
-        value={value}
-        onChange={onChange}
+        value={values}
+        onChange={set}
         stored={stored}
         onUploads={countUpload}
         disabled={isPending}

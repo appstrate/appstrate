@@ -206,6 +206,7 @@ export function InputFields({ wrapper, keys, value, onChange, ...form }: InputFi
 
 function pick(values: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const key of keys) if (values[key] !== undefined) out[key] = values[key];
+  // An emptied field, `undefined`, included: RJSF gives its `default` back to one that is missing.
+  for (const key of keys) if (key in values) out[key] = values[key];
   return out;
 }
