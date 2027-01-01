@@ -128,9 +128,9 @@ const sentDraftKey = (localId: string) => `sent:${localId}`;
 /** The page's draft of a conversation that holds nothing yet. */
 export const NEW_DRAFT_KEY = "new";
 
-/** The page's draft a send of the conversation `id` goes back to; an answer has none of its own. */
-const boxOf = ({ append, replaces }: SentTurn, id: string) =>
-  append && replaces !== undefined ? editDraftKey(replaces) : id;
+/** The page's draft a send goes back to: an edit's own, or `otherwise`; an answer has none. */
+const boxOf = ({ append, replaces }: SentTurn, otherwise: string) =>
+  append && replaces !== undefined ? editDraftKey(replaces) : otherwise;
 
 export interface ConversationRuntimeProps {
   id: string;
@@ -364,14 +364,12 @@ export function useConversationRuntime({
     () =>
       queueMicrotask(() => {
         for (const turn of pending) {
-          const { localId, append, replaces, refusal } = turn;
+          const { localId, refusal } = turn;
           if (refusal === undefined) continue;
           const storedId = answerWasLost(refusal) ? entryOf(turn, entries) : null;
           if (storedId !== null) accept(localId, storedId);
           else if (placeLeft(turn, entries)) {
-            keepDraft({
-              from: append && replaces ? editDraftKey(replaces) : sentDraftKey(localId),
-            });
+            keepDraft({ from: boxOf(turn, sentDraftKey(localId)) });
             dismiss(localId);
           }
         }
