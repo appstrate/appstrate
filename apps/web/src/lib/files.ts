@@ -15,14 +15,11 @@ export interface FileLike {
   mime: string;
 }
 
-/** Which side of the run being viewed a file sits on. */
-export type RunFileDirection = "output" | "input";
-
 /** Whether a file was produced ("output") or consumed ("input") by the run being viewed; the single rule for badges and lists. Ownership itself is `isFileProducedByRun` (`@appstrate/core/file-uri`). */
 export function runFileDirection<T extends Pick<FileLike, "purpose" | "runId">>(
   file: T,
   runId: string,
-): RunFileDirection {
+): "output" | "input" {
   return isFileProducedByRun(file, runId) ? "output" : "input";
 }
 

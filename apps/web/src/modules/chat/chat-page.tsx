@@ -47,7 +47,6 @@ import { NotFoundPage } from "../../components/route-gate";
 import { RenameModal } from "../../components/rename-modal";
 import { ResourceErrorState } from "../../components/page-states";
 import { ChatConversationSkeleton } from "../../components/loading-skeletons";
-import { formatBytes } from "../../lib/format-bytes";
 import { useViewAs } from "../../stores/view-as-store";
 import { drafts, uploads } from "../../stores/composer-drafts";
 import {
@@ -480,7 +479,6 @@ export function ChatModulePage() {
               modelConfigs={modelConfigs}
               assistantModel={assistantModel}
               modelCredentials={modelCredentials}
-              formatBytes={formatBytes}
               lang={i18n.language}
               modelCompaction={modelCompaction}
               onPackagesChanged={onPackagesChanged}

@@ -83,6 +83,7 @@ import {
   type AssistantThreadMessage,
 } from "./chat-thread.ts";
 import { AssistantComposer } from "./assistant-composer.tsx";
+import { ComposerTools } from "./composer-tools.tsx";
 import { useConversationPath } from "./conversation-path.ts";
 import { focusThreadComposer } from "./focus-composer.ts";
 import { IconButton } from "./icon-button.tsx";
@@ -99,15 +100,12 @@ import { ThreadDraftProvider } from "./thread-draft-provider.tsx";
 import { useThreadDraft } from "./thread-draft.ts";
 
 export function Thread({
-  composerTools,
   composerBand,
   activeRuns = 0,
   recipient,
   draftKey,
   messageQueue,
 }: {
-  /** Left of the composer's bottom row: the attach button, the tools panel's opener and the chips. */
-  composerTools?: React.ReactNode;
   /** The host's band standing on the composer, if any. */
   composerBand?: React.ReactNode;
   /** The runs the conversation launched that go (`SessionSummary.active_runs`). */
@@ -141,11 +139,7 @@ export function Thread({
             {/* Empty: composer centered mid-screen for a strong first impression.
           Non-empty: classic scrollable transcript with a sticky footer. */}
             <AuiIf condition={(s) => s.thread.isEmpty}>
-              <ThreadWelcome
-                composerTools={composerTools}
-                recipient={recipient}
-                queue={messageQueue}
-              />
+              <ThreadWelcome recipient={recipient} queue={messageQueue} />
             </AuiIf>
 
             <AuiIf condition={(s) => !s.thread.isEmpty}>
@@ -178,7 +172,7 @@ export function Thread({
                   <ScrollToBottom />
                   <div className="flex w-full flex-col">
                     {composerBand}
-                    <Composer tools={composerTools} queue={messageQueue} />
+                    <Composer queue={messageQueue} />
                   </div>
                   <Disclaimer />
                 </ThreadPrimitive.ViewportFooter>
@@ -208,15 +202,7 @@ function AwaitingAgentsLine({ count }: { count: number }) {
   );
 }
 
-function ThreadWelcome({
-  composerTools,
-  recipient,
-  queue,
-}: {
-  composerTools?: React.ReactNode;
-  recipient: React.ReactNode;
-  queue: MessageQueue;
-}) {
+function ThreadWelcome({ recipient, queue }: { recipient: React.ReactNode; queue: MessageQueue }) {
   const { t, firstName: name, actingSpaceIds } = useChatHost();
   const can = useConversationTurnCan();
   const canWrite = can("chat:write");
@@ -254,7 +240,7 @@ function ThreadWelcome({
             </p>
           )}
         </div>
-        <Composer recipient={recipient} tools={composerTools} queue={queue} />
+        <Composer recipient={recipient} queue={queue} />
       </div>
     </div>
   );
@@ -345,15 +331,8 @@ function useDraftCrossesThreshold(): boolean {
   const reading = useConversationContext();
   const { composer } = useThreadDraft();
   const { modelSends, modelCompaction } = useChatHost();
-  const { image: readsImages, pdf: readsPdf } = modelSends;
   // By an approximation, against the last measure.
-  const draftTokens = estimateDraftTokens(
-    {
-      textLength: composer.text.length,
-      files: composer.files.map(({ source: { name, type, size } }) => ({ name, mime: type, size })),
-    },
-    { readsImages, readsPdf },
-  );
+  const draftTokens = estimateDraftTokens(composer, modelSends);
   // Without a threshold the window is what is crossed, which an assumed one is never said to be.
   if (!reading || (!modelCompaction && reading.context.windowAssumed)) return false;
   return draftCrossesThreshold(reading.context, draftTokens);
@@ -450,15 +429,7 @@ function QueuedMessages({
   );
 }
 
-function Composer({
-  recipient,
-  tools,
-  queue,
-}: {
-  recipient?: React.ReactNode;
-  tools?: React.ReactNode;
-  queue: MessageQueue;
-}) {
+function Composer({ recipient, queue }: { recipient?: React.ReactNode; queue: MessageQueue }) {
   const { t, modelLabel, modelCompaction } = useChatHost();
   const aui = useAui();
   const can = useConversationTurnCan();
@@ -515,7 +486,7 @@ function Composer({
             </p>
           </>
         }
-        attach={tools}
+        attach={<ComposerTools />}
         actions={<ContextIndicator draftCrosses={draftCrosses} />}
         action={
           running

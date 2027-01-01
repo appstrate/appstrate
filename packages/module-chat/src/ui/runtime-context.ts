@@ -8,7 +8,7 @@
  * This is the ONLY direction the dependency runs: the module never imports the
  * web shell (nor the shell's API client, router, or i18n), and the shell never
  * imports module internals. A service the shell already owns (authenticated
- * authenticated image preview, the drafts and their uploads) is injected rather than
+ * image preview, the drafts and their uploads) is injected rather than
  * reimplemented here — one implementation, one set of error semantics.
  *
  * FOUR contexts, no more:
@@ -309,8 +309,6 @@ export interface ChatHost {
    * they load.
    */
   modelCredentials: readonly PickerCredential[];
-  /** A byte count in the language the host renders (`2,0 Ko` in French). */
-  formatBytes: (bytes: number) => string;
   /** The host's UI language (BCP 47), for the numbers the module formats itself (`Intl`). */
   lang: string;
   /**

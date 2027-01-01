@@ -163,38 +163,36 @@ describe("modelFit", () => {
 });
 
 describe("estimateDraftTokens", () => {
-  const sees = { readsImages: true, readsPdf: true };
+  const sees = { image: true, pdf: true };
   const pointer = (name: string) => Math.ceil((name.length + 80) / 4);
-  const files = (...list: { name: string; mime: string; size: number }[]) => ({
-    textLength: 0,
-    files: list,
+  const files = (...list: { name: string; type: string; size: number }[]) => ({
+    text: "",
+    files: list.map((file, at) => ({ id: `${at}`, source: { uri: "", ...file }, in: {} })),
   });
   const IMAGE = 1_200;
 
   it("counts the text at four characters a token", () => {
-    expect(estimateDraftTokens({ textLength: 60_000, files: [] }, sees)).toBe(15_000);
+    expect(estimateDraftTokens({ text: "a".repeat(60_000), files: [] }, sees)).toBe(15_000);
   });
 
   it("counts a text file as its pointer line only", () => {
-    const file = { name: "notes.txt", mime: "text/plain", size: 400_000 };
+    const file = { name: "notes.txt", type: "text/plain", size: 400_000 };
     expect(estimateDraftTokens(files(file), sees)).toBe(pointer("notes.txt"));
   });
 
   it("counts an image's pixels only for a model that reads images, four at most", () => {
-    const image = { name: "a.png", mime: "image/png", size: 1 };
+    const image = { name: "a.png", type: "image/png", size: 1 };
     expect(estimateDraftTokens(files(image), sees)).toBe(pointer("a.png") + IMAGE);
-    expect(estimateDraftTokens(files(image), { readsImages: null, readsPdf: true })).toBe(
-      pointer("a.png"),
-    );
+    expect(estimateDraftTokens(files(image), { image: false, pdf: true })).toBe(pointer("a.png"));
     expect(estimateDraftTokens(files(...Array(5).fill(image)), sees)).toBe(
       5 * pointer("a.png") + 4 * IMAGE,
     );
   });
 
   it("counts PDFs the turn would send, within its byte cap", () => {
-    const pdf = (size: number) => ({ name: "r.pdf", mime: "application/pdf", size });
+    const pdf = (size: number) => ({ name: "r.pdf", type: "application/pdf", size });
     expect(estimateDraftTokens(files(pdf(64_000)), sees)).toBe(pointer("r.pdf") + 1_000);
-    expect(estimateDraftTokens(files(pdf(64_000)), { readsImages: true, readsPdf: false })).toBe(
+    expect(estimateDraftTokens(files(pdf(64_000)), { image: true, pdf: false })).toBe(
       pointer("r.pdf"),
     );
     // Over the cap the engine omits it; the next one still fits.

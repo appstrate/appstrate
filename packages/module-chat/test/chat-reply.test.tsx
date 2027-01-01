@@ -73,7 +73,7 @@ function render(
     live,
     pending,
   });
-  return renderToString(
+  const html = renderToString(
     <QueryClientProvider client={new QueryClient()}>
       <ChatHostProvider value={chatHost}>
         <ChatTransportProvider value={transport}>
@@ -86,6 +86,8 @@ function render(
       </ChatHostProvider>
     </QueryClientProvider>,
   );
+  // Up to the composer's tools: their buttons open a panel, and would pass for lines that unfold.
+  return html.split('data-chip-row=""')[0]!;
 }
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -831,13 +833,17 @@ describe("a run's notice", () => {
   };
 
   it("words it in the reader's language, with its files and the run's page", () => {
-    const html = render([
-      assistantEntry("e_a", "Lancé."),
-      turnEndEntry("e_end"),
-      turnEndEntry("e_notice", { run_notice: notice }),
-    ]);
+    const html = render(
+      [
+        assistantEntry("e_a", "Lancé."),
+        turnEndEntry("e_end"),
+        turnEndEntry("e_notice", { run_notice: notice }),
+      ],
+      { chatHost: { ...host, lang: "fr" } },
+    );
     expect(html).toContain("turn.notice.run");
     expect(html).toContain("report.html");
+    expect(html).toContain("22 Ko");
     expect(html).toContain('href="/o/acme/s/all/agents/@acme/writer/runs/run_late"');
     expect(html.indexOf("Lancé.")).toBeLessThan(html.indexOf("report.html"));
   });

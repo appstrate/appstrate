@@ -39,7 +39,6 @@ export function testHost(overrides: Partial<ChatHost> = {}): ChatHost {
     modelCredentials: [],
     modelSends: { image: true, pdf: true },
     modelCompaction: true,
-    formatBytes: String,
     lang: "en",
     onPackagesChanged: () => {},
     deleteMemory: async () => {},

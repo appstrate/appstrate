@@ -14,6 +14,7 @@ import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { agentOfTurn } from "../src/ui/agent-prompt-part.ts";
 import { resumeMessage } from "../src/ui/auth-offer.ts";
+import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { useThreadDraft, type ThreadDraft } from "../src/ui/thread-draft.ts";
 import { ThreadDraftProvider } from "../src/ui/thread-draft-provider.tsx";
 import { NEW_DRAFT_KEY } from "../src/ui/use-conversation-runtime.ts";
@@ -67,7 +68,10 @@ async function openAs(
   {
     stored = async () => [],
     ...given
-  }: Pick<Parameters<typeof openConversation>[0], "entries" | "isNew" | "host" | "queryClient"> & {
+  }: Pick<
+    Parameters<typeof openConversation>[0],
+    "entries" | "isNew" | "onConversationChange" | "host" | "queryClient"
+  > & {
     /** The server's transcript, for a page that reads what it missed. */
     stored?: () => Promise<Entries>;
   },
@@ -186,7 +190,7 @@ describe("a send refused because a turn is in flight", () => {
   it("goes before what was queued since, and joins it", async () => {
     const c = await open(IN_FLIGHT);
     await c.send(text("un"));
-    await c.act(() => void c.page.messageQueue.add("deux"));
+    await c.act(() => c.page.messageQueue.add("deux"));
     expect(c.queued()).toEqual(["un", "deux"]);
     await c.receive(...wokenTurn, turnEndEntry("12"));
     expect(c.sent[1]!.text).toBe("un\n\ndeux");
@@ -203,7 +207,7 @@ describe("a send refused because a turn is in flight", () => {
     it(`keeps ${name}, and leaves alone`, async () => {
       const c = await open(IN_FLIGHT);
       await c.send(message);
-      await c.act(() => void c.page.messageQueue.add("après"));
+      await c.act(() => c.page.messageQueue.add("après"));
       await c.receive(...wokenTurn, turnEndEntry("12"));
       expect(c.sent).toHaveLength(2);
       expect(c.sent[1]).toEqual(c.sent[0]!);
@@ -243,7 +247,7 @@ describe("what is queued behind a message that does not leave", () => {
       const answer = Promise.withResolvers<string>();
       const c = await open(answer.promise);
       await c.send(message);
-      await c.act(() => void c.page.messageQueue.add("et ceci"));
+      await c.act(() => c.page.messageQueue.add("et ceci"));
       await c.act(() => answer.resolve(code));
       expect([c.running(), c.showsRefusal(), c.queued()]).toEqual([false, true, ["et ceci"]]);
       expect(c.sent).toHaveLength(1);
@@ -254,6 +258,72 @@ describe("what is queued behind a message that does not leave", () => {
       expect(c.queued()).toEqual([]);
     },
   );
+});
+
+describe("what is written while a turn runs", () => {
+  it("joins the queue, or waits in its box when it launches an agent", async () => {
+    const c = await open();
+    await c.receive(...wokenTurn);
+    for (const written of ["et ceci", `${AGENT} résume`]) {
+      await c.act(() => c.drafts.write(SESSION, written, null));
+      await c.submit();
+    }
+    expect([c.queued(), c.written()]).toEqual([["et ceci"], [`${AGENT} résume`]]);
+
+    await c.receive(turnEndEntry("12"));
+    await c.receive(userEntry("100", "et ceci"), turnEndEntry("102"));
+    await c.submit();
+    expect(c.sent.map((send) => send.agents.length)).toEqual([0, 1]);
+  });
+});
+
+describe("the end of a turn", () => {
+  it("is what sends a queue, not the thread taking it up at rest or while a turn runs", async () => {
+    let queue = createMessageQueue();
+    const Flushed = () => {
+      useQueueFlush(queue);
+      return null;
+    };
+    const { receive, running } = await openConversation({
+      entries: ANSWERED,
+      answer: () => new Response(),
+      children: () => <Flushed />,
+    });
+    for (const turn of [[], wokenTurn]) {
+      await receive(...turn);
+      queue = createMessageQueue();
+      queue.add("plus tard");
+      await receive();
+      expect(running()).toBe(turn.length > 0);
+      expect(queue.getSnapshot().items).toEqual([{ text: "plus tard" }]);
+    }
+  });
+
+  it("lifts the hold of a stop that found nothing queued", async () => {
+    const c = await open();
+    await c.receive(...wokenTurn);
+    await c.act(() => c.page.aui.thread().cancelRun());
+    await c.receive(turnEndEntry("12", { finish_reason: "cancelled" }));
+    await c.receive(stepEntry("13", "reprompt", { reason: "runs_ended" }));
+    await c.act(() => c.page.messageQueue.add("et ceci"));
+    await c.receive(turnEndEntry("14"));
+    expect(c.sent.map((send) => send.text)).toEqual(["et ceci"]);
+  });
+});
+
+describe("two messages on their way", () => {
+  it("keep the conversation running until both are answered", async () => {
+    const answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+    const c = await open(...answers.map(({ promise }) => promise));
+    await c.send(text("un"));
+    await c.send(text("deux"));
+    const running: boolean[] = [];
+    for (const { resolve } of answers) {
+      await c.act(() => resolve("chat_capacity"));
+      running.push(c.running());
+    }
+    expect(running).toEqual([true, false]);
+  });
 });
 
 describe("a turn that opens by itself", () => {
@@ -631,7 +701,7 @@ describe.each([
   it("comes back above the queue when it was in its box already", async () => {
     const c = await openAs({ entries, isNew }, "quota_exceeded");
     await c.send(message);
-    await c.act(() => void c.page.messageQueue.add("puis cela"));
+    await c.act(() => c.page.messageQueue.add("puis cela"));
     await c.leave();
     const whole = ["compare-les\n\npuis cela", "contrat.pdf"];
     expect(boxes(c)).toEqual(isNew ? [whole, NOTHING] : [NOTHING, whole]);
@@ -687,7 +757,7 @@ describe("what its reader leaves in the queue", () => {
   async function queued(refusal?: string) {
     const c = await open(undefined, refusal);
     await c.send(text("un"));
-    await c.act(() => void c.page.messageQueue.add("et ceci"));
+    await c.act(() => c.page.messageQueue.add("et ceci"));
     return c;
   }
 
@@ -800,6 +870,27 @@ describe("the files of a message", () => {
     const [file] = c.drafts.get(box).files;
     expect(file!.source).toBe(c.chosen);
     expect(file!.in).toEqual({ spc_me: { uri: "upload://1" } });
+  });
+});
+
+describe("the conversation's id, for the address", () => {
+  it.each([
+    ["once, as the first message of a new conversation leaves", true, [SESSION]],
+    ["never, for one the server holds", false, []],
+  ])("is told %s", async (_, isNew, told) => {
+    const heard: unknown[] = [];
+    const c = await openAs(
+      { entries: [], isNew, onConversationChange: (id) => heard.push(id) },
+      "chat_capacity",
+    );
+    expect(heard).toEqual([]);
+    await c.send(text("bonjour"));
+    expect(heard).toEqual(told);
+    // Refused, the next ones may still be the one that creates it.
+    await resend(c);
+    await c.send(text("et ceci"));
+    expect(c.sent).toHaveLength(3);
+    expect(heard).toEqual(told);
   });
 });
 

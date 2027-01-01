@@ -6,7 +6,6 @@
  */
 
 import type { ComponentProps } from "react";
-import { useAuiState } from "@assistant-ui/react";
 import { cn } from "@appstrate/ui/cn";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { COMPOSER_TEXT_CLASS } from "@appstrate/ui/composer/composer-skeleton";
@@ -35,8 +34,6 @@ function ComposerPlaceholder({
   placeholder: string;
   short: string | null;
 }) {
-  const empty = useAuiState((s) => s.composer.text === "");
-  if (!empty) return null;
   return (
     <div
       aria-hidden
@@ -88,8 +85,7 @@ export function AssistantComposer({
       subscribe={drafts.subscribe}
       read={composer.read}
       write={composer.write}
-      canCancel={escape !== undefined}
-      cancel={() => escape?.()}
+      escape={escape}
     >
       <DraftSkillsProvider value={skills}>
         <CommandTriggers>
@@ -104,7 +100,9 @@ export function AssistantComposer({
             }
             field={
               <>
-                <ComposerPlaceholder placeholder={placeholder} short={shortPlaceholder} />
+                {composer.text === "" && (
+                  <ComposerPlaceholder placeholder={placeholder} short={shortPlaceholder} />
+                )}
                 <ComposerEditor
                   label={label}
                   placeholder={placeholder}

@@ -352,8 +352,11 @@ describe("errorMessage", () => {
 
   it("drops the field clause of a code emitted without a field", async () => {
     await i18n.changeLanguage("fr");
-    const err = await problem({ code: "invalid_input", detail: "age: must be number" });
-    expect(errorMessage(err)).toBe("Paramètres invalides : age: must be number");
+    const err = await problem({
+      code: "invalid_manifest",
+      detail: "manifest.json is not valid JSON",
+    });
+    expect(errorMessage(err)).toBe("Manifeste invalide : manifest.json is not valid JSON");
     expect(errorMessage(err)).not.toContain("«");
   });
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
-import { flushDecision, type MessageQueue } from "./message-queue.ts";
+import type { MessageQueue } from "./message-queue.ts";
 
 /** Sends the queue's next message; what cannot leave with it waits for that turn's end. */
 export function sendQueued(aui: ReturnType<typeof useAui>, queue: MessageQueue) {
@@ -11,8 +11,8 @@ export function sendQueued(aui: ReturnType<typeof useAui>, queue: MessageQueue) 
 }
 
 /**
- * Sends the queue when a turn ends (error included). Held, it stays: the composer
- * offers a manual send instead. Lives in `Thread`, which outlives both composers
+ * Sends the queue when a turn ends, an error included: its person asked for the messages. Held, it
+ * stays: the composer offers a manual send instead. Lives in `Thread`, which outlives both composers
  * (welcome and footer).
  */
 export function useQueueFlush(queue: MessageQueue) {
@@ -20,14 +20,10 @@ export function useQueueFlush(queue: MessageQueue) {
   const running = useAuiState((s) => s.thread.isRunning);
   const wasRunning = useRef(false);
   useEffect(() => {
-    const decision = flushDecision({
-      wasRunning: wasRunning.current,
-      running,
-      snapshot: queue.getSnapshot(),
-    });
     const ended = wasRunning.current && !running;
     wasRunning.current = running;
-    if (decision === "send") sendQueued(aui, queue);
-    else if (ended) queue.release();
+    if (!ended) return;
+    if (queue.getSnapshot().held) queue.release();
+    else sendQueued(aui, queue);
   }, [running, aui, queue]);
 }

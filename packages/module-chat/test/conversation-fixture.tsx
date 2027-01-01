@@ -16,6 +16,7 @@ import {
   ChatHostProvider,
   ChatTransportProvider,
   type ChatHost,
+  type SelectConversation,
 } from "../src/ui/runtime-context.ts";
 import type { SessionSummary } from "../src/ui/sessions.ts";
 import { useActiveSession } from "../src/ui/use-sessions.ts";
@@ -34,6 +35,7 @@ interface Opened {
   entries: Entries;
   /** Nothing of it is on the server yet. */
   isNew?: boolean;
+  onConversationChange?: SelectConversation;
   /** Its row as the server lists it; without one, the page knows nothing of the server's. */
   row?: SessionSummary;
   /** The server, for what is not the conversation list. */
@@ -59,6 +61,7 @@ export function conversationHarness() {
 
   return async ({ answer, host, children, reload, row, isNew = false, ...opened }: Opened) => {
     let { entries } = opened;
+    const { onConversationChange } = opened;
     const queryClient =
       opened.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const transport = transportOver(
@@ -74,6 +77,7 @@ export function conversationHarness() {
       id: SESSION,
       transport,
       isPersisted: !isNew,
+      onConversationChange,
       versions: [],
       onCreated: () => {},
       turnSkills: { takeForTurn: () => undefined },

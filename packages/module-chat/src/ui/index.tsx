@@ -86,7 +86,6 @@ import { useConversationLimit } from "./conversation-limit.ts";
 import { ConversationScopeProvider, conversationTurnCan } from "./conversation-scope.ts";
 import type { ModelChoice } from "./model-choice.ts";
 import { useConversationModel } from "./use-conversation-model.ts";
-import { ComposerTools } from "./composer-tools.tsx";
 import { canPinSkills } from "@appstrate/shared-types/chat/capabilities";
 import { hasReply, ReplyFilesProvider } from "./reply-files.ts";
 import { ConversationSkillsProvider, useConversationSkills } from "./use-conversation-skills.ts";
@@ -178,8 +177,6 @@ export interface ChatPageProps {
   assistantModel: ModelChoice | null | undefined;
   /** The credentials naming the model picker's groups (see `ChatHost`). Pass a stable array. */
   modelCredentials: ChatHost["modelCredentials"];
-  /** Renders a byte count in the host's language. Pass a stable function. */
-  formatBytes: ChatHost["formatBytes"];
   /** The host's UI language (see `ChatHost`). */
   lang: ChatHost["lang"];
   /** Whether a history is summarized (see `ChatHost`). */
@@ -226,7 +223,6 @@ export function ChatPage({
   modelConfigs,
   assistantModel,
   modelCredentials,
-  formatBytes,
   lang,
   modelCompaction,
   onPackagesChanged,
@@ -323,7 +319,6 @@ export function ChatPage({
       attachTarget,
       modelConfigs,
       modelCredentials,
-      formatBytes,
       lang,
       onPackagesChanged,
       deleteMemory,
@@ -355,7 +350,6 @@ export function ChatPage({
       attachTarget,
       modelConfigs,
       modelCredentials,
-      formatBytes,
       lang,
       modelCompaction,
       onPackagesChanged,
@@ -516,7 +510,6 @@ const Conversation = memo(function Conversation({
     persisted: persistedAtMount,
     enabled: showPicker,
   });
-  const tools = <ComposerTools />;
 
   const gate = conversationGate({
     persisted: persistedAtMount,
@@ -553,7 +546,6 @@ const Conversation = memo(function Conversation({
           transcript={transcript}
           versions={assistantOnly(history.data)?.versions ?? NO_VERSIONS}
           onCreated={onCreated}
-          composerTools={tools}
           turnSkills={conversationSkills}
           getCreation={getCreation}
           {...rest}
@@ -626,15 +618,12 @@ export function ConversationNotFound({
 }
 
 function ConversationInner({
-  composerTools,
   composerBand,
   activeRuns,
   recipient,
   ...props
 }: ConversationRuntimeProps &
-  Pick<ConversationProps, "recipient" | "composerBand" | "activeRuns"> & {
-    composerTools: React.ReactNode;
-  }) {
+  Pick<ConversationProps, "recipient" | "composerBand" | "activeRuns">) {
   const { transcript } = props;
   const { runtime, messageQueue, path, draftKey } = useConversationRuntime(props);
   return (
@@ -648,7 +637,6 @@ function ConversationInner({
           <div className="min-h-0 flex-1">
             <ReplyFilesProvider conversationId={props.id} active={hasReply(transcript)}>
               <Thread
-                composerTools={composerTools}
                 composerBand={composerBand}
                 activeRuns={activeRuns}
                 recipient={recipient}

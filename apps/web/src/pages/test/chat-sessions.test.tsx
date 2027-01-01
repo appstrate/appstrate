@@ -145,7 +145,6 @@ function hostWith(granted: string[]): ChatHost {
     attachTarget: { unavailable: "loading" },
     modelConfigs: [],
     modelCredentials: [],
-    formatBytes: String,
     lang: "en",
     onPackagesChanged: () => {},
     deleteMemory: async () => {},

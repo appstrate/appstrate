@@ -4,7 +4,6 @@ import { describe, expect, it } from "bun:test";
 import {
   createMessageQueue,
   draftInQueue,
-  flushDecision,
   joinQueued,
   queuedAgain,
   waitsForReply,
@@ -26,38 +25,12 @@ describe("joinQueued", () => {
   });
 });
 
-describe("flushDecision", () => {
-  const queued = { items: [{ text: "a" }], held: false };
-
-  it("sends when the turn ends with a queue", () => {
-    expect(flushDecision({ wasRunning: true, running: false, snapshot: queued })).toBe("send");
-  });
-
-  it("holds what is held", () => {
-    expect(
-      flushDecision({ wasRunning: true, running: false, snapshot: { ...queued, held: true } }),
-    ).toBe("hold");
-  });
-
-  it("does nothing while running, when idle, or with an empty queue", () => {
-    expect(flushDecision({ wasRunning: true, running: true, snapshot: queued })).toBe("none");
-    expect(flushDecision({ wasRunning: false, running: false, snapshot: queued })).toBe("none");
-    expect(
-      flushDecision({
-        wasRunning: true,
-        running: false,
-        snapshot: { items: [], held: true },
-      }),
-    ).toBe("none");
-  });
-});
-
 describe("createMessageQueue", () => {
-  it("queues trimmed texts, ignores blanks and removes by index", () => {
+  it("queues trimmed texts and removes by index", () => {
     const q = createMessageQueue();
-    expect(q.add("  hello ")).toBe(true);
-    expect(q.add("   ")).toBe(false);
+    q.add("  hello ");
     q.add("world");
+    expect(q.getSnapshot().items).toEqual([{ text: "hello" }, { text: "world" }]);
     q.remove(0);
     expect(q.getSnapshot().items).toEqual([{ text: "world" }]);
   });
@@ -129,14 +102,13 @@ describe("draftInQueue", () => {
 
 describe("waitsForReply", () => {
   it("keeps a draft with a file, or that names an agent, until the turn ends", () => {
-    expect(waitsForReply({ text: "lis", hasFiles: true })).toBe(true);
-    expect(waitsForReply({ text: AGENT, hasFiles: false })).toBe(true);
+    const files = [{ id: "1", source: new File([], "contrat.pdf"), in: {} }];
+    expect(waitsForReply({ text: "lis", files })).toBe(true);
+    expect(waitsForReply({ text: AGENT, files: [] })).toBe(true);
   });
 
   it("lets a text queue, one that names a skill too: it is pinned when the queue is sent", () => {
-    expect(waitsForReply({ text: "more", hasFiles: false })).toBe(false);
-    expect(waitsForReply({ text: "use :skill[tone]{name=@acme/tone}", hasFiles: false })).toBe(
-      false,
-    );
+    expect(waitsForReply({ text: "more", files: [] })).toBe(false);
+    expect(waitsForReply({ text: "use :skill[tone]{name=@acme/tone}", files: [] })).toBe(false);
   });
 });

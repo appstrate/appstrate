@@ -12,9 +12,8 @@ interface DraftScope {
   /** The text as it is now. */
   read: () => string;
   write: (text: string) => void;
-  /** Escape in the field stops something. */
-  canCancel: boolean;
-  cancel: () => void;
+  /** What Escape in the field stops. */
+  escape: (() => void) | undefined;
 }
 
 const REST = {
@@ -38,29 +37,27 @@ const unsupported = (): never => {
 };
 
 // Never memoized: a new object at each render is what wakes the readers of `s.composer`.
-const DraftComposer = resource(
-  ({ read, write, canCancel, cancel }: DraftScope): ComposerMethods => ({
-    // Reads the draft at each call: the field compares it with what it shows, at any time.
-    getState: () => {
-      const text = read();
-      return { ...REST, text, isEmpty: text.trim() === "", canCancel };
-    },
-    setText: write,
-    cancel,
-    setRole: unsupported,
-    setRunConfig: unsupported,
-    addAttachment: unsupported,
-    clearAttachments: unsupported,
-    attachment: unsupported,
-    reset: unsupported,
-    send: unsupported,
-    startDictation: unsupported,
-    stopDictation: unsupported,
-    beginEdit: unsupported,
-    setQuote: unsupported,
-    queueItem: unsupported,
-  }),
-);
+const DraftComposer = resource(({ read, write, escape }: DraftScope): ComposerMethods => ({
+  // Reads the draft at each call: the field compares it with what it shows, at any time.
+  getState: () => {
+    const text = read();
+    return { ...REST, text, isEmpty: text.trim() === "", canCancel: escape !== undefined };
+  },
+  setText: write,
+  cancel: () => escape?.(),
+  setRole: unsupported,
+  setRunConfig: unsupported,
+  addAttachment: unsupported,
+  clearAttachments: unsupported,
+  attachment: unsupported,
+  reset: unsupported,
+  send: unsupported,
+  startDictation: unsupported,
+  stopDictation: unsupported,
+  beginEdit: unsupported,
+  setQuote: unsupported,
+  queueItem: unsupported,
+}));
 
 /** `children` with that composer. One field per draft: key what holds it, or its undo crosses them. */
 export function DraftComposerScope({ children, ...scope }: DraftScope & { children: ReactNode }) {

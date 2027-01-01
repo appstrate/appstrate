@@ -77,14 +77,12 @@ let editor: LexicalEditor;
 /** The client the field reads, and the one its page has outside the scope. */
 let field: ReturnType<typeof useAui>;
 let page: ReturnType<typeof useAui>;
-let cancelled: number;
 /** Lexical draws again whole after an error it only prints. */
 let printed: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
   root = createRoot(newRoot());
   drafts = testDrafts().drafts;
-  cancelled = 0;
   printed = spyOn(console, "error");
 });
 afterEach(async () => {
@@ -109,7 +107,7 @@ function OnPage() {
 }
 
 /** The box of the draft `at`, on a page that keys it by its draft. */
-const show = (at: string, { canCancel = false } = {}) =>
+const show = (at: string, escape?: () => void) =>
   act(async () =>
     root.render(
       <ThreadRuntime messages={[]}>
@@ -119,8 +117,7 @@ const show = (at: string, { canCancel = false } = {}) =>
           subscribe={drafts.subscribe}
           read={() => drafts.get(at).text}
           write={(text) => drafts.write(at, text, null)}
-          canCancel={canCancel}
-          cancel={() => cancelled++}
+          escape={escape}
         >
           <LexicalComposerInput
             autoFocus={false}
@@ -267,14 +264,15 @@ describe("the field over a draft of the page", () => {
     }
   });
 
-  it("gives Escape to what it may stop", async () => {
-    const escape = { preventDefault: () => {} } as KeyboardEvent;
+  it("gives Escape to what it stops, and to the page when it stops nothing", async () => {
+    let [taken, stopped] = [0, 0];
+    const key = { preventDefault: () => void taken++ } as KeyboardEvent;
     await show("a");
-    await act(async () => press(KEY_ESCAPE_COMMAND, escape));
-    expect(cancelled).toBe(0);
-    await show("a", { canCancel: true });
-    await act(async () => press(KEY_ESCAPE_COMMAND, escape));
-    expect(cancelled).toBe(1);
+    await act(async () => press(KEY_ESCAPE_COMMAND, key));
+    expect([taken, stopped]).toEqual([0, 0]);
+    await show("a", () => stopped++);
+    await act(async () => press(KEY_ESCAPE_COMMAND, key));
+    expect([taken, stopped]).toEqual([1, 1]);
   });
 
   it("refuses what the draft does not hold", async () => {

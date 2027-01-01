@@ -11,6 +11,7 @@ import type {
   ProposalNotice,
   RunNotice,
 } from "@appstrate/shared-types/chat/run-notice";
+import { formatBytes } from "@appstrate/core/format";
 import { Button } from "@appstrate/ui/components/button";
 import { fileActivation } from "./file-activation.ts";
 import { IntegrationSentence } from "./required-integration.tsx";
@@ -65,7 +66,7 @@ export function ProposalNoticeBlock({ notice }: { notice: ProposalNotice }) {
 }
 
 export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
-  const { t, openFile, formatBytes, runHref } = useChatHost();
+  const { t, lang, openFile, runHref } = useChatHost();
   const href = notice.packageId
     ? runHref(notice.packageId, notice.runId, notice.spaceId)
     : undefined;
@@ -106,7 +107,7 @@ export function RunNoticeBlock({ notice }: { notice: RunNotice }) {
                       {file.name || t("file.unnamed")}
                     </button>
                     <span className="text-muted-foreground shrink-0 text-xs">
-                      {formatBytes(file.size)}
+                      {formatBytes(file.size, lang)}
                     </span>
                   </li>
                 );

@@ -453,7 +453,6 @@
   "apiError.github_error": "GitHub answered with an error: {{message}}",
   "apiError.missing_content": "A required file is missing from the archive: {{message}}",
   "apiError.invalid_content": "The archive's content is invalid: {{message}}",
-  "apiError.invalid_input_nofield": "Invalid parameters: {{message}}",
   "apiError.invalid_manifest_nofield": "Invalid manifest: {{message}}",
   "apiError.temperature_unsupported": "The selected model does not support a custom temperature.",
   "apiError.reasoning_unsupported": "The selected model does not support configurable reasoning.",

@@ -27,10 +27,8 @@ export function ThreadDraftProvider({
     draftKey,
     // While a turn runs the draft joins the queue, which is sent as one message.
     leavingAs: (text) => (running ? draftInQueue(items, text) : text),
-    heldBy: ({ text, files }) =>
-      running && waitsForReply({ text, hasFiles: files.length > 0 })
-        ? t("composer.waitsForReply")
-        : undefined,
+    heldBy: (written) =>
+      running && waitsForReply(written) ? t("composer.waitsForReply") : undefined,
     send: (message, text) => {
       if (running) queue.add(text);
       else aui.thread().append(message);

@@ -19,11 +19,7 @@
  * assistant-ui content holds its texts alone, for what copies them.
  */
 
-import {
-  getExternalStoreMessages,
-  type AppendMessage,
-  type ThreadMessageLike,
-} from "@assistant-ui/react";
+import { getExternalStoreMessages, type ThreadMessageLike } from "@assistant-ui/react";
 import {
   PROPOSAL_ANSWERED_REASON,
   questionAsked,
@@ -113,8 +109,6 @@ export interface PendingTurn {
   replaces?: string;
   /** The message said again as it was: refused, there is nothing of it to take up. */
   again?: true;
-  /** The message as the composer sent it: an edit the server refused is taken up from it. */
-  append?: AppendMessage;
   /** The last entry held when it first went out, "0" for none: a stored copy of it comes after. */
   after: string;
   /** The stored user entry, once the send was accepted. */

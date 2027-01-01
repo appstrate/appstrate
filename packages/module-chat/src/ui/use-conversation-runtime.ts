@@ -11,6 +11,7 @@ import type { MessageVersions } from "@appstrate/core/chat-contract";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { isWritten, moveAbove, type Draft } from "@appstrate/ui/composer/drafts";
 import { renewed } from "@appstrate/ui/files/uploads";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLatest } from "./use-latest.ts";
@@ -35,7 +36,6 @@ import { setSessionAwaitingCreation } from "./session-creation.ts";
 import { storedTranscriptQueryKey } from "./stored-conversation.ts";
 import {
   readEntriesAfter,
-  resumeOf,
   sendTurn,
   submittedTurnOf,
   turnBody,
@@ -91,6 +91,8 @@ const IN_FLIGHT_WAIT_MS = 1_000;
 /** What was sent from this page, with what sends it again. */
 interface SentTurn extends PendingTurn {
   content: TurnContent;
+  /** The message as the thread was given it; an answer and a message said again have none. */
+  append?: AppendMessage;
   /** The transcript held it: gone from another path since, it is not shown for want of its entry. */
   seen?: true;
 }
@@ -114,9 +116,9 @@ async function afterTurnInFlight<T>(send: () => Promise<T>): Promise<T> {
 /** What `draft` says, to be looked for among the stored entries. */
 const writtenOf = ({ text, files }: Draft) => ({ text, files: files.map(({ source }) => source) });
 
-/** What a box gets back of the message `append`: a connect card's was written by nobody. */
-const writtenIn = (append: Parameters<typeof submittedTurnOf>[0]) =>
-  resumeOf(append) ? { text: "" } : draftOf(submittedTurnOf(append, "").parts);
+/** What a box gets back of a message: a connect card's was written by nobody. */
+const writtenIn = (parts: readonly UserPart[]) =>
+  parts.some(({ type }) => type === "integration_resumed") ? { text: "" } : saidIn(parts);
 
 /** The page's draft of a sent message, until the server holds it. */
 const sentDraftKey = (localId: string) => `sent:${localId}`;
@@ -192,7 +194,9 @@ export function useConversationRuntime({
   // The messages sent from this page, shown until their stored entries arrive.
   const [pending, setPending] = useState<readonly SentTurn[]>([]);
   // A send is on its way to the server.
-  const [sending, setSending] = useState(false);
+  const sending = pending.some(
+    ({ userEntryId, refusal }) => userEntryId === null && refusal === undefined,
+  );
   // The entry a turn runs since, until a `turn_end` follows it: the message of the last send the
   // server accepted, or the last entry held when a send found a turn running or one opened by itself.
   const [awaitedSinceId, setAwaitedSinceId] = useState<string | null>(null);
@@ -231,10 +235,6 @@ export function useConversationRuntime({
     [buildThread, entries, live, pending, running],
   );
 
-  // On the first message of a brand-new conversation, adopt its id into the URL (the server
-  // creates the session on that same POST). `id` is stable across this navigation (ChatPage's
-  // `??` keeps it once the URL holds it), so the thread never remounts under the send.
-  const announced = useRef(isPersisted);
   // The server accepted a turn of this conversation: it exists, and its readers may read it.
   const confirmed = useRef(isPersisted);
   useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
@@ -407,7 +407,7 @@ export function useConversationRuntime({
     const stopKeeping = messageQueue.subscribe(() => {
       drafts.end(queued);
       for (const { text, append } of messageQueue.getSnapshot().items)
-        drafts.put(queued, append ? writtenIn(append) : { text });
+        drafts.put(queued, append ? writtenIn(submittedTurnOf(append, "").parts) : { text });
     });
     return () => {
       stopKeeping();
@@ -434,14 +434,17 @@ export function useConversationRuntime({
       const held = getEntries();
       const lastHeldId = held[held.length - 1]?.id ?? "0";
       // Every send until one is accepted may be the one that creates the conversation, so the
-      // readers wait for its answer each time; the URL adopts the id once.
+      // readers wait for its answer each time.
       const creating = !confirmed.current;
       if (creating) setSessionAwaitingCreation(id, true);
-      if (!announced.current) {
-        announced.current = true;
+      // The first of them: the URL adopts the id, which the page already draws, so the thread never
+      // remounts under the send. The draft and its key move in one draw: between the two the field
+      // would show another draft, and lose its caret.
+      if (getDraftKey() === NEW_DRAFT_KEY) {
+        drafts.move(NEW_DRAFT_KEY, id);
+        setDraftKey(id);
         onConversationChange?.(id);
       }
-      setSending(true);
       const lost = answerWasLost(turn.refusal);
       try {
         const storedId = lost ? await findStored(turn) : null;
@@ -521,7 +524,6 @@ export function useConversationRuntime({
         void queryClient.invalidateQueries({ queryKey: modelsQueryKey(listOrgId) });
       } finally {
         delivering.current.delete(localId);
-        setSending(false);
         if (creating) setSessionAwaitingCreation(id, false);
       }
     },
@@ -531,6 +533,7 @@ export function useConversationRuntime({
       listOrgId,
       getTransport,
       getEntries,
+      getDraftKey,
       accept,
       findStored,
       onConversationChange,
@@ -562,7 +565,7 @@ export function useConversationRuntime({
       };
       if (!turn.again) {
         const sent = sentDraftKey(turn.localId);
-        drafts.put(sent, turn.append ? writtenIn(turn.append) : saidIn(turn.parts));
+        drafts.put(sent, writtenIn(turn.parts));
         drafts.follow(sent, turn.after);
       }
       const words = wordsOf(draftOf(turn.parts));
@@ -578,14 +581,9 @@ export function useConversationRuntime({
         turn,
       ]);
       setDraftKept(false);
-      // One draw for both: between the two the field would show another draft, and lose its caret.
-      if (getDraftKey() === NEW_DRAFT_KEY) {
-        drafts.move(NEW_DRAFT_KEY, id);
-        setDraftKey(id);
-      }
       await deliver(turn);
     },
-    [getEntries, getPending, deliver, giveBack, getDraftKey, drafts, id],
+    [getEntries, getPending, deliver, giveBack, drafts],
   );
 
   const onNew = useCallback(

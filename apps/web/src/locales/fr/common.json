@@ -453,7 +453,6 @@
   "apiError.github_error": "GitHub a répondu par une erreur : {{message}}",
   "apiError.missing_content": "Un fichier requis manque dans l'archive : {{message}}",
   "apiError.invalid_content": "Le contenu de l'archive est invalide : {{message}}",
-  "apiError.invalid_input_nofield": "Paramètres invalides : {{message}}",
   "apiError.invalid_manifest_nofield": "Manifeste invalide : {{message}}",
   "apiError.temperature_unsupported": "Le modèle sélectionné n'accepte pas de température personnalisée.",
   "apiError.reasoning_unsupported": "Le modèle sélectionné n'a pas de raisonnement réglable.",

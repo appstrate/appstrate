@@ -11,6 +11,7 @@
  */
 
 import type { AppendMessage } from "@assistant-ui/react";
+import type { Draft } from "@appstrate/ui/composer/drafts";
 import type { StoredFile } from "@appstrate/ui/files/uploads";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
 import { namesAgent } from "./directive-send.ts";
@@ -63,31 +64,13 @@ export function draftInQueue(items: readonly QueuedMessage[], draft: string): st
 }
 
 /** Whether a draft written while a turn runs cannot join the queue, which takes no file and launches no agent. */
-export const waitsForReply = ({ text, hasFiles }: { text: string; hasFiles: boolean }) =>
-  hasFiles || namesAgent(text);
-
-export type FlushDecision = "send" | "hold" | "none";
-
-/**
- * What to do when a render observes the running flag. Only the running → idle
- * edge matters; an error ending the turn still flushes (the user asked for the
- * messages), a Stop does not (they stopped for a reason), nor a refused send
- * (they follow it).
- */
-export function flushDecision(input: {
-  wasRunning: boolean;
-  running: boolean;
-  snapshot: QueueSnapshot;
-}): FlushDecision {
-  if (!input.wasRunning || input.running || input.snapshot.items.length === 0) return "none";
-  return input.snapshot.held ? "hold" : "send";
-}
+export const waitsForReply = ({ text, files }: Pick<Draft, "text" | "files">) =>
+  files.length > 0 || namesAgent(text);
 
 export interface MessageQueue {
   getSnapshot: () => QueueSnapshot;
   subscribe: (listener: () => void) => () => void;
-  /** Appends a text; blank text is ignored. Returns whether it was queued. */
-  add: (text: string) => boolean;
+  add: (text: string) => void;
   putBack: (message: QueuedMessage) => void;
   remove: (index: number) => void;
   take: () => QueuedMessage | undefined;
@@ -110,12 +93,7 @@ export function createMessageQueue(): MessageQueue {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    add: (text) => {
-      const trimmed = text.trim();
-      if (!trimmed) return false;
-      set({ ...snapshot, items: [...snapshot.items, { text: trimmed }] });
-      return true;
-    },
+    add: (text) => set({ ...snapshot, items: [...snapshot.items, { text: text.trim() }] }),
     putBack: (message) => set({ ...snapshot, items: [message, ...snapshot.items] }),
     remove: (index) => {
       if (index < 0 || index >= snapshot.items.length) return;

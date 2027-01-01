@@ -412,12 +412,12 @@ describe("turnErrorState", () => {
     );
     const blamed = {
       status: 400,
-      code: "invalid_input",
+      code: "invalid_request",
       message: "Too long.",
       param: "input.note",
     };
     expect(turnErrorState(failed(blamed), said, member, true)!.text).toStartWith(
-      'common:apiError.invalid_input {"message":"Too long.","field":"note","defaultValue"',
+      'common:apiError.invalid_request {"message":"Too long.","field":"note","defaultValue"',
     );
   });
 

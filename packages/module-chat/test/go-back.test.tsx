@@ -283,7 +283,7 @@ describe("editing a message", () => {
     await edit(c, "trn_1", "relis-le");
     expect(c.users().map(({ turnId }) => turnId)).toEqual(["trn_1", "trn_2"]);
     const { refused } = c.users()[0]!;
-    expect(refused?.append?.content).toMatchObject([{ type: "text", text: "relis-le" }]);
+    expect(refused?.parts[0]).toEqual({ type: "text", content: "relis-le" });
     expect(refused?.refusal).toBeDefined();
     expect(c.running()).toBe(false);
     expect(c.reloads).toHaveLength(reloads);

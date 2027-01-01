@@ -14,7 +14,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowRight, Lock, Pause, Play, Trash2, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { isBlankMessage, type AgentMessageDeclaration } from "@appstrate/core/agent-message";
+import { isBlankMessage } from "@appstrate/core/agent-message";
 import type { EnrichedSchedule } from "@appstrate/shared-types";
 import { ApiError } from "../api/errors";
 import { Button } from "@appstrate/ui/components/button";
@@ -297,8 +297,6 @@ function ScheduleSettingsPanel({
     declared: facts.integrations?.map((i) => i.id),
   });
   const dirty = Object.keys(body).length > 0;
-  const takes = facts.message === undefined ? formDeps.deps?.message : facts.message;
-  const message = draft.message ?? schedule.message?.text ?? "";
   const discard = () => {
     setEditor({ base: null, draft: {} });
     setConflict(false);
@@ -359,8 +357,6 @@ function ScheduleSettingsPanel({
             version={version ?? null}
             formDeps={formDeps}
             facts={facts}
-            message={message}
-            takes={takes ?? null}
             refusal={refusal}
           />
           {conflict && (
@@ -397,8 +393,6 @@ function ScheduleSettingsPanel({
 interface BodyProps extends SectionProps {
   formDeps: ReturnType<typeof useScheduleFormDeps>;
   facts: ReturnType<typeof useFiredFacts>;
-  message: string;
-  takes: AgentMessageDeclaration | null;
   refusal: Refusal | null;
 }
 
@@ -519,14 +513,7 @@ function AgentBoundSection({
 
 // ─── Entrées ─────────────────────────────────────────────
 
-function InputsSection({
-  schedule,
-  draft,
-  edit,
-  deps,
-  message,
-  takes,
-}: BodyProps & { deps: Deps }) {
+function InputsSection({ schedule, draft, edit, deps, facts }: BodyProps & { deps: Deps }) {
   const { t } = useTranslation(["agents"]);
   const wrapper = deps.inputWrapper;
   // The schedule's frozen values over the agent's resolved ones, minus every locked field; only
@@ -537,6 +524,8 @@ function InputsSection({
   if (deps.hasFileInputs) {
     return <p className="text-muted-foreground text-sm">{t("schedule.fileInputBlocked")}</p>;
   }
+  const takes = facts.message === undefined ? deps.message : facts.message;
+  const message = draft.message ?? schedule.message?.text ?? "";
   const messageShown = takes !== null || !isBlankMessage({ text: message });
   if (!messageShown && !hasInputFields(wrapper)) {
     return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
