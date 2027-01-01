@@ -72,8 +72,8 @@ export interface Composer extends Pick<ComposerGiven, "space" | "t" | "locale"> 
   says: ReactNode;
 }
 
-/** Nothing here changes them: they are not uploaded for nothing. */
-const REFUSED: ReadonlySet<FileMark["kind"]> = new Set(["type", "size", "untaken"]);
+/** These end by themselves, or by a gesture on the file. Any other mark refuses it. */
+const WAITS = new Set<FileMark["kind"]>(["unplaced", "elsewhere", "failed", "uploading", "unread"]);
 
 const spaceOf = ({ space }: Pick<ComposerGiven, "space">) => ("id" in space ? space.id : undefined);
 
@@ -116,9 +116,8 @@ function askedOf(
   lacks: string,
   { space, t }: ComposerGiven,
 ): string | undefined {
-  const count = (...kinds: FileMark["kind"][]) =>
-    marks.filter(({ kind }) => kinds.includes(kind)).length;
-  const refused = count("type", "size", "count", "untaken");
+  const count = (kind: FileMark["kind"]) => marks.filter((mark) => mark.kind === kind).length;
+  const refused = marks.filter(({ kind }) => !WAITS.has(kind)).length;
   if (refused > 0) return t("composer.files.remove", { count: refused });
   const unplaced = count("unplaced");
   if (unplaced > 0) return t("composer.files.place", { count: unplaced });
@@ -164,7 +163,10 @@ export function useComposer(given: ComposerGiven): Composer {
   /** Uploads here those of `ids` that something takes, all by default. */
   const bring = (ids?: readonly string[]) => {
     if (spaceId === undefined) return;
-    const taken = weigh(given, now()).files.filter(({ mark }) => !mark || !REFUSED.has(mark.kind));
+    // One too many goes up all the same: another may leave.
+    const taken = weigh(given, now()).files.filter(
+      ({ mark }) => !mark || mark.kind === "count" || WAITS.has(mark.kind),
+    );
     drafts.addTo(
       draftKey,
       spaceId,

@@ -523,6 +523,15 @@ describe("a file keeps the message", () => {
     expect(box.sent).toEqual([{ message, fields: { contract: ["upload://1"] } }]);
   });
 
+  it.each(THREADS)("that no field takes, and is not uploaded: %s", async (surface) => {
+    const box = await open(surface, { places: [CONTRACT, STATEMENTS] });
+    await box.drop(file("a.zip"));
+    expect(box.uploads()).toEqual([]);
+    expect(box.chips()).toEqual(["a.zip1 oa.zip. composer.file.untaken"]);
+    expect(box.says()).toEqual(["composer.files.remove 1"]);
+    expect(box.ready()).toBe(false);
+  });
+
   it.each(AGENTS)("that its version takes no more, or fewer of: %s", async (surface) => {
     const box = await open(surface);
     await box.write("Relis");
