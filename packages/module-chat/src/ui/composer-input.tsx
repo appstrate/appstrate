@@ -75,6 +75,7 @@ function RefocusPlugin() {
   const [editor] = useLexicalComposerContext();
   const running = useAuiState((s) => s.thread.isRunning);
   const { draftKept } = useConversationPath();
+  // Not as it mounts: an open side panel may be taking back the focus its own control just lost.
   const was = useRef({ running, draftKept });
   useEffect(() => {
     if (was.current.running === running && was.current.draftKept === draftKept) return;
