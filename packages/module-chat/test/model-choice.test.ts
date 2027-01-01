@@ -86,8 +86,11 @@ describe("the settings in force", () => {
       model_id: "mine",
       generation: { temperature: 0.2 },
     });
-    expect(pickChange(MODELS, own, "assistant")).toEqual({ model_id: "assistant" });
-    // Settings the conversation never chose stay the assistant's to give.
+    expect(pickChange(MODELS, own, "assistant")).toEqual({
+      model_id: "assistant",
+      generation: { reasoning_level: "high", temperature: 0.2 },
+    });
+    // None of its own: nothing to say of them.
     expect(pickChange(MODELS, NO_MODEL_CHOICE, "mine")).toEqual({ model_id: "mine" });
   });
 });

@@ -556,6 +556,20 @@ describe("a conversation and its author's assistant", () => {
       });
     });
 
+    it("leaves its settings behind when another is named without them", async () => {
+      script(() => "Oui.");
+      const id = chat.newId();
+      const generation = { temperature: 0.7 };
+      await chat.say(id, "un", { modelId: other, generation });
+      expect((await patch(id, { model_id: third, generation })).status).toBe(204);
+      expect(await chat.session(id)).toMatchObject({ model_id: third, generation });
+      expect((await patch(id, { model_id: other })).status).toBe(204);
+      expect(await chat.session(id)).toMatchObject({ model_id: other, generation: null });
+      await chat.say(id, "deux", { generation });
+      expect((await chat.say(id, "trois", { modelId: third })).generationConfig).toEqual({});
+      expect(await chat.session(id)).toMatchObject({ model_id: third, generation: null });
+    });
+
     it("is refused when the person cannot choose it, whatever names it", async () => {
       script(() => "Oui.");
       const id = chat.newId();

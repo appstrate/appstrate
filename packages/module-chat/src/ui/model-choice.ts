@@ -71,7 +71,10 @@ export function selectedModelOf(
   };
 }
 
-/** Picking `id`: the conversation's own settings follow, without what that model refuses. */
+/**
+ * Picking `id`: the conversation's own settings follow, without what that model refuses. They are
+ * said even unchanged: the server clears those of a conversation whose model changes without them.
+ */
 export function pickChange(
   models: readonly CatalogModel[],
   conversation: ModelChoice,
@@ -79,9 +82,6 @@ export function pickChange(
 ): ModelChoiceChange {
   const own = conversation.generation;
   if (!own) return { model_id: id };
-  const accepted = reconcileModelGenerationSettings(
-    own,
-    models.find((model) => model.id === id)?.generation,
-  );
-  return accepted === own ? { model_id: id } : { model_id: id, generation: accepted };
+  const picked = models.find((model) => model.id === id);
+  return { model_id: id, generation: reconcileModelGenerationSettings(own, picked?.generation) };
 }
