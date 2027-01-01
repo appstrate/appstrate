@@ -259,14 +259,13 @@ const ASSISTANT_RUN_FIELDS = sql`(SELECT r.id, name,
  */
 export const ASSISTANT_MESSAGE = {
   /**
-   * Nothing is stored yet where migration `0156` made room. Only this release and the script write
-   * there, the script converts all in one transaction, and the platform does not serve while an old
-   * row is left: after one value, every row of the old form is a member's own. A declared message
-   * proves nothing: the build before took one written by hand.
+   * An assistant in the old form that nobody saved: `createOrgItem` writes both dates as one, a save
+   * a later `updated_at`. Only a build of `main` leaves one, no request can, and this release does
+   * not serve while it is there: every row in the old form is then of that build, edited assistants
+   * included. Once none is left, such a row is a member's own.
    */
-  awaited: sql`(NOT EXISTS (SELECT 1 FROM package_schedules WHERE message IS NOT NULL)
-    AND NOT EXISTS (SELECT 1 FROM runs WHERE message IS NOT NULL
-      OR reported_history IS NOT NULL OR context_files IS NOT NULL))`,
+  awaited: sql`EXISTS (SELECT 1 FROM ${ASSISTANTS} a JOIN packages p ON p.id = a.id
+    WHERE ${ASSISTANT_DEFINITIONS} AND p.updated_at = p.created_at)`,
   assistants: ASSISTANTS,
   definitions: ASSISTANT_DEFINITIONS,
   required: MESSAGE_REQUIRED,

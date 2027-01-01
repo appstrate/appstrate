@@ -6,8 +6,8 @@
  * `message` and `history`, for its own place. For an instance that ran a build of `main` between two
  * releases: a release creates an assistant in the form this script gives it. Run after `0080` with
  * the app STOPPED (a run it executes meanwhile would be rewritten under it) and before the platform
- * serves: it refuses to boot while a row is left (the `0081` entry of `PENDING_DATA_SCRIPTS`).
- * Rollback: scripts/migration/README.md, "0081".
+ * serves: it refuses to boot while an assistant is as that build created it (the `0081` entry of
+ * `PENDING_DATA_SCRIPTS`). Rollback: scripts/migration/README.md, "0081".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0081-assistant-message.ts [--apply]
  *
@@ -29,8 +29,9 @@
  * An assistant whose owner removed or changed both fields takes no message: it is counted and left,
  * with its schedules and runs. No other agent is touched, nor any of its versions, schedules or runs.
  *
- * Once anything is stored where this release keeps what a run is told, a row of the old form is a
- * member's own (`ASSISTANT_MESSAGE.awaited`): the script says so and writes nothing.
+ * While one assistant is as that build created it, those their owners saved are converted too. Once
+ * none is, a row in the old form is a member's own (`ASSISTANT_MESSAGE.awaited`): the script says so
+ * and writes nothing.
  *
  * One transaction, whose statements bring no text into this process: it exits 1, nothing written,
  * if a row would be left. Dry run by default (rolled back); `--apply` commits. Targets
@@ -76,7 +77,7 @@ export interface AssistantMessageReport {
   keptHistories: number;
 }
 
-/** `null` when the conversion is behind this instance. */
+/** `null` when nothing is awaited. */
 export async function runAssistantMessage(options: {
   apply: boolean;
   out: (line: string) => void;
@@ -207,7 +208,7 @@ export async function runAssistantMessage(options: {
         keptHistories,
       };
       describe(report).forEach(out);
-      // Before the commit, and not through the guard: it takes the first message stored as the proof.
+      // Before the commit, and not through the guard: only an untouched assistant makes it count.
       const { left } = await row<{ left: number }>(sql`SELECT ${ASSISTANT_MESSAGE.left} AS left`);
       out(`assistants, schedules and runs left: ${left}`);
       if (left !== 0) throw new Error("rows would be left in the old form: nothing written");
@@ -221,7 +222,7 @@ export async function runAssistantMessage(options: {
   out(
     report
       ? "0081: APPLIED — committed."
-      : "0081: messages are stored here already, so the conversion is behind this instance: nothing written.",
+      : "0081: no assistant is as a build of `main` created it, so nothing is awaited: nothing written.",
   );
   return report ?? null;
 }

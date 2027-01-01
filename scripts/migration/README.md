@@ -980,10 +980,10 @@ Rollback: restore the `pg_dump`. The former archives stay in the storage, which
 ## `0081`: the message of an assistant
 
 **Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after `0080` and drizzle
-`0156`: the release refuses to boot while an assistant, one of its schedules or one of its runs is left
-(the `0081` entry of `PENDING_DATA_SCRIPTS`). An instance that goes from one release to the next has
-nothing pending: no release created an assistant in the former form, and `0078` creates them in this
-one.** Staging applies it unattended.
+`0156`: the release refuses to boot while an assistant is as a build of `main` created it (the `0081`
+entry of `PENDING_DATA_SCRIPTS`). An instance that goes from one release to the next has nothing
+pending: no release created an assistant in the former form, and `0078` creates them in this one.**
+Staging applies it unattended.
 
 Outside the chat, a build of `main` gave a personal assistant what it was told as two parameters,
 `message` and `history`. An agent now takes a message beside its parameters. The script moves:
@@ -1011,10 +1011,12 @@ PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one tra
 `0081: APPLIED — committed.`; it exits 1, nothing written, if a row would be left. Run again, it changes
 nothing. 200,000 runs to convert took 13 s on an embedded database.
 
-The first message, reported history or context file that the release or the script stores ends the
-wait. While none is stored (an instance used through the chat alone), an owner who gives their assistant
-a field of the former form has the next boot refused too: run the script again, which makes that field
-the assistant's message.
+The release waits for an assistant of the former form that nobody saved since its creation
+(`updated_at` equals `created_at`), which no request can store. While one is there, the script also
+converts those their owners saved. Once none is, a field of that form is a member's own: no boot waits
+for it, and the script says so and writes nothing. An instance whose owners all saved theirs under that
+build has nothing awaited: these assistants, their schedules and their runs keep the two fields,
+parameters like any other.
 
 **To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
 that is on fails with `message_required`: its owner writes the message, or turns it off. A run of another
