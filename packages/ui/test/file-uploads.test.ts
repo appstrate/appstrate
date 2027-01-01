@@ -3,7 +3,7 @@
 /** The addresses of the files a page uploaded: how long each serves, and what takes its place. */
 
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import { createUploads, renewed } from "../src/composer/uploads.ts";
+import { createUploads, outcomeOf, renewed } from "../src/files/uploads.ts";
 
 const MINUTE = 60_000;
 const file = new File(["x"], "contrat.pdf", { type: "application/pdf" });
@@ -193,5 +193,23 @@ describe("what stops an upload", () => {
     land("upload://2");
     expect(await next).toBe("upload://2");
     expect(asked.map(({ signal }) => signal?.aborted)).toEqual([true, true, false]);
+  });
+});
+
+describe("how an upload ended", () => {
+  it("is its address", async () => {
+    expect(await outcomeOf(Promise.resolve("upload://1"))).toEqual({ uri: "upload://1" });
+  });
+
+  it.each([
+    [
+      "the code that refused it",
+      Object.assign(new Error(), { code: "rate_limited" }),
+      "rate_limited",
+    ],
+    ["a word of its own when it was stopped", new DOMException("", "AbortError"), "failed"],
+    ["a word of its own when nothing answered", "offline", "failed"],
+  ])("is %s", async (_, error, refused) => {
+    expect(await outcomeOf(Promise.reject(error))).toEqual({ refused });
   });
 });

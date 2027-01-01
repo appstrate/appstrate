@@ -2,6 +2,15 @@
 
 /** The files a page uploads. An address serves for a while; the page keeps the file it was made of. */
 
+/** A file the platform keeps: it goes as it is. */
+export interface StoredFile {
+  uri: string;
+  name: string;
+  type: string;
+  /** Bytes; 0 while it is not known. */
+  size: number;
+}
+
 /** Rejects once `signal` aborts. `spaceId` absent: the space the page's address names. */
 export type Upload = (
   file: File,
@@ -21,6 +30,19 @@ export interface Uploads {
   /** Forgets them all, and stops what is under way. */
   clear: () => void;
 }
+
+/** How an upload ended: its address, or the code of what refused it. */
+export type UploadOutcome = { uri: string } | { refused: string };
+
+/** Never rejects. What never answered has no code of its own. */
+export const outcomeOf = (upload: Promise<string>): Promise<UploadOutcome> =>
+  upload.then(
+    (uri) => ({ uri }),
+    (error: unknown) => {
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      return { refused: typeof code === "string" ? code : "failed" };
+    },
+  );
 
 /** `value`, plain JSON to send, with addresses that serve now: it may leave long after its uploads. */
 export async function renewed<T>(value: T, live: Uploads["live"]): Promise<T> {

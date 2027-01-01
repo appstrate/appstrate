@@ -3,8 +3,8 @@
 /** The messages a page writes: what each holds, how long, and where its files are uploaded. */
 
 import { describe, expect, it } from "bun:test";
-import { createDrafts, moveAbove, type StoredFile } from "../src/composer/drafts.ts";
-import type { Uploads } from "../src/composer/uploads.ts";
+import { createDrafts, moveAbove } from "../src/composer/drafts.ts";
+import type { StoredFile, Uploads } from "../src/files/uploads.ts";
 
 const pdf = (name: string) => new File(["x"], name, { type: "application/pdf" });
 const STORED: StoredFile = {

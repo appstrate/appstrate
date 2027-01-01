@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { FormModal } from "./form-modal";
 import { cn } from "@appstrate/ui/cn";
 import { Field, FieldError, FieldLabel, FieldSeparator } from "@appstrate/ui/components/field";
 import { Input } from "@appstrate/ui/components/input";
+import { openPicker } from "@appstrate/ui/files/picker";
+import { judgeOf, refusalText } from "@appstrate/ui/files/refusals";
 import { useFileDrop } from "@appstrate/ui/use-file-drop";
 import {
   useImportPackage,
@@ -18,6 +20,7 @@ import { ApiError } from "../api/errors";
 import { errorMessage, onMutationError } from "../lib/mutation-error";
 import { usePackageAddress } from "../hooks/use-scope";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
+import { useWords } from "../hooks/use-words";
 import { preselectedStepSpace } from "../lib/space-step";
 import { SpaceField, type StepChoiceSpace } from "./space-step-dialog";
 
@@ -43,18 +46,12 @@ interface ImportModalProps {
   onImported?: (result: ImportedPackage) => void;
 }
 
-const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
-
-function fileRefusal(f: File): "import.errZip" | "import.errSize" | null {
-  const lower = f.name.toLowerCase();
-  if (!lower.endsWith(".afps") && !lower.endsWith(".afps-bundle") && !lower.endsWith(".zip")) {
-    return "import.errZip";
-  }
-  return f.size > MAX_SIZE ? "import.errSize" : null;
-}
+/** What an import is made from. */
+const ARCHIVE = { accept: ".afps,.afps-bundle,.zip", maxSize: 10 * 1024 * 1024 }; // canonical-casing-exempt: a limit of `judgeOf`, never written to a manifest
 
 export function ImportModal({ onClose, type, onImported, spaces }: ImportModalProps) {
   const { t } = useTranslation(["agents", "common"]);
+  const words = useWords("settings", "common");
   const choosing = useSpansSpaces() && spaces.length > 1;
   const [chosen, setChosen] = useState(() => preselectedStepSpace(spaces));
   const spaceId = choosing ? chosen : (spaces[0]?.id ?? null);
@@ -65,7 +62,6 @@ export function ImportModal({ onClose, type, onImported, spaces }: ImportModalPr
     activeVersion: string | null;
   } | null>(null);
   const [confirmIntegrity, setConfirmIntegrity] = useState<{ version: string } | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const packagePage = usePackageAddress();
   const importPackage = useImportPackage({ errorHandledByCaller: true });
@@ -79,15 +75,16 @@ export function ImportModal({ onClose, type, onImported, spaces }: ImportModalPr
     setConfirmIntegrity(null);
   };
 
-  const handleFile = (f: File) => {
-    const refusal = fileRefusal(f);
+  const take = ([f]: File[]) => {
+    if (!f) return;
+    const refusal = judgeOf(ARCHIVE)(f);
     clearConfirmations();
     setGithubUrl("");
-    setError(refusal ? t(refusal) : "");
+    setError(refusal ? refusalText(refusal, words) : "");
     setFile(refusal ? null : f);
   };
 
-  const { over, area } = useFileDrop(hasUrl ? null : ([f]) => f && handleFile(f));
+  const { over, area } = useFileDrop(hasUrl ? null : take);
 
   const handleUrlChange = (value: string) => {
     setGithubUrl(value);
@@ -178,18 +175,8 @@ export function ImportModal({ onClose, type, onImported, spaces }: ImportModalPr
           hasUrl ? "opacity-50" : "hover:border-primary/50 cursor-pointer",
         )}
         {...area}
-        onClick={() => !hasUrl && inputRef.current?.click()}
+        onClick={() => !hasUrl && openPicker(ARCHIVE, take)}
       >
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".afps,.afps-bundle,.zip"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) handleFile(f);
-          }}
-        />
         {file ? (
           <p className="text-foreground text-sm font-medium">{file.name}</p>
         ) : (

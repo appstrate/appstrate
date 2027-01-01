@@ -10,7 +10,7 @@ import { useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react
 import type { MessageVersions } from "@appstrate/core/chat-contract";
 import { asRecordOrNull } from "@appstrate/core/safe-json";
 import { isWritten, moveAbove, type Draft } from "@appstrate/ui/composer/drafts";
-import { renewed } from "@appstrate/ui/composer/uploads";
+import { renewed } from "@appstrate/ui/files/uploads";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLatest } from "./use-latest.ts";

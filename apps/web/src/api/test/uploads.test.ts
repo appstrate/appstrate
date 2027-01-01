@@ -2,7 +2,7 @@
 
 /**
  * Protocol guards for `uploadInSpace` — THE uploader behind every file input
- * (`<SchemaForm upload={...} />` via `hooks/use-upload.ts`).
+ * (`uploads`, `stores/composer-drafts.ts`).
  *
  * The same protocol used to be specified by `packages/ui/test/upload-client.test.ts`,
  * but it covered `createUploader`, a parallel implementation nothing called;

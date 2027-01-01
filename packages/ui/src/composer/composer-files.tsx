@@ -2,15 +2,13 @@
 
 /** The files of the message being written: where each goes, what keeps it, what its person may do. */
 
-import { useCallback, useId, type ReactNode } from "react";
-import { formatBytes } from "@appstrate/core/format";
+import type { ReactNode } from "react";
 import { localPreviewKind } from "@appstrate/core/mime";
 import { Button } from "../components/button.tsx";
-import { FieldError } from "../components/field.tsx";
-import { FileChip, FileChipRemove, FileThumbnail } from "../components/file-chip.tsx";
-import { Spinner } from "../components/spinner.tsx";
-import type { StoredFile } from "./drafts.ts";
-import { readableAccept, type FileMark, type JudgedFile } from "./files.ts";
+import { ChosenFile } from "../files/chosen-file.tsx";
+import { refusalText } from "../files/refusals.ts";
+import type { StoredFile } from "../files/uploads.ts";
+import type { FileMark, JudgedFile } from "./files.ts";
 import type { Composer } from "./use-composer.ts";
 
 export interface FileSlots {
@@ -22,13 +20,6 @@ export interface FileSlots {
   onOpenFile?: (file: File) => void;
 }
 
-/** The sentence of an upload's refusal, by its code. */
-const REFUSALS: ReadonlyMap<string, string> = new Map([
-  ["storage_limit_exceeded", "upload.storageLimit"],
-  ["upload_staging_limit_exceeded", "common:apiError.upload_staging_limit_exceeded"],
-  ["rate_limited", "common:apiError.rate_limited"],
-]);
-
 /** What keeps a file, in a few words under it. */
 function reasonOf(mark: FileMark, { t, locale, space }: Composer): string | undefined {
   switch (mark.kind) {
@@ -36,34 +27,14 @@ function reasonOf(mark: FileMark, { t, locale, space }: Composer): string | unde
       return t("composer.file.unplaced");
     case "untaken":
       return t("composer.file.untaken");
-    case "type":
-      return t("composer.file.type", { formats: readableAccept(mark.accept) });
-    case "size":
-      return t("composer.file.size", { max: formatBytes(mark.max, locale) });
-    case "count":
-      return t("settings:file.maxFiles", { count: mark.max });
     case "elsewhere":
       return "id" in space ? t("composer.file.elsewhere", { space: space.name }) : undefined;
-    case "failed":
-      return t(REFUSALS.get(mark.code) ?? "upload.failed");
     case "uploading":
     case "unread":
       return undefined;
+    default:
+      return refusalText(mark, { t, locale });
   }
-}
-
-/** The image as it is on this computer, for as long as it is drawn. */
-export function LocalThumbnail({ file }: { file: File }) {
-  const attach = useCallback(
-    (img: HTMLImageElement | null) => {
-      if (!img) return;
-      const url = URL.createObjectURL(file);
-      img.src = url;
-      return () => URL.revokeObjectURL(url);
-    },
-    [file],
-  );
-  return <FileThumbnail ref={attach} />;
 }
 
 export function ComposerFiles({
@@ -78,72 +49,34 @@ export function ComposerFiles({
   onGone: () => void;
 }) {
   const { files, places, space, t, locale } = composer;
-  const reasons = useId();
   if (files.length === 0) return null;
   const has = (kind: FileMark["kind"]) => files.some(({ mark }) => mark?.kind === kind);
-  const pictureOf = ({ source }: JudgedFile) => {
-    if ("uri" in source) return mediaOf?.(source);
-    if (localPreviewKind(source.type) === "image") return <LocalThumbnail file={source} />;
-  };
   const chipOf = (file: JudgedFile) => {
     const { id, source, mark } = file;
     const name = source.name || t("file.unnamed");
-    const reason = mark && reasonOf(mark, composer);
-    const reasonId = `${reasons}-${id}`;
-    const note = mark ? null : noteOf?.(file);
     return (
-      <div
+      <ChosenFile
         key={id}
         data-testid="message-file"
-        className="flex min-w-0 flex-col items-start gap-1 text-sm md:text-xs"
-      >
-        <FileChip
-          name={name}
-          mime={source.type}
-          title={name}
-          media={
-            mark?.kind === "uploading" ? (
-              <>
-                <Spinner className="mx-1 shrink-0" />
-                <span className="sr-only">{t("settings:file.uploading")}</span>
-              </>
-            ) : (
-              pictureOf(file)
-            )
-          }
-          sizeLabel={
-            "uri" in source && source.size === 0 ? undefined : formatBytes(source.size, locale)
-          }
-          action={
-            onOpenFile && !("uri" in source) && localPreviewKind(source.type)
-              ? { label: t("file.previewOf", { name }), onActivate: () => onOpenFile(source) }
-              : null
-          }
-          remove={
-            <FileChipRemove
-              aria-label={t("composer.removeFile", { name })}
-              aria-describedby={reason ? reasonId : undefined}
-              disabled={composer.sending}
-              onClick={() => {
-                composer.remove(id);
-                onGone();
-              }}
-            />
-          }
-        />
-        {reason && (
-          <FieldError className="max-w-56 md:text-xs">
-            {/* Read out on its own, it says of which file. */}
-            <span className="sr-only">{name}. </span>
-            <span id={reasonId}>{reason}</span>
-          </FieldError>
-        )}
-        {note && (
-          <span role="status" className="text-muted-foreground max-w-56">
-            {note}
-          </span>
-        )}
-      </div>
+        t={t}
+        locale={locale}
+        source={source}
+        name={name}
+        media={"uri" in source ? mediaOf?.(source) : undefined}
+        going={mark?.kind === "uploading"}
+        reason={mark ? reasonOf(mark, composer) : undefined}
+        note={mark ? null : noteOf?.(file)}
+        action={
+          onOpenFile && !("uri" in source) && localPreviewKind(source.type)
+            ? { label: t("file.previewOf", { name }), onActivate: () => onOpenFile(source) }
+            : null
+        }
+        disabled={composer.sending}
+        onRemove={() => {
+          composer.remove(id);
+          onGone();
+        }}
+      />
     );
   };
   const actOf = (label: string, onClick: () => void) => (

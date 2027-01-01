@@ -166,24 +166,22 @@ export function FieldTemplate(props: FieldTemplateProps) {
 
   if (hidden) return <div className="hidden">{children}</div>;
 
-  // File widget renders its own label so we skip the FieldTemplate label.
   const widget = (uiSchema as Record<string, unknown>)?.["ui:widget"];
-  const isFileWidget = widget === "file";
   // Objects and arrays render labels via TitleField, so don't double up here —
-  // unless a custom single-control widget (multi-select) is in play, in which
-  // case we DO want the field-level label.
-  const isSingleControlWidget = widget === "multiselect";
+  // unless a custom single-control widget (multi-select, files) is in play, in
+  // which case we DO want the field-level label.
+  const isSingleControlWidget = widget === "multiselect" || widget === "file";
   const isContainer =
     !isSingleControlWidget && (schema.type === "object" || schema.type === "array");
 
-  const showLabel = displayLabel && !isFileWidget && !isContainer && label;
+  const showLabel = displayLabel && !isContainer && label;
 
-  const showDescription = rawDescription && !isFileWidget && !isContainer;
+  const showDescription = rawDescription && !isContainer;
 
   return (
     <div className={cn("flex flex-col gap-1.5", classNames)}>
       {showLabel && (
-        <Label htmlFor={id}>
+        <Label id={`${id}-label`} htmlFor={id}>
           {label}
           {required && " *"}
         </Label>

@@ -2,7 +2,6 @@
 
 import { Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fileUri } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { LaunchForm } from "./launch-form";
 import { formInput, initialInputValues, launchInput } from "../lib/agent-input";
@@ -71,10 +70,6 @@ function RunModalForm({
     limit: 100,
     enabled: !!replayed && replayed.file_counts.input > 0,
   });
-  const fileNames = useMemo(
-    () => Object.fromEntries((files?.data ?? []).map(({ id, name }) => [fileUri(id), name])),
-    [files],
-  );
 
   return (
     <LaunchForm
@@ -98,7 +93,7 @@ function RunModalForm({
           setValues(next);
           if (byPerson) setEdited(true);
         },
-        fileNames,
+        stored: files?.data.map(({ uri, name, mime, size }) => ({ uri, name, type: mime, size })),
       }}
       onLaunch={(message) =>
         onSubmit(

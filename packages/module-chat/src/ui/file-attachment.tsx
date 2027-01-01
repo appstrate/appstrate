@@ -12,8 +12,8 @@
 import { parseFileUri } from "@appstrate/core/file-uri";
 import { isImageMime } from "@appstrate/core/mime";
 import { FileChip, StoredFileThumbnail } from "@appstrate/ui/components/file-chip";
-import { LocalThumbnail } from "@appstrate/ui/composer/composer-files";
-import type { StoredFile } from "@appstrate/ui/composer/drafts";
+import { LocalThumbnail } from "@appstrate/ui/files/chosen-file";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { fileActivation } from "./file-activation.ts";
 import { UNNAMED_FILE } from "./run-events.ts";
 import { useCanIn, useChatHost } from "./runtime-context.ts";

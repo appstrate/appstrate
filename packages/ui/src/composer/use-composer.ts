@@ -3,12 +3,13 @@
 /** What a message being written may do: what its files wait for, what it lacks, when it leaves. */
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import type { FileFieldLimits } from "@appstrate/core/form";
-import type { TranscriptText } from "../transcript/transcript-text.ts";
-import { isWritten, type Draft, type Drafts, type PlaceId, type StoredFile } from "./drafts.ts";
+import { openPicker } from "../files/picker.ts";
+import type { StoredFile } from "../files/uploads.ts";
+import type { Words } from "../words.ts";
+import { isWritten, type Draft, type Drafts, type PlaceId } from "./drafts.ts";
 import { judgeFiles, placeFor, type FileMark, type FilePlace, type JudgedFile } from "./files.ts";
 
-export interface ComposerGiven extends Pick<TranscriptText, "t" | "locale"> {
+export interface ComposerGiven extends Words {
   drafts: Drafts;
   draftKey: string;
   /** Whom it is for, an opaque id: the files of its fields never fill another's. */
@@ -124,22 +125,6 @@ function askedOf(
   // Last: it ends by itself.
   const uploading = count("uploading");
   return uploading > 0 ? t("composer.files.wait", { count: uploading }) : undefined;
-}
-
-/** Hung from the page: a phone's menu, whose row opened it, is gone once it answers. */
-function openPicker({ accept, multiple }: FileFieldLimits, take: (files: File[]) => void) {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.hidden = true;
-  input.multiple = !!multiple;
-  if (accept) input.accept = accept;
-  input.onchange = () => {
-    input.remove();
-    take(Array.from(input.files ?? []));
-  };
-  input.oncancel = () => input.remove();
-  document.body.appendChild(input);
-  input.click();
 }
 
 export function useComposer(given: ComposerGiven): Composer {

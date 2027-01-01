@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The strings the design system renders by itself — a JSON-Schema form's validation messages,
- * the copy button — follow the active language instead of staying in the
- * package's English defaults.
+ * The strings the design system renders by itself — a JSON-Schema form's validation messages, what
+ * refuses a file, the copy button — follow the active language.
  *
  * `@appstrate/ui/schema-form` is deliberately NOT imported here: the SPA loads it through
  * `lazy()`, and a suite that resolves the module eagerly changes what every later suite of the
@@ -12,9 +11,11 @@
 
 import { describe, expect, it } from "bun:test";
 import { CopyButton } from "@appstrate/ui/components/copy-button";
+import { refusalText, type FileRefusal } from "@appstrate/ui/files/refusals";
 import i18n, { i18nReady } from "../../i18n.ts";
 import { render } from "../../test/render.tsx";
 import { useSchemaFormLabels } from "../../hooks/use-schema-form-labels.ts";
+import { useWords } from "../../hooks/use-words.ts";
 import { TranslatedUiLabels } from "../translated-ui-labels.tsx";
 
 await i18nReady;
@@ -26,24 +27,27 @@ function ValidationMessage({ keyword, params }: { keyword: string; params: objec
   return <p>{message ?? "(Ajv's own message)"}</p>;
 }
 
-/** Prints what the form says of the files a field takes, and of one it refuses. */
-function FileFormats({ accept }: { accept: string }) {
-  const { formats, extError } = useSchemaFormLabels();
-  return <p>{`${formats(accept)} | ${extError("a.png", accept)}`}</p>;
+function Refusal({ refusal }: { refusal: FileRefusal }) {
+  return <p>{refusalText(refusal, useWords("settings", "common"))}</p>;
 }
 
-describe("SchemaForm in French", () => {
-  it.each([
-    ["application/pdf,.pdf", ".pdf"],
-    [".pdf,image/*", ".pdf, image/*"],
-    ["text/*,.txt", "text/*, .txt"],
-    ["application/pdf", "application/pdf"],
-  ])("names the formats of %s as %s", (accept, read) => {
-    const html = render(<FileFormats accept={accept} />);
-    expect(html).toContain(`Formats : ${read} |`);
-    expect(html).toContain(`(accepté: ${read})`);
+describe("a refused file in French", () => {
+  it.each<[FileRefusal, string]>([
+    [{ kind: "type", accept: "application/pdf,.pdf" }, "Formats acceptés : .pdf"],
+    [{ kind: "size", max: 2048 }, "Trop volumineux : 2,0 Ko maximum"],
+    [{ kind: "count", max: 1 }, "Maximum 1 fichier"],
+    [{ kind: "count", max: 2 }, "Maximum 2 fichiers"],
+    [{ kind: "failed", code: "failed" }, "Échec du téléversement."],
+    [
+      { kind: "failed", code: "storage_limit_exceeded" },
+      "Stockage insuffisant pour cette organisation.",
+    ],
+  ])("has its sentence for %j", (refusal, sentence) => {
+    expect(render(<Refusal refusal={refusal} />)).toBe(`<p>${sentence}</p>`);
   });
+});
 
+describe("SchemaForm in French", () => {
   it("translates a failed keyword with its Ajv params", () => {
     expect(render(<ValidationMessage keyword="type" params={{ type: "number" }} />)).toContain(
       "La valeur n'a pas le type attendu.",

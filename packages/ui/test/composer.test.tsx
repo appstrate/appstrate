@@ -14,11 +14,11 @@ import { TooltipContent } from "../src/components/tooltip.tsx";
 import { AttachButton } from "../src/composer/attach-button.tsx";
 import { ComposerBox } from "../src/composer/composer-box.tsx";
 import { ComposerDropArea } from "../src/composer/drop-area.tsx";
-import { createDrafts, type StoredFile } from "../src/composer/drafts.ts";
+import { createDrafts } from "../src/composer/drafts.ts";
 import type { FilePlace } from "../src/composer/files.ts";
 import { isSendKey } from "../src/composer/send-key.ts";
-import { createUploads } from "../src/composer/uploads.ts";
 import { useComposer, type Composer, type ComposerGiven } from "../src/composer/use-composer.ts";
+import { createUploads, type StoredFile } from "../src/files/uploads.ts";
 import { useFileDrop } from "../src/use-file-drop.ts";
 import { dropOn, fire, installComposerDocument } from "./composer-document.ts";
 import {
@@ -459,12 +459,15 @@ describe("a file keeps the message", () => {
     await box.attach(IN_MESSAGE, file("gros.pdf", 101), file("a.pdf"));
     await box.land(0);
     expect(box.uploads()).toEqual([`a.pdf in ${GIVEN[surface].space.id}`]);
-    expect(box.chips()).toEqual(["gros.pdf101 ogros.pdf. composer.file.size 100 o", "a.pdf1 o"]);
+    expect(box.chips()).toEqual([
+      "gros.pdf101 ogros.pdf. settings:file.tooLarge 100 o",
+      "a.pdf1 o",
+    ]);
     expect(box.says()).toEqual(["composer.files.remove 1"]);
     expect(box.ready()).toBe(false);
     await box.key("Enter");
     expect(box.sent).toEqual([]);
-    await box.press("composer.removeFile gros.pdf");
+    await box.press("settings:file.remove gros.pdf");
     expect(box.says()).toEqual([""]);
     await box.submit();
     expect(box.sent[0]!.message.files).toEqual([uploaded(0, "a.pdf")]);
@@ -476,13 +479,16 @@ describe("a file keeps the message", () => {
     await box.attach(IN_MESSAGE, file("a.pdf"));
     await box.key("Enter");
     await box.refuse(0, "storage_limit_exceeded");
-    expect([box.text(), box.chips()]).toEqual(["Relis", ["a.pdf1 oa.pdf. upload.storageLimit"]]);
+    expect([box.text(), box.chips()]).toEqual([
+      "Relis",
+      ["a.pdf1 oa.pdf. settings:file.storageLimit"],
+    ]);
     expect(box.says()).toEqual(["composer.files.retry 1"]);
     expect(box.ready()).toBe(false);
     await box.press("common:btn.retry");
     expect(box.control("common:btn.retry")).toBeUndefined();
     await box.refuse(1);
-    expect(box.chips()).toEqual(["a.pdf1 oa.pdf. upload.failed"]);
+    expect(box.chips()).toEqual(["a.pdf1 oa.pdf. settings:file.failed"]);
     await box.press("common:btn.retry");
     await box.land(2);
     expect(box.sent).toEqual([]);
@@ -499,14 +505,14 @@ describe("a file keeps the message", () => {
     await box.land(1);
     expect(box.uploads()).toEqual(["b.pdf in sales", "c.pdf in sales"]);
     expect(box.chips()).toEqual([
-      "a.csv1 oa.csv. composer.file.type .pdf",
+      "a.csv1 oa.csv. settings:file.formats .pdf",
       "b.pdf1 o",
       "c.pdf1 oc.pdf. settings:file.maxFiles 1",
     ]);
     expect(box.says()).toEqual(["composer.files.remove 2"]);
     expect(box.ready()).toBe(false);
-    await box.press("composer.removeFile a.csv");
-    await box.press("composer.removeFile b.pdf");
+    await box.press("settings:file.remove a.csv");
+    await box.press("settings:file.remove b.pdf");
     // No longer one too many.
     expect(box.chips()).toEqual(["c.pdf1 o"]);
     await box.submit();
@@ -529,8 +535,8 @@ describe("a file keeps the message", () => {
     expect(box.says()).toEqual(["composer.files.remove 2"]);
     await box.submit();
     expect(box.sent).toEqual([]);
-    await box.press("composer.removeFile a.pdf");
-    await box.press("composer.removeFile b.pdf");
+    await box.press("settings:file.remove a.pdf");
+    await box.press("settings:file.remove b.pdf");
     await box.submit();
     expect(box.sent).toEqual([{ message: { text: "Relis", files: [] }, fields: {} }]);
   });
@@ -541,20 +547,25 @@ describe("a file keeps the message", () => {
     await box.attach(IN_MESSAGE, file("a.pdf"));
     await box.attach("Contrat", file("b.pdf"));
     await box.attach(IN_MESSAGE, file("gros.pdf", 101));
-    expect(heard).toEqual(["gros.pdf. composer.file.size 100 o"]);
+    expect(heard).toEqual(["gros.pdf. settings:file.tooLarge 100 o"]);
     await box.write("Relis");
-    await box.press("composer.removeFile a.pdf");
+    await box.press("settings:file.remove a.pdf");
     await box.refuse(1);
-    expect(heard).toEqual(["gros.pdf. composer.file.size 100 o", "b.pdf. upload.failed"]);
+    expect(heard).toEqual([
+      "gros.pdf. settings:file.tooLarge 100 o",
+      "b.pdf. settings:file.failed",
+    ]);
   });
 
   it("for a reason that describes the button that removes it", async () => {
     const box = await open("studio");
     await box.attach(IN_MESSAGE, file("a.pdf"), file("gros.pdf", 101));
     const reasonOf = (name: string) =>
-      box.control(`composer.removeFile ${name}`)!.attributes.get("aria-describedby");
+      box.control(`settings:file.remove ${name}`)!.attributes.get("aria-describedby");
     expect(reasonOf("a.pdf")).toBeUndefined();
-    expect(box.by("id", reasonOf("gros.pdf")!).map(nameOf)).toEqual(["composer.file.size 100 o"]);
+    expect(box.by("id", reasonOf("gros.pdf")!).map(nameOf)).toEqual([
+      "settings:file.tooLarge 100 o",
+    ]);
   });
 
   it.each(THREADS)("missing in a field, which no attachment fills: %s", async (surface) => {
@@ -578,7 +589,7 @@ describe("while a file goes up", () => {
     expect(box.chips()[0]).toBe("settings:file.uploadinga.pdf1 o");
     expect(box.readOnly()).toBeFalsy();
     await box.write("Relis");
-    await box.press("composer.removeFile a.pdf");
+    await box.press("settings:file.remove a.pdf");
     await box.attach(IN_MESSAGE, file("c.pdf"));
     expect(box.says()).toEqual(["composer.files.wait 2"]);
     expect(box.ready()).toBe(false);
@@ -596,7 +607,7 @@ describe("while a file goes up", () => {
   it.each<[string, (box: Awaited<ReturnType<typeof open>>) => Promise<unknown>]>([
     ["another text", (box) => box.write("Relis tout")],
     ["a file more", (box) => box.attach(IN_MESSAGE, file("b.pdf"))],
-    ["a file less", (box) => box.press("composer.removeFile")],
+    ["a file less", (box) => box.press("settings:file.remove")],
     ["another recipient", (box) => box.show({ recipient: "other" })],
     ["another run to follow", (box) => box.show({ after: "run_2" })],
     [
@@ -656,7 +667,7 @@ describe("a message the server refuses", () => {
       await box.show({ sending: true });
       // On its way, it does not change and does not leave twice.
       expect(box.readOnly()).toBe(true);
-      const files = ["composer.attach", "composer.removeFile"];
+      const files = ["composer.attach", "settings:file.remove"];
       expect(files.map(box.isOff)).toEqual([true, true]);
       // `disabled`, the box's own action would lose the focus.
       if (surface !== "studio") expect(box.isOff("Envoyer")).toBe(false);
@@ -681,6 +692,7 @@ describe("a file goes", () => {
     picker()!.oncancel!(new Event("cancel"));
     await box.press("composer.attach");
     expect(picker()).toMatchObject({ type: "file", multiple: true });
+    expect(elementsOf(document.body)).toHaveLength(1);
     await box.choose(file("a.pdf"));
     // The page keeps nothing of the picker.
     expect(elementsOf(document.body)).toEqual([]);
@@ -700,7 +712,7 @@ describe("a file goes", () => {
     await box.choose(file("a.pdf"));
     // There is no other to tell it from.
     expect(box.by("role", "group").map(nameOf)).toEqual([]);
-    await box.press("composer.removeFile");
+    await box.press("settings:file.remove");
     await box.drop(file("b.pdf"));
     await box.land(1);
     await box.submit();
@@ -890,7 +902,7 @@ describe("for another recipient", () => {
     expect(box.uploads().slice(3)).toEqual(added.map((name) => `${name} in accounts`));
     expect(box.control("composer.addHere")).toBeUndefined();
     for (const at of [3, 4, 5]) await box.land(at);
-    await box.press("composer.removeFile c.pdf");
+    await box.press("settings:file.remove c.pdf");
     // Each space has them: nothing is asked any more, here or back.
     for (const where of [{}, elsewhere]) {
       await box.show(where);
@@ -931,7 +943,7 @@ describe("where no message leaves", () => {
     await box.key("Enter");
     expect(box.sent).toEqual([]);
     await box.write("");
-    await box.press("composer.removeFile");
+    await box.press("settings:file.remove");
     expect([box.text(), box.chips()]).toEqual(["", []]);
   });
 
@@ -1052,7 +1064,7 @@ describe("the keyboard", () => {
     await box.write("Relis");
     // Not through the menu of `＋`, which gives the focus back to its button a frame later.
     await box.drop(file("a.pdf"), file("b.pdf"));
-    await box.press("composer.removeFile a.pdf");
+    await box.press("settings:file.remove a.pdf");
     expect(box.focused()).toEqual(["field"]);
     await box.land(1);
     await box.submit();
@@ -1061,7 +1073,7 @@ describe("the keyboard", () => {
     // On a touch screen it would raise the keyboard.
     desktop = false;
     await box.submit();
-    await box.press("composer.removeFile b.pdf");
+    await box.press("settings:file.remove b.pdf");
     expect(box.focused()).toEqual([]);
   });
 
@@ -1090,8 +1102,8 @@ describe("the keyboard", () => {
     const head = { studio: [], runs: [], agent: ["À : Comparateur"], assistant: ["À : Assistant"] };
     const files = [
       "file.previewOf a.pdf",
-      "composer.removeFile a.pdf",
-      "composer.removeFile b.zip",
+      "settings:file.remove a.pdf",
+      "settings:file.remove b.zip",
     ];
     expect(box.controls().map(nameOf)).toEqual([
       ...head[surface],
@@ -1124,7 +1136,7 @@ describe("what the box says", () => {
     expect(box.says()).toEqual(["Le run est en cours."]);
     await box.show();
     expect(box.says()).toEqual(["composer.files.remove 1"]);
-    await box.press("composer.removeFile a.csv");
+    await box.press("settings:file.remove a.csv");
     expect(box.says()).toEqual(["composer.files.place 1"]);
     await box.menu()!.choose("Contrat");
     expect(box.says()).toEqual(["composer.files.add 2 Comptabilité"]);
@@ -1162,7 +1174,7 @@ describe("what the box says", () => {
       "a.pdf n’est pas lu.",
       "composer.files.remove 1",
     ]);
-    expect(box.by("role", "alert").map(nameOf)).toEqual(["gros.pdf. composer.file.size 100 o"]);
+    expect(box.by("role", "alert").map(nameOf)).toEqual(["gros.pdf. settings:file.tooLarge 100 o"]);
     expect(box.by("alt", STORED.uri)).toHaveLength(1);
     await box.press("file.previewOf a.pdf");
     expect(opened).toEqual(["a.pdf"]);
@@ -1178,7 +1190,7 @@ describe("what the box says", () => {
     await box.attach(IN_MESSAGE, file("photo.png"));
     await box.land(0);
     expect([box.by("alt", "")[0]!.src, held()]).toEqual(["blob:photo", 1]);
-    await box.press("composer.removeFile");
+    await box.press("settings:file.remove");
     expect(held()).toBe(0);
     made.mockRestore();
     freed.mockRestore();

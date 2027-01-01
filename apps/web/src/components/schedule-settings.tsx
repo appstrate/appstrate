@@ -58,8 +58,6 @@ import {
   initialInputValues,
 } from "../lib/agent-input";
 import { authorDefaults, getOrderedKeys } from "@appstrate/core/form";
-import { useSchemaFormLabels } from "../hooks/use-schema-form-labels";
-import { useUploadClient } from "../hooks/use-upload";
 import { type ConnectionChoice, scheduleConnectionChoices } from "../lib/connection-choice";
 import { withConnectionOverride } from "../lib/connection-set";
 import {
@@ -530,8 +528,6 @@ function InputsSection({
   takes,
 }: BodyProps & { deps: Deps }) {
   const { t } = useTranslation(["agents"]);
-  const labels = useSchemaFormLabels();
-  const upload = useUploadClient();
   const wrapper = deps.inputWrapper;
   // The schedule's frozen values over the agent's resolved ones, minus every locked field; only
   // what differs from the agent is sent back, so a later change of the agent's stored value
@@ -567,8 +563,6 @@ function InputsSection({
             wrapper={wrapper}
             value={locked ? agentValue : values[key]}
             disabled={locked}
-            labels={labels}
-            upload={upload}
             onValueChange={(next) => {
               const out = { ...values };
               if (next === undefined) delete out[key];

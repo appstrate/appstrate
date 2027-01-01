@@ -16,13 +16,16 @@
     "./components/model-picker-groups": "./src/components/model-picker-groups.ts",
     "./components/model-picker-labels": "./src/components/model-picker-labels.ts",
     "./components/*": "./src/components/*.tsx",
-    "./composer/uploads": "./src/composer/uploads.ts",
     "./composer/drafts": "./src/composer/drafts.ts",
     "./composer/files": "./src/composer/files.ts",
     "./composer/use-composer": "./src/composer/use-composer.ts",
     "./composer/send-key": "./src/composer/send-key.ts",
     "./composer/composer-focus": "./src/composer/composer-focus.ts",
     "./composer/*": "./src/composer/*.tsx",
+    "./files/uploads": "./src/files/uploads.ts",
+    "./files/refusals": "./src/files/refusals.ts",
+    "./files/picker": "./src/files/picker.ts",
+    "./files/*": "./src/files/*.tsx",
     "./cn": "./src/cn.ts",
     "./context-window": "./src/context-window.ts",
     "./identity-colors": "./src/identity-colors.ts",
@@ -57,7 +60,8 @@
     "./use-file-drop": "./src/use-file-drop.ts",
     "./use-live-elapsed-ms": "./src/use-live-elapsed-ms.ts",
     "./use-now-tick": "./src/use-now-tick.ts",
-    "./use-keyboard-viewport": "./src/use-keyboard-viewport.ts"
+    "./use-keyboard-viewport": "./src/use-keyboard-viewport.ts",
+    "./words": "./src/words.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

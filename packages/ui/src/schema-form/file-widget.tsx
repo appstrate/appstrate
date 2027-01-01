@@ -1,320 +1,165 @@
 // Copyright 2025-2026 Appstrate
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, useCallback, useEffect, useMemo } from "react";
-import { X } from "lucide-react";
+/**
+ * The file field of a form. Its value, the address of a file or a list of them, is the only truth for
+ * those that are up; the field itself holds the others, each on its way or refused.
+ */
+
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorId, type WidgetProps } from "@rjsf/utils";
-import { formatBytes } from "@appstrate/core/format";
-import { getErrorMessage } from "@appstrate/core/errors";
-import { Button } from "../components/button.tsx";
-import { Label } from "../components/label.tsx";
-import { cn } from "../cn.ts";
-import { useFileDrop } from "../use-file-drop.ts";
 import { isAttachmentUri } from "@appstrate/core/file-uri";
-import { fileRefusal, type FileFieldLimits } from "@appstrate/core/form";
-import type { UploadFn } from "./upload-client.ts";
-import type { SchemaFormContext } from "./context.ts";
+import type { FileFieldLimits } from "@appstrate/core/form";
+import { formatBytes } from "@appstrate/core/format";
+import { cn } from "../cn.ts";
+import { Button } from "../components/button.tsx";
+import { ChosenFile } from "../files/chosen-file.tsx";
+import { openPicker } from "../files/picker.ts";
+import { boundsOf, judgeOf, refusalText, type FileRefusal } from "../files/refusals.ts";
+import { outcomeOf, type StoredFile } from "../files/uploads.ts";
+import { useFileDrop } from "../use-file-drop.ts";
+import { FileHostContext } from "./context.ts";
 
-interface Attachment {
-  uri: string;
-  name: string;
-  size: number;
+interface Chosen {
+  /** Its rank among those chosen with it. */
+  at: number;
+  file: File;
+  stop: AbortController;
+  /** Absent: it is on its way. */
+  refusal?: FileRefusal;
 }
 
-function attachmentsFromValue(value: unknown): Attachment[] {
-  const list: Attachment[] = [];
-  const raw = Array.isArray(value) ? value : value != null ? [value] : [];
-  for (const v of raw) {
-    if (isAttachmentUri(v)) {
-      const tail = v.slice(v.indexOf("://") + 3);
-      list.push({ uri: v, name: tail, size: 0 });
-    }
-  }
-  return list;
-}
+/** A file its host knows nothing of. */
+const unknownAt = (uri: string): StoredFile => ({
+  uri,
+  name: uri.slice(uri.indexOf("://") + 3),
+  type: "",
+  size: 0,
+});
 
-/**
- * Labels consumed by FileWidget. Callers can pass translated strings via
- * `<SchemaForm labels={...}>` so the widget integrates with the host app's
- * i18n system without this package taking a hard dependency on i18next.
- */
-export interface FileWidgetLabels {
-  uploading?: string;
-  dragDrop?: string;
-  addFile?: string;
-  uploadsDisabled?: string;
-  maxSize?: (size: string) => string;
-  maxFiles?: (count: number) => string;
-  formats?: (formats: string) => string;
-  extError?: (name: string, accept: string) => string;
-  sizeError?: (name: string, size: string) => string;
-  /** Renders a byte count; the sizes handed to `maxSize` / `sizeError` come from it. */
-  formatSize?: (bytes: number) => string;
-  /** The sentence for a failed upload. */
-  uploadError?: (err: unknown) => string;
-}
+export function FileWidget({
+  id,
+  value,
+  onChange,
+  disabled,
+  readonly,
+  options,
+  rawErrors,
+}: WidgetProps) {
+  const host = useContext(FileHostContext)!;
+  const { t, locale } = host;
+  const limits = options as FileFieldLimits;
+  const { accept, multiple, maxSize } = limits;
+  const most = boundsOf(limits);
 
-const DEFAULT_LABELS: Required<FileWidgetLabels> = {
-  uploading: "Uploading…",
-  dragDrop: "Drag and drop a file here, or click to select",
-  addFile: "Add file",
-  uploadsDisabled: "File uploads are not configured for this form.",
-  maxSize: (size) => `Max ${size}`,
-  maxFiles: (count) => `At most ${count} files allowed`,
-  formats: (formats) => `Formats: ${formats}`,
-  extError: (name, accept) => `${name} is not a supported format (${accept})`,
-  sizeError: (name, size) => `${name} exceeds the ${size} size limit`,
-  formatSize: formatBytes,
-  uploadError: getErrorMessage,
-};
+  const held = [value].flat().filter(isAttachmentUri);
+  const [chosen, setChosen] = useState<readonly Chosen[]>([]);
+  const closed = disabled || readonly;
+  const locked = closed || chosen.some(({ refusal }) => !refusal);
 
-/**
- * RJSF file widget. Accepts:
- *   - `{ type: "string", format: "uri", contentMediaType }`            → single
- *   - `{ type: "array", items: { type: "string", format: "uri", … } }` → multi
- *
- * The binary is uploaded directly to storage by the host-supplied
- * `registry.formContext.upload` function, and `onChange` writes back an
- * `upload://upl_xxx` URI (or array of URIs). RJSF then validates the schema
- * on this URI — the server re-validates when the run is triggered.
- */
-export function FileWidget(props: WidgetProps) {
-  const {
-    id,
-    value,
-    onChange,
-    required,
-    label,
-    schema,
-    disabled,
-    readonly,
-    options,
-    rawErrors,
-    registry,
-  } = props;
-  const ctx = (registry?.formContext ?? {}) as SchemaFormContext;
-  const labels = useMemo<Required<FileWidgetLabels>>(
-    () => ({ ...DEFAULT_LABELS, ...(ctx.labels ?? {}) }),
-    [ctx.labels],
-  );
-  const upload: UploadFn | null = ctx.upload ?? null;
-  const nameOf = ({ uri, name }: Attachment) => ctx.fileNames?.[uri] ?? name;
+  /** As they stand when an upload ends, or when the field leaves the screen. */
+  const now = useRef({ held, chosen });
+  useLayoutEffect(() => {
+    now.current = { held, chosen };
+  });
+  useEffect(() => () => now.current.chosen.forEach(({ stop }) => stop.abort()), []);
 
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [attachments, setAttachments] = useState<Attachment[]>(() => attachmentsFromValue(value));
-  const abortRef = useRef<AbortController | null>(null);
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  // Digest of the externally-supplied value's URIs — the authoritative content
-  // of the field, independent of our richer local rows.
-  const valueSignature = useMemo(
-    () =>
-      attachmentsFromValue(value)
-        .map((a) => a.uri)
-        .join(" "),
-    [value],
-  );
-  // Re-sync the display when the external value changes out from under us — a
-  // form reset that clears formData, or a host programmatically setting a new
-  // value. Without this the local `attachments` state (seeded once at mount)
-  // diverges from formData and keeps showing stale files. When the URI set
-  // still matches our local rows we keep them (they carry the name/size the
-  // upload captured, which a bare `upload://` URI can't recover). After our own
-  // `commit` the signatures already match, so this is a no-op there and never
-  // clobbers an in-progress edit.
-  // Implemented as the React-blessed "adjust state during render on prop
-  // change" pattern (store the last-seen signature, reconcile inline) rather
-  // than a setState-in-effect — the latter triggers a cascading extra render
-  // and is banned by the React Compiler lint.
-  const [syncedSignature, setSyncedSignature] = useState(valueSignature);
-  if (syncedSignature !== valueSignature) {
-    setSyncedSignature(valueSignature);
-    setAttachments((prev) =>
-      prev.map((a) => a.uri).join(" ") === valueSignature ? prev : attachmentsFromValue(value),
+  const add = async (files: readonly File[]) => {
+    if (files.length === 0) return;
+    const judge = judgeOf(limits, now.current.held.length);
+    const added = files.map((file, at): Chosen => {
+      return { at, file, stop: new AbortController(), refusal: judge(file) };
+    });
+    setChosen(added);
+    const ends = await Promise.all(
+      added.map(async (each) => {
+        if (each.refusal) return [];
+        const end = await outcomeOf(host.upload(each.file, each.stop.signal));
+        if ("uri" in end) return [{ ...end, stop: each.stop }];
+        const refusal: FileRefusal = { kind: "failed", code: end.refused };
+        setChosen((all) => all.map((one) => (one === each ? { ...one, refusal } : one)));
+        return [];
+      }),
     );
-  }
-
-  const multiple = schema.type === "array" || (options?.multiple as boolean | undefined) === true;
-  const { accept, maxSize, maxFiles } = (options ?? {}) as FileFieldLimits;
-
-  const commit = useCallback(
-    (next: Attachment[]) => {
-      setAttachments(next);
-      if (multiple) {
-        onChange(next.map((a) => a.uri));
-      } else {
-        onChange(next[0]?.uri);
-      }
-    },
-    [multiple, onChange],
-  );
-
-  const addFiles = useCallback(
-    async (incoming: File[]) => {
-      if (incoming.length === 0) return;
-      setError(null);
-      if (!upload) {
-        setError(labels.uploadsDisabled);
-        return;
-      }
-      for (const f of incoming) {
-        const refusal = fileRefusal(f, { accept, maxSize });
-        if (refusal === "type") {
-          setError(labels.extError(f.name, accept!));
-          return;
-        }
-        if (refusal === "size") {
-          setError(labels.sizeError(f.name, labels.formatSize(maxSize!)));
-          return;
-        }
-      }
-      const willHave = attachments.length + incoming.length;
-      if (multiple && maxFiles && willHave > maxFiles) {
-        setError(labels.maxFiles(maxFiles));
-        return;
-      }
-
-      setUploading(true);
-      abortRef.current?.abort();
-      const ctrl = new AbortController();
-      abortRef.current = ctrl;
-      const uploaded: Attachment[] = [];
-      try {
-        for (const f of incoming) {
-          const uri = await upload(f, ctrl.signal);
-          uploaded.push({ uri, name: f.name, size: f.size });
-        }
-        const next = multiple ? [...attachments, ...uploaded] : uploaded.slice(0, 1);
-        commit(next);
-      } catch (e) {
-        if ((e as { name?: string }).name === "AbortError") return;
-        // Preserve the files that uploaded successfully before this one failed:
-        // discarding a whole multi-file batch on a single late failure would
-        // force the user to re-add everything. Single-file mode keeps only one
-        // file, so there is nothing partial to salvage there.
-        if (multiple && uploaded.length > 0) commit([...attachments, ...uploaded]);
-        setError(labels.uploadError(e));
-      } finally {
-        setUploading(false);
-        if (abortRef.current === ctrl) abortRef.current = null;
-      }
-    },
-    [accept, attachments, commit, labels, maxFiles, maxSize, multiple, upload],
-  );
-
-  const handleSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void addFiles(Array.from(e.target.files || []));
-    e.target.value = "";
+    // One may be taken away once it is up, while others are not.
+    const landed = ends.flat().filter(({ stop }) => !stop.signal.aborted);
+    if (landed.length === 0) return;
+    const uris = landed.map(({ uri }) => uri);
+    setChosen((all) => all.filter(({ refusal }) => refusal));
+    onChange(multiple ? [...now.current.held, ...uris] : uris[0]);
   };
 
-  const remove = (idx: number) => {
-    commit(attachments.filter((_, i) => i !== idx));
-    setError(null);
-  };
-
-  const locked = disabled || readonly || uploading;
-  const { over, area } = useFileDrop(locked ? null : (dropped) => void addFiles(dropped));
-  const labelId = `${id}-label`;
-  const inputId = `${id}-file`;
-  // The hidden input takes no focus: what stands for it has the field's id.
+  const { over, area } = useFileDrop(locked ? null : add);
   const control = {
     id,
-    "aria-labelledby": `${labelId} ${id}`,
+    type: "button",
+    "aria-labelledby": `${id}-label ${id}`,
     "aria-describedby": rawErrors?.length ? errorId(id) : undefined,
-  };
+    onClick: () => !locked && openPicker(limits, add),
+  } as const;
 
   return (
-    <div className="space-y-2">
-      <Label id={labelId} htmlFor={inputId}>
-        {label}
-        {required && " *"}
-      </Label>
-      {attachments.length === 0 ? (
-        <div
+    <>
+      <div className="flex flex-wrap items-start gap-1.5 empty:hidden">
+        {held.map((uri, index) => (
+          <ChosenFile
+            key={`${uri} ${index}`}
+            t={t}
+            locale={locale}
+            source={host.fileOf(uri) ?? unknownAt(uri)}
+            disabled={locked}
+            onRemove={() => {
+              setChosen([]);
+              onChange(multiple ? held.filter((_, at) => at !== index) : undefined);
+            }}
+          />
+        ))}
+        {chosen.map((each) => (
+          <ChosenFile
+            key={each.at}
+            t={t}
+            locale={locale}
+            source={each.file}
+            going={!each.refusal}
+            reason={each.refusal && refusalText(each.refusal, host)}
+            disabled={closed}
+            onRemove={() => {
+              each.stop.abort();
+              setChosen((all) => all.filter((one) => one !== each && !one.refusal));
+            }}
+          />
+        ))}
+      </div>
+      {held.length === 0 ? (
+        <button
           {...control}
-          role="button"
-          tabIndex={locked ? -1 : 0}
           aria-disabled={locked || undefined}
-          aria-label={labels.addFile}
+          aria-label={t("settings:file.addFile")}
           className={cn(
-            "text-muted-foreground focus-visible:ring-ring flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none",
+            "text-muted-foreground focus-visible:ring-ring flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center text-sm font-normal transition-colors focus-visible:ring-2 focus-visible:outline-none",
             over && "border-primary bg-primary/5",
-            // It still refuses a drop, which the browser would open in place of the page.
+            // Not `disabled`: it still refuses a drop, which the browser would open in place of the page.
             locked ? "opacity-60" : "hover:border-muted-foreground/50 cursor-pointer",
           )}
-          onClick={() => !locked && inputRef.current?.click()}
-          onKeyDown={(e) => {
-            // With Cmd or Ctrl, Enter is the form's.
-            if (locked || e.metaKey || e.ctrlKey) return;
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              inputRef.current?.click();
-            }
-          }}
           {...area}
         >
-          {uploading ? labels.uploading : labels.dragDrop}
-          {accept && <span className="mt-1 text-xs">{labels.formats(accept)}</span>}
+          {t("settings:file.dragDrop")}
+          {accept && (
+            <span className="mt-1 text-xs">{refusalText({ kind: "type", accept }, host)}</span>
+          )}
           {maxSize && (
-            <span className="mt-1 text-xs">{labels.maxSize(labels.formatSize(maxSize))}</span>
+            <span className="mt-1 text-xs">
+              {t("settings:file.maxSize", { size: formatBytes(most.size, locale) })}
+            </span>
           )}
-        </div>
+        </button>
       ) : (
-        <>
-          <div className="flex flex-col gap-1">
-            {attachments.map((a, i) => (
-              <div
-                key={`${a.uri}-${i}`}
-                className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
-              >
-                <span className="truncate font-medium">{nameOf(a)}</span>
-                {a.size > 0 && (
-                  <span className="text-muted-foreground ml-2 shrink-0">
-                    {labels.formatSize(a.size)}
-                  </span>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground desktop-pointer:size-7 ml-2 shrink-0"
-                  disabled={locked}
-                  aria-label={`${ctx.labels?.removeItem ?? "Remove"} ${nameOf(a)}`}
-                  data-remove-file=""
-                  onClick={() => remove(i)}
-                >
-                  <X className="size-4" />
-                </Button>
-              </div>
-            ))}
-          </div>
-          {multiple && (!maxFiles || attachments.length < maxFiles) && (
-            <Button
-              {...control}
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={locked}
-              onClick={() => inputRef.current?.click()}
-            >
-              {uploading ? labels.uploading : labels.addFile}
-            </Button>
-          )}
-        </>
+        held.length < most.count && (
+          <Button {...control} variant="outline" size="sm" className="self-start" disabled={locked}>
+            {t("settings:file.addFile")}
+          </Button>
+        )
       )}
-      {error && <p className="text-destructive text-sm">{error}</p>}
-      <input
-        ref={inputRef}
-        id={inputId}
-        type="file"
-        accept={accept}
-        multiple={multiple}
-        disabled={locked}
-        onChange={handleSelect}
-        className="hidden"
-      />
-    </div>
+    </>
   );
 }

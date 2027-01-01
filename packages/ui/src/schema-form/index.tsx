@@ -11,7 +11,7 @@
  *     formData={…}
  *     onChange={…}
  *     onSubmit={…}
- *     upload={upload}
+ *     files={files}
  *   >
  *     {/* host-owned controls submit through the forwarded ref *\/}
  *   </SchemaForm>
@@ -43,13 +43,10 @@ import {
   SelectWidget,
   MultiSelectWidget,
 } from "./widgets.tsx";
-import type { UploadFn } from "./upload-client.ts";
-
-import type { SchemaFormContext, SchemaFormLabels } from "./context.ts";
+import { FileHostContext, type FileHost, type SchemaFormLabels } from "./context.ts";
 
 export type { SchemaWrapper } from "@appstrate/core/form";
-export type { SchemaFormLabels } from "./context.ts";
-export type { UploadFn } from "./upload-client.ts";
+export type { FileHost, SchemaFormLabels } from "./context.ts";
 
 const widgets = {
   file: FileWidget,
@@ -77,25 +74,17 @@ export interface SchemaFormProps extends Omit<
   wrapper: SchemaWrapper;
   /** Extra uiSchema merged on top of the AFPS-derived one. */
   uiSchema?: Record<string, unknown>;
-  /**
-   * Uploader the `FileWidget` calls for direct uploads. Omit to disable
-   * uploads (the widget shows an error if the user tries to attach a file).
-   */
-  upload?: UploadFn;
+  /** What its file fields have of this page: uploads, the files it knows, its words. */
+  files: FileHost;
   /** Translated strings for the form's chrome and validation messages. Defaults are English. */
   labels?: SchemaFormLabels;
-  /** The names of files its values already hold, by URI: a URI does not carry one. */
-  fileNames?: SchemaFormContext["fileNames"];
   /** The first control that takes a value has the focus when the form arrives. */
   autoFocus?: boolean;
 }
 
-/**
- * A file's own input is hidden: the zone or the button that stands for it matches, not the one that
- * takes a file away.
- */
+/** Neither the button that takes a file away, nor the zone of a field that takes none. */
 const CONTROL =
-  'input:not([type="file"], [readonly]), textarea:not([readonly]), button:not([data-remove-file]), [role="button"][tabindex="0"]';
+  'input:not([readonly]), textarea:not([readonly]), button:not([data-remove-file], [aria-disabled="true"])';
 
 /**
  * The submit button never renders: `ui:submitButtonOptions.norender` is set
@@ -103,7 +92,7 @@ const CONTROL =
  * forwarded ref, so RJSF's built-in button would only ever be a duplicate.
  */
 export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaForm(
-  { wrapper, uiSchema: extraUi, upload, labels, fileNames, autoFocus, ...rest },
+  { wrapper, uiSchema: extraUi, files, labels, autoFocus, ...rest },
   ref,
 ) {
   const mapped = mapAfpsToRjsf(wrapper);
@@ -119,12 +108,6 @@ export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaF
     if (autoFocus) form.current?.formElement.current?.querySelector(CONTROL)?.focus();
   }, [autoFocus]);
 
-  // Stable identity so downstream `useMemo`s in FileWidget actually memoize.
-  const ctx = useMemo(
-    () => ({ upload, labels, fileNames }) as SchemaFormContext & Record<string, unknown>,
-    [upload, labels, fileNames],
-  );
-
   const validationError = labels?.validationError;
   const transformErrors = useMemo<RjsfFormProps["transformErrors"]>(
     () =>
@@ -138,18 +121,20 @@ export const SchemaForm = forwardRef<RjsfForm, SchemaFormProps>(function SchemaF
   );
 
   return (
-    <RjsfForm
-      ref={form}
-      schema={mapped.schema as unknown as Record<string, unknown>}
-      uiSchema={uiSchema}
-      validator={schemaFormValidator}
-      widgets={widgets}
-      templates={templates}
-      formContext={ctx}
-      // Each message already renders under its field; the top list repeats them in English.
-      showErrorList={false}
-      transformErrors={transformErrors}
-      {...rest}
-    />
+    <FileHostContext value={files}>
+      <RjsfForm
+        ref={form}
+        schema={mapped.schema as unknown as Record<string, unknown>}
+        uiSchema={uiSchema}
+        validator={schemaFormValidator}
+        widgets={widgets}
+        templates={templates}
+        formContext={{ labels }}
+        // Each message already renders under its field; the top list repeats them in English.
+        showErrorList={false}
+        transformErrors={transformErrors}
+        {...rest}
+      />
+    </FileHostContext>
   );
 });

@@ -6,7 +6,8 @@ import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { FieldError } from "@appstrate/ui/components/field";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
-import { isWritten, type StoredFile } from "@appstrate/ui/composer/drafts";
+import { isWritten } from "@appstrate/ui/composer/drafts";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { useAgentComposer } from "../hooks/use-agent-composer";
 import { useIsLaunching } from "../hooks/use-mutations";
 import { filePlaces } from "../lib/agent-input";
@@ -53,10 +54,7 @@ export function LaunchForm({
   isRead?: boolean;
   /** Why one is needed though the agent can go without, or takes none: nothing leaves then. */
   kept?: string | false;
-  parameters: Pick<
-    AgentInputFormProps,
-    "wrapper" | "settings" | "value" | "onChange" | "fileNames"
-  >;
+  parameters: Pick<AgentInputFormProps, "wrapper" | "settings" | "value" | "onChange" | "stored">;
   autoFocus?: boolean;
   onLaunch: (message: { text: string; files: StoredFile[] }) => void;
   head?: ReactNode;

@@ -2,27 +2,18 @@
 
 /** The messages a page is writing, whichever box shows them: their text, their files, one state. */
 
-import type { Uploads } from "./uploads.ts";
+import { outcomeOf, type StoredFile, type UploadOutcome, type Uploads } from "../files/uploads.ts";
 
 /** What a message puts files in: a field by its id, or itself (`null`: a field may have any name). */
 export type PlaceId = string | null;
-
-/** A file the platform keeps: it goes as it is. */
-export interface StoredFile {
-  uri: string;
-  name: string;
-  type: string;
-  /** Bytes; 0 while it is not known. */
-  size: number;
-}
 
 export interface DraftFile {
   id: string;
   source: File | StoredFile;
   /** Absent: not said yet. */
   place?: PlaceId;
-  /** Where it stands in each space it was added to; `refused`: a code. */
-  in: Readonly<Record<string, "going" | { uri: string } | { refused: string }>>;
+  /** Where it stands in each space it was added to. */
+  in: Readonly<Record<string, "going" | UploadOutcome>>;
 }
 
 export interface Draft {
@@ -74,12 +65,6 @@ const below = (above: string, text: string) => {
   return isBlank(text) ? above : `${above}\n\n${text}`;
 };
 
-/** The code of a refusal; what never answered has none. */
-const codeOf = (error: unknown) => {
-  const code = error instanceof Error && "code" in error ? error.code : undefined;
-  return typeof code === "string" ? code : "failed";
-};
-
 export function createDrafts({ stage, fileOf }: Pick<Uploads, "stage" | "fileOf">): Drafts {
   const drafts = new Map<string, Draft>();
   const listeners = new Set<() => void>();
@@ -125,17 +110,13 @@ export function createDrafts({ stage, fileOf }: Pick<Uploads, "stage" | "fileOf"
       standing("going"),
     );
     for (const { id, source } of leaving) {
-      // The draft that holds it by then.
-      const settle = (stay: DraftFile["in"][string]) => {
-        const held = [...drafts].find(([, { files }]) => files.some((file) => file.id === id));
-        if (held) change(held[0], [id], standing(stay));
-      };
       const stopped = stops.get(id) ?? new AbortController();
       stops.set(id, stopped);
-      stage(source, spaceId, stopped.signal).then(
-        (uri) => settle({ uri }),
-        (error: unknown) => settle({ refused: codeOf(error) }),
-      );
+      void outcomeOf(stage(source, spaceId, stopped.signal)).then((outcome) => {
+        // The draft that holds it by then.
+        const held = [...drafts].find(([, { files }]) => files.some((file) => file.id === id));
+        if (held) change(held[0], [id], standing(outcome));
+      });
     }
   };
 

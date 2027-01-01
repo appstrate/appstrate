@@ -253,6 +253,8 @@ test("a file its fields lack takes the focus, and says which field it is", async
   await page.keyboard.press("Enter");
   await (await chooser).setFiles(note);
   await expect(dialog.getByText("contrat.txt", { exact: true })).toBeVisible();
+  // It is there from its choice, and holds the launch until it is up.
+  await expect(pieces).toBeEnabled();
   // The button that adds one stands for the field once it holds some.
   await message.press("Enter");
   await expect(pieces).toBeFocused();
@@ -263,6 +265,7 @@ test("a file its fields lack takes the focus, and says which field it is", async
   await dialog.getByText("Pièces *", { exact: true }).click();
   await (await chooser).setFiles({ ...note, name: "avenant.txt" });
   await expect(dialog.getByText("avenant.txt", { exact: true })).toBeVisible();
+  await expect(pieces).toBeEnabled();
   await message.press("Enter");
   await expect(page).toHaveURL(atPath(addressesOf(org).studio(runRest(agent.id, LAUNCHED))));
   expect(agent.sent).toEqual([

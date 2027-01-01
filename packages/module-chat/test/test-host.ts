@@ -3,7 +3,7 @@
 /** The `ChatHost` and `ConversationScope` seams, faked for a render, and a row of the list. */
 
 import { createDrafts } from "@appstrate/ui/composer/drafts";
-import { createUploads, type Upload } from "@appstrate/ui/composer/uploads";
+import { createUploads, type Upload } from "@appstrate/ui/files/uploads";
 import type { ConversationScope } from "../src/ui/conversation-scope.ts";
 import type { AgentConversations, ChatHost } from "../src/ui/runtime-context.ts";
 import type { AgentConversationRow, SessionSummary } from "../src/ui/sessions.ts";

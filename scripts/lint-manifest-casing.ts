@@ -120,8 +120,8 @@ const WIRE_DTO =
 
 const BYTE_LIMIT =
   "`maxSize` here is a byte cap — Hono's body limit, the upload cap, an HTTP " +
-  "response cap, the file widget's prop. It is an ordinary TS parameter name and " +
-  "has nothing to do with the AFPS `max_size` file constraint.";
+  "response cap. It is an ordinary TS parameter name and has nothing to do with " +
+  "the AFPS `max_size` file constraint.";
 
 const EXCLUDED_SCOPES: readonly ExcludedScope[] = [
   // ── Group 1: the user's display name ──
@@ -293,14 +293,6 @@ const EXCLUDED_SCOPES: readonly ExcludedScope[] = [
   { path: "packages/core/src/storage.ts", keys: ["maxSize"], reason: BYTE_LIMIT },
   {
     path: "packages/afps-runtime/src/resolvers/http-call-core.ts",
-    keys: ["maxSize"],
-    reason: BYTE_LIMIT,
-  },
-  { path: "packages/ui/src/schema-form/file-widget.tsx", keys: ["maxSize"], reason: BYTE_LIMIT },
-  { path: "apps/web/src/hooks/use-schema-form-labels.ts", keys: ["maxSize"], reason: BYTE_LIMIT },
-  { path: "apps/web/src/lib/agent-input.ts", keys: ["maxSize"], reason: BYTE_LIMIT },
-  {
-    path: "packages/module-chat/src/ui/use-assistant-composer.ts",
     keys: ["maxSize"],
     reason: BYTE_LIMIT,
   },

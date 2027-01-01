@@ -4,7 +4,7 @@
 
 import { UPLOAD_LIFETIME_SECONDS } from "@appstrate/core/storage";
 import { createDrafts } from "@appstrate/ui/composer/drafts";
-import { createUploads } from "@appstrate/ui/composer/uploads";
+import { createUploads } from "@appstrate/ui/files/uploads";
 import { uploadInSpace } from "../api/uploads";
 import { cacheOrgStore } from "../lib/cache-org";
 import { queryClient } from "../lib/query-client";

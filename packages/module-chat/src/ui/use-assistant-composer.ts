@@ -2,10 +2,10 @@
 
 import { useSyncExternalStore } from "react";
 import type { CompleteAttachment } from "@assistant-ui/react";
-import { isWritten, type Draft, type StoredFile } from "@appstrate/ui/composer/drafts";
+import { isWritten, type Draft } from "@appstrate/ui/composer/drafts";
 import type { FilePlace } from "@appstrate/ui/composer/files";
 import { useComposer, type Composer } from "@appstrate/ui/composer/use-composer";
-import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { namesSeveralAgents } from "./directive-send.ts";
 import { useChatHost, type AttachUnavailable } from "./runtime-context.ts";
@@ -17,9 +17,7 @@ const ATTACH_UNAVAILABLE_KEY: Record<AttachUnavailable, string> = {
 };
 
 /** The message itself: the assistant has no fields. */
-const PLACES: readonly FilePlace[] = [
-  { id: null, limits: { multiple: true, maxSize: UPLOAD_MAX_BYTES } },
-];
+const PLACES: readonly FilePlace[] = [{ id: null, limits: { multiple: true } }];
 
 /** What a thread appends for a message. */
 const appendOf = ({ text, files }: { text: string; files: readonly StoredFile[] }) => ({

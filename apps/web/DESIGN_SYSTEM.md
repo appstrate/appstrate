@@ -829,9 +829,13 @@ picks a model uses this component.
   `Checkbox` and every `sr-only` text are `absolute`. Otherwise they lengthen what holds the box, a
   dialog or the whole page, and give it a second scrollbar.
 - **A form built from a JSON Schema** (agent input, config, schedule inputs) is `SchemaForm` from
-  `@appstrate/ui/schema-form`, imported through `LazySchemaForm` (`components/lazy-schema-form.tsx`)
-  so RJSF and AJV stay out of the entry chunk. Labels come from `useSchemaFormLabels`, file fields
-  from `useUploadClient`; an agent's input form is `components/agent-input-form.tsx`.
+  `@appstrate/ui/schema-form`, imported through `LazySchemaForm` (`components/lazy-schema-form.tsx`),
+  which keeps RJSF and AJV out of the entry chunk and gives the form its labels and its files; an agent's
+  input form is `components/agent-input-form.tsx`.
+- **Its file fields** draw each file as the message box does (`ChosenFile`, `packages/ui/src/files/`): one
+  on its way up holds the launch and can be taken away; a refused one says why under it, holds nothing and
+  goes at the next choice.
+- **The import dialog** (`components/import-modal.tsx`) refuses a file in the same words (`refusalText`).
 - **A form that launches an agent** (`components/launch-form.tsx`) opens on the message box when the agent
   takes a message, over the parameters: « Lancer » sends both. A required message holds it and says so. A
   re-run's form is read at the version it launches and opens on what the run was given; what its reader

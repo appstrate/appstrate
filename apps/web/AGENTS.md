@@ -56,13 +56,13 @@ against `api/schema.d.ts`, generated from the OpenAPI spec (`bun run generate:ap
 - Path params keep `@`, and the `/` inside a `@scope/name` package id, literal (the client's
   `pathSerializer`): Hono's regex routes match the raw path.
 
-| Case              | How                                                                    |
-| ----------------- | ---------------------------------------------------------------------- |
-| List envelope     | `select: (e) => e.data`                                                |
-| Multipart         | `bodySerializer: () => formData`; never set `Content-Type`             |
-| Blob              | `parseAs: "blob"`                                                      |
-| SchemaForm upload | `api/uploads.ts`                                                       |
-| Module route      | `generate:api` discovers it like any other (`use-billing.ts` is typed) |
+| Case          | How                                                                    |
+| ------------- | ---------------------------------------------------------------------- |
+| List envelope | `select: (e) => e.data`                                                |
+| Multipart     | `bodySerializer: () => formData`; never set `Content-Type`             |
+| Blob          | `parseAs: "blob"`                                                      |
+| File upload   | `api/uploads.ts`                                                       |
+| Module route  | `generate:api` discovers it like any other (`use-billing.ts` is typed) |
 
 One deliberate raw `fetch` to an API route remains: the end-user-realm OAuth token exchange in
 `src/modules/oidc/lib/oidc.ts`, which must not carry the platform's `X-Org-Id` / `X-Space-Id`.
@@ -213,9 +213,12 @@ A refusal is named by its `code`: `apiError.<code>` in `locales/{fr,en}/common.j
   `loading-skeletons.tsx`, never a centred spinner. A structure change updates every skeleton standing
   for it in the same change (`DESIGN_SYSTEM.md` §1 "A structure change updates its skeletons").
 - **JSON-Schema forms** use `<SchemaForm>` (`@appstrate/ui/schema-form`), imported through
-  `LazySchemaForm` (`components/lazy-schema-form.tsx`) so RJSF and AJV stay out of the entry chunk.
-  File fields are handled inside it through its `upload` prop (`useUploadClient`, `api/uploads.ts`),
-  not a separate component.
+  `LazySchemaForm` (`components/lazy-schema-form.tsx`) so RJSF and AJV stay out of the entry chunk. It
+  gives the form its labels and what its file fields have of the page (`useFileHost`): a caller passes
+  neither.
+- **Files a person chooses**: whether a place takes one, the sentence of a refusal, the picker and the
+  chip are in `packages/ui/src/files/`, once for a form's file field, the message box and the import
+  dialog.
 - **Phone and desktop** (`apps/web`, `packages/ui`, the chat module): the same information and the same
   actions on every format, under the same words.
   - Width (`md`) decides the container: a popover or a dropdown from `md` up, a bottom sheet below. The

@@ -16,7 +16,7 @@ import type { EnrichedRun } from "@appstrate/shared-types";
 import { client, type components, type paths } from "../api/client";
 import { ApiError } from "../api/errors";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
-import { renewed } from "@appstrate/ui/composer/uploads";
+import { renewed } from "@appstrate/ui/files/uploads";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { PackageType } from "./use-packages";
 import { invalidateIntegrationQueries } from "./use-integrations";

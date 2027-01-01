@@ -2,10 +2,7 @@
 
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { readableAccept } from "@appstrate/ui/composer/files";
 import type { SchemaFormLabels } from "@appstrate/ui/schema-form";
-import { formatBytes } from "../lib/format-bytes";
-import { errorMessage } from "../lib/mutation-error";
 
 /**
  * Builds the `labels` prop for `<SchemaForm>` from the i18next `settings`
@@ -16,18 +13,6 @@ export function useSchemaFormLabels(): Required<SchemaFormLabels> {
   const { t, i18n } = useTranslation(["settings", "common"]);
   return useMemo<Required<SchemaFormLabels>>(
     () => ({
-      uploading: t("file.uploading", { ns: "settings" }),
-      uploadsDisabled: t("file.uploadsDisabled", { ns: "settings" }),
-      dragDrop: t("file.dragDrop", { ns: "settings" }),
-      addFile: t("file.addFile", { ns: "settings" }),
-      maxSize: (size) => t("file.maxSize", { ns: "settings", size }),
-      maxFiles: (count) => t("file.maxFiles", { ns: "settings", count }),
-      formats: (accept) => t("file.formats", { ns: "settings", formats: readableAccept(accept) }),
-      extError: (name, accept) =>
-        t("file.extError", { ns: "settings", name, accept: readableAccept(accept) }),
-      sizeError: (name, size) => t("file.sizeError", { ns: "settings", name, size }),
-      formatSize: formatBytes,
-      uploadError: errorMessage,
       addItem: t("btn.add", { ns: "common" }),
       removeItem: t("btn.remove", { ns: "common" }),
       moveItemUp: t("btn.moveUp", { ns: "common" }),

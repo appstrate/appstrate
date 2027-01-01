@@ -25,7 +25,6 @@ import {
   type AgentInputSettings,
   type AgentLaunchInput,
 } from "@appstrate/core/input-resolution";
-import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
 import type { FilePlace } from "@appstrate/ui/composer/files";
 
 /** Narrows a wrapper to `keys` with its per-field metadata; a `required` naming an absent property would make the subset unsatisfiable, so it is dropped. `null` when empty. */
@@ -178,16 +177,13 @@ export interface MessageTakes {
 }
 
 export const filePlaces = ({ message, parameters }: MessageTakes): FilePlace[] => [
-  ...(message?.attachments
-    ? [{ id: null, limits: { multiple: true, maxSize: UPLOAD_MAX_BYTES } } as const]
-    : []),
+  ...(message?.attachments ? [{ id: null, limits: { multiple: true } } as const] : []),
   ...(parameters?.files ?? []).map((id) => {
     const { input, requiredFiles } = parameters!;
-    const limits = fileFieldLimits(input.schema.properties[id]!, input.file_constraints?.[id]);
     return {
       id,
       label: fieldTitle(input, id),
-      limits: { maxSize: UPLOAD_MAX_BYTES, ...limits },
+      limits: fileFieldLimits(input.schema.properties[id]!, input.file_constraints?.[id]),
       required: requiredFiles.includes(id),
     };
   }),

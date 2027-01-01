@@ -11,7 +11,7 @@
  */
 
 import type { AppendMessage } from "@assistant-ui/react";
-import type { StoredFile } from "@appstrate/ui/composer/drafts";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
 import { namesAgent } from "./directive-send.ts";
 

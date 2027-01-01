@@ -5,8 +5,6 @@ import { useTranslation } from "react-i18next";
 import { BrainCircuit } from "lucide-react";
 import { Checkbox } from "@appstrate/ui/components/checkbox";
 import { Label } from "@appstrate/ui/components/label";
-import { useSchemaFormLabels } from "../../hooks/use-schema-form-labels";
-import { useUploadClient } from "../../hooks/use-upload";
 import {
   useModels,
   useAgentModel,
@@ -119,8 +117,6 @@ function InputSettingsSection({
   const saveSpace = useSaveInputSettings(packageId);
   const saveOrg = useUpdateOrgPackageSettings(packageId, "agent");
   const pending = saveSpace.isPending || saveOrg.isPending;
-  const labels = useSchemaFormLabels();
-  const upload = useUploadClient();
   const draft = useSettingDraft({ values: initialValues, locked_fields: initialLocked });
   const { values, locked_fields: locked } = draft.value;
   const atOrg = level === "organization";
@@ -178,8 +174,6 @@ function InputSettingsSection({
             locked={atOrg ? undefined : locked.includes(key)}
             lockable={!missing.includes(key)}
             disabled={!canWrite || pending}
-            labels={labels}
-            upload={upload}
             onValueChange={(next) => setFieldValue(key, next)}
             onLockChange={(on) => toggleLock(key, on)}
           />
@@ -212,8 +206,6 @@ function InputSettingRow({
   locked,
   lockable,
   disabled,
-  labels,
-  upload,
   onValueChange,
   onLockChange,
 }: {
@@ -229,8 +221,6 @@ function InputSettingRow({
   /** False for a required field nothing fills: it cannot be locked yet (but can be unlocked). */
   lockable: boolean;
   disabled?: boolean;
-  labels: ReturnType<typeof useSchemaFormLabels>;
-  upload: ReturnType<typeof useUploadClient>;
   onValueChange: (next: unknown) => void;
   onLockChange: (locked: boolean) => void;
 }) {
@@ -244,8 +234,6 @@ function InputSettingRow({
       value={value}
       placeholder={inherited === undefined ? undefined : formatInputValue(inherited)}
       disabled={disabled}
-      labels={labels}
-      upload={upload}
       onValueChange={onValueChange}
       // One line down the cascade: the other level, then the author's default.
       hint={[

@@ -1,15 +1,11 @@
 // Copyright 2025-2026 Appstrate
 // SPDX-License-Identifier: Apache-2.0
 
-import type { FileWidgetLabels } from "./file-widget.tsx";
-import type { UploadFn } from "./upload-client.ts";
+import { createContext } from "react";
+import type { StoredFile } from "../files/uploads.ts";
+import type { Words } from "../words.ts";
 
-/**
- * Shape of `formContext` that `SchemaForm` feeds to RJSF templates and
- * widgets. Templates should read it via `registry.formContext as SchemaFormContext`
- * rather than re-declaring ad-hoc types.
- */
-export interface SchemaFormLabels extends FileWidgetLabels {
+export interface SchemaFormLabels {
   addItem?: string;
   removeItem?: string;
   moveItemUp?: string;
@@ -24,9 +20,22 @@ export interface SchemaFormLabels extends FileWidgetLabels {
   validationError?: (keyword: string, params: Record<string, unknown>) => string | undefined;
 }
 
+/**
+ * Shape of `formContext` that `SchemaForm` feeds to RJSF templates and
+ * widgets. Templates should read it via `registry.formContext as SchemaFormContext`
+ * rather than re-declaring ad-hoc types.
+ */
 export interface SchemaFormContext {
-  upload?: UploadFn;
   labels?: SchemaFormLabels;
-  /** The names of files its values already hold, by URI. */
-  fileNames?: Readonly<Record<string, string>>;
 }
+
+/** What the file fields of a form have of its host, with the words they speak. */
+export interface FileHost extends Words {
+  /** Answers the address the file is at, and rejects once `signal` aborts. */
+  upload: (file: File, signal: AbortSignal) => Promise<string>;
+  /** What is known of the file at an address. */
+  fileOf: (uri: string) => File | StoredFile | undefined;
+}
+
+/** Not in `formContext`: RJSF holds any two functions for equal, and would keep the former ones. */
+export const FileHostContext = createContext<FileHost | null>(null);

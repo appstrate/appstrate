@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { WidgetProps } from "@rjsf/utils";
 import { SchemaForm } from "../src/schema-form/index.tsx";
 import { MultiSelectWidget, SelectWidget } from "../src/schema-form/widgets.tsx";
+import { formFiles } from "./form-files.ts";
 
 const browserLanguages = Object.getOwnPropertyDescriptor(globalThis.navigator, "languages");
 
@@ -30,6 +31,7 @@ function inputTag(property: Record<string, unknown>): string {
   const html = renderToStaticMarkup(
     <SchemaForm
       wrapper={{ schema: { type: "object", properties: { field: property } } }}
+      files={formFiles()}
       formData={{}}
     />,
   );
@@ -44,6 +46,7 @@ describe("SchemaForm inputs", () => {
       <SchemaForm
         wrapper={{ schema: { type: "object", properties: { field: { type: "string" } } } }}
         uiSchema={{ "ui:submitButtonOptions": { norender: false, submitText: "Internal submit" } }}
+        files={formFiles()}
         formData={{ field: "kept" }}
       />,
     );
@@ -94,6 +97,7 @@ it("draws a long text on several lines, with its error's border", () => {
         wrapper={{
           schema: { type: "object", properties: { field: { type: "string", maxLength: 4000 } } },
         }}
+        files={formFiles()}
         formData={{ field: "one\ntwo" }}
         extraErrors={extraErrors}
       />,
@@ -102,54 +106,6 @@ it("draws a long text on several lines, with its error's border", () => {
   expect(draw()).not.toContain("border-destructive");
   expect(draw({ field: { __errors: ["refused"] } })).toMatch(/<textarea[^>]*border-destructive/);
 });
-
-it("draws the files a field already holds, a stored one under the name it is given", () => {
-  const file = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
-  const html = renderToStaticMarkup(
-    <SchemaForm
-      wrapper={{
-        schema: { type: "object", properties: { field: { type: "array", items: file } } },
-      }}
-      formData={{ field: ["appfile://file_mars2026", "upload://upl_avril2026", "https://x.test"] }}
-      fileNames={{ "appfile://file_mars2026": "mars.pdf" }}
-    />,
-  );
-  expect([...html.matchAll(/aria-label="Remove ([^"]*)"/g)].map(([, name]) => name)).toEqual([
-    "mars.pdf",
-    "upl_avril2026",
-  ]);
-  expect(html).toContain(">mars.pdf<");
-});
-
-it.each([
-  ["zone", "div", []],
-  ["button that adds one", "button", ["upload://upl_1"]],
-])(
-  "gives a file field's id, title and error to its %s, its label to the hidden input",
-  (_, tag, held) => {
-    const items = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
-    const html = renderToStaticMarkup(
-      <SchemaForm
-        wrapper={{
-          schema: {
-            type: "object",
-            properties: { field: { type: "array", title: "Pieces", items } },
-          },
-        }}
-        formData={{ field: held }}
-        extraErrors={{ field: { __errors: ["refused"] } } as never}
-      />,
-    );
-    const control = html.match(/<[^>]* id="root_field"[^>]*>/g);
-    expect(control).toHaveLength(1);
-    expect(control![0]).toStartWith(`<${tag} `);
-    expect(control![0]).toContain('aria-labelledby="root_field-label root_field"');
-    expect(control![0]).toContain('aria-describedby="root_field__error"');
-    expect(html).toMatch(/<label [^>]*id="root_field-label" for="root_field-file">Pieces</);
-    expect(html).toMatch(/<ul id="root_field__error"[^>]*><li[^>]*>refused</);
-    expect(html).toMatch(/<input id="root_field-file" type="file"/);
-  },
-);
 
 describe("SelectWidget option matching", () => {
   const enumOptions = [

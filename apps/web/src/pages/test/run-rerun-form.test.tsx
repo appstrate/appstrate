@@ -99,13 +99,14 @@ async function rerunning(
 const REPLAY = { version: "1.0.0", rerun_from: "run_1" };
 
 describe("« Relancer »", () => {
-  it("opens on what the run was given, its files under their names, and sends nothing of it again", async () => {
+  it("opens on what the run was given, its files by name and size, and sends nothing of it again", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     expect(form.title()).toBe("Lancer Rapport trimestriel");
     expect(form.message()!.value).toBe("Trie mes courriels");
     expect(form.field("root_sujet")!.value).toBe("Mars");
     expect(form.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
-    expect(form.text()).toContain("3 o");
+    expect(form.text()).toContain("note.txt3 o");
+    expect(form.text()).toContain("mars.pdf12 o");
     await form.submit();
     expect(form.sent).toEqual([REPLAY]);
   });

@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SchemaForm } from "../src/schema-form/index.tsx";
 import { DateHints } from "../src/schema-form/templates.tsx";
 import { describeDateValue } from "../src/schema-form/date-echo.ts";
+import { formFiles } from "./form-files.ts";
 
 const originalTz = process.env.TZ;
 afterEach(() => {
@@ -24,6 +25,7 @@ function render(format: string, value: unknown): string {
       wrapper={{
         schema: { type: "object", properties: { field: { type: "string", format } } },
       }}
+      files={formFiles()}
       formData={{ field: value }}
       labels={labels as never}
     />,

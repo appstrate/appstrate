@@ -5,7 +5,7 @@ import type { SchemaWrapper } from "@appstrate/core/form";
 import type { AgentInputSettings } from "@appstrate/core/input-resolution";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { StoredFile } from "@appstrate/ui/composer/drafts";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
 import {

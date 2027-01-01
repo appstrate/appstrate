@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import type { DraftFile, PlaceId } from "../src/composer/drafts.ts";
-import { judgeFiles, placeFor, readableAccept, type FilePlace } from "../src/composer/files.ts";
+import { judgeFiles, placeFor, type FilePlace } from "../src/composer/files.ts";
 
 const MESSAGE: FilePlace = { id: null, limits: { multiple: true, maxSize: 100 } };
 const CONTRACT: FilePlace = {
@@ -49,12 +49,5 @@ describe("where a file goes", () => {
     expect(judged([file("a.pdf", null)], [])).toEqual([untaken]);
     expect(judged([file("a.pdf", null)], [TABLE])).toEqual([untaken]);
     expect(judged([file("a.pdf", null, 11)], [CONTRACT, TABLE])).toEqual([untaken]);
-  });
-});
-
-describe("what keeps a file in its place", () => {
-  it("is read without the media type an extension says already", () => {
-    expect(readableAccept("application/pdf, .pdf")).toBe(".pdf");
-    expect(readableAccept("image/*,application/pdf")).toBe("image/*, application/pdf");
   });
 });

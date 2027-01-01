@@ -5,8 +5,8 @@
  * and from its space, never stored: for another recipient the same draft is judged again.
  */
 
-import { fileRefusal, type FileFieldLimits } from "@appstrate/core/form";
-import { extensionForMime } from "@appstrate/core/naming";
+import type { FileFieldLimits } from "@appstrate/core/form";
+import { judgeOf, type FileRefusal } from "../files/refusals.ts";
 import type { DraftFile, PlaceId } from "./drafts.ts";
 
 /** What takes files: the message itself, or a field by the name its person reads. */
@@ -16,15 +16,13 @@ export type FilePlace =
 
 /** Why a file keeps the message from leaving. */
 export type FileMark =
+  | FileRefusal
   /** A field could take it: its person says which. */
   | { kind: "unplaced" }
   | { kind: "untaken" }
-  | { kind: "type"; accept: string }
-  | { kind: "size" | "count"; max: number }
   /** It was not added to this space. */
   | { kind: "elsewhere" }
   | { kind: "uploading" }
-  | { kind: "failed"; code: string }
   | { kind: "unread" };
 
 /** Either what keeps it, or its address. */
@@ -38,15 +36,7 @@ export const placeFor = (recipient: string, id: PlaceId): PlaceId =>
   id === null ? null : `${recipient} ${id}`;
 
 export const takesFile = ({ limits }: FilePlace, { source }: Pick<DraftFile, "source">) =>
-  fileRefusal(source, limits) === undefined;
-
-/** An `accept` as a person reads it: a media type whose own extension is there too says nothing more. */
-export function readableAccept(accept: string): string {
-  const formats = accept.split(",").map((each) => each.trim());
-  return formats
-    .filter((each) => each.endsWith("/*") || !formats.includes(`.${extensionForMime(each)}`))
-    .join(", ");
-}
+  judgeOf(limits)(source) === undefined;
 
 function verdictIn(spaceId: string | undefined, { source, in: stays }: DraftFile): Verdict {
   if ("uri" in source) return { mark: null, uri: source.uri };
@@ -64,7 +54,7 @@ export function judgeFiles(
   places: readonly FilePlace[] | undefined,
   { recipient, spaceId }: { recipient: string; spaceId: string | undefined },
 ): JudgedFile[] {
-  const taken = new Map<PlaceId, number>();
+  const judges = new Map(places?.map(({ id, limits }) => [id, judgeOf(limits)]));
   return files.map((file) => {
     if (!places) return { ...file, mark: { kind: "unread" } };
     const place =
@@ -74,15 +64,7 @@ export function judgeFiles(
       const kind = places.some((each) => takesFile(each, file)) ? "unplaced" : "untaken";
       return { ...file, mark: { kind } };
     }
-    const { accept, maxSize, multiple, maxFiles } = place.limits;
-    const inPlace = { ...file, to: place.id };
-    const refusal = fileRefusal(file.source, place.limits);
-    if (refusal === "type") return { ...inPlace, mark: { kind: "type", accept: accept! } };
-    if (refusal === "size") return { ...inPlace, mark: { kind: "size", max: maxSize! } };
-    const max = multiple ? maxFiles : 1;
-    const count = (taken.get(place.id) ?? 0) + 1;
-    taken.set(place.id, count);
-    if (max !== undefined && count > max) return { ...inPlace, mark: { kind: "count", max } };
-    return { ...inPlace, ...verdictIn(spaceId, file) };
+    const refusal = judges.get(place.id)!(file.source);
+    return { ...file, to: place.id, ...(refusal ? { mark: refusal } : verdictIn(spaceId, file)) };
   });
 }

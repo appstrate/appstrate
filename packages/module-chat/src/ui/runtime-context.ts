@@ -37,7 +37,7 @@ import {
 } from "react";
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
 import type { Drafts } from "@appstrate/ui/composer/drafts";
-import type { Uploads } from "@appstrate/ui/composer/uploads";
+import type { Uploads } from "@appstrate/ui/files/uploads";
 import type { PackageType } from "@appstrate/core/validation";
 import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { RunUpdate } from "./run-events.ts";

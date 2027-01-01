@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { Lock } from "lucide-react";
 import { isMultipleFileField, type SchemaWrapper } from "@appstrate/core/form";
-import type { SchemaFormProps, UploadFn } from "@appstrate/ui/schema-form";
 import { AdvancedSection } from "./advanced-section";
-import { LazySchemaForm as SchemaForm } from "./lazy-schema-form";
-import { useSchemaFormLabels } from "../hooks/use-schema-form-labels";
-import { useUploadClient } from "../hooks/use-upload";
+import { LazySchemaForm as SchemaForm, type LazySchemaFormProps } from "./lazy-schema-form";
 import {
   partitionInputFields,
   resolvedInputDefaults,
@@ -25,7 +22,7 @@ export interface AgentInputFormHandle {
 
 export interface AgentInputFormProps extends Pick<
   InputFieldsProps,
-  "onChange" | "fileNames" | "onUploads" | "disabled"
+  "onChange" | "stored" | "onUploads" | "disabled"
 > {
   /** The agent's single parameter schema (AFPS wrapper). */
   wrapper: SchemaWrapper | undefined;
@@ -159,8 +156,8 @@ export function LockedFields({
 }
 
 export interface InputFieldsProps extends Omit<
-  SchemaFormProps,
-  "wrapper" | "formData" | "upload" | "labels" | "tagName" | "onChange"
+  LazySchemaFormProps,
+  "wrapper" | "formData" | "tagName" | "onChange"
 > {
   wrapper: SchemaWrapper | undefined;
   /** The fields of `wrapper` it draws. */
@@ -169,40 +166,19 @@ export interface InputFieldsProps extends Omit<
   value: Record<string, unknown>;
   /** `byPerson` is false for what the form fills in by itself (a `const`, a nested default). */
   onChange: (next: Record<string, unknown>, byPerson: boolean) => void;
-  /** One more upload is on its way (1), or no longer (-1): its field holds no file until it lands. */
-  onUploads?: (by: 1 | -1) => void;
   ref?: Ref<RjsfForm>;
 }
 
 /** Some fields of an agent's input, to fill in, inside a caller's own `<form>`. */
-export function InputFields({
-  wrapper,
-  keys,
-  value,
-  onChange,
-  onUploads,
-  ...form
-}: InputFieldsProps) {
-  const labels = useSchemaFormLabels();
-  const stage = useUploadClient();
-  const upload = useCallback<UploadFn>(
-    async (file, signal) => {
-      onUploads?.(1);
-      try {
-        return await stage(file, signal);
-      } finally {
-        onUploads?.(-1);
-      }
-    },
-    [stage, onUploads],
-  );
+export function InputFields({ wrapper, keys, value, onChange, ...form }: InputFieldsProps) {
+  const { t } = useTranslation("common");
   const drawn = useMemo(() => subsetWrapper(wrapper, keys), [wrapper, keys]);
   if (!drawn) return null;
   // The form writes an empty list where none was given, which `required` takes for a value.
-  const needsFiles: SchemaFormProps["customValidate"] = (data, errors) => {
+  const needsFiles: LazySchemaFormProps["customValidate"] = (data, errors) => {
     for (const key of drawn.schema.required ?? []) {
       if (isMultipleFileField(drawn.schema.properties[key]!) && data?.[key]?.length === 0)
-        errors[key]?.addError(labels.validationError("required", {})!);
+        errors[key]?.addError(t("validation.schema.required"));
     }
     return errors;
   };
@@ -211,8 +187,6 @@ export function InputFields({
       {...form}
       wrapper={drawn}
       formData={pick(value, keys)}
-      upload={upload}
-      labels={labels}
       customValidate={needsFiles}
       experimental_defaultFormStateBehavior={{
         // Padded up to its `minItems`, a list of files is refused on items it does not draw.

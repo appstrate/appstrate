@@ -51,7 +51,10 @@ it.each([
   expect(await submits(pressed)).toEqual({ asked: false, kept: false });
 });
 
-it("submits nothing its button would not", async () => {
-  expect((await submits({ metaKey: true }, { isPending: true })).asked).toBe(false);
-  expect((await submits({ metaKey: true }, { submitDisabled: true })).asked).toBe(false);
-});
+// Kept all the same: on a button, a file field's among them, the browser would press it.
+it.each([["isPending"], ["submitDisabled"]])(
+  "submits nothing its button would not: %s",
+  async (off) => {
+    expect(await submits({ metaKey: true }, { [off]: true })).toEqual({ asked: false, kept: true });
+  },
+);

@@ -11,14 +11,13 @@ import {
   fire,
   type installComposerDocument,
 } from "../../../../packages/ui/test/composer-document.ts";
-import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { FormModal } from "../components/form-modal.tsx";
 import { attachWith, PLUS } from "./attach-files.ts";
 import { nameOf, type inAcme, type mountNode } from "./mount-node.tsx";
 
 /**
  * `mount`: what draws it, and takes it away after the test (`inAcme`); `composer`: the document its
- * message is written on, when it may ask for one.
+ * message is written on and its files are chosen on, when it may ask for them.
  */
 export async function dialogForm(
   page: Pick<Awaited<ReturnType<typeof mountNode>>, "propsOf"> & { settle: () => Promise<unknown> },
@@ -40,8 +39,6 @@ export async function dialogForm(
   };
   const field = (id: string) =>
     form.elements().find(({ attributes }) => attributes.get("id") === id);
-  const change = (id: string, target: object) =>
-    act(async () => propsOf(field(id)!).onChange({ target }));
   const message = () =>
     form
       .elements()
@@ -76,7 +73,7 @@ export async function dialogForm(
         .map(nameOf)
         .filter((name) => name.startsWith("Retirer ")),
     type: async (value: string, id: string) => {
-      await change(id, { value });
+      await form.type(value, field(id));
       await settle();
     },
     press: async (label: string) => {
@@ -84,7 +81,10 @@ export async function dialogForm(
       await settle();
     },
     /** The field holds them once the form settles. */
-    pick: (id: string, ...files: File[]) => change(`${id}-file`, { files, value: "" }),
+    pick: async (id: string, ...files: File[]) => {
+      await fire(field(id)!, "onClick");
+      await composer!.choose(...files);
+    },
     close: async () => {
       await act(async () => dialog()!.onClose());
       await settle();
