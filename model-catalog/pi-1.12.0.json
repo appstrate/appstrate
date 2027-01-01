@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "sdk_version": "1.12.0",
-  "source_version": "sha256-e5bbde99355b4af461fc7d6627f66ee5aa6637bf1c6a7f849b686070eef33857",
-  "serial": 1798746922,
+  "source_version": "sha256-5f1d943ffe8169eff28418a3c8ccbd629e51435dfd433543851a2337174f392a",
+  "serial": 1798786848,
   "records": [
     {
       "provider": "fireworks",
@@ -136,6 +136,158 @@
         "supportsStore": false,
         "sendSessionAffinityHeaders": true,
         "supportsLongCacheRetention": false
+      }
+    },
+    {
+      "provider": "fireworks",
+      "api": "openai-completions",
+      "id": "accounts/fireworks/routers/kimi-k3p1-pro-flex",
+      "name": "Kimi K3.1 Pro Flex",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 1,
+        "output": 5,
+        "cacheRead": 0.1,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsStore": false,
+        "sendSessionAffinityHeaders": true,
+        "supportsLongCacheRetention": false,
+        "requiresReasoningContentOnAssistantMessages": true,
+        "thinkingFormat": "openai",
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
+      }
+    },
+    {
+      "provider": "fireworks",
+      "api": "openai-completions",
+      "id": "accounts/fireworks/routers/kimi-k3p2-flash-flex",
+      "name": "Kimi K3.2 Flash Flex",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.15,
+        "output": 0.6,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048573,
+      "maxTokens": 1048573,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsStore": false,
+        "sendSessionAffinityHeaders": true,
+        "supportsLongCacheRetention": false,
+        "requiresReasoningContentOnAssistantMessages": true,
+        "thinkingFormat": "openai",
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
+      }
+    },
+    {
+      "provider": "fireworks",
+      "api": "openai-completions",
+      "id": "accounts/fireworks/routers/kimi-k3p2-flash-spot",
+      "name": "Kimi K3.2 Flash Spot",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.15,
+        "output": 0.6,
+        "cacheRead": 0.003,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048573,
+      "maxTokens": 1048573,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsStore": false,
+        "sendSessionAffinityHeaders": true,
+        "supportsLongCacheRetention": false,
+        "requiresReasoningContentOnAssistantMessages": true,
+        "thinkingFormat": "openai",
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
+      }
+    },
+    {
+      "provider": "fireworks",
+      "api": "openai-completions",
+      "id": "accounts/fireworks/routers/kimi-k3p2-flash-us",
+      "name": "Kimi K3.2 Flash (US)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.375,
+        "output": 1.5,
+        "cacheRead": 0.0075,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048573,
+      "maxTokens": 1048573,
+      "thinkingLevelMap": {
+        "off": "none",
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
+      },
+      "compat": {
+        "supportsStrictMode": true,
+        "supportsStore": false,
+        "sendSessionAffinityHeaders": true,
+        "supportsLongCacheRetention": false,
+        "requiresReasoningContentOnAssistantMessages": true,
+        "thinkingFormat": "openai",
+        "supportsMidConvoSystemMessages": true,
+        "supportsMidConvoToolAdditions": true
       }
     },
     {
@@ -523,6 +675,39 @@
         "high": "high",
         "xhigh": null,
         "max": null
+      },
+      "compat": {
+        "thinkingFormat": "openrouter",
+        "supportsStrictMode": true,
+        "sendSessionAffinityHeaders": true
+      }
+    },
+    {
+      "provider": "openrouter",
+      "api": "openai-completions",
+      "id": "z-ai/glm-5.4:tee",
+      "name": "Z.ai: GLM 5.4 (TEE)",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 1.4,
+        "output": 4.4,
+        "cacheRead": 0.25998,
+        "cacheWrite": 0
+      },
+      "contextWindow": 262144,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": "low",
+        "medium": null,
+        "high": "high",
+        "xhigh": null,
+        "max": "max"
       },
       "compat": {
         "thinkingFormat": "openrouter",
