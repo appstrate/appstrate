@@ -8,6 +8,7 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it, jest } from "bun:test";
+import { act } from "react";
 import type { CompleteAttachment } from "@assistant-ui/react";
 import { QueryClient } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
@@ -378,6 +379,7 @@ describe("an answer to a question that another tab answered", () => {
     const question = { question: "Format ?", choices: [{ label: "PDF" }, { label: "Word" }] };
     const given = (choice: string) => ({ answers: [{ choices: [choice] }] });
     const queryClient = new QueryClient();
+    const row = sessionRow({ id: SESSION, generating: true });
     const c = await openAs(
       {
         queryClient,
@@ -387,7 +389,7 @@ describe("an answer to a question that another tab answered", () => {
           questionAskedEntry("3", "2", "c1"),
           turnEndEntry("4"),
         ],
-        row: sessionRow({ id: SESSION }),
+        row,
         reload: () => new Promise(() => {}),
       },
       Response.json({ turn_id: "trn_2", answered: given("PDF") }),
@@ -404,13 +406,12 @@ describe("an answer to a question that another tab answered", () => {
     expect(c.running()).toBe(true);
 
     jest.useFakeTimers();
-    void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey("org_1") });
-    // One at a time: the list is read, drawn, and the server believed after five.
-    for (let second = 0; second < 8; second++) {
-      const drawn = c.act(() => {}, 1_000);
-      jest.advanceTimersByTime(1_000);
-      await drawn;
-    }
+    const pass = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
+    row.generating = false;
+    await act(() => queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey("org_1") }));
+    // What was read is drawn, then believed after five seconds.
+    await pass(100);
+    await pass(10_000);
     jest.useRealTimers();
     expect([c.running(), c.userMessages()]).toEqual([false, 2]);
     await c.act(() => c.drafts.write(SESSION, "et ceci", null));
