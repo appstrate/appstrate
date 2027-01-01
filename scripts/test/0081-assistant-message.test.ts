@@ -37,6 +37,7 @@ import {
   memberContext,
   type TestContext,
 } from "../../apps/api/test/helpers/auth.ts";
+import { chatOf, useChatScript } from "../../apps/api/test/helpers/chat.ts";
 import { truncateAll } from "../../apps/api/test/helpers/db.ts";
 import { seedConversation } from "../../apps/api/test/helpers/message-fixtures.ts";
 import { inlineAgentManifest } from "../../apps/api/test/helpers/run-connection-fixtures.ts";
@@ -86,14 +87,9 @@ let ctx: TestContext;
 let assistant: Assistant;
 
 const printed: string[] = [];
-const run0081 = (apply = true) => {
+const convert = (apply = true) => {
   printed.length = 0;
   return runAssistantMessage({ apply, out: (line) => printed.push(line) });
-};
-const convert = async (apply?: boolean) => {
-  const report = await run0081(apply);
-  if (!report) throw new Error(printed.at(-1));
-  return report;
 };
 const pending = () => ENTRY.pending(db);
 
@@ -114,7 +110,7 @@ async function asBefore(target = assistant, changes?: Manifest): Promise<Manifes
   return rest;
 }
 
-/** Adds a colleague's assistant as a build of `main` created it: every other is converted with it. */
+/** Adds a colleague's assistant as a build of `main` created it: the boot counts the others with it. */
 async function addUntouched(): Promise<void> {
   await asBefore(await assistantOf(await memberContext(ctx, "member")));
 }
@@ -175,15 +171,16 @@ const everything = async () =>
     ),
   );
 
-/** The boot waits for nothing, and the script says so and writes nothing. */
-async function expectNothingAwaited() {
-  const before = await everything();
+/** Nothing is in the former form: the boot waits for nothing, and the script changes nothing. */
+async function expectNothingLeft() {
   await assertNoPendingDataScripts(null, [ENTRY]);
-  for (const apply of [false, true]) {
-    expect(await run0081(apply)).toBeNull();
-    expect(printed).toHaveLength(2);
-    expect(printed[1]).toContain("nothing is awaited: nothing written");
-  }
+  const before = await everything();
+  const { assistants, schedules, runs } = await convert();
+  expect({ assistants, schedules, runs }).toEqual({
+    assistants: [],
+    schedules: { texts: 0, blank: 0, stored: 0 },
+    runs: { total: 0, texts: 0, authored: 0, histories: 0 },
+  });
   expect(await everything()).toEqual(before);
 }
 
@@ -206,6 +203,19 @@ function serving(): string[] {
 const inSpace = (spaceId: string) => ({ ...authHeaders(ctx), "X-Space-Id": spaceId });
 const launch = (packageId: string, spaceId: string, body: object, query = "") =>
   postJson(ctx, `/api/agents/${packageId}/run${query}`, body, inSpace(spaceId));
+/** The owner saves their assistant as `manifest`. */
+async function save(manifest: Manifest): Promise<void> {
+  const response = await getTestApp().request(`/api/packages/agents/${assistant.packageId}`, {
+    method: "PATCH",
+    headers: {
+      ...inSpace(assistant.scope.spaceId),
+      "Content-Type": "application/json",
+      "If-Match": "*",
+    },
+    body: JSON.stringify({ manifest }),
+  });
+  expect(response.status, await response.text()).toBe(200);
+}
 
 beforeEach(async () => {
   await truncateAll();
@@ -343,7 +353,7 @@ describe("0081 — the definition of an assistant", () => {
     const input = { message: "Mine", history: [{ role: "user", text: "Before" }] };
     await plan({ input });
     const { id } = await pastRun({ input, authoredFields: ["message"] });
-    await expectNothingAwaited();
+    await expectNothingLeft();
     await addUntouched();
     const stored = async () => [await storedAgent(assistant.packageId), await runOf(id)];
     const before = await stored();
@@ -355,9 +365,9 @@ describe("0081 — the definition of an assistant", () => {
   });
 
   it("does not wait for a new assistant, one with parameters of these names included", async () => {
-    await expectNothingAwaited();
+    await expectNothingLeft();
     await redefine(assistant, { ...(await manifestOf(assistant)), input: INPUT });
-    await expectNothingAwaited();
+    await expectNothingLeft();
   });
 });
 
@@ -677,7 +687,7 @@ describe.each<[string, "message" | "history", Manifest, unknown]>([
       },
       _meta: { [INTERACTION]: DECLARED },
     });
-    await expectNothingAwaited();
+    await expectNothingLeft();
   });
 
   it("keeps its values, its lock, and what a schedule and a run gave it", async () => {
@@ -707,7 +717,7 @@ describe.each<[string, "message" | "history", Manifest, unknown]>([
     });
     expect(await toldTo(alone.id)).toEqual({ ...NOTHING, input: mine, authoredFields: [name] });
     expect(keptHistories).toBe(0);
-    await expectNothingAwaited();
+    await expectNothingLeft();
   });
 
   describe("launched again", () => {
@@ -732,7 +742,7 @@ describe.each<[string, "message" | "history", Manifest, unknown]>([
         expect(await toldTo(id)).toMatchObject({ message: { text: "Go on" }, input: mine });
       }
       expect(tasks).toHaveLength(2);
-      await expectNothingAwaited();
+      await expectNothingLeft();
     });
   });
 });
@@ -812,7 +822,7 @@ describe("0081 — as a whole", () => {
     await convert();
     expect(printed.at(-1)).toContain("APPLIED");
     expect(await ofAgent(agent)).toEqual(before);
-    await expectNothingAwaited();
+    await expectNothingLeft();
   });
 
   it("a failure half way changes nothing, and the next run does it all", async () => {
@@ -861,11 +871,11 @@ describe("0081 — what the boot waits for", () => {
     await asBefore(assistant, {});
     await plan({ input });
     await pastRun({ input });
-    await expectNothingAwaited();
+    await assertNoPendingDataScripts(null, [ENTRY]);
     await addUntouched();
     await expect(assertNoPendingDataScripts(null, [ENTRY])).rejects.toThrow(/: 4 pending/);
     expect((await convert()).assistants).toHaveLength(2);
-    await expectNothingAwaited();
+    await expectNothingLeft();
   });
 
   it.each([
@@ -876,22 +886,89 @@ describe("0081 — what the boot waits for", () => {
     // Beside a colleague's that nobody saved, in the form this release gives.
     await assistantOf(await memberContext(ctx, "member"));
     const { _meta, ...rest } = await manifestOf(assistant);
-    const response = await getTestApp().request(`/api/packages/agents/${assistant.packageId}`, {
-      method: "PATCH",
-      headers: {
-        ...inSpace(assistant.scope.spaceId),
-        "Content-Type": "application/json",
-        "If-Match": "*",
-      },
-      body: JSON.stringify({
-        manifest: { ...rest, input: { schema: { type: "object", properties } } },
-      }),
-    });
-    expect(response.status, await response.text()).toBe(200);
-    await expectNothingAwaited();
+    await save({ ...rest, input: { schema: { type: "object", properties } } });
     await plan({ input });
     await pastRun({ input });
-    await expectNothingAwaited();
+    await assertNoPendingDataScripts(null, [ENTRY]);
+    // Run by hand, the script would convert it, and its dry run names it.
+    expect((await convert(false)).assistants.map(({ id }) => id)).toEqual([assistant.packageId]);
+  });
+});
+
+describe("0081 — by hand, once the release has served", () => {
+  const tasks = serving();
+  useChatScript();
+
+  it("has the assistants their owners saved take a message outside the chat, refused until then", async () => {
+    await asBefore(assistant, {});
+    const { id: planned } = await plan({ input: { message: "Every day" } });
+    const { id: ran } = await pastRun({ input: { message: "Before" } });
+    await assertNoPendingDataScripts(null, [ENTRY]);
+    const ask = () =>
+      postJson(
+        ctx,
+        "/api/responses",
+        { model: assistant.packageId, input: "Over the API" },
+        inSpace(assistant.scope.spaceId),
+      );
+    const refused = await ask();
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { code: "agent_takes_no_message" } });
+    const chat = chatOf(ctx);
+    expect((await chat.say(chat.newId(), "In the chat")).status).toBe("success");
+    expect(tasks.join()).not.toContain("Over the API");
+
+    expect((await convert()).assistants).toHaveLength(1);
+    expect((await planOf(planned)).message).toEqual({ text: "Every day" });
+    expect((await runOf(ran)).message).toEqual({ text: "Before", files: [] });
+    const taken = await ask();
+    expect(taken.status, await taken.text()).toBe(200);
+    expect(tasks.join()).toContain("Over the API");
+    await expectNothingLeft();
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    [
+      "that declares a message",
+      async () => save({ ...(await manifestOf(assistant)), input: INPUT }),
+    ],
+    [
+      "saved in the former form, a text stored for it",
+      async () => {
+        const { _meta, ...rest } = await manifestOf(assistant);
+        await save({ ...rest, input: INPUT });
+        await settle({ message: "Stored" }, []);
+      },
+    ],
+    ["that is no more", () => db.delete(packages).where(eq(packages.id, assistant.packageId))],
+  ])("leaves what was given beside a message to an assistant %s", async (_, change) => {
+    const { packageId, scope } = assistant;
+    const message = { text: "Said" };
+    const inputs = [{ message: "Mine" }, { history: [{ role: "user", text: "Mine" }] }, {}];
+    const ran: string[] = [];
+    const planned: string[] = [];
+    for (const input of inputs) {
+      const body = { message, input };
+      const { id } = await created(await launch(packageId, scope.spaceId, body));
+      await runEnded(id);
+      ran.push(id);
+      const schedule = { ...body, name: "Daily", cron_expression: "0 3 * * *" };
+      const path = `/api/agents/${packageId}/schedules`;
+      planned.push((await created(await postJson(ctx, path, schedule, inSpace(scope.spaceId)))).id);
+    }
+    const stored = async () => [
+      await Promise.all(ran.map(runOf)),
+      await Promise.all(planned.map(planOf)),
+    ];
+    for (const rows of await stored()) {
+      expect(rows.map((row) => [row.message?.text, row.input ?? {}])).toEqual(
+        inputs.map((input) => [message.text, input]),
+      );
+    }
+    await change();
+    const before = await stored();
+    await convert();
+    expect(await stored()).toEqual(before);
   });
 });
 

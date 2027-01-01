@@ -236,8 +236,11 @@ const ASSISTANT_DEFINITIONS = sql`(a.manifest #> '{_meta,dev.appstrate/interacti
 const MESSAGE_REQUIRED = sql`(${ASSISTANT_DEFINITIONS} OR a.manifest @>
   '{"_meta": {"dev.appstrate/interaction": {"message": {"required": true}}}}')`;
 
-/** Over a schedule `ps` of an assistant `a`: its text, blank or not, is still in its input. */
-const ASSISTANT_SCHEDULES = sql`(ps.package_id = a.id AND ${MESSAGE_REQUIRED}
+/**
+ * Over a schedule `ps` of an assistant `a`: its text, blank or not, is still in its input. A schedule
+ * or a run that has a message was written by this release: what its input holds is parameters.
+ */
+const ASSISTANT_SCHEDULES = sql`(ps.package_id = a.id AND ps.message IS NULL AND ${MESSAGE_REQUIRED}
   AND 'message' = ANY (a.former) AND jsonb_typeof(ps.input -> 'message') = 'string')`;
 
 /**
@@ -248,7 +251,7 @@ const ASSISTANT_RUN_FIELDS = sql`(SELECT r.id, name,
     CASE name WHEN 'message' THEN jsonb_typeof(r.input -> name) = 'string' ELSE ${HISTORY} END AS told
   FROM runs r LEFT JOIN ${ASSISTANTS} a ON a.id = r.package_id
     CROSS JOIN LATERAL unnest(COALESCE(a.former, '{message,history}')) name
-  WHERE r.of_assistant AND r.message_session_id IS NULL AND r.input ? name
+  WHERE r.of_assistant AND r.message_session_id IS NULL AND r.message IS NULL AND r.input ? name
     AND (a.id IS NULL OR ${MESSAGE_REQUIRED}))`;
 
 /**
@@ -260,9 +263,8 @@ const ASSISTANT_RUN_FIELDS = sql`(SELECT r.id, name,
 export const ASSISTANT_MESSAGE = {
   /**
    * An assistant in the old form that nobody saved: `createOrgItem` writes both dates as one, a save
-   * a later `updated_at`. Only a build of `main` leaves one, no request can, and this release does
-   * not serve while it is there: every row in the old form is then of that build, edited assistants
-   * included. Once none is left, such a row is a member's own.
+   * a later `updated_at`. Only a build of `main` leaves one and no request can: what a member saves
+   * never keeps the platform from starting. For the boot alone: the script converts every row.
    */
   awaited: sql`EXISTS (SELECT 1 FROM ${ASSISTANTS} a JOIN packages p ON p.id = a.id
     WHERE ${ASSISTANT_DEFINITIONS} AND p.updated_at = p.created_at)`,

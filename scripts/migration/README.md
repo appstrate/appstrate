@@ -998,8 +998,8 @@ Outside the chat, a build of `main` gave a personal assistant what it was told a
 Each of the two fields is told by the form the platform gave it, and converted on its own. A parameter
 of either name in another form is its owner's: it stays, with its values, its lock and what schedules
 and runs hold under that name. An assistant whose owner removed or changed both fields takes no message:
-it is left as it is, with its schedules and runs, and counted. No other agent is touched, nor its
-versions, schedules or runs: their fields keep the text they hold, and they run as before.
+it is left, with its schedules and runs, and counted. No other agent is touched, nor its versions,
+schedules or runs.
 
 The runs of a deleted assistant are converted too. A blank text is no message. A history that holds a
 line other than `{ role: user or assistant, text }` stays whole in the input, and the report counts
@@ -1011,12 +1011,13 @@ PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one tra
 `0081: APPLIED — committed.`; it exits 1, nothing written, if a row would be left. Run again, it changes
 nothing. 200,000 runs to convert took 13 s on an embedded database.
 
-The release waits for an assistant of the former form that nobody saved since its creation
-(`updated_at` equals `created_at`), which no request can store. While one is there, the script also
-converts those their owners saved. Once none is, a field of that form is a member's own: no boot waits
-for it, and the script says so and writes nothing. An instance whose owners all saved theirs under that
-build has nothing awaited: these assistants, their schedules and their runs keep the two fields,
-parameters like any other.
+Where every assistant was saved by its owner since, the release serves and no deploy runs the script:
+they answer in the chat as before, and refuse a message from every other door
+(`400 agent_takes_no_message`) until it is run by hand. Read its dry run first: it lists the assistants
+and counts the rest. What members wrote meanwhile in exactly the former form is converted too, for
+nothing tells it apart: an assistant that declares no message and has one of the two parameters, and a
+text `message` or a run's list `history` sent without a message to an assistant that requires one
+since, or is deleted. A schedule or a run that has a message is never changed.
 
 **To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
 that is on fails with `message_required`: its owner writes the message, or turns it off. A run of another

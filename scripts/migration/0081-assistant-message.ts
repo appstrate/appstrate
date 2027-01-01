@@ -5,9 +5,10 @@
  * 0081 — what a personal assistant is told outside the chat leaves two parameters of its input,
  * `message` and `history`, for its own place. For an instance that ran a build of `main` between two
  * releases: a release creates an assistant in the form this script gives it. Run after `0080` with
- * the app STOPPED (a run it executes meanwhile would be rewritten under it) and before the platform
- * serves: it refuses to boot while an assistant is as that build created it (the `0081` entry of
- * `PENDING_DATA_SCRIPTS`). Rollback: scripts/migration/README.md, "0081".
+ * the app STOPPED (a run it executes meanwhile would be rewritten under it). The platform refuses to
+ * boot while an assistant is as that build created it (the `0081` entry of `PENDING_DATA_SCRIPTS`);
+ * where their owners saved them all, it serves and the script is run by hand. What to read before
+ * that, and rollback: scripts/migration/README.md, "0081".
  *
  *   set -a && . ./.env && set +a && bun scripts/migration/0081-assistant-message.ts [--apply]
  *
@@ -28,10 +29,6 @@
  *
  * An assistant whose owner removed or changed both fields takes no message: it is counted and left,
  * with its schedules and runs. No other agent is touched, nor any of its versions, schedules or runs.
- *
- * While one assistant is as that build created it, those their owners saved are converted too. Once
- * none is, a row in the old form is a member's own (`ASSISTANT_MESSAGE.awaited`): the script says so
- * and writes nothing.
  *
  * One transaction, whose statements bring no text into this process: it exits 1, nothing written,
  * if a row would be left. Dry run by default (rolled back); `--apply` commits. Targets
@@ -77,11 +74,10 @@ export interface AssistantMessageReport {
   keptHistories: number;
 }
 
-/** `null` when nothing is awaited. */
 export async function runAssistantMessage(options: {
   apply: boolean;
   out: (line: string) => void;
-}): Promise<AssistantMessageReport | null> {
+}): Promise<AssistantMessageReport> {
   const { apply, out } = options;
   // Imported here: `@appstrate/db/client` opens its database on import, after the entry guard.
   const { db, toRows } = await import("@appstrate/db/client");
@@ -93,18 +89,18 @@ export async function runAssistantMessage(options: {
 
   const said = sql`('message' = ANY (moved.fields) AND ${says(sql`(r.input -> 'message')`)})`;
 
-  let report: AssistantMessageReport | undefined;
+  let report!: AssistantMessageReport;
   try {
     await db.transaction(async (tx) => {
       const rows = async <T>(query: SQL) => toRows<T>(await tx.execute(query));
       const row = async <T>(query: SQL) => (await rows<T>(query))[0]!;
       await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
       await tx.execute(sql`SET LOCAL statement_timeout = '300s'`);
-      const { awaited } = await row<{ awaited: boolean }>(
-        sql`SELECT ${ASSISTANT_MESSAGE.awaited} AS awaited`,
-      );
-      if (!awaited) return;
 
+      // Before the texts move: a run that has a message is out of `runFields`.
+      const { keptHistories } = await row<{ keptHistories: number }>(sql`SELECT
+          count(*)::int AS "keptHistories"
+        FROM ${runFields} field WHERE name = 'history' AND NOT told`);
       const changedRuns = await row<AssistantMessageReport["runs"]>(sql`WITH changed AS (
           UPDATE runs r SET
             message = CASE WHEN ${said}
@@ -128,9 +124,6 @@ export async function runAssistantMessage(options: {
           count(*) FILTER (WHERE authored)::int AS authored,
           count(*) FILTER (WHERE reported)::int AS histories
         FROM changed`);
-      const { keptHistories } = await row<{ keptHistories: number }>(sql`SELECT
-          count(*)::int AS "keptHistories"
-        FROM ${runFields} field WHERE name = 'history'`);
 
       // Before the texts move: a schedule whose own is blank gives one.
       const stored = await rows(sql`UPDATE package_schedules ps SET
@@ -143,7 +136,7 @@ export async function runAssistantMessage(options: {
             LEFT JOIN space_packages sp ON sp.package_id = a.id AND sp.space_id = a.space_id
             LEFT JOIN org_package_settings op ON op.package_id = a.id AND op.org_id = a.org_id
             WHERE ${definitions} AND 'message' = ANY (a.former)) given
-        WHERE ps.package_id = given.id
+        WHERE ps.package_id = given.id AND ps.message IS NULL
           AND NOT COALESCE(ps.input ? 'message', false) AND ${says(sql`given.text`)}
         RETURNING ps.id`);
       const texts = await rows<{ said: boolean }>(sql`UPDATE package_schedules ps
@@ -217,14 +210,10 @@ export async function runAssistantMessage(options: {
   } catch (error) {
     if (!(error instanceof DryRunRollback)) throw error;
     out("0081: DRY RUN — rolled back, nothing written. Re-run with --apply to commit.");
-    return report!;
+    return report;
   }
-  out(
-    report
-      ? "0081: APPLIED — committed."
-      : "0081: no assistant is as a build of `main` created it, so nothing is awaited: nothing written.",
-  );
-  return report ?? null;
+  out("0081: APPLIED — committed.");
+  return report;
 }
 
 const describe = (r: AssistantMessageReport): string[] => [
