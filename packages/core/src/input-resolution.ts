@@ -233,11 +233,10 @@ export function missingRequiredFields(
     ...resolvedInputDefaults(input, { values: in_force.values, locked_fields }),
     ...values,
   };
+  const noFile = continuesRun ? [] : missingFileFields(schema, given);
   const missing = (schema.required ?? []).filter((field) => {
     if (field in in_force.sources && !(field in in_force.values)) return false;
-    const value = given[field];
-    if (!isFileField(schema.properties?.[field])) return isEmpty(value);
-    return !continuesRun && (Array.isArray(value) ? value.every(isEmpty) : isEmpty(value));
+    return isFileField(schema.properties?.[field]) ? noFile.includes(field) : isEmpty(given[field]);
   });
   return {
     open: missing.filter((field) => !locked_fields.includes(field)),
@@ -250,9 +249,8 @@ export function missingFileFields(
   schema: JSONSchemaObject,
   input: Record<string, unknown>,
 ): string[] {
-  const resolved = { schema, locked_fields: [], in_force: { values: input, sources: {} } };
-  return missingRequiredFields(resolved, { continuesRun: false }).open.filter((field) =>
-    isFileField(schema.properties?.[field]),
+  return (schema.required ?? []).filter(
+    (field) => isFileField(schema.properties?.[field]) && [input[field]].flat().every(isEmpty),
   );
 }
 
