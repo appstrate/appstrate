@@ -4,10 +4,10 @@ import type { LaunchMessage } from "@appstrate/core/agent-message";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import { asRecord } from "@appstrate/core/safe-json";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import { addressesIn, type StoredFile } from "@appstrate/ui/files/uploads";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
-import { sameInputValue } from "./agent-input";
+import { initialInputValues, inputChanges, sameInputValue, type MessageInput } from "./agent-input";
 import { withDeclaredConnections } from "./connection-set";
 import { splitPackageRef } from "./package-paths";
 import { runSaid } from "./run-said";
@@ -164,28 +164,23 @@ export function saidAgain(run: EnrichedRun): { text: string; files: StoredFile[]
 }
 
 /**
- * What a form changed of `run`, whose replay takes the rest from it. The `values` go whole, even none,
- * once one was `edited`, or the box holds other files than the run's in one of the `files` fields.
+ * What the form changed of `run`, whose replay takes the rest from it. The `values` go whole, even
+ * none, once one is not what that replay gives.
  */
 export function changedFromRun(
   run: EnrichedRun,
   said: Said,
-  {
-    values,
-    edited,
-    files,
-  }: { values: Record<string, unknown>; edited: boolean; files: readonly string[] },
+  input: MessageInput,
+  values: Record<string, unknown>,
 ): LaunchContent {
   const { message, ...content } = launchContent(said, {});
   const again = launchContent(saidAgain(run), {});
-  const given = asRecord(run.input);
-  const moved =
-    said !== null &&
-    files.some((key) => !sameInputValue(addressesIn(values[key]), addressesIn(given[key])));
+  const resolved = (given: Record<string, unknown>) => initialInputValues(input, input, given);
+  const changed = inputChanges(resolved(asRecord(run.input)), resolved(values));
   return {
     ...content,
     ...(message && !sameInputValue(message, again.message) ? { message } : {}),
-    ...(edited || moved ? { input: values } : {}),
+    ...(Object.keys(changed).length > 0 ? { input: values } : {}),
   };
 }
 

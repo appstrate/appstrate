@@ -134,12 +134,15 @@ describe("« Relancer »", () => {
     ]);
   });
 
-  it("sends the parameters whole once one changes, and leaves the message to the run", async () => {
+  it("sends the parameters whole while one differs, and leaves the message to the run", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     await form.type("Avril", "root_sujet");
     await form.submit();
+    await form.type("Mars", "root_sujet");
+    await form.submit();
     expect(form.sent).toEqual([
       { ...REPLAY, input: { sujet: "Avril", facture: "appfile://file_facture" } },
+      REPLAY,
     ]);
   });
 
@@ -294,6 +297,23 @@ describe("« Relancer »", () => {
       expect(form.launches()).toBe(false);
       expect(toldOf(form, "Pièces")).not.toContain(IN_SETTINGS);
     });
+  });
+
+  it.each<[string, object | null, object, object]>([
+    ["in fields the run was not given", null, {}, { papier: "A4" }],
+    ["under the box of a message", TAKES, {}, { papier: "A4" }],
+    ["beside what it was given", null, { options: { ton: "vif" } }, { ton: "vif", papier: "A4" }],
+  ])("sends what its form writes by itself, as shown, %s", async (_, message, given, options) => {
+    const papier = { type: "string", default: "A4" };
+    const added = {
+      canal: { type: "string", const: "web" },
+      options: { type: "object", properties: { papier, ton: { type: "string" } } },
+    };
+    const schema = { type: "object", properties: { ...PARAMETERS.properties, ...added } };
+    const run = { message: null, input: { sujet: "Mars", ...given } };
+    const form = await rerunning(run, () => ({ message, schema }));
+    await form.submit();
+    expect(form.sent).toEqual([{ ...REPLAY, input: { sujet: "Mars", canal: "web", options } }]);
   });
 
   it("asks what the version it launches takes, not the one the page shows", async () => {

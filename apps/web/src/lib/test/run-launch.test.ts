@@ -26,7 +26,6 @@ import {
   runAgentRequest,
   type ConnectionPicks,
   type RunLaunch,
-  type Said,
 } from "../run-launch.ts";
 
 describe("launchFlight", () => {
@@ -120,13 +119,13 @@ describe("changedFromRun", () => {
   const input = { lang: "fr", facture: mars, pieces: [] };
   const ran = makeRun({ message: { text: "Bonjour\n", files: [note] }, input });
   const asSent = { text: "Bonjour\n", files: [{ uri: note.uri }] };
-  /** Beside `rerun_from`, what the server does not take from the run; no box drawn: `said` is `null`. */
-  const sent = (
-    values: Record<string, unknown>,
-    { edited = false, said = asSent }: { edited?: boolean; said?: Said } = {},
-  ) => {
-    const form = { values, edited, files: ["facture", "pieces"] };
-    const launch = replayLaunch(ran, true, changedFromRun(ran, said, form));
+  /** Beside `rerun_from`, what the server does not take from the run, whose agent has the `settings` by now. */
+  const sent = (values: Record<string, unknown>, settings: Record<string, unknown> = {}) => {
+    const takes = {
+      schema: { type: "object", properties: { lang: {}, ton: {}, facture: {}, pieces: {} } },
+      ...{ values: settings, locked_fields: [], in_force: { values: settings, sources: {} } },
+    } as const;
+    const launch = replayLaunch(ran, true, changedFromRun(ran, asSent, takes, values));
     const { rerun_from, ...body } = runAgentRequest("@acme/agent", launch, null).body as {
       rerun_from?: string;
     } & Record<string, unknown>;
@@ -134,27 +133,21 @@ describe("changedFromRun", () => {
     return body;
   };
 
-  it("sends the parameters whole once one is edited, emptied ones too, the message left to the run", () => {
-    const values = { ...input, lang: "en" };
-    expect(sent(values, { edited: true })).toEqual({ input: values });
-    expect(sent({}, { edited: true })).toEqual({ input: {} });
-  });
-
-  it("sends nothing while the fields hold the files of the run, none and an empty list being one", () => {
-    expect(sent(input)).toEqual({});
-    expect(sent({ lang: "fr", facture: mars })).toEqual({});
-  });
-
   it.each([
-    ["lost its file", { lang: "fr" }],
-    ["was given another", { lang: "fr", facture: avril }],
+    ["is another", { ...input, lang: "en" }],
+    ["is emptied, as every other", {}],
+    ["lost its file", { lang: "fr", pieces: [] }],
+    ["was given another file", { ...input, facture: avril }],
     ["was given one", { ...input, pieces: [avril] }],
-  ])("sends the parameters whole once a field of the box %s", (_, values) => {
+    ["has a value the run had none for", { ...input, ton: "sobre" }],
+  ])("sends the parameters whole once one %s, the message left to the run", (_, values) => {
     expect(sent(values)).toEqual({ input: values });
   });
 
-  it("leaves to the run what no one edited in a form without a box, whose settings may give more", () => {
-    expect(sent({ ...input, pieces: [avril] }, { said: null })).toEqual({});
+  it("sends nothing of what the replay gives: the run's own, and what the settings have since", () => {
+    const settings = { ton: "sobre", pieces: [avril] };
+    expect(sent(input, settings)).toEqual({});
+    expect(sent({ ...input, ton: "sobre" }, settings)).toEqual({});
   });
 });
 

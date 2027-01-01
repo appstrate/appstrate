@@ -62,7 +62,7 @@ function RunModalForm({
   const takes = useMemo(() => launchTakes(agent, continuesRun), [agent, continuesRun]);
   // It carries both halves: the AFPS wrapper and the stored values (the space's, else the
   // organization's) + the space's locks.
-  const { input, files } = takes.parameters;
+  const { input } = takes.parameters;
   const name = agent.display_name ?? agent.id;
 
   return (
@@ -82,10 +82,10 @@ function RunModalForm({
       }
       given={replayed && asRecord(replayed.input)}
       stored={stored}
-      onLaunch={(said, values, edited) =>
+      onLaunch={(said, values) =>
         onSubmit(
           replayed
-            ? changedFromRun(replayed, said, { values, edited, files })
+            ? changedFromRun(replayed, said, input, values)
             : launchContent(said, changedInputValues(input, input, values)),
         )
       }

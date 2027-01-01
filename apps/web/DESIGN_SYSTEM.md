@@ -839,8 +839,10 @@ picks a model uses this component.
 - **A form that launches an agent** (`components/launch-form.tsx`) opens on the message box when the agent
   takes a message, over the parameters: « Lancer » sends both. Every file goes in that box, those of the
   file fields too, and the form draws the other parameters; without a message it draws them all. A required
-  message or file holds the launch, and the box says so. A re-run's form is read at the version it launches
-  and opens on what the run was given, its files in the box; what its reader did not touch is not sent.
+  message or file holds the launch, and the box says so.
+- **A re-run's form** is the same one, read at the version it launches: it opens on what the run was given,
+  its files in the box. It sends the input whole once one value is not what a replay of the run gives, and
+  nothing of it otherwise. A list of files the run was given is what the box shows, even empty.
 - **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold a text
   over the parameters, as the version it runs declares it: `ScheduleMessageControl`, a field and not the
   box (Enter breaks a line), which says that no file is sent when the agent takes some. A required message

@@ -68,8 +68,8 @@ export function LaunchForm({
   /** The parameters of the run launched again, which it opens on. */
   given?: Values;
   autoFocus?: boolean;
-  /** With every value, whether the box or the form holds it; `edited`: the person set some. */
-  onLaunch: (said: Said, values: Values, edited: boolean) => void;
+  /** With every value, whether the box or the form holds it. */
+  onLaunch: (said: Said, values: Values) => void;
   head?: ReactNode;
   children?: ReactNode;
 }) {
@@ -87,7 +87,6 @@ export function LaunchForm({
   const standing = filled.filter(({ key, of }) => sameInputValue(of, start[key]));
   const made = Object.fromEntries(standing.map(({ key, value }) => [key, value]));
   const values = initialInputValues(input, input, { ...given, ...made, ...own });
-  const edited = Object.keys(own).length > 0;
   const set = (next: Values, byPerson: boolean) => {
     for (const [key, value] of Object.entries(inputChanges(values, next))) {
       // What the form makes of a value of the person's stays theirs.
@@ -113,10 +112,10 @@ export function LaunchForm({
     parameters: { missing: [], check: () => form.current?.validate() ?? true },
     sending: isPending,
     send: (said, fields) => {
-      if (!message) return onLaunch(null, values, edited);
+      if (!message) return onLaunch(null, values);
       const others = Object.entries(values).filter(([key]) => !files.includes(key));
       const held = fileValues(input, { ...empty, ...fields });
-      onLaunch(said, { ...Object.fromEntries(others), ...held }, edited);
+      onLaunch(said, { ...Object.fromEntries(others), ...held });
     },
   });
   const wrapper = useMemo(() => {
