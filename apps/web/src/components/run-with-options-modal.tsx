@@ -109,7 +109,12 @@ function RunWithOptionsForm({
           version,
           overrides,
           declaredIntegrations: deps?.agentIntegrations.map((i) => i.id),
-          dependencyOverrides,
+          // One chosen under another version may be for a skill this one lacks.
+          dependencyOverrides: Object.fromEntries(
+            Object.entries(dependencyOverrides).filter(([id]) =>
+              read.dependencies.skills?.some((skill) => skill.id === id),
+            ),
+          ),
         })
       }
     >

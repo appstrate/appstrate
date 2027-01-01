@@ -411,6 +411,22 @@ describe("« Lancer avec options… »", () => {
     expect(form.launches()).toBe(true);
   });
 
+  const draft = { dependency_overrides: { "@acme/methode": "draft" } };
+  it.each<[string, string[], { version: string; body: object }]>([
+    ["another, without it", ["1.0.0"], { version: "1.0.0", body: {} }],
+    ["the first again", ["1.0.0", "published"], { version: "published", body: draft }],
+  ])(
+    "sends the draft chosen of a skill with a version that has it: %s",
+    async (_, picked, launch) => {
+      const form = await opened({}, {}, { published: [METHOD], "1.0.0": [TONE] });
+      await act(async () => form.pickSkill("@acme/methode", "draft"));
+      await form.settle();
+      for (const version of picked) await form.pickVersion(version);
+      await form.submit();
+      expect(form.sent).toEqual([launch]);
+    },
+  );
+
   it("does not ask for what a level gives, though its reader is not shown it", async () => {
     const given = input({ sujet: SUBJECT }, ["sujet"], { sujet: "space" });
     const form = await opened({ published: TAKES }, { published: given });

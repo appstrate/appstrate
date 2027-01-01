@@ -410,7 +410,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A launch or a re-run refused because one of its files was deleted, or belongs to somebody else, says so and how to go on (#2964). It showed the server's English detail.
 - When a chat message is refused because its model was deleted, the picker drops that model, and the next message goes to the one it shows (#2964). It could keep it, and the next message was refused too.
 - An agent launched from **All spaces** opens its form on the values of the space it is launched in (#2964). The form showed those of another space, which the run did not use, or sent them with **Run with options…**. **Run** on a card or in the list, which opened nothing there when the agent asks something, opens the form.
-- A field emptied in a launch form shows, once it is left, the value the run will get, the one the agent gives it (#2964). It stayed empty, and the run got that value all the same. In **Run with options…**, what the form filled in by itself leaves with the version it was for: it stayed, and could stop the launch of the next one.
+- A field emptied in a launch form shows, once it is left, the value the run will get, the one the agent gives it (#2964). It stayed empty, and the run got that value all the same. In **Run with options…**, what the form filled in by itself and the versions chosen for the skills leave with the version they were for: they stayed, and could stop the launch of the next one.
 
 ## [1.0.0-beta.77] - 2026-12-21
 
