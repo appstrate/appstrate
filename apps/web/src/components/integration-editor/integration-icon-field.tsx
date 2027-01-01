@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, type ChangeEvent } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Upload, X } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import { Label } from "@appstrate/ui/components/label";
+import { openPicker } from "@appstrate/ui/files/picker";
 import { PackageIcon } from "../package-icon";
 import { ICON_SOURCE_TYPES, encodeIconImage, iconImageErrorCode } from "../../lib/icon-image";
 
@@ -17,13 +18,9 @@ export function IntegrationIconField({
   onChange: (icon: string | undefined) => void;
 }) {
   const { t } = useTranslation(["agents", "common"]);
-  const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    // Cleared so picking the same file again fires a change.
-    event.currentTarget.value = "";
+  const upload = async ([file]: File[]) => {
     if (!file) return;
     setError(null);
     try {
@@ -38,15 +35,12 @@ export function IntegrationIconField({
       <Label className="mb-0">{t("integrationEditor.icon.label")}</Label>
       <div className="flex items-center gap-3">
         <PackageIcon type="integration" icon={icon} />
-        <input
-          ref={input}
-          type="file"
-          accept={ICON_SOURCE_TYPES}
-          className="hidden"
-          tabIndex={-1}
-          onChange={(event) => void upload(event)}
-        />
-        <Button type="button" variant="outline" size="sm" onClick={() => input.current?.click()}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => openPicker({ accept: ICON_SOURCE_TYPES }, upload)}
+        >
           <Upload />
           {t("integrationEditor.icon.upload")}
         </Button>

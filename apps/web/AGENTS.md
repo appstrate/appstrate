@@ -218,7 +218,7 @@ A refusal is named by its `code`: `apiError.<code>` in `locales/{fr,en}/common.j
   neither.
 - **Files a person chooses**: whether a place takes one, the sentence of a refusal, the picker and the
   chip are in `packages/ui/src/files/`, once for a form's file field, the message box and the import
-  dialog.
+  dialog. An icon and the files of a package follow rules of their own, and open the same picker.
 - **Phone and desktop** (`apps/web`, `packages/ui`, the chat module): the same information and the same
   actions on every format, under the same words.
   - Width (`md`) decides the container: a popover or a dropdown from `md` up, a bottom sheet below. The

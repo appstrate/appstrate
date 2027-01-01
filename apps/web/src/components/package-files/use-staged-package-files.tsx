@@ -5,9 +5,10 @@
  * delete. Each one only stages an operation (`lib/package-file-drafts`); the
  * caller's Save sends them. Naming a file and deleting one are dialogs this hook mounts.
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { openPicker } from "@appstrate/ui/files/picker";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_FILE_INLINE_MAX_BYTES } from "@appstrate/core/package-files";
 import { formatBytes } from "../../lib/format-bytes";
@@ -53,8 +54,6 @@ export function useStagedPackageFiles({
   const [uploading, setUploading] = useState(false);
   // Counts imports, so an editor open on a replaced file remounts on its new bytes.
   const [imports, setImports] = useState(0);
-  const uploadRef = useRef<HTMLInputElement>(null);
-  const replaceTarget = useRef<string | null>(null);
   const limit = formatBytes(PACKAGE_FILE_INLINE_MAX_BYTES);
   const busy = disabled || uploading;
 
@@ -76,17 +75,8 @@ export function useStagedPackageFiles({
     }
   };
 
-  /** Opens the file picker: one file replacing `target`, or new files when null. */
-  const pickUpload = (target: string | null) => {
-    replaceTarget.current = target;
-    if (uploadRef.current) {
-      uploadRef.current.multiple = target === null;
-      uploadRef.current.click();
-    }
-  };
-
-  const upload = async (files: File[]) => {
-    const target = replaceTarget.current;
+  const upload = async (files: File[], target: string | null) => {
+    if (files.length === 0) return;
     const refusal = importRefusal(entries, files, target !== null);
     if (refusal) {
       toast.error(t(refusal.key, { limit, path: refusal.path }));
@@ -105,19 +95,21 @@ export function useStagedPackageFiles({
       setUploading(false);
     }
   };
+  /** What answers the file picker: the tree may load while it is open. */
+  const latestUpload = useRef(upload);
+  useLayoutEffect(() => {
+    latestUpload.current = upload;
+  });
+
+  /** Opens the file picker: one file replacing `target`, or new files when null. */
+  const pickUpload = (target: string | null) =>
+    openPicker(
+      target === null ? { multiple: true } : {},
+      (files) => void latestUpload.current(files, target),
+    );
 
   const dialogs: ReactNode = (
     <>
-      <input
-        ref={uploadRef}
-        type="file"
-        className="hidden"
-        onChange={(event) => {
-          const files = [...(event.target.files ?? [])];
-          event.target.value = "";
-          if (files.length) void upload(files);
-        }}
-      />
       {naming && (
         <FilePathDialog
           title={t("files.newFile")}
@@ -160,7 +152,7 @@ export function useStagedPackageFiles({
     openNewFile: () => setNaming(true),
     openRename: (path: string) => setRenaming(path),
     openDelete: (path: string) => setDeleting(path),
-    /** The hidden file input and the gestures' dialogs; render it once. */
+    /** The gestures' dialogs; render it once. */
     dialogs,
   };
 }

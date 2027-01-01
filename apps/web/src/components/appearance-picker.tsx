@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -50,6 +50,7 @@ import { RadioGroup, RadioGroupItem } from "@appstrate/ui/components/radio-group
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { Spinner } from "@appstrate/ui/components/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@appstrate/ui/components/tabs";
+import { openPicker } from "@appstrate/ui/files/picker";
 import { I18N_FALLBACK_LANGUAGE, I18N_SUPPORTED_LANGUAGES } from "../i18n-config";
 import { AUTO_COLOR, colorChange } from "../lib/appearance-change";
 import {
@@ -545,16 +546,12 @@ function EmojiButton({ emoji, className, ...props }: EmojiPickerListEmojiProps) 
 
 function ImageField({ disabled, onPick }: { disabled: boolean; onPick: (icon: string) => void }) {
   const { t } = useTranslation();
-  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<IconImageError | null>(null);
   const errorId = useId();
 
-  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    // Cleared so picking the same file again fires a change.
-    event.currentTarget.value = "";
-    if (!file || busy) return;
+  const upload = async ([file]: File[]) => {
+    if (!file) return;
     setBusy(true);
     setError(null);
     try {
@@ -568,14 +565,6 @@ function ImageField({ disabled, onPick }: { disabled: boolean; onPick: (icon: st
 
   return (
     <div className="flex flex-col gap-2">
-      <input
-        ref={input}
-        type="file"
-        accept={ICON_SOURCE_TYPES}
-        className="hidden"
-        tabIndex={-1}
-        onChange={(event) => void upload(event)}
-      />
       {/* Not disabled while encoding: focus is back on it when the file dialog
           closes, and disabling it would drop that focus to the page. */}
       <Button
@@ -585,9 +574,7 @@ function ImageField({ disabled, onPick }: { disabled: boolean; onPick: (icon: st
         disabled={disabled}
         aria-busy={busy}
         aria-describedby={error ? errorId : undefined}
-        onClick={() => {
-          if (!busy) input.current?.click();
-        }}
+        onClick={() => !busy && openPicker({ accept: ICON_SOURCE_TYPES }, upload)}
       >
         {busy ? <Spinner /> : <Upload />}
         {t("appearance.upload")}
