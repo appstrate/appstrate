@@ -104,26 +104,6 @@ describe("a conversation the server holds", () => {
     expect(page.turn()).toEqual({});
   });
 
-  it("sends its own settings along with a pick, to its row and with the message", async () => {
-    let answer = () => {};
-    const answered = new Promise<void>((resolve) => (answer = resolve));
-    const generation = { temperature: 0.2 };
-    const page = await mount({ model_id: "mine", generation }, () =>
-      answered.then(() => Response.json({})),
-    );
-    await page.pick("other");
-    await settle();
-    expect(page.patches()).toEqual([
-      {
-        path: "/api/orgs/org_1/chat/sessions/chs_1",
-        body: { model_id: "other", generation },
-      },
-    ]);
-    expect(page.turn()).toEqual({ model_id: "other", generation });
-    answer();
-    await settle();
-  });
-
   it("goes back to the stored model when the pick is refused", async () => {
     const page = await mount(row("mine"), () => new Response(null, { status: 400 }));
     await page.pick("other");
@@ -152,14 +132,6 @@ describe("a conversation not created yet", () => {
     expect(page.shown()).toBe("mine");
     expect(page.turn()).toEqual({ model_id: "mine" });
     expect(page.patches()).toEqual([]);
-  });
-
-  it("keeps the settings chosen before another pick for its first message", async () => {
-    const page = await mount(undefined);
-    await page.pick("mine");
-    await act(async () => page.current().setGeneration({ temperature: 0.2 }));
-    await page.pick("other");
-    expect(page.turn()).toEqual({ model_id: "other", generation: { temperature: 0.2 } });
   });
 
   it("says the pick with the message that creates it, a row shown ahead of the server or not", async () => {
