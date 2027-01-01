@@ -585,6 +585,13 @@ describe("a launch in the space picked from « Tous les espaces »", () => {
       await form.submit();
       expect(sent).toEqual([["spc_b", { input: { note: "Urgent" } }]]);
     });
+
+    it("opens a dialog that names that space, and reads in it", async () => {
+      const { page, openIn } = await spanning(door);
+      await openIn("spc_b");
+      // Both follow the space given around the dialog: no popup is drawn here.
+      expect(page.propsOf(ReadSpaceProvider).pop()?.spaceId).toBe("spc_b");
+    });
   });
 });
 
