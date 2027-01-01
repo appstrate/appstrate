@@ -5,8 +5,9 @@
  * and when, and what the page does while the exchange goes on.
  */
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
+import { dynamicIconImports } from "lucide-react/dynamic";
 import { act, type ReactElement } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
 import type { AgentListItem, EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
@@ -1153,6 +1154,9 @@ describe("the page of a chat message's run", () => {
   });
 
   describe("an agent it names", () => {
+    // An icon loads as it is first drawn, which `settle` does not wait for.
+    beforeAll(() => Promise.all([dynamicIconImports["chart-bar"](), dynamicIconImports.mail()]));
+
     const agent = (name: string, icon: string | null) => ({
       ...{ name, title: "Bilan", description: "", packageId: "@acme/bilan", spaceId: "spc_a" },
       ...{ icon, color: null, integrations: [] },
