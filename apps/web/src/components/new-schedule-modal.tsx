@@ -38,7 +38,12 @@ import { useAuth } from "../hooks/use-auth";
 import { useAgents, usePackageDetail } from "../hooks/use-packages";
 import { useAgentConnectionReadiness } from "../hooks/use-integrations";
 import { useCreateSchedule, useScheduleFormDeps } from "../hooks/use-schedules";
-import { changedInputValues, hasInputFields, initialInputValues } from "../lib/agent-input";
+import {
+  changedInputValues,
+  hasInputFields,
+  initialInputValues,
+  withoutEmptied,
+} from "../lib/agent-input";
 import {
   type SubmittedPicks,
   picksAfterActorChange,
@@ -265,6 +270,7 @@ export function ScheduleFieldsReady({
   return (
     <form
       className="flex flex-col gap-5"
+      onBlur={() => setValues((held) => initialInputValues(wrapper, wrapper, withoutEmptied(held)))}
       onSubmit={(e) => {
         e.preventDefault();
         submit();

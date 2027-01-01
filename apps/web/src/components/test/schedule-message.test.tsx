@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { act, type ReactNode } from "react";
 import { Route, Routes } from "react-router";
 import type { AgentDetail, EnrichedSchedule } from "@appstrate/shared-types";
+import { fire } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { reporter } from "../../test/agent-detail.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
@@ -227,6 +228,25 @@ describe("a new schedule of an agent that takes a message", () => {
     const form = await creating();
     expect(form.box()).toBeUndefined();
     expect(form.text()).toContain("Sujet");
+  });
+
+  it("gives an emptied parameter back the agent's value once it is left, which each fire uses", async () => {
+    const properties = { ...TOPIC.schema.properties, note: { type: "string" as const } };
+    const in_force = { values: { sujet: "hebdo" }, sources: {} };
+    const asked = { ...TOPIC, schema: { ...TOPIC.schema, properties }, in_force };
+    agents = { reporter: () => ({ input: asked }) };
+    const form = await creating();
+    await form.press("Avancé");
+    const field = (id: string) =>
+      form.elements().find(({ attributes }) => attributes.get("id") === id)!;
+    const stands = () => ["root_sujet", "root_note"].map((id) => field(id).value);
+    await form.type("Urgent", field("root_note"));
+    await form.type("", field("root_sujet"));
+    expect(stands()).toEqual(["", "Urgent"]);
+    await fire(field("root_sujet"), "onBlur");
+    expect(stands()).toEqual(["hebdo", "Urgent"]);
+    await form.submit();
+    expect(sent.map((body) => (body as { input?: unknown }).input)).toEqual([{ note: "Urgent" }]);
   });
 
   it("keeps the text for another agent or version, one that takes none waiting for it to be cleared", async () => {
