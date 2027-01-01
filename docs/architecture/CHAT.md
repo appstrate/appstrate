@@ -108,6 +108,8 @@ They are what the assistant's settings select, prepared and opened as for any ru
 
 The one the send names, else the conversation's (`chat_sessions.model_id`, `generation`), else the assistant's, else the organization's default. A send that names one makes it the conversation's, once the message is stored. A conversation or an assistant whose model is gone falls back to the next choice, and says it once, in a step of the transcript.
 
+Settings go with the model they were chosen for. A send or a PATCH that names another model without `generation` clears the conversation's: that model's own settings apply, not the assistant's. So the composer sends the conversation's settings with each model picked, less what that model refuses (`pickChange`, `packages/module-chat/src/ui/model-choice.ts`).
+
 ### A message the platform opens
 
 A conversation is owed a message for two things:
