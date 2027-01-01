@@ -184,6 +184,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Requires `@afps-spec/schema` `^0.16.0`** (was `^0.15.0`): `validateManifest` (`@appstrate/core/validation`) reports a JSON Schema whose `$schema` names another draft than 2020-12 as an issue on that schema. It threw Ajv's `no schema with key or ref`. The published `schema/*.schema.json` files carry the rule.
+- `mapWithConcurrency` (`@appstrate/core/map-with-concurrency`) rejects once the callbacks in flight have settled, still with the first failure in time. It rejected while they ran on, so what they wrote could outlive a caller's rollback.
 
 ### Removed
 
