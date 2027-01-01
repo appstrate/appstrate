@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { strippedDataUri } from "@appstrate/core/file-uri";
+import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
 import type { DraftFile, PlaceId } from "../src/composer/drafts.ts";
 import { judgeFiles, placeFor, type FileMark, type FilePlace } from "../src/composer/files.ts";
 import { unknownAt } from "../src/files/uploads.ts";
@@ -21,7 +22,7 @@ const HERE = { here: { uri: "upload://1" } };
 const file = (name: string, id?: PlaceId, size = 1) => {
   const place = id && placeFor("agent", id);
   const type = name.endsWith(".pdf") ? "application/pdf" : "text/csv";
-  const source = new File(["x".repeat(size)], name, { type });
+  const source = Object.defineProperty(new File([], name, { type }), "size", { value: size });
   return { id: name, source, place, in: HERE } satisfies DraftFile;
 };
 /** Where each goes for the agent, and its mark. */
@@ -46,11 +47,24 @@ describe("where a file goes", () => {
     );
   });
 
-  it("is nowhere when nothing takes it, for want of a place or by its type or its size", () => {
+  it("is nowhere when nothing takes it, for want of a place or by its type, even empty", () => {
     const untaken = { to: undefined, mark: { kind: "untaken" as const } };
     expect(judged([file("a.pdf", null)], [])).toEqual([untaken]);
     expect(judged([file("a.pdf", null)], [TABLE])).toEqual([untaken]);
-    expect(judged([file("a.pdf", null, 11)], [CONTRACT, TABLE])).toEqual([untaken]);
+    expect(judged([file("a.pdf", null, 0)], [TABLE])).toEqual([untaken]);
+  });
+
+  it("is nowhere when it is empty, or too large for every field of its type, which it says", () => {
+    const ANNEX: FilePlace = { id: "annex", label: "Annexe", limits: { accept: ".pdf" } };
+    const markOf = (size: number, places: FilePlace[]) =>
+      judged([file("a.pdf", null, size)], places)[0];
+    const nowhere = (mark: FileMark) => ({ to: undefined, mark });
+    expect(markOf(0, [CONTRACT, ANNEX])).toEqual(nowhere({ kind: "empty" }));
+    expect(markOf(UPLOAD_MAX_BYTES + 1, [CONTRACT, ANNEX])).toEqual(
+      nowhere({ kind: "size", max: UPLOAD_MAX_BYTES }),
+    );
+    expect(markOf(11, [CONTRACT, TABLE])).toEqual(nowhere({ kind: "size", max: 10 }));
+    expect(markOf(11, [CONTRACT, ANNEX])).toEqual(nowhere({ kind: "unplaced" }));
   });
 });
 

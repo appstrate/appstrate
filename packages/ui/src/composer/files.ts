@@ -7,7 +7,7 @@
 
 import { isUploadUri } from "@appstrate/core/file-uri";
 import type { FileFieldLimits } from "@appstrate/core/form";
-import { judgeOf, type FileRefusal } from "../files/refusals.ts";
+import { boundsOf, judgeOf, type FileRefusal } from "../files/refusals.ts";
 import type { DraftFile, PlaceId } from "./drafts.ts";
 
 /** What takes files: the message itself, or a field by the name its person reads. */
@@ -31,6 +31,7 @@ export type FileMark =
   | FileRefusal
   /** A field could take it: its person says which. */
   | { kind: "unplaced" }
+  /** No field is for its type. */
   | { kind: "untaken" }
   /** It was not added to this space. */
   | { kind: "elsewhere" }
@@ -71,8 +72,11 @@ export function judgeFiles(
     const own = places.find(({ id }) => placeFor(recipient, id) === file.place);
     const place = own ?? places.find(({ id }) => id === null);
     if (!place) {
-      const kind = places.some((each) => takesFile(each, file)) ? "unplaced" : "untaken";
-      return { ...file, mark: { kind } };
+      const ofItsType = places.filter(({ limits }) => judgeOf(limits)(source)?.kind !== "type");
+      if (ofItsType.length === 0) return { ...file, mark: { kind: "untaken" } };
+      // The one that takes the largest files answers for them all.
+      const maxSize = Math.max(...ofItsType.map(({ limits }) => boundsOf(limits).size));
+      return { ...file, mark: judgeOf({ maxSize })(source) ?? { kind: "unplaced" } };
     }
     // What a run was given is not judged again where it had it: it can run again as it was. An
     // upload is: its draft can change recipient.
