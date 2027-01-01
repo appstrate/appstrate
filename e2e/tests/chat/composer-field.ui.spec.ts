@@ -58,6 +58,8 @@ test("what is typed, pasted, undone and composed is what leaves", async ({
   await expect(composer(page)).toBeFocused();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.text).toBe("Où en est l’été ? Ça, œuvre\nun\ndeux\n\nquatre !");
+  // Refused: until then, a message waits in the queue.
+  await expect(button(page, "Réessayer")).toBeVisible();
 
   await page.keyboard.type("gardé ");
   await paste(page, { text: "un\ndeux" });
