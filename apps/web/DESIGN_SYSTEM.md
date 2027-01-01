@@ -844,8 +844,9 @@ picks a model uses this component.
   its files in the box. It sends the input whole once one value is not what a replay of the run gives, and
   nothing of it otherwise. A list of files the run was given is what the box shows, even empty.
 - **What a launch form shows is what the run gets.** An emptied field takes back, once it is left, the value
-  the agent gives it, as in the message box: an input cannot say « none ». « Lancer avec options… » keeps
-  what was typed in the fields the picked version has, and nothing its form filled in for another.
+  the agent gives it, as in the message box: an input can say « none » of a list alone. « Lancer avec
+  options… » keeps what was set in the fields the picked version has, and nothing its form filled in for
+  another; its form waits for a file on its way before it changes.
 - **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold a text
   over the parameters, as the version it runs declares it: `ScheduleMessageControl`, a field and not the
   box (Enter breaks a line), which says that no file is sent when the agent takes some. A required message

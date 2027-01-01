@@ -359,6 +359,22 @@ describe("« Lancer avec options… »", () => {
     expect(form.sent).toEqual([{ version: "1.0.0", body }]);
   });
 
+  it("keeps the field of a file on its way, which the version picked lacks, until it is taken away", async () => {
+    const form = await opened({}, { published: input({ facture: INVOICE }) });
+    spyOn(globalThis, "fetch").mockImplementationOnce(((_: string, { signal }: RequestInit) => {
+      const { promise, reject } = Promise.withResolvers();
+      signal!.addEventListener("abort", () => reject(signal!.reason));
+      return promise;
+    }) as never);
+    await form.pick("root_facture", note);
+    await form.settle();
+    await form.pickVersion("1.0.0");
+    const stands = () => [form.files(), !!form.field("root_sujet"), form.launches()];
+    expect(stands()).toEqual([["Retirer note.pdf"], false, false]);
+    await form.press("Retirer note.pdf");
+    expect(stands()).toEqual([[], true, true]);
+  });
+
   it("offers the draft of a skill to who may write that skill", async () => {
     const form = await opened({}, {}, { published: [METHOD, TONE] });
     expect(form.text()).toContain("Méthode");

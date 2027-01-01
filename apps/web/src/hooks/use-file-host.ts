@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { startTransition } from "react";
 import type { StoredFile } from "@appstrate/ui/files/uploads";
 import type { FileHost } from "@appstrate/ui/schema-form";
 import { uploads } from "../stores/uploads";
@@ -27,7 +28,8 @@ export function useFileHost({ stored, onUploads }: FileHostGiven): FileHost {
       try {
         return await uploads.stage(file, spaceId, signal);
       } finally {
-        onUploads?.(-1);
+        // A transition, drawn last: the form tells the address of a file after a commit of its own.
+        startTransition(() => onUploads?.(-1));
       }
     },
     fileOf: (uri) => uploads.fileOf(uri)?.file ?? stored?.find((each) => each.uri === uri),

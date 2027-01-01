@@ -11,7 +11,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createStore, useStore } from "zustand";
 import type { JSONSchema7 } from "@appstrate/core/form";
 import type { AgentDetail } from "@appstrate/shared-types";
-import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
+import {
+  fire,
+  installComposerDocument,
+} from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
 import { reporter } from "../../test/agent-detail.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
@@ -28,12 +31,16 @@ const { ApiError } = await import("../../api/errors.ts");
 const { ReadSpaceProvider } = await import("../../hooks/read-space.tsx");
 const { usePackageDetail } = await import("../../hooks/use-packages.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { launchTakes } = await import("../../lib/agent-input.ts");
 const { placesOf, PLUS, toldOf } = await import("../../test/attach-files.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
 const { drafts } = await import("../../stores/composer-drafts.ts");
 const { uploads } = await import("../../stores/uploads.ts");
+const { FormModal } = await import("../form-modal.tsx");
+const { LaunchForm } = await import("../launch-form.tsx");
+const modal = await import("../modal.tsx");
 const { AgentActions } = await import("../package-detail/agent-actions.tsx");
 const { PackageActionsMenu } = await import("../package-detail/package-actions-menu.tsx");
 const { RunAgentButton } = await import("../run-agent-button.tsx");
@@ -477,6 +484,47 @@ describe("the parameters of « Lancer »", () => {
       { input: { genre: "facture", adresse: { rue: "Rue B", ville: "Lyon" } } },
     ]);
   });
+
+  it.each([[["mars.pdf"]], [["mars.pdf", "avril.pdf"]]])(
+    "follow the agent once the files on their way are in: %j",
+    async (names) => {
+      const pieces: JSONSchema7 = { type: "array", items: INVOICE, title: "Pièces" };
+      const takes = (more: Record<string, JSONSchema7> = {}) =>
+        launchTakes(reporter({ input: input({ pieces, ...more }) }), false);
+      const agent = createStore(() => ({ takes: takes() }));
+      const launched: unknown[] = [];
+      const Dialog = () => (
+        <LaunchForm
+          {...{ title: "", agentName: "", packageId: "@acme/reporter", spaceId: "spc_a" }}
+          draftKey={DRAFT}
+          takes={useStore(agent).takes}
+          onClose={() => {}}
+          onLaunch={(_, values) => void launched.push(values)}
+        />
+      );
+      const up = names.map(() => Promise.withResolvers<string>());
+      const going = up.values();
+      spies.push(
+        spyOn(uploads, "stage").mockImplementation(() => going.next().value!.promise),
+        // Drawn in its page, not beside it: what takes the form away commits with it, as in a browser.
+        spyOn(modal, "Modal").mockImplementation(({ children }) => <>{children}</>),
+      );
+      const page = await mount(<Dialog />, SPACES);
+      const field = (id: string) =>
+        page.elements().find(({ attributes }) => attributes.get("id") === id);
+      await fire(field("root_pieces")!, "onClick");
+      await composer.choose(...names.map((name) => file(name)));
+      await act(async () => agent.setState({ takes: takes({ note: NOTE }) }));
+      for (const [at, { resolve }] of up.entries()) {
+        expect(!!field("root_note")).toBe(false);
+        resolve(`upload://${names[at]}`);
+        await page.settle();
+      }
+      expect(!!field("root_note")).toBe(true);
+      await act(async () => page.propsOf(FormModal)[0]!.onSubmit({ preventDefault() {} } as never));
+      expect(launched).toEqual([{ pieces: names.map((name) => `upload://${name}`) }]);
+    },
+  );
 });
 
 /** « Lancer » as the agent's page draws it: with what it read of the agent. */

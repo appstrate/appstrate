@@ -42,7 +42,7 @@ export function LaunchForm({
   packageId,
   spaceId,
   draftKey,
-  takes,
+  takes: asked,
   isRead = true,
   kept,
   given,
@@ -77,6 +77,9 @@ export function LaunchForm({
   const form = useRef<AgentInputFormHandle>(null);
   const [uploads, countUpload] = useReducer((count: number, by: number) => count + by, 0);
   const isPending = useIsLaunching(draftKey);
+  // Another form would lose the files of this one that are on their way: it waits for them.
+  const [takes, setTakes] = useState(asked);
+  if (asked !== takes && uploads === 0) setTakes(asked);
   const { message, parameters } = takes;
   const { input, files } = parameters;
   // Held: what the person set over what the run was given (`undefined` once emptied), and what the
