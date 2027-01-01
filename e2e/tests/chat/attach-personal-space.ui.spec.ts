@@ -64,10 +64,11 @@ test("a drop in « Tous les espaces » uploads the file to the personal space", 
         // The attach button is usable at once: no space to choose.
         const attach = page.getByRole("button", { name: "Joindre des fichiers", exact: true });
         await expect(attach).toBeEnabled();
+        const kept = /Les fichiers sont enregistrés dans « Mon espace »/;
+        await expect(attach).toHaveAccessibleDescription(kept);
         await attach.hover();
-        await expect(
-          page.getByText(/^Les fichiers sont enregistrés dans « Mon espace »/),
-        ).toBeVisible();
+        // The copy that describes it, then its tooltip, there while it is open.
+        await expect(page.getByText(kept)).toHaveCount(2);
 
         const upload = page.waitForResponse(
           (res) =>

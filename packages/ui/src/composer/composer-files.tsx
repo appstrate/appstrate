@@ -101,8 +101,7 @@ export function ComposerFiles({
         const to = place?.id;
         const held = files.filter((file) => file.to === to);
         if (held.length === 0) return null;
-        // A field is named when its files could be somewhere else.
-        const name = place && place.id !== null && places.length > 1 ? place.label : undefined;
+        const name = place && place.id !== null ? place.label : undefined;
         return (
           <div
             key={`${typeof to} ${to}`}
@@ -111,7 +110,7 @@ export function ComposerFiles({
             className="flex flex-wrap items-start gap-1.5"
           >
             {name && (
-              <span aria-hidden className="text-muted-foreground py-2 text-xs">
+              <span aria-hidden className="text-muted-foreground desktop-pointer:py-2 py-3 text-xs">
                 {name}
               </span>
             )}

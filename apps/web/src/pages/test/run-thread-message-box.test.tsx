@@ -196,7 +196,7 @@ describe("the message box takes what the agent declares", () => {
     expect(page.sent).toEqual([launch({ text: "Et là ?" })]);
   });
 
-  it("one file field: its picker at once, held to its own limits", async () => {
+  it("one file field: its picker at once, held to its own limits, its name over its file", async () => {
     const page = await opened(
       input(
         { releve: STATEMENT },
@@ -209,9 +209,8 @@ describe("the message box takes what the agent declares", () => {
     expect(picker()).toMatchObject({ accept: ".pdf", multiple: false });
     await choose(file("mars.pdf"));
     await page.settle();
-    // Its field goes without saying.
     expect(files(page)).toEqual(["mars.pdf"]);
-    expect(boxOf(page).textContent).not.toContain("Relevé CSV");
+    expect(boxOf(page).textContent).toMatch(/Relevé CSV.*mars\.pdf/);
     await page.type("Et là ?", text(page));
     await page.submit();
     expect(page.sent).toEqual([launch({ text: "Et là ?" }, { releve: "upload://mars.pdf" })]);
@@ -243,7 +242,8 @@ describe("the message box takes what the agent declares", () => {
       const agent = input({ factures: INVOICES, releve: STATEMENT }, given);
       const page = await opened(agent, { answer: REFUSED });
       expect(toldOf(page, "Factures PDF")).toBe("Formats acceptés : .pdf");
-      const told = "Formats acceptés : .csv · Déjà fourni par les réglages de l’agent";
+      const told =
+        "Formats acceptés : .csv · Fourni par les réglages de l’agent, sauf si vous ajoutez un fichier";
       expect(toldOf(page, "Relevé CSV")).toBe(told);
       await page.type("Et là ?", text(page));
       await page.submit();

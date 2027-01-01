@@ -865,10 +865,12 @@ one alone has goes in a slot.
   the buttons. It waits as `ComposerSkeleton`.
 - **`＋`** opens the file picker, or a menu when there are several places: « Joindre au message », then the
   file fields. Under each name stands what is told of the place: the description of its field, its formats
-  and size, whether the agent's settings already give it a file, and for the assistant where a file is
-  saved. The only place there is has no menu: the same words are the tooltip of `＋`. A file dropped on the
-  conversation or pasted goes with the message when it takes any, else to the only field, else the menu
-  asks.
+  and size, whether the agent's settings give it a file, which one added here replaces, and for the
+  assistant where a file is saved. The only place there is has no menu: the same words are the tooltip of
+  `＋` and its description. A file dropped on the conversation or pasted goes with the message when it
+  takes any, else to the only field, else the menu asks.
+- **The files of a field stand under its name**, even when it is the only one. Those of the message have
+  no heading.
 - **A file goes up as it is chosen**, in the message's space. One that cannot go stays, with the reason
   under it, read out as it appears, and holds the message.
 - **One line says what holds the message**, in place of the surface's `note`. While a file goes up its

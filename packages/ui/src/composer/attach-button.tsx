@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ComponentProps, ReactNode } from "react";
+import { useId } from "react";
 import { PlusIcon } from "lucide-react";
 import { Button } from "../components/button.tsx";
 import {
@@ -13,20 +13,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../components/tooltip.t
 import { limitsText } from "../files/refusals.ts";
 import { takesFile, type FilePlace } from "./files.ts";
 import type { Composer } from "./use-composer.ts";
-
-function Tip({
-  says,
-  ...trigger
-}: { says: ReactNode } & Pick<ComponentProps<typeof TooltipTrigger>, "render" | "children">) {
-  return (
-    <Tooltip>
-      <TooltipTrigger {...trigger} />
-      <TooltipContent side="top" className="max-w-64 text-xs">
-        {says}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
 
 /** A place by its name, over what its person is told of it. */
 function PlaceName({ place, composer: { t, locale } }: { place: FilePlace; composer: Composer }) {
@@ -49,12 +35,13 @@ function PlaceName({ place, composer: { t, locale } }: { place: FilePlace; compo
  */
 export function AttachButton({ composer }: { composer: Composer }) {
   const { places, files, space, menuOpen, setMenuOpen, t } = composer;
+  const descriptionId = useId();
   const [only] = places;
   if (!only) return null;
   const unplaced = files.filter(({ mark }) => mark?.kind === "unplaced");
   const asks = unplaced.length > 0;
   const unavailable = !asks && "unavailable" in space ? space.unavailable : undefined;
-  const menu = asks || places.length > 1;
+  const menu = asks || (places.length > 1 && unavailable === undefined);
   const button = (
     <Button
       type="button"
@@ -62,21 +49,42 @@ export function AttachButton({ composer }: { composer: Composer }) {
       size="icon-sm"
       className="text-muted-foreground shrink-0 rounded-lg"
       aria-label={t("composer.attach")}
+      aria-describedby={menu ? undefined : descriptionId}
       disabled={unavailable !== undefined || !composer.attach}
       onClick={menu ? undefined : () => composer.pick?.()}
     >
       <PlusIcon />
     </Button>
   );
-  if (unavailable !== undefined) {
+  if (!menu) {
+    const says = unavailable ?? <PlaceName place={only} composer={composer} />;
+    // Base UI does not describe a trigger by its tooltip.
+    const heard = (
+      <span id={descriptionId} className="sr-only">
+        {says}
+      </span>
+    );
     return (
-      <Tip says={unavailable} render={<span tabIndex={0} className="inline-flex shrink-0" />}>
-        {button}
-        <span className="sr-only">{unavailable}</span>
-      </Tip>
+      <Tooltip>
+        {unavailable === undefined ? (
+          <>
+            <TooltipTrigger render={button} />
+            {heard}
+          </>
+        ) : (
+          // What holds a disabled button takes the focus and the pointer for it. Around an enabled
+          // one, the tooltip would open again each time the window has the focus back.
+          <TooltipTrigger render={<span tabIndex={0} className="inline-flex shrink-0" />}>
+            {button}
+            {heard}
+          </TooltipTrigger>
+        )}
+        <TooltipContent side="top" className="max-w-64 text-xs">
+          {says}
+        </TooltipContent>
+      </Tooltip>
     );
   }
-  if (!menu) return <Tip says={<PlaceName place={only} composer={composer} />} render={button} />;
   const choose = (place: FilePlace) => {
     if (!asks) composer.pick?.(place.id);
     for (const file of unplaced) if (takesFile(place, file)) composer.place(file.id, place.id);

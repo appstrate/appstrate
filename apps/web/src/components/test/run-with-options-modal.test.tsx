@@ -178,7 +178,7 @@ describe("« Lancer avec options… »", () => {
     await form.settle();
     await form.pickVersion("1.0.0");
     expect(form.text()).toContain("Ne peut pas être joint ici");
-    expect(form.text()).toContain("retirez-le pour envoyer le message");
+    expect(form.text()).toContain("Un fichier ne peut pas être joint : retirez-le.");
     expect(form.launches()).toBe(false);
     await form.pickVersion("0.9.0");
     expect(form.message()).toBeUndefined();

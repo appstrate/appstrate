@@ -225,7 +225,8 @@ describe("« Lancer » of an agent that takes a message", () => {
           in_force: { values, sources: { facture: "space" } },
         },
       });
-      const told = "Formats acceptés : .pdf · Déjà fourni par les réglages de l’agent";
+      const told =
+        "Formats acceptés : .pdf · Fourni par les réglages de l’agent, sauf si vous ajoutez un fichier";
       expect(toldOf(form, "Facture")).toBe(told);
       expect([form.files(), form.launches()]).toEqual([[], true]);
       await form.submit();

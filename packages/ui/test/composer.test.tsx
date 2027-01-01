@@ -322,6 +322,11 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     text: () => on.drafts.get(given.draftKey).text,
     /** What is said on hover of each of its controls. */
     hints: () => givenTo(at, TooltipContent).map(({ children }) => linesOf(children as ReactNode)),
+    /** What a screen reader says of one after its name. */
+    described: (name: string) => {
+      const id = control(name)!.attributes.get("aria-describedby");
+      return id && nameOf(by("id", id)[0]!);
+    },
     /** The files on screen, each with all that is said of it. */
     chips: () => said("data-testid", "message-file"),
     says: () => said("role", "status"),
@@ -456,21 +461,24 @@ describe("a message leaves", () => {
 });
 
 describe("a file keeps the message", () => {
-  it.each(ALL)("too big, until it is removed: %s", async (surface) => {
+  it.each(ALL)("too big or empty, until it is removed: %s", async (surface) => {
     const box = await open(surface);
     await box.write("Relis");
-    await box.attach(IN_MESSAGE, file("gros.pdf", 101), file("a.pdf"));
+    await box.attach(IN_MESSAGE, file("gros.pdf", 101), file("vide.pdf", 0), file("a.pdf"));
     await box.land(0);
     expect(box.uploads()).toEqual([`a.pdf in ${GIVEN[surface].space.id}`]);
     expect(box.chips()).toEqual([
       "gros.pdf101 ogros.pdf. settings:file.tooLarge 100 o",
+      "vide.pdf0 ovide.pdf. settings:file.empty",
       "a.pdf1 o",
     ]);
-    expect(box.says()).toEqual(["composer.files.remove 1"]);
+    expect(box.says()).toEqual(["composer.files.remove 2"]);
+    expect(box.control("common:btn.retry")).toBeUndefined();
     expect(box.ready()).toBe(false);
     await box.key("Enter");
     expect(box.sent).toEqual([]);
     await box.press("settings:file.remove gros.pdf");
+    await box.press("settings:file.remove vide.pdf");
     expect(box.says()).toEqual([""]);
     await box.submit();
     expect(box.sent[0]!.message.files).toEqual([uploaded(0, "a.pdf")]);
@@ -572,12 +580,8 @@ describe("a file keeps the message", () => {
   it("for a reason that describes the button that removes it", async () => {
     const box = await open("studio");
     await box.attach(IN_MESSAGE, file("a.pdf"), file("gros.pdf", 101));
-    const reasonOf = (name: string) =>
-      box.control(`settings:file.remove ${name}`)!.attributes.get("aria-describedby");
-    expect(reasonOf("a.pdf")).toBeUndefined();
-    expect(box.by("id", reasonOf("gros.pdf")!).map(nameOf)).toEqual([
-      "settings:file.tooLarge 100 o",
-    ]);
+    expect(box.described("settings:file.remove a.pdf")).toBeUndefined();
+    expect(box.described("settings:file.remove gros.pdf")).toBe("settings:file.tooLarge 100 o");
   });
 
   it.each(THREADS)("missing in a field, which no attachment fills: %s", async (surface) => {
@@ -738,13 +742,12 @@ describe("a file goes", () => {
     expect(box.sent[0]!.message.files.map(({ name }) => name)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
   });
 
-  it.each(THREADS)("in the one field there is, by its limits: %s", async (surface) => {
+  it.each(THREADS)("in the one field there is, by its limits and its name: %s", async (surface) => {
     const box = await open(surface, { places: [CONTRACT] });
     await box.press("composer.attach");
     expect(picker()).toMatchObject({ accept: ".pdf", multiple: false });
     await box.choose(file("a.pdf"));
-    // There is no other to tell it from.
-    expect(box.by("role", "group").map(nameOf)).toEqual([]);
+    expect(box.by("role", "group").map(nameOf)).toEqual(["Contrat"]);
     await box.press("settings:file.remove");
     await box.drop(file("b.pdf"));
     await box.land(1);
@@ -822,12 +825,14 @@ describe("a file goes", () => {
       ["Contrat", "composer.fileInSettings"],
     ],
   ])(
-    "in a place that says %s, on hover when it is alone, else in the menu",
+    "in a place that says %s, on hover and to a screen reader when it is alone, else in the menu",
     async (_, place, lines) => {
       const alone = await open("runs", { places: [place] });
       expect(alone.hints()).toEqual([lines]);
+      expect(alone.described("composer.attach")).toBe(lines.join(""));
       const among = await open("runs", { places: [STATEMENTS, place] });
       expect(among.hints()).toEqual([]);
+      expect(among.described("composer.attach")).toBeUndefined();
       await among.press("composer.attach");
       expect(among.menu()!.lines[1]).toEqual(lines);
     },
@@ -836,8 +841,11 @@ describe("a file goes", () => {
   it("nowhere yet while it has no space, which is said", async () => {
     const box = await open("assistant", { space: { unavailable: "Pas d’espace personnel" } });
     expect([box.isOff("composer.attach"), box.isOff("Joindre")]).toEqual([true, true]);
-    const said = nameOf(box.control("composer.attach")!.parentNode as Drawn);
-    expect(said).toBe("Pas d’espace personnel");
+    // The focus reaches what holds the button.
+    const holder = box.control("composer.attach")!.parentNode as Drawn;
+    expect(holder.attributes.get("tabindex")).toBe("0");
+    expect(nameOf(holder)).toBe("Pas d’espace personnel");
+    expect(box.described("composer.attach")).toBe("Pas d’espace personnel");
     expect(box.hints()).toEqual([["Pas d’espace personnel"]]);
     await box.write("Relis");
     expect(box.ready()).toBe(true);
