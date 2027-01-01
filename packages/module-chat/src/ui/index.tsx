@@ -106,7 +106,7 @@ const getVisible = () => document.visibilityState === "visible";
 
 /** A catalog change (credential added/revoked) is rare; re-entering the chat page is not. */
 const MODELS_STALE_MS = 60_000;
-/** Stable empty list so the composer slot memo below does not miss on `undefined`. */
+/** Stable empty list: the model picker's memo below reads it. */
 const EMPTY_MODELS: OrgModelOption[] = [];
 /** Stable too: the thread's messages read it. */
 const NO_VERSIONS: MessageVersions[] = [];

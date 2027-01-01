@@ -7,22 +7,33 @@
  * retry launches is read off that same runtime.
  */
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it, jest } from "bun:test";
 import type { CompleteAttachment } from "@assistant-ui/react";
 import { QueryClient } from "@tanstack/react-query";
 import type { PublicTranscriptEntry } from "@appstrate/core/transcript";
 import { AGENT_DIRECTIVE, serializeDirective } from "@appstrate/shared-types/chat/directives";
 import { agentOfTurn } from "../src/ui/agent-prompt-part.ts";
 import { resumeMessage } from "../src/ui/auth-offer.ts";
+import { DraftComposerScope } from "../src/ui/draft-composer.tsx";
 import { createMessageQueue } from "../src/ui/message-queue.ts";
+import { orgSessionsQueryKey } from "../src/ui/sessions.ts";
 import { useThreadDraft, type ThreadDraft } from "../src/ui/thread-draft.ts";
 import { ThreadDraftProvider } from "../src/ui/thread-draft-provider.tsx";
+import { Thread } from "../src/ui/thread.tsx";
 import { NEW_DRAFT_KEY } from "../src/ui/use-conversation-runtime.ts";
 import { editDraftKey } from "../src/ui/use-message-edit.ts";
 import { sendQueued, useQueueFlush } from "../src/ui/use-queue-flush.ts";
+import { givenTo } from "../../ui/test/plain-document.ts";
 import { SESSION, conversationHarness, type Page } from "./conversation-fixture.tsx";
-import { testDrafts } from "./test-host.ts";
-import { assistantEntry, stepEntry, turnEndEntry, userEntry } from "./thread-fixture.tsx";
+import { sessionRow, testDrafts } from "./test-host.ts";
+import {
+  assistantEntry,
+  questionAskedEntry,
+  questionPart,
+  stepEntry,
+  turnEndEntry,
+  userEntry,
+} from "./thread-fixture.tsx";
 
 const openConversation = conversationHarness();
 
@@ -58,7 +69,8 @@ function Inside({ page, drawn }: { page: Page; drawn: (draft: ThreadDraft) => vo
 
 const ANSWERED = [userEntry("1", "lance"), assistantEntry("2", "lancé"), turnEndEntry("3")];
 
-type Answer = string | undefined | Promise<string | undefined>;
+/** To a send: the code it is refused with, the server's own response, or nothing for one accepted. */
+type Answer = string | Response | undefined | Promise<string | undefined>;
 type Entries = PublicTranscriptEntry[];
 
 /** The open conversation, after one answered turn; `refusals` answer its first sends, `undefined` for one accepted. */
@@ -68,10 +80,7 @@ async function openAs(
   {
     stored = async () => [],
     ...given
-  }: Pick<
-    Parameters<typeof openConversation>[0],
-    "entries" | "isNew" | "onConversationChange" | "host" | "queryClient"
-  > & {
+  }: Omit<Parameters<typeof openConversation>[0], "answer"> & {
     /** The server's transcript, for a page that reads what it missed. */
     stored?: () => Promise<Entries>;
   },
@@ -103,19 +112,20 @@ async function openAs(
       metadata,
     });
     const code = await refusals.shift();
+    if (code instanceof Response) return code;
     if (code === LOST) throw new TypeError("network error");
     if (code) throw new Refused(code);
     return Response.json({ user_entry_id: "100", uploads: [] }, { status: 202 });
   };
 
   const conversation = await openConversation({
-    ...given,
     answer,
     children: (page) => (
       <ThreadDraftProvider draftKey={page.draftKey} queue={page.messageQueue}>
         <Inside page={page} drawn={(now) => (draft = now)} />
       </ThreadDraftProvider>
     ),
+    ...given,
   });
   const { page, sources } = conversation;
   return {
@@ -311,18 +321,101 @@ describe("the end of a turn", () => {
   });
 });
 
+describe("Escape in the thread's own field", () => {
+  const media = { matches: false, addEventListener() {}, removeEventListener() {} };
+  beforeAll(() => void Object.assign(window, { matchMedia: () => media }));
+
+  it("stops the reply that runs, and is left to the page when none does", async () => {
+    const c = await openAs({
+      entries: ANSWERED,
+      children: (page) => <Thread draftKey={page.draftKey} messageQueue={page.messageQueue} />,
+    });
+    const escape = () => givenTo(c.at, DraftComposerScope)[0]!.escape;
+    expect(escape()).toBeUndefined();
+    await c.receive(...wokenTurn);
+    await c.act(escape()!);
+    expect(c.stops).toHaveLength(1);
+    await c.receive(turnEndEntry("12", { finish_reason: "cancelled" }));
+    expect(escape()).toBeUndefined();
+  });
+});
+
 describe("two messages on their way", () => {
-  it("keep the conversation running until both are answered", async () => {
+  it.each([
+    ["first to last", [0, 1]],
+    ["last to first", [1, 0]],
+  ])("keep the conversation running until both are answered, %s", async (_, order) => {
     const answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
     const c = await open(...answers.map(({ promise }) => promise));
     await c.send(text("un"));
     await c.send(text("deux"));
     const running: boolean[] = [];
-    for (const { resolve } of answers) {
-      await c.act(() => resolve("chat_capacity"));
+    for (const sent of order) {
+      await c.act(() => answers[sent]!.resolve("chat_capacity"));
       running.push(c.running());
     }
     expect(running).toEqual([true, false]);
+  });
+
+  it("hold what is queued until the first has ended, once the other is refused", async () => {
+    const first = Promise.withResolvers<undefined>();
+    const c = await open(first.promise, "chat_capacity");
+    const held = () => c.page.messageQueue.getSnapshot().held;
+    await c.send(text("un"));
+    await c.act(() => c.page.messageQueue.add("et ceci"));
+    await c.send(text("deux"));
+    await c.act(() => first.resolve(undefined));
+    expect(held()).toBe(true);
+    await c.receive(userEntry("100", "un"), turnEndEntry("102"));
+    expect([held(), c.sent.length, c.queued()]).toEqual([false, 2, ["et ceci"]]);
+  });
+});
+
+describe("an answer to a question that another tab answered", () => {
+  afterEach(() => jest.useRealTimers());
+
+  it("lets the conversation rest once the server says so, however long the transcript takes to read", async () => {
+    const question = { question: "Format ?", choices: [{ label: "PDF" }, { label: "Word" }] };
+    const given = (choice: string) => ({ answers: [{ choices: [choice] }] });
+    const queryClient = new QueryClient();
+    const c = await openAs(
+      {
+        queryClient,
+        entries: [
+          userEntry("1", "en couleur"),
+          assistantEntry("2", [questionPart("c1", question)]),
+          questionAskedEntry("3", "2", "c1"),
+          turnEndEntry("4"),
+        ],
+        row: sessionRow({ id: SESSION }),
+        reload: () => new Promise(() => {}),
+      },
+      Response.json({ turn_id: "trn_2", answered: given("PDF") }),
+    );
+    await c.act(() =>
+      c.page.path.answer({
+        type: "agent_answer",
+        runId: "trn_1",
+        agent: "",
+        questions: [question],
+        reply: given("Word"),
+      }),
+    );
+    expect(c.running()).toBe(true);
+
+    jest.useFakeTimers();
+    void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey("org_1") });
+    // One at a time: the list is read, drawn, and the server believed after five.
+    for (let second = 0; second < 8; second++) {
+      const drawn = c.act(() => {}, 1_000);
+      jest.advanceTimersByTime(1_000);
+      await drawn;
+    }
+    jest.useRealTimers();
+    expect([c.running(), c.userMessages()]).toEqual([false, 2]);
+    await c.act(() => c.drafts.write(SESSION, "et ceci", null));
+    await c.submit();
+    expect([c.sent.at(-1)!.text, c.queued()]).toEqual(["et ceci", []]);
   });
 });
 
@@ -350,9 +443,12 @@ const resend = (c: Awaited<ReturnType<typeof open>>) =>
 
 describe("sending a refused message again", () => {
   it("sends it as it was, under the same message", async () => {
-    const c = await open("chat_turn_scope_changed");
+    const answer = Promise.withResolvers<undefined>();
+    const c = await open("chat_turn_scope_changed", answer.promise);
     await c.send({ ...text("lis-le"), attachments: [FILE] });
     await resend(c);
+    expect([c.running(), c.showsRefusal()]).toEqual([true, false]);
+    await c.act(() => answer.resolve(undefined));
     expect(c.sent).toHaveLength(2);
     expect(c.sent[1]).toEqual(c.sent[0]!);
     expect(c.showsRefusal()).toBe(false);

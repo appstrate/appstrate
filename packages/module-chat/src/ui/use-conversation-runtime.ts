@@ -95,6 +95,8 @@ interface SentTurn extends PendingTurn {
   append?: AppendMessage;
   /** The transcript held it: gone from another path since, it is not shown for want of its entry. */
   seen?: true;
+  /** Its question was answered already: it shows until the transcript brings the kept answer. */
+  overtaken?: true;
 }
 
 /** A message that follows the others: neither another version of one nor the answer to a question. */
@@ -195,7 +197,8 @@ export function useConversationRuntime({
   const [pending, setPending] = useState<readonly SentTurn[]>([]);
   // A send is on its way to the server.
   const sending = pending.some(
-    ({ userEntryId, refusal }) => userEntryId === null && refusal === undefined,
+    ({ userEntryId, refusal, overtaken }) =>
+      userEntryId === null && refusal === undefined && !overtaken,
   );
   // The entry a turn runs since, until a `turn_end` follows it: the message of the last send the
   // server accepted, or the last entry held when a send found a turn running or one opened by itself.
@@ -268,6 +271,13 @@ export function useConversationRuntime({
     readVersions();
   }, [reload, readVersions]);
 
+  const patchTurn = useCallback(
+    (localId: string, changes: Partial<SentTurn>) =>
+      setPending((previous) =>
+        previous.map((held) => (held.localId === localId ? { ...held, ...changes } : held)),
+      ),
+    [],
+  );
   const dismiss = useCallback(
     (localId: string) => {
       drafts.end(sentDraftKey(localId));
@@ -310,11 +320,7 @@ export function useConversationRuntime({
     (localId: string, userEntryId: string) => {
       const current = getTransport();
       drafts.end(sentDraftKey(localId));
-      setPending((previous) =>
-        previous.map((held) =>
-          held.localId === localId ? { ...held, userEntryId, refusal: undefined } : held,
-        ),
-      );
+      patchTurn(localId, { userEntryId, refusal: undefined });
       setAwaitedSinceId(userEntryId);
       if (current && !confirmed.current) {
         confirmed.current = true;
@@ -326,7 +332,7 @@ export function useConversationRuntime({
         onCreated();
       }
     },
-    [getTransport, queryClient, id, onCreated, drafts],
+    [getTransport, queryClient, id, onCreated, drafts, patchTurn],
   );
 
   // Which of `held` is what `turn` sent, not one that another send was accepted as.
@@ -452,9 +458,7 @@ export function useConversationRuntime({
         if (turn.append?.attachments?.length) {
           const said = await renewed({ parts: turn.parts, content: turn.content }, uploads.live);
           turn = { ...turn, ...said };
-          setPending((previous) =>
-            previous.map((held) => (held.localId === localId ? { ...held, ...said } : held)),
-          );
+          patchTurn(localId, said);
         }
         const send = () =>
           sendTurn(
@@ -475,10 +479,10 @@ export function useConversationRuntime({
           );
         const answered = isPlain(turn) ? await send() : await afterTurnInFlight(send);
         if ("answered" in answered) {
-          // Answered already: this one shows until the transcript brings the one that was kept.
           const kept = JSON.stringify(answered.answered);
           if (kept === JSON.stringify(answerIn(turn.parts)?.reply)) drafts.end(sent);
           else keepDraft({ from: sent });
+          patchTurn(localId, { overtaken: true });
           setAwaitedSinceId(lastHeldId);
           void readUpTo(answered.turn_id).then(() => dismiss(localId));
           return;
@@ -505,9 +509,7 @@ export function useConversationRuntime({
           setAwaitedSinceId(lastHeldId);
           return;
         }
-        setPending((previous) =>
-          previous.map((held) => (held.localId === localId ? { ...held, refusal } : held)),
-        );
+        patchTurn(localId, { refusal });
         // What waits follows it: its person says when.
         messageQueue.hold();
         const box = drafts.get(boxOf(turn, id));
@@ -544,6 +546,7 @@ export function useConversationRuntime({
       messageQueue,
       headTurnId,
       keepDraft,
+      patchTurn,
       dismiss,
       readUpTo,
       readVersions,
@@ -674,12 +677,10 @@ export function useConversationRuntime({
     (localId: string) => {
       const refused = getPending().find((turn) => turn.localId === localId);
       if (refused?.refusal === undefined) return;
-      setPending((previous) =>
-        previous.map((turn) => (turn.localId === localId ? { ...turn, refusal: undefined } : turn)),
-      );
+      patchTurn(localId, { refusal: undefined });
       void deliver(refused);
     },
-    [getPending, deliver],
+    [getPending, patchTurn, deliver],
   );
 
   const whole = transcript.status === "ready";

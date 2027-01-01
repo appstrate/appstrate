@@ -3,7 +3,7 @@
 /** An open conversation without its DOM: the page's own runtime over a scripted server and transcript. */
 
 import { afterEach } from "bun:test";
-import { act, type ReactNode } from "react";
+import { act, useMemo, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AssistantRuntimeProvider, useAui } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -90,15 +90,18 @@ export function conversationHarness() {
       return children?.(page);
     }
     function Conversation() {
-      const transcript = {
-        ...EMPTY_TRANSCRIPT,
-        entries,
-        status: "ready" as const,
-        error: null,
-        retrying: false,
-        retry: () => {},
-        reload: reload ?? (async () => entries),
-      };
+      const transcript = useMemo(
+        () => ({
+          ...EMPTY_TRANSCRIPT,
+          entries,
+          status: "ready" as const,
+          error: null,
+          retrying: false,
+          retry: () => {},
+          reload: reload ?? (async () => entries),
+        }),
+        [entries],
+      );
       const serverGenerating = useActiveSession(transport, SESSION, false)?.generating;
       Object.assign(page, useConversationRuntime({ ...props, serverGenerating, transcript }));
       return (
