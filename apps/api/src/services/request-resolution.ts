@@ -49,7 +49,6 @@ import {
   previousContextUnavailable,
   type RunContinuation,
 } from "./run-continuation.ts";
-import type { FileOrigin } from "./run-launcher/types.ts";
 import { openingResponse, questionOf } from "./run-question.ts";
 import { validateInput } from "./schema.ts";
 
@@ -152,10 +151,10 @@ function getArrayItems(prop: JSONSchema7): JSONSchema7 | undefined {
   return prop.items;
 }
 
-function toFileRef<Origin extends FileOrigin>(
-  where: Pick<RequestFileRef<Origin>, "origin" | "index">,
+function toFileRef(
+  where: Pick<RequestFileRef, "origin" | "index">,
   value: unknown,
-): RequestFileRef<Origin> {
+): RequestFileRef {
   if (isUploadUri(value)) return { ...where, uri: value, kind: "upload" };
   if (isFileUri(value)) return { ...where, uri: value, kind: "file" };
   if (typeof value === "string" && value.startsWith("data:")) {
@@ -169,13 +168,11 @@ function toFileRef<Origin extends FileOrigin>(
   );
 }
 
-type FieldFileRef = RequestFileRef<Extract<FileOrigin, { kind: "field" }>>;
-
 export function collectFileRefs(
   schema: JSONSchemaObject,
   input: Record<string, unknown>,
-): FieldFileRef[] {
-  const refs: FieldFileRef[] = [];
+): RequestFileRef[] {
+  const refs: RequestFileRef[] = [];
   for (const [name, prop] of Object.entries(schema.properties ?? {})) {
     if (!isFileField(prop)) continue;
     const value = input[name];
@@ -198,17 +195,17 @@ export function collectFileRefs(
   return refs;
 }
 
-/** `input` with, in the place of each of `refs`, the address to record of the file it became. */
+/** `input` with the address to record of each file, in the place that names it. */
 function withAddresses(
   input: Record<string, unknown>,
-  refs: readonly FieldFileRef[],
-  files: readonly { uri: string }[],
+  files: ReadonlyMap<RequestFileRef, { uri: string }>,
 ): Record<string, unknown> {
   const recorded = { ...input };
-  refs.forEach(({ origin: { name }, index }, at) => {
-    const { uri } = files[at]!;
+  for (const [{ origin, index }, { uri }] of files) {
+    if (origin.kind !== "field") continue;
+    const { name } = origin;
     recorded[name] = index === undefined ? uri : (recorded[name] as unknown[]).with(index, uri);
-  });
+  }
   return recorded;
 }
 
@@ -340,8 +337,8 @@ export async function resolveRequest(
     [...fieldRefs, ...attachmentRefs, ...contextRefs],
     { isReplay: replayed !== undefined, continuation },
   );
-  const recordedInput = withAddresses(parameters.input, fieldRefs, recorded);
-  const attached = recorded.slice(fieldRefs.length, fieldRefs.length + attachmentRefs.length);
+  const recordedInput = withAddresses(parameters.input, recorded);
+  const attached = attachmentRefs.map((ref) => recorded.get(ref)!);
   return {
     ...files,
     message: message ? { text: message.text, files: attached } : null,

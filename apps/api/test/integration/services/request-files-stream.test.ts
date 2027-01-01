@@ -11,7 +11,7 @@
  * storage.
  */
 
-import { describe, it, expect, beforeEach } from "bun:test";
+import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import type { Context } from "hono";
 import { db } from "@appstrate/db/client";
 import { packages, uploads, runs, spaceRoles } from "@appstrate/db/schema";
@@ -33,6 +33,7 @@ import { downloadRunFileStream } from "../../../src/services/run-workspace-stora
 import { readRunFilesManifest } from "../../helpers/files.ts";
 import { requestedAgent } from "../../helpers/requested-agent.ts";
 import { processStorageDeletionJobs } from "../../../src/services/storage-deletion.ts";
+import * as storage from "@appstrate/db/storage";
 import { uploadFile as storagePut, fileExists as storageExists } from "@appstrate/db/storage";
 import { ApiError } from "../../../src/lib/errors.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
@@ -870,7 +871,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
   });
 });
 
-describe("resolveRequest — colliding file names (workspace-name hardening)", () => {
+describe("resolveRequest — several files in one request", () => {
   beforeEach(async () => {
     await truncateAll();
   });
@@ -944,5 +945,149 @@ describe("resolveRequest — colliding file names (workspace-name hardening)", (
         new Uint8Array(PDF_BYTES),
       );
     }
+  });
+
+  // Two of each kind, alike in nothing but a name two of them share, the stored ones asked for in
+  // another order than they were made: a file that took anything of another would show.
+  it("gives each its own name, address, type, size and bytes", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-mixed" });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const producer = `run_${crypto.randomUUID()}`;
+    await seedRun(scope, { id: producer, input: null, userId: ctx.user.id });
+    const store = async (name: string, mime: string, bytes: Buffer) => {
+      const attribution = { userId: ctx.user.id, endUserId: null };
+      const file = { name, mime, body: new Blob([bytes]).stream() };
+      const { row } = await createFileFromStream(scope, producer, attribution, null, file);
+      return `appfile://${row.id}`;
+    };
+    const csv = Buffer.from("a;b");
+    const notes = Buffer.from("uploaded notes");
+    const json = Buffer.from('{"inline":true}');
+    const markdown = Buffer.from("# A report in the storage");
+    const xml = Buffer.from("<stored/>");
+    await seedUpload(ctx, { id: "upl_mixed_csv", bytes: csv, mime: "text/csv", name: "Été.csv" });
+    await seedUpload(ctx, {
+      id: "upl_mixed_notes",
+      bytes: notes,
+      mime: "text/plain",
+      name: "notes.txt",
+    });
+    const config = await store("config.xml", "application/xml", xml);
+    const report = await store("report.md", "text/markdown", markdown);
+    const { agent } = requestedAgent(arrayFileSchema);
+    const _meta = { "dev.appstrate/interaction": { message: { attachments: true } } };
+
+    const runId = `run_${crypto.randomUUID()}`;
+    const result = await resolveRequest(
+      requestInputCaller(fakeCtx({ ...scope, user: ctx.user, permissions: READS_FILES })),
+      {
+        input: {
+          docs: [
+            `data:application/pdf;base64,${PDF_BYTES.toString("base64")}`,
+            "upload://upl_mixed_csv",
+          ],
+        },
+        message: {
+          files: [
+            report,
+            `data:application/json;name=notes.txt;base64,${json.toString("base64")}`,
+            "upload://upl_mixed_notes",
+          ],
+        },
+        contextFiles: [config],
+      },
+      runId,
+      { agent: { ...agent, manifest: { ...agent.manifest, _meta } } },
+    );
+
+    const docs = { kind: "field", name: "docs" } as const;
+    const message = { kind: "message" } as const;
+    const context = { kind: "context" } as const;
+    const placed = [
+      [docs, "Été.csv", "Ete.csv", "text/csv", csv],
+      [message, "notes.txt", "notes.txt", "text/plain", notes],
+      [docs, "docs-0.pdf", "docs-0.pdf", "application/pdf", PDF_BYTES],
+      [message, "notes.txt", "notes-2.txt", "application/json", json],
+      [message, "report.md", "report.md", "text/markdown", markdown],
+      [context, "config.xml", "config.xml", "application/xml", xml],
+    ] as const;
+    expect(result.uploadedFiles).toEqual(
+      placed.map(([origin, name, workspaceName, type, { length: size }]) => ({
+        origin,
+        name,
+        workspaceName,
+        type,
+        size,
+      })),
+    );
+    for (const [, , workspaceName, , bytes] of placed) {
+      const stream = await downloadRunFileStream(runId, workspaceName);
+      expect(await new Response(stream!).bytes()).toEqual(new Uint8Array(bytes));
+    }
+
+    const madeOf = (id: string) =>
+      `appfile://${result.pendingFiles!.find(({ uploadId }) => uploadId === id)!.fileId}`;
+    expect(result.input).toEqual({
+      docs: ["data:application/pdf;name=docs-0.pdf;base64,", madeOf("upl_mixed_csv")],
+    });
+    const inlineJson = "data:application/json;name=notes-2.txt;base64,";
+    expect(
+      result.message!.files!.map(({ uri, name, mime_type, size }) => [uri, name, mime_type, size]),
+    ).toEqual([
+      [report, "report.md", "text/markdown", markdown.length],
+      [inlineJson, "notes.txt", "application/json", json.length],
+      [madeOf("upl_mixed_notes"), "notes.txt", "text/plain", notes.length],
+    ]);
+  });
+
+  it("makes a file of its own for each place that names the same upload", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-named-twice" });
+    await seedUpload(ctx, { id: "upl_named_twice", bytes: PDF_BYTES });
+    const uri = "upload://upl_named_twice";
+
+    const result = await resolveRequest(
+      requestInputCaller(
+        fakeCtx({ orgId: ctx.orgId, spaceId: ctx.defaultSpaceId, user: ctx.user }),
+      ),
+      { input: { docs: [uri, uri] } },
+      `run_${crypto.randomUUID()}`,
+      requestedAgent(arrayFileSchema),
+    );
+
+    const made = result.pendingFiles!.map(({ fileId }) => `appfile://${fileId}`);
+    expect(new Set(made).size).toBe(2);
+    expect(result.input).toEqual({ docs: made });
+  });
+
+  it("leaves nothing of one still being written when another is refused", async () => {
+    const ctx = await createTestContext({ orgSlug: "org-under-way" });
+    const scope = { orgId: ctx.orgId, spaceId: ctx.defaultSpaceId };
+    const id = "upl_under_way_1";
+    await seedUpload(ctx, { id, bytes: PDF_BYTES });
+    // Refused at once: its content is missing.
+    await storage.deleteFile(UPLOAD_BUCKET, `${ctx.defaultSpaceId}/${id}/file.pdf`);
+    const { uploadStream } = storage;
+    const write = spyOn(storage, "uploadStream").mockImplementation(async (...args) => {
+      await Bun.sleep(100);
+      return uploadStream(...args);
+    });
+
+    const runId = `run_${crypto.randomUUID()}`;
+    try {
+      await expect(
+        resolveRequest(
+          requestInputCaller(fakeCtx({ ...scope, user: ctx.user })),
+          { input: { docs: ["data:text/plain;name=note.txt;base64,aGk=", `upload://${id}`] } },
+          runId,
+          requestedAgent(arrayFileSchema),
+        ),
+      ).rejects.toMatchObject({ status: 400, param: "input.docs" });
+      await processStorageDeletionJobs();
+      // Over already, unless the refusal left it going.
+      await write.mock.results[0]!.value;
+    } finally {
+      write.mockRestore();
+    }
+    expect(await downloadRunFileStream(runId, "note.txt")).toBeNull();
   });
 });

@@ -43,6 +43,11 @@ import {
   type PendingUploadMaterialization,
   type ResolvedFile,
 } from "./files.ts";
+import {
+  normalizeMime,
+  shouldEnforceSniffedMime,
+  sniffedMimeMatchesDeclared,
+} from "./mime-policy.ts";
 import type { RunContinuation } from "./run-continuation.ts";
 import { assignWorkspaceNames } from "./run-file-naming.ts";
 import { copyFileToRun, RUN_FILE_STREAM_CONCURRENCY } from "./run-input-files.ts";
@@ -50,12 +55,8 @@ import type { FileOrigin, FileReference } from "./run-launcher/types.ts";
 import { deleteRunFiles, streamRunFile, writeRunFilesManifest } from "./run-workspace-storage.ts";
 import {
   consumeUploadStream,
-  isTextShapedMime,
-  normalizeMime,
   parseUploadUri,
   peekUploads,
-  sniffedMimeMatchesDeclared,
-  type UploadMeta,
   type UploadStreamSink,
 } from "./uploads.ts";
 
@@ -80,8 +81,8 @@ export function requestInputCaller(c: Context<AppEnv>): RunInputCaller {
   };
 }
 
-export interface RequestFileRef<Origin extends FileOrigin = FileOrigin> {
-  origin: Origin;
+export interface RequestFileRef {
+  origin: FileOrigin;
   index?: number;
   uri: string;
   kind: "upload" | "data" | "file";
@@ -197,13 +198,13 @@ export function assertDocsWithinCap(files: { size: number }[], maxBytes: number)
   }
 }
 
-/** `recorded`: the file to record for each of `refs`, in order. A refusal leaves nothing behind. */
+/** `recorded`: the file to record for each of `refs`. A refusal leaves nothing behind. */
 export async function resolveRequestFiles(
   caller: RunInputCaller,
   runId: string,
   refs: readonly RequestFileRef[],
   { isReplay, continuation }: { isReplay: boolean; continuation: RunContinuation | undefined },
-): Promise<RequestFiles & { recorded: RecordedMessageFile[] }> {
+): Promise<RequestFiles & { recorded: Map<RequestFileRef, RecordedMessageFile> }> {
   const named = await placeNamedFiles(caller, runId, refs, isReplay);
   let placed = named.files;
   let stored = placed.map(({ name, workspaceName, size }) => ({
@@ -237,6 +238,21 @@ export async function resolveRequestFiles(
 
 const unlessEmpty = <T>(list: T[] | undefined) => (list?.length ? list : undefined);
 
+/** A file a request names, and what the rest of the launch needs of it, however it is named. */
+interface NamedFile {
+  ref: RequestFileRef;
+  name: string;
+  type: string;
+  /** For an upload, as declared: consuming it checks that its real size is that one. */
+  size: number;
+  /** The durable file to make of an upload. */
+  pending?: PendingUploadMaterialization;
+  /** The address the run records for it. */
+  address: (workspaceName: string) => string;
+  /** Puts its bytes in the run's storage. */
+  store: (workspaceName: string) => Promise<unknown>;
+}
+
 /** The files of a request: judged whole, on what they declare, before any byte is streamed. */
 async function placeNamedFiles(
   caller: RunInputCaller,
@@ -247,11 +263,16 @@ async function placeNamedFiles(
   files: FileReference[];
   pending: PendingUploadMaterialization[];
   consumed: { id: string; spaceId: string }[];
-  recorded: RecordedMessageFile[];
+  recorded: Map<RequestFileRef, RecordedMessageFile>;
 }> {
-  if (refs.length === 0) return { files: [], pending: [], consumed: [], recorded: [] };
+  // Before any content is decoded: the byte caps do not bound the COUNT (thousands of tiny files).
+  const { RUN_MAX_FILES, WORKSPACE_MAX_FILES_BYTES } = getEnv();
+  if (refs.length > RUN_MAX_FILES) {
+    throw fileCountExceeded(
+      `A run may carry at most ${RUN_MAX_FILES} input files (got ${refs.length})`,
+    );
+  }
 
-  const { orgId, spaceId, actor } = caller;
   const uploads = refs
     .filter((ref) => ref.kind === "upload")
     .map((ref) => {
@@ -266,7 +287,7 @@ async function placeNamedFiles(
       if (!id) throw invalidRequest(`Invalid file URI '${ref.uri}'`, paramOf(ref.origin));
       return { ref, id };
     });
-  const inline = refs
+  const contents = refs
     .filter((ref) => ref.kind === "data")
     .map((ref) => {
       if (isReplay && strippedDataUriName(ref.uri) !== null) {
@@ -278,16 +299,8 @@ async function placeNamedFiles(
             "(staged upload:// references are converted to durable appfile:// references).",
         ).with({ param: paramOf(ref.origin) });
       }
-      return { ref, file: parseDataUri(ref.uri, paramOf(ref.origin)) };
+      return { ref, content: parseDataUri(ref.uri, paramOf(ref.origin)) };
     });
-
-  // The byte caps below do not bound the COUNT (thousands of tiny files).
-  const { RUN_MAX_FILES, WORKSPACE_MAX_FILES_BYTES } = getEnv();
-  if (refs.length > RUN_MAX_FILES) {
-    throw fileCountExceeded(
-      `A run may carry at most ${RUN_MAX_FILES} input files (got ${refs.length})`,
-    );
-  }
 
   // Two gates on a stored file: the ACL of its container, judged in the file's own space, then
   // `download`, which leaves a `user_upload` to its creator alone. Refused reads as missing (404).
@@ -296,142 +309,121 @@ async function placeNamedFiles(
       (file) => [file.row.id, file],
     ),
   );
-  const storedFiles = fileRefs.map(({ ref, id }) => {
+  const stored = fileRefs.map(({ ref, id }): NamedFile => {
+    const param = paramOf(ref.origin);
     const file = readable.get(id);
-    if (!file?.capabilities.download) {
-      throw notFound(`File '${id}' not found`).with({ param: paramOf(ref.origin) });
-    }
-    return { ref, row: file.row };
+    if (!file?.capabilities.download) throw notFound(`File '${id}' not found`).with({ param });
+    return {
+      ref,
+      name: file.row.name,
+      type: file.row.mime,
+      size: file.row.size,
+      address: () => ref.uri,
+      store: async (workspaceName) => {
+        if (await copyFileToRun(runId, file.row, workspaceName)) return;
+        throw notFound(`File '${id}' content is missing`).with({ param });
+      },
+    };
   });
 
-  // On DECLARED sizes: consuming an upload checks that its real size is the one it declared.
-  const metas: Map<string, UploadMeta> =
-    uploads.length > 0
-      ? await peekUploads(
-          uploads.map(({ ref, id }) => ({ id, param: paramOf(ref.origin) })),
-          { orgId, spaceId, actor },
-        )
-      : new Map();
-  // One for each place that names an upload: the run is given a copy in each.
-  const staged = uploads.map(({ id }) => metas.get(id)!);
-  assertDocsWithinCap(
-    [
-      ...staged,
-      ...inline.map(({ file }) => ({ size: file.bytes.byteLength })),
-      ...storedFiles.map(({ row }) => ({ size: row.size })),
-    ],
-    WORKSPACE_MAX_FILES_BYTES,
+  const metas = await peekUploads(
+    uploads.map(({ ref, id }) => ({ id, param: paramOf(ref.origin) })),
+    caller,
   );
+  // One for each place that names an upload: the run is given a copy in each.
+  const staged = uploads.map(({ ref, id }): NamedFile => {
+    const { name, mime, size } = metas.get(id)!;
+    // Minted now, for the record; the file's own row waits for the run's (`files.run_id`).
+    const fileId = prefixedId("file");
+    return {
+      ref,
+      name,
+      type: mime,
+      size,
+      pending: { uploadId: id, fileId },
+      address: () => fileUri(fileId),
+      store: (workspaceName) =>
+        consumeUploadStream(id, caller, uploadSink(runId, workspaceName, { id, size })).catch(
+          (err: unknown) => {
+            throw err instanceof ApiError ? err.with({ param: paramOf(ref.origin) }) : err;
+          },
+        ),
+    };
+  });
+
+  // In turn: of two whose content is refused, the first is the one told.
+  const inline = await Array.fromAsync(contents, ({ ref, content }) =>
+    inlineFile(runId, ref, content),
+  );
+
+  // This order is the one of the storage, the manifest and the prompt, and the one a later turn
+  // finds the places again by (`conversation-files.ts`).
+  const named = [...staged, ...inline, ...stored];
+  // Each keeps its display name, and is stored under a unique one made from it.
+  const workspaceNames = assignWorkspaceNames(named.map(({ name }) => name));
+  const files = named.map((file, i) => ({ ...file, workspaceName: workspaceNames[i]! }));
+
+  assertDocsWithinCap(files, WORKSPACE_MAX_FILES_BYTES);
   // The quota counts the uploads alone, which become files; a stored file is counted already.
   // `createFileFromUpload` checks again, on the exact bytes, in its transaction.
-  if (uploads.length > 0) {
-    await assertWithinFileLimits(
-      orgId,
-      staged.map(({ size }) => size),
-    );
-  }
+  await assertWithinFileLimits(
+    caller.orgId,
+    files.filter(({ pending }) => pending).map(({ size }) => size),
+  );
 
-  const inlineSniffed = await Promise.all(inline.map(({ file }) => fileTypeFromBuffer(file.bytes)));
-  inline.forEach(({ ref, file }, i) => {
-    const sniffed = inlineSniffed[i]?.mime;
-    if (file.mime === "application/octet-stream" || isTextShapedMime(file.mime)) return;
-    if (sniffedMimeMatchesDeclared(file.mime, sniffed)) return;
-    const param = paramOf(ref.origin);
-    throw invalidRequest(
-      sniffed
-        ? `Field '${param}' inline content type '${sniffed}' does not match declared '${file.mime}'`
-        : `Field '${param}' inline content does not match declared mime '${file.mime}'`,
-      param,
-    );
-  });
-
-  // Each file keeps its display name and is stored under a unique workspace name. The order
-  // [uploads, inline, stored files] is the one of the storage, the manifest and the prompt, and the
-  // one a later turn finds the places again by (`conversation-files.ts`).
-  const inlineDisplayNames = inline.map(({ ref, file }, i) => {
-    if (file.name) return file.name;
-    const ext = inlineSniffed[i]?.ext ?? extFromMime(file.mime);
-    const suffix = ref.index !== undefined ? `-${ref.index}` : "";
-    return `${ref.origin.kind === "field" ? ref.origin.name : paramOf(ref.origin)}${suffix}.${ext}`;
-  });
-  const workspaceNames = assignWorkspaceNames([
-    ...uploads.map(({ id }) => metas.get(id)!.name),
-    ...inlineDisplayNames,
-    ...storedFiles.map(({ row }) => row.name),
-  ]);
-  const inlineWorkspaceNames = workspaceNames.slice(uploads.length, uploads.length + inline.length);
-  const storedWorkspaceNames = workspaceNames.slice(uploads.length + inline.length);
-
-  let files: FileReference[];
   try {
-    const streamed = await mapWithConcurrency(
-      uploads,
-      RUN_FILE_STREAM_CONCURRENCY,
-      async ({ ref, id }, i): Promise<FileReference> => {
-        const workspaceName = workspaceNames[i]!;
-        const { name, mime, size } = await consumeUploadStream(
-          id,
-          { orgId, spaceId, actor },
-          uploadSink(runId, workspaceName, { id, size: metas.get(id)!.size }),
-        ).catch((err: unknown) => {
-          throw err instanceof ApiError ? err.with({ param: paramOf(ref.origin) }) : err;
-        });
-        return { origin: ref.origin, name, workspaceName, type: mime, size };
-      },
+    await mapWithConcurrency(files, RUN_FILE_STREAM_CONCURRENCY, (file) =>
+      file.store(file.workspaceName),
     );
-    // One at a time: they are small, and in memory already.
-    const written: FileReference[] = [];
-    for (const [i, { ref, file }] of inline.entries()) {
-      const workspaceName = inlineWorkspaceNames[i]!;
-      await streamRunFile(runId, workspaceName, new Blob([file.bytes]).stream());
-      written.push({
-        origin: ref.origin,
-        name: inlineDisplayNames[i]!,
-        workspaceName,
-        type: file.mime,
-        size: file.bytes.byteLength,
-      });
-    }
-    const copied = await mapWithConcurrency(
-      storedFiles,
-      RUN_FILE_STREAM_CONCURRENCY,
-      async ({ ref, row }, i): Promise<FileReference> => {
-        const copy = await copyFileToRun(runId, row, storedWorkspaceNames[i]!);
-        if (!copy) {
-          throw notFound(`File '${row.id}' content is missing`).with({
-            param: paramOf(ref.origin),
-          });
-        }
-        return { origin: ref.origin, ...copy };
-      },
-    );
-    files = [...streamed, ...written, ...copied];
   } catch (err) {
     await deleteRunFiles(runId, workspaceNames);
     throw err;
   }
 
-  // The id is minted now, for the record; the file's own row waits for the run's (`files.run_id`).
-  const pending = uploads.map(({ id }) => ({ uploadId: id, fileId: prefixedId("file") }));
-  // In the order of `files`.
-  const addresses = [
-    ...pending.map(({ fileId }) => fileUri(fileId)),
-    ...inline.map(({ file }, i) => strippedDataUri(file.mime, inlineWorkspaceNames[i]!)),
-    ...storedFiles.map(({ ref }) => ref.uri),
-  ];
-  const recorded = new Map(
-    [...uploads, ...inline, ...storedFiles].map(
-      ({ ref }, i): [RequestFileRef, RecordedMessageFile] => {
-        const { name, type, size } = files[i]!;
-        return [ref, { uri: addresses[i]!, name, mime_type: type, size }];
-      },
-    ),
-  );
   return {
-    files,
-    pending,
+    files: files.map(({ ref, name, workspaceName, type, size }) => ({
+      origin: ref.origin,
+      name,
+      workspaceName,
+      type,
+      size,
+    })),
+    pending: files.flatMap(({ pending }) => pending ?? []),
     consumed: [...readable.values()].map(({ row }) => ({ id: row.id, spaceId: row.spaceId })),
-    recorded: refs.map((ref) => recorded.get(ref)!),
+    recorded: new Map(
+      files.map(({ ref, name, workspaceName, type, size, address }) => [
+        ref,
+        { uri: address(workspaceName), name, mime_type: type, size },
+      ]),
+    ),
+  };
+}
+
+/** A file whose bytes came in the request, refused when they are not of the type it declares. */
+async function inlineFile(
+  runId: string,
+  ref: RequestFileRef,
+  { mime, name, bytes }: InlineFile,
+): Promise<NamedFile> {
+  const param = paramOf(ref.origin);
+  const sniffed = await fileTypeFromBuffer(bytes);
+  if (shouldEnforceSniffedMime(mime) && !sniffedMimeMatchesDeclared(mime, sniffed?.mime)) {
+    throw invalidRequest(
+      sniffed
+        ? `Field '${param}' inline content type '${sniffed.mime}' does not match declared '${mime}'`
+        : `Field '${param}' inline content does not match declared mime '${mime}'`,
+      param,
+    );
+  }
+  const place = ref.origin.kind === "field" ? ref.origin.name : param;
+  const suffix = ref.index !== undefined ? `-${ref.index}` : "";
+  return {
+    ref,
+    name: name ?? `${place}${suffix}.${sniffed?.ext ?? extFromMime(mime)}`,
+    type: mime,
+    size: bytes.byteLength,
+    address: (workspaceName) => strippedDataUri(mime, workspaceName),
+    store: (workspaceName) => streamRunFile(runId, workspaceName, new Blob([bytes]).stream()),
   };
 }
 

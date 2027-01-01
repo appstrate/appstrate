@@ -4,18 +4,22 @@
  * Unit tests for the pure file-reference collector + inline data: URI parser
  * of a launch. Covers the dispatch logic between
  * single-file and array-of-files fields, the upload:// vs data: kind tagging,
- * the error shapes emitted when the client submits the wrong type, and the
- * RFC 2397 decode rules (base64-only, per-file cap, name parameter).
+ * the error shapes emitted when the client submits the wrong type, the
+ * RFC 2397 decode rules (base64-only, per-file cap, name parameter), and which
+ * refusal a request of several inline files is told.
  */
 
 import { describe, it, expect } from "bun:test";
 import {
   parseDataUri,
   assertDocsWithinCap,
+  resolveRequestFiles,
   MAX_INLINE_FILE_BYTES,
+  type RequestFileRef,
 } from "../../src/services/request-files.ts";
 import { collectFileRefs } from "../../src/services/request-resolution.ts";
 import { ApiError } from "../../src/lib/errors.ts";
+import { withEnv } from "../helpers/env.ts";
 import type { JSONSchemaObject } from "@appstrate/core/form";
 
 const singleFileSchema: JSONSchemaObject = {
@@ -281,5 +285,41 @@ describe("collectFileRefs — schemas without file fields", () => {
 
   it("returns [] for a schema with no properties at all", () => {
     expect(collectFileRefs({ type: "object" } as JSONSchemaObject, {})).toEqual([]);
+  });
+});
+
+describe("resolveRequestFiles — several inline files", () => {
+  const resolve = (fields: Record<string, string>) =>
+    resolveRequestFiles(
+      {
+        orgId: "org_1",
+        spaceId: "spc_1",
+        actor: { type: "user", id: "user_1" },
+        resolveFiles: async () => [],
+      },
+      "run_1",
+      Object.entries(fields).map(([name, uri]): RequestFileRef => ({
+        origin: { kind: "field", name },
+        uri,
+        kind: "data",
+      })),
+      { isReplay: false, continuation: undefined },
+    );
+
+  it("counts them before it decodes any", async () => {
+    const undecodable = "data:text/plain;base64,$";
+    await expect(
+      withEnv({ RUN_MAX_FILES: "1" }, () => resolve({ first: undecodable, second: undecodable })),
+    ).rejects.toMatchObject({ status: 413, code: "file_count_exceeded" });
+  });
+
+  // A GIF is recognised sooner than a text is found to be nothing known.
+  it("tells the first whose content is not of its type", async () => {
+    await expect(
+      resolve({
+        first: `data:application/pdf;base64,${btoa("plain text")}`,
+        second: `data:application/pdf;base64,${btoa("GIF89a")}`,
+      }),
+    ).rejects.toMatchObject({ status: 400, param: "input.first" });
   });
 });

@@ -62,15 +62,9 @@ import { SHA256_HEX_RE } from "../lib/digest.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import {
   normalizeMime,
-  isTextShapedMime,
   sniffedMimeMatchesDeclared,
   shouldEnforceSniffedMime,
 } from "./mime-policy.ts";
-
-// Re-exported so existing importers (request-files, tests) keep a single import
-// site while the policy itself lives in `mime-policy.ts` (the one module shared
-// by uploads AND agent-output ingestion). Do not re-implement here.
-export { normalizeMime, isTextShapedMime, sniffedMimeMatchesDeclared };
 
 /** Bucket holding staged upload objects. Exported for storage reconciliation. */
 export const UPLOAD_BUCKET = "uploads";
