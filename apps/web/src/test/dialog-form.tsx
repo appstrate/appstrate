@@ -80,6 +80,11 @@ export async function dialogForm(
       await form.type(value, field(id));
       await settle();
     },
+    /** As the focus goes out of one of its fields. */
+    blur: async () => {
+      await act(async () => dialog()!.formProps!.onBlur!({} as never));
+      await settle();
+    },
     press: async (label: string) => {
       await form.press(label);
       await settle();

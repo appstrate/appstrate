@@ -261,7 +261,7 @@ describe("« Lancer avec options… »", () => {
     expect(form.sent).toEqual([{ version: "1.0.0", body: { input: { sujet: "Mars" } } }]);
   });
 
-  it("leaves a field emptied under another version, whatever default it gives", async () => {
+  it("gives a field emptied then left the default of the version picked since", async () => {
     const tone = (value: string): JSONSchema7 => ({ type: "string", title: "Ton", default: value });
     const form = await opened(
       {},
@@ -269,10 +269,11 @@ describe("« Lancer avec options… »", () => {
     );
     await form.press("Avancé");
     await form.type("", "root_ton");
+    await form.blur();
     await form.pickVersion("1.0.0");
-    expect(form.field("root_ton")!.value).toBe("");
+    expect(form.field("root_ton")!.value).toBe("Sec");
     await form.submit();
-    expect(form.sent).toEqual([{ version: "1.0.0", body: { input: {} } }]);
+    expect(form.sent).toEqual([{ version: "1.0.0", body: {} }]);
   });
 
   it("sends what was typed with what the version picked adds to it", async () => {

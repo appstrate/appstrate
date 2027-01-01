@@ -146,6 +146,24 @@ describe("« Relancer »", () => {
     ]);
   });
 
+  it("gives an emptied field, once left, the value the agent has for it, not the run's", async () => {
+    const values = { sujet: "Hebdo" };
+    const form = await rerunning(TOLD, () => ({ message: TAKES, values }));
+    await form.press("Avancé");
+    expect(form.field("root_sujet")!.value).toBe("Mars");
+    await form.type("", "root_sujet");
+    await form.submit();
+    await form.blur();
+    expect(form.field("root_sujet")!.value).toBe("Hebdo");
+    await form.submit();
+    const input = { facture: "appfile://file_facture" };
+    // Sent without the field, the input takes the agent's value too.
+    expect(form.sent).toEqual([
+      { ...REPLAY, input },
+      { ...REPLAY, input: { ...input, sujet: "Hebdo" } },
+    ]);
+  });
+
   it("sends the parameters whole once a field lost its file, or was given another", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     await form.press("Retirer mars.pdf");

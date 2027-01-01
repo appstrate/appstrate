@@ -6,6 +6,7 @@ import {
   changedInputValues,
   initialInputValues,
   inputChanges,
+  withoutEmptied,
   type MessageInput,
 } from "../../lib/agent-input";
 import { useThreadDrafts } from "./thread-drafts";
@@ -28,12 +29,6 @@ export function useSettings(input: MessageInput | undefined) {
     if (!byPerson) return setFilled((held) => ({ ...held, ...changed }));
     thread.setState({ settings: changedInputValues(input, start, { ...settings, ...changed }) });
   };
-  /** Gives an emptied field its value back: it is what a launch would use. */
-  const refill = () =>
-    thread.setState((held) => ({
-      settings: Object.fromEntries(
-        Object.entries(held.settings).filter(([, value]) => value !== undefined),
-      ),
-    }));
+  const refill = () => thread.setState((held) => ({ settings: withoutEmptied(held.settings) }));
   return { settings, filled, values, set, refill };
 }

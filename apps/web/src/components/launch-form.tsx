@@ -14,6 +14,7 @@ import {
   inputChanges,
   launchInputValues,
   subsetWrapper,
+  withoutEmptied,
   type launchTakes,
 } from "../lib/agent-input";
 import type { Said } from "../lib/run-launch";
@@ -78,15 +79,15 @@ export function LaunchForm({
   const isPending = useIsLaunching(draftKey);
   const { message, parameters } = takes;
   const { input, files } = parameters;
-  // Held: what the person set (`undefined` once emptied), and what the form made by itself of each
-  // input of the agent: its version and its settings may change meanwhile.
-  const [own, setOwn] = useState<Values>({});
+  // Held: what the person set over what the run was given (`undefined` once emptied), and what the
+  // form made by itself of each input of the agent: its version and its settings may change meanwhile.
+  const [own, setOwn] = useState<Values>(given ?? {});
   const [filled, setFilled] = useState<Record<string, Values>>({});
   const inputKey = JSON.stringify(input);
-  const values = launchInputValues(input, { ...given, ...filled[inputKey], ...own });
+  const values = launchInputValues(input, { ...filled[inputKey], ...own });
   const set = (next: Values, byPerson: boolean) => {
     for (const [key, value] of Object.entries(inputChanges(values, next))) {
-      // What the form makes of a value of the person's stays theirs.
+      // What the form makes of a value of `own` stays with it.
       if (byPerson || key in own) setOwn((held) => ({ ...held, [key]: value }));
       else setFilled((held) => ({ ...held, [inputKey]: { ...held[inputKey], [key]: value } }));
     }
@@ -134,7 +135,7 @@ export function LaunchForm({
       submitLabel={t("input.run")}
       submitDisabled={!composer.sendable}
       // Its fields say what is wrong with them, whichever key or button launches.
-      formProps={{ noValidate: true }}
+      formProps={{ noValidate: true, onBlur: () => setOwn(withoutEmptied) }}
     >
       {head}
       {message ? (

@@ -439,15 +439,24 @@ describe("the parameters of « Lancer »", () => {
     expect(form.reads).not.toContain(AGENT);
   });
 
-  it("stay empty once emptied, though their value in force changes", async () => {
+  it("stay empty once emptied, until they are left: each takes back the value behind it, if any", async () => {
     const form = await pressed(sentTo("compta@acme.test"));
     await form.press("Avancé");
-    await form.type("", "root_destinataire");
+    const fields = ["root_destinataire", "root_sujet", "root_note"];
+    for (const field of fields) {
+      await form.type("x", field);
+      await form.type("", field);
+    }
     await form.change(sentTo("direction@acme.test"));
     await form.settle();
-    expect(form.field("root_destinataire")!.value).toBe("");
+    const shown = () => fields.map((field) => form.field(field)!.value);
+    expect(shown()).toEqual(["", "", ""]);
+    await form.blur();
+    expect(shown()).toEqual(["direction@acme.test", "hebdo", ""]);
+    await form.type("Urgent", "root_note");
+    await form.blur();
     await form.submit();
-    expect(form.sent).toEqual([{ input: {} }]);
+    expect(form.sent).toEqual([{ input: { note: "Urgent" } }]);
   });
 
   it("are sent with what the form fills in by itself, which goes with the value it completes", async () => {

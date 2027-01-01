@@ -114,6 +114,10 @@ export const launchInputValues = (
 ): Record<string, unknown> =>
   initialInputValues(input, input, pickKeys(set, new Set(Object.keys(input.schema.properties))));
 
+/** `set` less its emptied fields, which take back the value behind them: it is what a launch would use. */
+export const withoutEmptied = (set: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(set).filter(([, value]) => value !== undefined));
+
 /** An input field's name for a person. */
 export function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): string {
   return wrapper?.schema?.properties?.[key]?.title || key;
