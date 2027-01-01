@@ -98,7 +98,6 @@ import {
   givenFileIds,
   readChatMessages,
   readRunMessage,
-  readsRunMessage,
   type ReadMessage,
 } from "./run-messages.ts";
 import { countsByPackage, recordRunFinished, unreadRunCondition } from "./run-reads.ts";
@@ -372,8 +371,10 @@ type EnrichedRunRow = {
 // if the mapper produces a field not on the wire DTO (the original bug leaked
 // `sinkSecretEncrypted` via a spread) or the wrong type for one. A new runs
 // column is only exposed if it is added here AND to `RunWireDto` deliberately.
-// What was said to the run depends on its reader: `readRunMessage` gives it.
-function runRowToWireDto(row: RunProjection): Omit<RunWireDto, keyof ReadMessage> {
+// What the run was told and given depends on its reader: `mapEnrichedRun` adds it.
+function runRowToWireDto(
+  row: RunProjection,
+): Omit<RunWireDto, keyof ReadMessage | "input" | "context_files"> {
   return {
     id: row.id,
     packageId: row.packageId,
@@ -384,8 +385,6 @@ function runRowToWireDto(row: RunProjection): Omit<RunWireDto, keyof ReadMessage
     spaceId: row.spaceId,
     scheduleId: row.scheduleId,
     status: row.status,
-    input: row.input,
-    context_files: row.contextFiles,
     client_tools: row.clientTools,
     result: row.result,
     artifacts: row.artifacts ?? null,
@@ -553,10 +552,7 @@ function mapEnrichedRun(
     // INPUT = distinct files the run was given, those of a withheld message
     // left out; OUTPUT = files produced by the run (subquery column above).
     file_counts: {
-      input: givenFileIds({
-        ...r.run,
-        message: readsRunMessage(r.run, actor, readsAgent) ? r.run.message : null,
-      }).length,
+      input: givenFileIds(r.run, actor, readsAgent).length,
       output: Number(r.outputFileCount),
     },
     ...relatives,
@@ -903,7 +899,7 @@ export interface CreateRunParams {
   clientTools?: readonly ClientTool[] | undefined;
   /** What its transcript opens on, before anything its loop records. */
   openingEntries?: readonly TranscriptEntryBody[] | undefined;
-  /** See `RunPipelineParams.answer`. */
+  /** See `LaunchRequest.answer`. */
   answer?: QuestionOutcome | undefined;
   /** See `RunPipelineParams.conversation`. */
   conversation?: ConversationMove | undefined;

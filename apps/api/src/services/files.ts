@@ -104,7 +104,7 @@ import { recordAudit } from "./audit.ts";
 import { previewKind, type PreviewKind } from "@appstrate/core/mime";
 import { signPreviewToken, PREVIEW_TOKEN_TTL_SECONDS } from "./file-preview.ts";
 import { FILE_ID_RE, isFileUri, parseFileUri, fileUri } from "@appstrate/core/file-uri";
-import { givenFileIds, readsRunMessage, sentWithWithheldMessage } from "./state/run-messages.ts";
+import { givenFileIds, sentWithWithheldMessage } from "./state/run-messages.ts";
 
 /**
  * Durable files bucket (distinct from the ephemeral `uploads` bucket).
@@ -1660,8 +1660,7 @@ async function runFilesFilter(
   )!;
   const inputIds = read.flatMap((run) => {
     const readsAgent = run.ephemeral === true || readsAgentContent(permissions.get(run.spaceId)!);
-    const message = readsRunMessage(run, actor, readsAgent) ? run.message : null;
-    return givenFileIds({ ...run, message });
+    return givenFileIds(run, actor, readsAgent);
   });
   const inputs = await resolveFilesAcrossSpaces(orgId, actor, inputIds, access);
   if (inputs.length === 0) return produced;

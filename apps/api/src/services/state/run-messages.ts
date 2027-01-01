@@ -32,7 +32,7 @@ type MessagedRun = Pick<
 >;
 
 /** `readsAgent` holds for every reader of an inline run, whose definition is its caller's. */
-export const readsRunMessage = (
+const readsRunMessage = (
   run: Omit<MessagedRun, "message" | "reportedHistory">,
   actor: Actor | null,
   readsAgent: boolean,
@@ -96,8 +96,18 @@ export const givenFileValues = <Input>({ input, message, contextFiles }: GivenTo
   ...(contextFiles ?? []),
 ];
 
-/** The stored files a run was given. The text of its message and the names of files give none. */
-export const givenFileIds = (given: GivenToRun): string[] => extractFileIds(givenFileValues(given));
+/**
+ * The stored files a run was given, those of a message withheld from `actor` left out. The text of
+ * its message and the names of files give none.
+ */
+export function givenFileIds(
+  run: GivenToRun & Parameters<typeof readsRunMessage>[0],
+  actor: Actor | null,
+  readsAgent: boolean,
+): string[] {
+  const message = readsRunMessage(run, actor, readsAgent) ? run.message : null;
+  return extractFileIds(givenFileValues({ ...run, message }));
+}
 
 /**
  * What the person wrote in those of `rows` that are messages of the chat, by run; none for an answer

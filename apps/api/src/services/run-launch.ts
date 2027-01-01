@@ -182,13 +182,10 @@ export async function launchRun(
   try {
     resolved = await resolveRequest(caller, asked, runId, { agent, settings });
     signal?.throwIfAborted();
-    const consumedFileIds = resolved.consumedFiles?.map((file) => file.id);
-    const givenBackFileIds = resolved.givenBackFiles?.map((file) => file.id);
     if (inline) {
-      assertPromptFilesGiven(agent.prompt, [
-        ...(consumedFileIds ?? []),
-        ...(givenBackFileIds ?? []),
-      ]);
+      const { consumedFiles = [], givenBackFiles = [] } = resolved;
+      const given = [...consumedFiles, ...givenBackFiles].map((file) => file.id);
+      assertPromptFilesGiven(agent.prompt, given);
       const createdBy = actor.type === "user" ? actor.id : null;
       await insertShadowPackage({ orgId, createdBy, agent });
     }
@@ -196,7 +193,6 @@ export async function launchRun(
       ...recorded,
       ...launched,
       ...resolved,
-      files: resolved.uploadedFiles,
       launchedBy,
       clientTools,
       loopLimits,
@@ -205,8 +201,6 @@ export async function launchRun(
       orgId,
       spaceId,
       actor,
-      consumedFileIds,
-      givenBackFileIds,
     });
   } catch (err) {
     await deleteRunWorkspace(runId);
