@@ -38,7 +38,7 @@ export async function copyFileToRun(
 /** One `file.consumed` per file the run was given, `givenBack` telling an earlier turn's. */
 export function filesConsumedEvents(
   runId: string,
-  { consumedFiles = [], givenBackFiles = [] }: RequestFiles,
+  { consumedFiles, givenBackFiles }: RequestFiles,
 ) {
   const event = (file: { id: string; spaceId: string }, givenBack: boolean) => ({
     action: "file.consumed",

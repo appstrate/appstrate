@@ -180,7 +180,7 @@ describe("resolveRequest — streamed file consume", () => {
 
     // Metadata surfaced, no buffer.
     expect(result.uploadedFiles).toHaveLength(1);
-    const file = result.uploadedFiles![0]!;
+    const file = result.uploadedFiles[0]!;
     expect(file).toMatchObject({
       origin: { kind: "field", name: "doc" },
       name: "file.pdf",
@@ -554,7 +554,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
     // workspace and rewritten to a durable appfile:// reference (with a pending
     // materialization the run pipeline commits once the run row exists).
     expect(result.uploadedFiles).toHaveLength(1);
-    expect(result.uploadedFiles![0]).toMatchObject({
+    expect(result.uploadedFiles[0]).toMatchObject({
       origin: { kind: "field", name: "doc" },
       name: "file.pdf",
       size: PDF_BYTES.length,
@@ -598,7 +598,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
       requestedAgent(fileSchema),
     );
     expect(result.uploadedFiles).toHaveLength(1);
-    expect(result.pendingFiles).toBeUndefined(); // appfile:// is not re-materialized
+    expect(result.pendingFiles).toEqual([]); // appfile:// is not re-materialized
     const docStream = await downloadRunFileStream(newRunId, "file.pdf");
     expect(docStream).not.toBeNull();
     expect(new Uint8Array(await new Response(docStream!).arrayBuffer())).toEqual(
@@ -811,7 +811,7 @@ describe("resolveRequest — rerun_from (#634)", () => {
       { type: "object", properties: {} },
     );
     expect(result.input).toEqual({});
-    expect(result.uploadedFiles).toBeUndefined();
+    expect(result.uploadedFiles).toEqual([]);
   });
 
   it("replays an appfile:// input of another space under the caller's grant there", async () => {
@@ -924,7 +924,7 @@ describe("resolveRequest — several files in one request", () => {
 
     // All three files surfaced, all keeping their human display name.
     expect(result.uploadedFiles).toHaveLength(3);
-    expect(result.uploadedFiles!.every((f) => f.name === "report.pdf")).toBe(true);
+    expect(result.uploadedFiles.every((f) => f.name === "report.pdf")).toBe(true);
 
     // The manifest served to the container carries three UNIQUE workspace names,
     // display names preserved — no silent overwrite.
@@ -1024,7 +1024,7 @@ describe("resolveRequest — several files in one request", () => {
     }
 
     const madeOf = (id: string) =>
-      `appfile://${result.pendingFiles!.find(({ uploadId }) => uploadId === id)!.fileId}`;
+      `appfile://${result.pendingFiles.find(({ uploadId }) => uploadId === id)!.fileId}`;
     expect(result.input).toEqual({
       docs: ["data:application/pdf;name=docs-0.pdf;base64,", madeOf("upl_mixed_csv")],
     });
@@ -1052,7 +1052,7 @@ describe("resolveRequest — several files in one request", () => {
       requestedAgent(arrayFileSchema),
     );
 
-    const made = result.pendingFiles!.map(({ fileId }) => `appfile://${fileId}`);
+    const made = result.pendingFiles.map(({ fileId }) => `appfile://${fileId}`);
     expect(new Set(made).size).toBe(2);
     expect(result.input).toEqual({ docs: made });
   });

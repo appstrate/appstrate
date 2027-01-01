@@ -276,6 +276,6 @@ describe("resolveRequest — inline data: URIs", () => {
     expect(docs[0]).toStartWith("appfile://file_");
     expect(docs[1]).toBe("data:application/pdf;name=docs-1.pdf;base64,");
     expect(result.pendingFiles).toHaveLength(1);
-    expect(result.pendingFiles![0]).toMatchObject({ uploadId });
+    expect(result.pendingFiles[0]).toMatchObject({ uploadId });
   });
 });

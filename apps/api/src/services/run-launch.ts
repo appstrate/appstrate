@@ -183,8 +183,7 @@ export async function launchRun(
     resolved = await resolveRequest(caller, asked, runId, { agent, settings });
     signal?.throwIfAborted();
     if (inline) {
-      const { consumedFiles = [], givenBackFiles = [] } = resolved;
-      const given = [...consumedFiles, ...givenBackFiles].map((file) => file.id);
+      const given = [...resolved.consumedFiles, ...resolved.givenBackFiles].map(({ id }) => id);
       assertPromptFilesGiven(agent.prompt, given);
       const createdBy = actor.type === "user" ? actor.id : null;
       await insertShadowPackage({ orgId, createdBy, agent });

@@ -130,8 +130,8 @@ describe("resolveRequest — context files", () => {
     // Announced: the file metadata the prompt builder renders as
     // `./files/<workspaceName>` lines.
     expect(parsed.uploadedFiles).toHaveLength(2);
-    expect(parsed.uploadedFiles!.map((f) => f.name).sort()).toEqual(["report.md", "research.json"]);
-    expect(parsed.uploadedFiles!.map((f) => f.origin)).toEqual([
+    expect(parsed.uploadedFiles.map((f) => f.name).sort()).toEqual(["report.md", "research.json"]);
+    expect(parsed.uploadedFiles.map((f) => f.origin)).toEqual([
       { kind: "context" },
       { kind: "context" },
     ]);
@@ -143,7 +143,7 @@ describe("resolveRequest — context files", () => {
 
     // Chained: every file is registered for a `file_links` row, which
     // `createRun` writes in the same transaction as the run.
-    expect(parsed.consumedFiles!.map((file) => file.id).sort()).toEqual([jsonId, mdId].sort());
+    expect(parsed.consumedFiles.map((file) => file.id).sort()).toEqual([jsonId, mdId].sort());
 
     // Their addresses are recorded apart from the input, which there is none of.
     expect(parsed.contextFiles).toEqual(contextFiles);
@@ -189,21 +189,21 @@ describe("resolveRequest — context files", () => {
     expect(parsed.uploadedFiles).toHaveLength(COUNT);
     // Order is the INPUT order, not completion order — the announced file list
     // and the persisted URI list have to line up index for index.
-    expect(parsed.uploadedFiles!.map((f) => f.name)).toEqual(
+    expect(parsed.uploadedFiles.map((f) => f.name)).toEqual(
       Array.from({ length: COUNT }, (_, i) => `doc-${i}.txt`),
     );
     expect(parsed.contextFiles).toEqual(contextFiles);
 
     // Every file's BYTES sit under its own workspace name — the assertion a
     // mis-paired index would fail even though all the counts still matched.
-    for (const file of parsed.uploadedFiles!) {
+    for (const file of parsed.uploadedFiles) {
       const stream = await downloadRunFileStream(runId, file.workspaceName);
       expect(stream).not.toBeNull();
       const expected = `content-${file.name.slice("doc-".length, -".txt".length)}`;
       expect(await new Response(stream!).text()).toBe(expected);
     }
 
-    expect(parsed.consumedFiles!.map((file) => file.id).sort()).toEqual([...ids].sort());
+    expect(parsed.consumedFiles.map((file) => file.id).sort()).toEqual([...ids].sort());
   });
 
   it("refuses a file from another space (container ACL preserved)", async () => {
@@ -287,7 +287,7 @@ describe("resolveRequest — context files", () => {
       { RUN_MAX_FILES: "3", WORKSPACE_MAX_FILES_BYTES: "30" },
       () => resolve(`run_${crypto.randomUUID()}`),
     );
-    expect(uploadedFiles!.map(({ name, origin }) => [name, origin])).toEqual([
+    expect(uploadedFiles.map(({ name, origin }) => [name, origin])).toEqual([
       ["field.txt", { kind: "field", name: "ledger" }],
       ["message.txt", { kind: "message" }],
       ["context.txt", { kind: "context" }],

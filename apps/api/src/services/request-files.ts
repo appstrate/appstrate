@@ -99,18 +99,18 @@ export function paramOf(origin: FileOrigin): string {
   }
 }
 
-/** The files of a launch, for its record and its task. A list with nothing in it is absent. */
+/** The files of a launch, for its record and its task. */
 export interface RequestFiles {
   /** The files placed for the run: those its request names, then those it is given back. */
-  uploadedFiles?: FileReference[];
+  uploadedFiles: FileReference[];
   /** The uploads to store as files once the run's row exists, under the ids already recorded. */
-  pendingFiles?: PendingUploadMaterialization[];
+  pendingFiles: PendingUploadMaterialization[];
   /** The stored files the request names, once each, in their own spaces. */
-  consumedFiles?: { id: string; spaceId: string }[];
+  consumedFiles: { id: string; spaceId: string }[];
   /** The files of earlier turns it is given back, once each: linked to it, but no input of it. */
-  givenBackFiles?: { id: string; spaceId: string }[];
+  givenBackFiles: { id: string; spaceId: string }[];
   /** The files of earlier turns it goes without. */
-  leftOutFiles?: LeftOutFile[];
+  leftOutFiles: LeftOutFile[];
 }
 
 /** Decoded: 5.3 MiB of base64 in a JSON body of 10 MiB by default (`API_BODY_LIMIT_BYTES`). */
@@ -228,15 +228,13 @@ export async function resolveRequestFiles(
   }
   return {
     recorded: named.recorded,
-    uploadedFiles: unlessEmpty(placed),
-    pendingFiles: unlessEmpty(named.pending),
-    consumedFiles: unlessEmpty(named.consumed),
-    givenBackFiles: unlessEmpty(givenBack?.sources),
-    leftOutFiles: unlessEmpty(givenBack?.leftOut),
+    uploadedFiles: placed,
+    pendingFiles: named.pending,
+    consumedFiles: named.consumed,
+    givenBackFiles: givenBack?.sources ?? [],
+    leftOutFiles: givenBack?.leftOut ?? [],
   };
 }
-
-const unlessEmpty = <T>(list: T[] | undefined) => (list?.length ? list : undefined);
 
 /** A file a request names, and what the rest of the launch needs of it, however it is named. */
 interface NamedFile {

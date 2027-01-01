@@ -364,7 +364,7 @@ export async function buildRunContext(params: {
     timeout: (agent.manifest.timeout as number | undefined) ?? DEFAULT_RUN_TIMEOUT_SECONDS,
     resources,
     files,
-    ...(params.leftOutFiles ? { leftOutFiles: params.leftOutFiles } : {}),
+    leftOutFiles: params.leftOutFiles,
     ...(integrationSpawns.length > 0 ? { integrations: integrationSpawns } : {}),
     ...(droppedIntegrations.length > 0 ? { droppedIntegrations } : {}),
     ...(params.servedWithoutConnection?.length
