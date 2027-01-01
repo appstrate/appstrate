@@ -15,13 +15,14 @@ import type { useSendMessage } from "../../hooks/use-mutations";
 import {
   fieldTitle,
   filePlaces,
+  fileValues,
   messageInputValues,
   takenSettings,
   type MessageParameters,
   type MessageTakes,
 } from "../../lib/agent-input";
 import { errorMessage } from "../../lib/mutation-error";
-import { launchFromMessage } from "../../lib/run-launch";
+import { launchContent } from "../../lib/run-launch";
 import { InputFields, LockedFields } from "../agent-input-form";
 import { RunLaunchRecovery } from "../run-launch-recovery";
 import { useSettings } from "./message-fields";
@@ -94,7 +95,12 @@ export function MessageForm({
       : undefined,
     sending: isPending,
     send: (message, fields) =>
-      send(launchFromMessage(parameters ?? null, message, { ...given, fields })),
+      send(
+        launchContent(message, {
+          ...(parameters && messageInputValues(parameters, given)),
+          ...(parameters && fileValues(parameters.input, fields)),
+        }),
+      ),
   });
   const { moved, attach } = composer;
   useEffect(() => {

@@ -14,7 +14,7 @@ import { usePackageDetail } from "../../hooks/use-packages";
 import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useRun } from "../../hooks/use-runs";
-import { launchInput, messageParameters, type MessageTakes } from "../../lib/agent-input";
+import { launchTakes, type MessageTakes } from "../../lib/agent-input";
 import { isAtRest, isTalkedTo } from "../../lib/exchange-message";
 import { answeredUnseen } from "../../lib/run-answer";
 import { pendingQuestion } from "../../lib/pending-question";
@@ -68,13 +68,11 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
     version: last.version_ref,
     enabled: !!read?.can_message,
   });
-  const input = agent.data && launchInput(agent.data.input);
-  const declared = agent.data?.message ?? null;
   const answers = !!read && pendingQuestion(read, viewerId) === "answer";
-  const takes = useMemo<MessageTakes | undefined>(
-    () => input && { message: declared, parameters: answers ? null : messageParameters(input) },
-    [input, declared, answers],
-  );
+  const takes = useMemo<MessageTakes | undefined>(() => {
+    const all = agent.data && launchTakes(agent.data, true);
+    return all && answers ? { ...all, parameters: null } : all;
+  }, [agent.data, answers]);
   const sender = useSendMessage({ ...last, after: last.id }, { onSent: useEndMessage() });
   const drawn = useIsWritten() || (mayLaunch && may);
   const [opening] = useState(drawn);
@@ -125,7 +123,7 @@ export function MessageBox({ thread, agentName }: { thread: Thread; agentName: s
         autoFocus={inChat && (opening && launched === null ? true : "if-free")}
       />
       {/* Not `error`, which is empty while a run's event has the agent read again. */}
-      {!input && agent.errorUpdateCount > 0 && (
+      {!agent.data && agent.errorUpdateCount > 0 && (
         <RetryAlert
           className="mt-2"
           message={t("run.message.fieldsUnread")}

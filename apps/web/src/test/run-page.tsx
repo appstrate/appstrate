@@ -198,6 +198,8 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
     streams.length = 0;
     globalThis.fetch = (async (input: string | Request) => {
       const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
+      // The storage takes every file.
+      if (url.hostname === "storage.test") return new Response();
       const { pathname, searchParams } = url;
       if (pathname.endsWith("/realtime/transcript")) {
         streams.push(searchParams.get("runId")!);

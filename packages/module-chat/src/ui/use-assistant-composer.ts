@@ -3,7 +3,6 @@
 import { useSyncExternalStore } from "react";
 import type { CompleteAttachment } from "@assistant-ui/react";
 import { isWritten, type Draft } from "@appstrate/ui/composer/drafts";
-import type { FilePlace } from "@appstrate/ui/composer/files";
 import { useComposer, type Composer } from "@appstrate/ui/composer/use-composer";
 import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
@@ -15,9 +14,6 @@ const ATTACH_UNAVAILABLE_KEY: Record<AttachUnavailable, string> = {
   error: "composer.attachError",
   preview: "composer.attachPreview",
 };
-
-/** The message itself: the assistant has no fields. */
-const PLACES: readonly FilePlace[] = [{ id: null, limits: { multiple: true } }];
 
 /** What a thread appends for a message. */
 const appendOf = ({ text, files }: { text: string; files: readonly StoredFile[] }) => ({
@@ -67,7 +63,10 @@ export function useAssistantComposer({
     drafts,
     draftKey,
     recipient: "assistant",
-    places: canWrite ? PLACES : [],
+    // The message itself: the assistant has no fields.
+    places: canWrite
+      ? [{ id: null, limits: { multiple: true }, description: t("composer.attachHint") }]
+      : [],
     space:
       "spaceId" in attachTarget
         ? { id: attachTarget.spaceId, name: t("settings:spaces.personal.title") }

@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RUN_OWN_TOOLS` of `@appstrate/core/integration` is exported: the names of the tools of a run itself (#2839).
 - A `tool_call_response` part of `@appstrate/core/transcript` takes `name`, its tool's: set on the result of a client tool, whose call is in the transcript of the run before (#2839).
 - A `tool_call` part of `@appstrate/core/transcript` takes `client: true`: the tool is the calling application's. Of a run that succeeded, such a call with no response was handed over to it (#2839).
-- `@appstrate/core/form` exports `fileFieldLimits`: what a file field takes, as it declares it (`FileFieldLimits`: `multiple`, `accept`, `maxSize`, `maxFiles`).
+- `@appstrate/core/form` exports `fileFieldLimits`: what a file field takes, as it declares it (`FileFieldLimits`: `multiple`, `accept`, `maxSize`, `minFiles`, `maxFiles`).
 - `MODEL_API_SHAPES` and `ModelApiShape` (`@appstrate/core/sidecar-types`) gain `google-generative-ai`, Gemini's wire: its URL names the model, its body does not. A `Record` keyed on the shapes needs the new key.
 - `AuthResolution` (`@appstrate/core/module`) gains the optional `expiresAt`: when the credential an auth strategy verified stops authenticating on its own. The answer a run holds open ends then.
 - `@appstrate/core/retry-after` exports `retryAfterSeconds`: a `Retry-After` header, delay-seconds or HTTP-date, in whole seconds, at most a day or the `maxSeconds` its caller gives.

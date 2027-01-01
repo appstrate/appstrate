@@ -12,7 +12,7 @@ import {
   type installComposerDocument,
 } from "../../../../packages/ui/test/composer-document.ts";
 import { FormModal } from "../components/form-modal.tsx";
-import { attachWith, PLUS } from "./attach-files.ts";
+import { attachWith } from "./attach-files.ts";
 import { nameOf, type inAcme, type mountNode } from "./mount-node.tsx";
 
 /**
@@ -43,6 +43,9 @@ export async function dialogForm(
     form
       .elements()
       .find((node) => node.tagName === "TEXTAREA" && nameOf(node).startsWith("Message à "));
+  /** The box holds them, in the field called `title`, once the form settles. */
+  const attachTo = (title: string, ...files: File[]) =>
+    attachWith(composer!)(form, title, ...files);
   return {
     ...form,
     settle,
@@ -58,8 +61,9 @@ export async function dialogForm(
       await form.type(text, message());
       await settle();
     },
-    /** The files are in the message once the form settles. */
-    attach: (...files: File[]) => attachWith(composer!)(form, PLUS, ...files),
+    attachTo,
+    /** In the message itself. */
+    attach: (...files: File[]) => attachTo("Joindre au message", ...files),
     /** Enter in its message, a modifier held or not. */
     enter: async (modifiers: object = {}) => {
       await fire(message()!, "onKeyDown", { key: "Enter", ...modifiers });
@@ -80,7 +84,7 @@ export async function dialogForm(
       await form.press(label);
       await settle();
     },
-    /** The field holds them once the form settles. */
+    /** By the control of the field itself, which holds them once the form settles. */
     pick: async (id: string, ...files: File[]) => {
       await fire(field(id)!, "onClick");
       await composer!.choose(...files);

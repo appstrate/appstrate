@@ -25,6 +25,8 @@ export interface ComposerGiven extends Words {
   space: { id: string; name: string } | { unavailable: string };
   /** What is enough to leave: a word or any file, a word or an attachment, or nothing. */
   needs?: "something" | "message" | "nothing";
+  /** Why, in a sentence, said in place of its name among what is missing. */
+  needed?: string;
   /** Why nothing leaves now, unsaid when `true`: what is written stays, and can be emptied. */
   blocked?: ReactNode;
   parameters?: {
@@ -76,36 +78,42 @@ const REFUSED: ReadonlySet<FileMark["kind"]> = new Set(["type", "size", "untaken
 const spaceOf = ({ space }: Pick<ComposerGiven, "space">) => ("id" in space ? space.id : undefined);
 
 function weigh(given: ComposerGiven, draft: Draft) {
-  const { recipient, places, needs = "something", parameters, blocked, sending, t } = given;
+  const { recipient, places, needs = "something", needed, parameters, blocked, sending, t } = given;
   const files = judgeFiles(draft.files, places, { recipient, spaceId: spaceOf(given) });
   const marks = files.flatMap(({ mark }) => mark ?? []);
   const writes =
     needs === "nothing" ||
     draft.text.trim() !== "" ||
     files.some(({ to }) => needs === "something" || to === null);
+  const prepared = files.length > 0 || parameters?.changed;
   const missing = [
     // Not named while nothing is prepared.
-    ...(!writes && (files.length > 0 || parameters?.changed) ? [t("composer.message")] : []),
+    ...(!writes && !needed && prepared ? [t("composer.message")] : []),
     ...(parameters?.missing ?? []),
-    ...(places ?? []).flatMap((place) =>
-      place.id !== null && place.required && !files.some(({ to }) => to === place.id)
-        ? [place.label]
-        : [],
-    ),
+    ...(places ?? []).flatMap((place) => {
+      if (place.id === null) return [];
+      const { label, required, limits } = place;
+      const held = files.filter(({ to }) => to === place.id).length;
+      if (held === 0 ? !required : held >= (limits.minFiles ?? 1)) return [];
+      return limits.minFiles
+        ? t("composer.atLeast", { field: label, count: limits.minFiles })
+        : label;
+    }),
   ];
+  const lacks = [
+    !writes && needed,
+    missing.length > 0 && t("composer.missing", { fields: missing.join(", ") }),
+  ]
+    .filter(Boolean)
+    .join(" ");
   const sendable =
-    places !== undefined &&
-    !sending &&
-    !blocked &&
-    writes &&
-    missing.length === 0 &&
-    marks.length === 0;
-  return { files, marks, missing, sendable };
+    places !== undefined && !sending && !blocked && writes && !lacks && marks.length === 0;
+  return { files, marks, lacks, sendable };
 }
 
 function askedOf(
   marks: readonly FileMark[],
-  missing: readonly string[],
+  lacks: string,
   { space, t }: ComposerGiven,
 ): string | undefined {
   const count = (...kinds: FileMark["kind"][]) =>
@@ -121,7 +129,7 @@ function askedOf(
       : space.unavailable;
   const failed = count("failed");
   if (failed > 0) return t("composer.files.retry", { count: failed });
-  if (missing.length > 0) return t("composer.missing", { fields: missing.join(", ") });
+  if (lacks) return lacks;
   // Last: it ends by itself.
   const uploading = count("uploading");
   return uploading > 0 ? t("composer.files.wait", { count: uploading }) : undefined;
@@ -132,7 +140,7 @@ export function useComposer(given: ComposerGiven): Composer {
   const spaceId = spaceOf(given);
   const now = () => drafts.get(draftKey);
   const draft = useSyncExternalStore(drafts.subscribe, now, now);
-  const { files, marks, missing, sendable } = weigh(given, draft);
+  const { files, marks, lacks, sendable } = weigh(given, draft);
 
   /** Sends what is written now, unless something keeps it. */
   const submit = () => {
@@ -199,6 +207,6 @@ export function useComposer(given: ComposerGiven): Composer {
     sendable,
     sending: !!given.sending,
     moved: given.after !== undefined && isWritten(draft) && draft.after !== given.after,
-    says: (given.blocked !== true && given.blocked) || askedOf(marks, missing, given) || null,
+    says: (given.blocked !== true && given.blocked) || askedOf(marks, lacks, given) || null,
   };
 }

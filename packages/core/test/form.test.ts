@@ -223,6 +223,7 @@ describe("mapAfpsToRjsf", () => {
           photos: {
             type: "array",
             items: { type: "string", format: "uri", contentMediaType: "image/*" },
+            minItems: 2,
             maxItems: 3,
           },
         },
@@ -241,7 +242,7 @@ describe("mapAfpsToRjsf", () => {
     });
     expect(uiSchema.photos).toMatchObject({
       "ui:widget": "file",
-      "ui:options": { multiple: true, accept: "image/*", maxFiles: 3 },
+      "ui:options": { multiple: true, accept: "image/*", minFiles: 2, maxFiles: 3 },
     });
   });
 

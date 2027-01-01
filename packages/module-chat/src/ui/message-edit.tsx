@@ -8,7 +8,6 @@
 
 import { useAui } from "@assistant-ui/react";
 import { Button } from "@appstrate/ui/components/button";
-import { AttachButton } from "@appstrate/ui/composer/attach-button";
 import { AssistantComposer } from "./assistant-composer.tsx";
 import type { PendingTurn } from "./chat-thread.ts";
 import { useConversationPath } from "./conversation-path.ts";
@@ -57,7 +56,6 @@ export function MessageEdit({
         label={t("version.editField")}
         // The person just asked for this field, on a phone too.
         autofocus
-        attach={<AttachButton composer={composer} hint={t("composer.attachHint")} />}
         actions={
           <Button
             type="button"

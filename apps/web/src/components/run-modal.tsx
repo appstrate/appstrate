@@ -3,16 +3,16 @@
 import { Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { asRecord } from "@appstrate/core/safe-json";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { LaunchForm } from "./launch-form";
-import { formInput, initialInputValues, launchInput } from "../lib/agent-input";
+import { changedInputValues, initialInputValues, launchTakes } from "../lib/agent-input";
 import {
   changedFromRun,
+  launchContent,
   launchDraftKey,
-  launchFromForm,
   rerunDraftKey,
   type LaunchContent,
 } from "../lib/run-launch";
-import { useFiles } from "../hooks/use-files";
 import { useModels, useAgentModel } from "../hooks/use-models";
 import { useModelConfigs } from "../hooks/use-model-configs";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
@@ -32,6 +32,8 @@ interface RunModalProps {
    * caller drafted from it (`rerunDraftKey`), and answers what changed of both.
    */
   replayed?: EnrichedRun;
+  /** The files it was given. */
+  stored?: StoredFile[];
   onSubmit: (content: LaunchContent) => void;
 }
 
@@ -51,25 +53,21 @@ function RunModalForm({
   agent,
   spaceId,
   replayed,
+  stored,
   onSubmit,
 }: Omit<RunModalProps, "open">) {
   const { t } = useTranslation(["agents"]);
-  // The agent's input carries both halves: the AFPS wrapper and the stored values (the
-  // space's, else the organization's) + the space's locks.
-  const input = launchInput(agent.input);
   // Launched again, a run continues the one it continued.
   const continuesRun = !!replayed?.previous_response_id;
-  const asked = useMemo(() => formInput(input, continuesRun), [input, continuesRun]);
+  const takes = useMemo(() => launchTakes(agent, continuesRun), [agent, continuesRun]);
+  // It carries both halves: the AFPS wrapper and the stored values (the space's, else the
+  // organization's) + the space's locks.
+  const { input, files } = takes.parameters;
   const name = agent.display_name ?? agent.id;
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     initialInputValues(input, input, asRecord(replayed?.input)),
   );
   const [edited, setEdited] = useState(false);
-  const { data: files } = useFiles({
-    runId: replayed?.id,
-    limit: 100,
-    enabled: !!replayed && replayed.file_counts.input > 0,
-  });
 
   return (
     <LaunchForm
@@ -79,27 +77,24 @@ function RunModalForm({
       packageId={agent.id}
       spaceId={spaceId}
       draftKey={replayed ? rerunDraftKey(replayed.id) : launchDraftKey(agent.id, spaceId)}
-      takes={agent.message}
+      takes={takes}
       // Without another, the run launched again gives its own.
       kept={
-        !!replayed?.message &&
-        t(agent.message ? "run.message.rerunKeeps" : "run.message.rerunNotTaken")
+        replayed?.message
+          ? t(agent.message ? "run.message.rerunKeeps" : "run.message.rerunNotTaken")
+          : undefined
       }
-      parameters={{
-        wrapper: asked,
-        settings: input,
-        value: values,
-        onChange: (next, byPerson) => {
-          setValues(next);
-          if (byPerson) setEdited(true);
-        },
-        stored: files?.data.map(({ uri, name, mime, size }) => ({ uri, name, type: mime, size })),
+      value={values}
+      onChange={(next, byPerson) => {
+        setValues(next);
+        if (byPerson) setEdited(true);
       }}
-      onLaunch={(message) =>
+      stored={stored}
+      onLaunch={(said, given) =>
         onSubmit(
           replayed
-            ? changedFromRun(replayed, { message, ...(edited ? { values } : {}) })
-            : launchFromForm({ wrapper: input, settings: input }, { message, values }),
+            ? changedFromRun(replayed, said, { values: given, edited, files })
+            : launchContent(said, changedInputValues(input, input, given)),
         )
       }
       head={<ResolvedModelHint packageId={agent.id} />}

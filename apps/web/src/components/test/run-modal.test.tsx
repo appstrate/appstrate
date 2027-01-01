@@ -23,7 +23,7 @@ installSpaStorage({
 const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { placesOf, PLUS } = await import("../../test/attach-files.ts");
+const { placesOf, PLUS, toldOf } = await import("../../test/attach-files.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { memberSpaceClient, testSpace } = await import("../../test/space-context.ts");
@@ -159,7 +159,6 @@ describe("« Lancer » of an agent that takes a message", () => {
       await form.enter();
       await form.submit();
       expect(form.isPending()).toBe(false);
-      expect(form.field("root_facture")!.getAttribute("aria-disabled")).not.toBe("true");
       await form.publish(version);
       uploaded();
       await form.settle();
@@ -170,36 +169,73 @@ describe("« Lancer » of an agent that takes a message", () => {
     },
   );
 
-  it("keeps its parameters under it, sent apart once they change, whatever they are called", async () => {
+  it("takes the files of its fields in the box, each by its name, its other parameters under it", async () => {
+    const pieces: JSONSchema7 = { type: "array", items: INVOICE, title: "Pièces", minItems: 2 };
+    const facture = { ...INVOICE, description: "Celle du mois" };
     const form = await pressed({
       message: { required: false, attachments: true },
-      input: input({ sujet: TOPIC, message: LETTER, facture: INVOICE }, ["facture"]),
+      input: input({ sujet: TOPIC, message: LETTER, facture, pieces }, ["facture"]),
     });
-    expect(placesOf(form)).toEqual([]);
+    expect(placesOf(form)).toEqual(["Joindre au message", "Facture", "Pièces"]);
+    expect(toldOf(form, "Joindre au message")).toBeUndefined();
+    expect(toldOf(form, "Facture")).toBe("Celle du mois · Formats acceptés : .pdf");
+    expect(!!form.field("root_facture")).toBe(false);
+    expect(form.text()).toContain("À remplir : Facture.");
     await form.write("Et là ?");
     // A file of the message is not the one a field requires.
     await form.attach(file("note.pdf"));
     await form.settle();
+    expect(form.text()).toContain("À remplir : Facture.");
+    expect(form.launches()).toBe(false);
     await form.submit();
     await form.enter();
-    expect(form.sent).toEqual([]);
-    let uploaded = () => {};
-    form.held["mars.pdf"] = new Promise<void>((land) => (uploaded = land));
-    await form.pick("root_facture", file("mars.pdf"));
+    await form.attachTo("Facture", file("mars.pdf"));
+    await form.attachTo("Pièces", file("avril.pdf"));
     await form.settle();
+    expect(form.text()).toContain("À remplir : Pièces (2 fichiers minimum).");
     expect(form.launches()).toBe(false);
-    uploaded();
+    await form.attachTo("Pièces", file("mai.pdf"));
     await form.settle();
+    expect(form.sent).toEqual([]);
     await form.press("Avancé");
     await form.type("Cher client", "root_message");
     await form.submit();
     expect(form.sent).toEqual([
       {
         message: { text: "Et là ?", files: ["upload://note.pdf"] },
-        input: { facture: "upload://mars.pdf", message: "Cher client" },
+        input: {
+          facture: "upload://mars.pdf",
+          pieces: ["upload://avril.pdf", "upload://mai.pdf"],
+          message: "Cher client",
+        },
       },
     ]);
   });
+
+  it.each([
+    ["shown to its reader", { facture: "appfile://file_1" }],
+    ["not shown to them", {}],
+  ])(
+    "says that the settings give a field its file, %s, which stands until another is given",
+    async (_, values) => {
+      const form = await pressed({
+        message: { required: false, attachments: true },
+        input: {
+          ...input({ facture: INVOICE }, ["facture"]),
+          in_force: { values, sources: { facture: "space" } },
+        },
+      });
+      const told = "Formats acceptés : .pdf · Déjà fourni par les réglages de l’agent";
+      expect(toldOf(form, "Facture")).toBe(told);
+      expect([form.files(), form.launches()]).toEqual([[], true]);
+      await form.submit();
+      const again = await form.reopen();
+      await again.attachTo("Facture", file("mars.pdf"));
+      await again.settle();
+      await again.submit();
+      expect(form.sent).toEqual([{}, { input: { facture: "upload://mars.pdf" } }]);
+    },
+  );
 
   it("keeps the text, the files and the parameters of a launch that is refused", async () => {
     const form = await pressed(
@@ -212,8 +248,7 @@ describe("« Lancer » of an agent that takes a message", () => {
     );
     await form.write("Un long message");
     await form.attach(file("note.pdf"));
-    await form.settle();
-    await form.pick("root_facture", file("mars.pdf"));
+    await form.attachTo("Facture", file("mars.pdf"));
     await form.settle();
     await form.submit();
     expect(form.sent).toHaveLength(1);
@@ -237,6 +272,19 @@ describe("« Lancer » of an agent that takes a message", () => {
     expect(form.sent).toEqual([{ message: { text: "Trie", files: ["upload://note.pdf"] } }]);
     expect(again.isOpen()).toBe(false);
     expect(drafts.get(DRAFT)).toMatchObject({ text: "", files: [] });
+  });
+
+  it("is over with its launch too when the box held the file of a field alone", async () => {
+    const form = await pressed({
+      message: { required: false, attachments: false },
+      input: input({ facture: INVOICE }),
+    });
+    await form.attachTo("Facture", file("mars.pdf"));
+    await form.settle();
+    expect(form.files()).toEqual(["Retirer mars.pdf"]);
+    await form.submit();
+    expect(form.sent).toEqual([{ input: { facture: "upload://mars.pdf" } }]);
+    expect((await form.reopen()).files()).toEqual([]);
   });
 });
 

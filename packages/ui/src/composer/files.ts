@@ -5,14 +5,26 @@
  * and from its space, never stored: for another recipient the same draft is judged again.
  */
 
+import { isUploadUri } from "@appstrate/core/file-uri";
 import type { FileFieldLimits } from "@appstrate/core/form";
 import { judgeOf, type FileRefusal } from "../files/refusals.ts";
 import type { DraftFile, PlaceId } from "./drafts.ts";
 
 /** What takes files: the message itself, or a field by the name its person reads. */
-export type FilePlace =
-  | { id: null; limits: FileFieldLimits }
-  | { id: string; label: string; limits: FileFieldLimits; required?: boolean };
+export type FilePlace = {
+  limits: FileFieldLimits;
+  /** What its person is told of it, under its name. */
+  description?: string;
+} & (
+  | { id: null }
+  | {
+      id: string;
+      label: string;
+      required?: boolean;
+      /** The settings of the recipient give it a file, which one given here replaces. */
+      inSettings?: boolean;
+    }
+);
 
 /** Why a file keeps the message from leaving. */
 export type FileMark =
@@ -43,9 +55,7 @@ function verdictIn(spaceId: string | undefined, { source, in: stays }: DraftFile
   const stay = spaceId === undefined ? undefined : stays[spaceId];
   if (!stay) return { mark: { kind: "elsewhere" } };
   if (stay === "going") return { mark: { kind: "uploading" } };
-  return "uri" in stay
-    ? { mark: null, uri: stay.uri }
-    : { mark: { kind: "failed", code: stay.refused } };
+  return "uri" in stay ? { mark: null, uri: stay.uri } : { mark: stay.refusal };
 }
 
 /** `places` absent: not read yet. `spaceId` absent: there is none to upload in. */
@@ -57,14 +67,17 @@ export function judgeFiles(
   const judges = new Map(places?.map(({ id, limits }) => [id, judgeOf(limits)]));
   return files.map((file) => {
     if (!places) return { ...file, mark: { kind: "unread" } };
-    const place =
-      places.find(({ id }) => placeFor(recipient, id) === file.place) ??
-      places.find(({ id }) => id === null);
+    const { source } = file;
+    const own = places.find(({ id }) => placeFor(recipient, id) === file.place);
+    const place = own ?? places.find(({ id }) => id === null);
     if (!place) {
       const kind = places.some((each) => takesFile(each, file)) ? "unplaced" : "untaken";
       return { ...file, mark: { kind } };
     }
-    const refusal = judges.get(place.id)!(file.source);
+    // What a run was given is not judged again where it had it: it can run again as it was. An
+    // upload is: its draft can change recipient.
+    const kept = own !== undefined && "uri" in source && !isUploadUri(source.uri);
+    const refusal = judges.get(place.id)!(source, kept);
     return { ...file, to: place.id, ...(refusal ? { mark: refusal } : verdictIn(spaceId, file)) };
   });
 }

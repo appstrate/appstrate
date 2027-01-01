@@ -2,10 +2,15 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { asRecord } from "@appstrate/core/safe-json";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { isWritten } from "@appstrate/ui/composer/drafts";
+import { placeFor } from "@appstrate/ui/composer/files";
+import { addressesIn, unknownAt } from "@appstrate/ui/files/uploads";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
+import { $api } from "../../api/client";
 import { useCancelRun, useRunLauncher } from "../../hooks/use-mutations";
+import { useSpaceReadScope } from "../../hooks/use-org-scope";
 import { packageDetailQueryOptions } from "../../hooks/use-packages";
 import { usePermissions, useWritesInChat } from "../../hooks/use-permissions";
 import { useReplyToRun } from "../../hooks/use-reply-to-run";
@@ -13,6 +18,7 @@ import { useRerun } from "../../hooks/use-rerun";
 import { useCanReach } from "../../hooks/use-can-reach";
 import { useChatPath, useCurrentOrgId, useStudioPath } from "../../hooks/use-scope";
 import { chatStartRest, type SpaceId } from "../../lib/addresses";
+import { launchTakes } from "../../lib/agent-input";
 import { mayDiscuss } from "../../lib/run-exchange";
 import { gaveAnswer, rerunDraftKey, saidAgain } from "../../lib/run-launch";
 import { replayVersion } from "../../lib/version-selector";
@@ -43,17 +49,36 @@ export function RunActions({
   const { can } = usePermissions();
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
-  // The form asks what the version it launches takes, which is not always the one the page shows.
+  const files = useSpaceReadScope("files:read", run.spaceId);
   const review = useMutation({
-    mutationFn: () =>
-      qc.fetchQuery(
-        packageDetailQueryOptions(
-          "agent",
-          { orgId, spaceId: run.spaceId },
-          packageId,
-          replayVersion(run.version_ref, agent?.home_writable),
+    mutationFn: async () => {
+      const [launched, given] = await Promise.all([
+        // The form asks what the version it launches takes, which is not always the one the page shows.
+        qc.fetchQuery(
+          packageDetailQueryOptions(
+            "agent",
+            { orgId, spaceId: run.spaceId },
+            packageId,
+            replayVersion(run.version_ref, agent?.home_writable),
+          ),
         ),
-      ),
+        // Only for what they are called: the form opens without.
+        files.enabled && run.file_counts.input > 0
+          ? qc
+              .fetchQuery({
+                ...$api.queryOptions("get", "/api/files", {
+                  params: { query: { runId: run.id, limit: 100 }, header: files.header },
+                }),
+                retry: false,
+              })
+              .catch(() => undefined)
+          : undefined,
+      ]);
+      return {
+        agent: launched,
+        stored: given?.data.map(({ uri, name, mime, size }) => ({ uri, name, type: mime, size })),
+      };
+    },
   });
   const launcher = useRunLauncher(packageId, review.reset);
   const { mayRerun, refusal: rerunRefusal, rerun } = useRerun(run, agent, launcher);
@@ -83,8 +108,17 @@ export function RunActions({
   const draftKey = rerunDraftKey(run.id);
   const openForm = () =>
     review.mutate(undefined, {
-      onSuccess: () => {
-        if (!isWritten(drafts.get(draftKey))) drafts.put(draftKey, saidAgain(run));
+      onSuccess: ({ agent, stored }) => {
+        const { message, parameters } = launchTakes(agent, !!run.previous_response_id);
+        if (!message || isWritten(drafts.get(draftKey))) return;
+        drafts.put(draftKey, saidAgain(run));
+        const given = asRecord(run.input);
+        for (const key of parameters.files) {
+          const files = addressesIn(given[key]).map(
+            (uri) => stored?.find((file) => file.uri === uri) ?? unknownAt(uri),
+          );
+          drafts.put(draftKey, { text: "", files, place: placeFor(packageId, key) });
+        }
       },
     });
 
@@ -114,9 +148,10 @@ export function RunActions({
         <RunModal
           open={reviewsInput && canRerun && !rerunRefusal}
           onClose={review.reset}
-          agent={review.data}
+          agent={review.data.agent}
           spaceId={run.spaceId}
           replayed={run}
+          stored={review.data.stored}
           onSubmit={rerun}
         />
       )}

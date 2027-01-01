@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AgentDetail } from "@appstrate/shared-types";
 import { Card } from "@appstrate/ui/components/card";
 import { useTranslation } from "react-i18next";
 import { Label } from "@appstrate/ui/components/label";
@@ -8,23 +9,8 @@ import { PackageVersionSelect } from "./package-version-select";
 const INHERIT = "__inherit__";
 const DRAFT = "draft";
 
-interface SkillDep {
-  id: string;
-  version?: string;
-  name?: string;
-  /**
-   * `home_writable` of THIS dependency: whether the caller may write the skill
-   * in its home space. The draft is the skill author's working copy, so the
-   * server refuses `dependency_overrides: { "<skill>": "draft" }` to anyone
-   * else (`403 draft_not_writable`) — per dependency, not per agent. Absent
-   * while the detail is in flight, which reads as "no".
-   */
-  homeWritable?: boolean;
-}
-
 interface DependencyOverridesSectionProps {
-  /** Agent's declared skill dependencies (`agent.dependencies.skills`). */
-  skills: SkillDep[];
+  skills: NonNullable<AgentDetail["dependencies"]["skills"]>;
   /** Controlled value — flat `{ "@scope/skill": "draft" | "<version>" }`. */
   value: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
@@ -77,7 +63,7 @@ function DependencyOverrideRow({
   value,
   onChange,
 }: {
-  skill: SkillDep;
+  skill: DependencyOverridesSectionProps["skills"][number];
   /** Current selection: INHERIT, "draft", or an exact published version. */
   value: string;
   onChange: (next: string) => void;
@@ -104,7 +90,7 @@ function DependencyOverrideRow({
           // mistaken for a reproducible one. Authority is read per SKILL:
           // authoring the agent says nothing about who owns its dependencies,
           // and the server gates each one on its own.
-          ...(skill.homeWritable
+          ...(skill.home_writable
             ? [{ value: DRAFT, label: t("run.overrides.dependencyDraft") }]
             : []),
         ]}

@@ -237,8 +237,8 @@ export function useRunLauncher(packageId: string, onLaunched?: () => void) {
       ? rerunDraftKey(launch.rerun_from)
       : launchDraftKey(packageId, spaceId);
     return runAgent.mutateAsync({ launch, spaceId, draftKey }).then((run) => {
-      // One that a version takes none of keeps waiting.
-      if (launch.message || launch.rerun_from) drafts.end(draftKey);
+      // One that its form did not show keeps waiting.
+      if (launch.drafted) drafts.end(draftKey);
       onLaunched?.();
       navigate(studio(runRest(packageId, run.id), launchedRunSpace(allSpaces, run.spaceId)));
     });

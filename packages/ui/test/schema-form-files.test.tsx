@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { strippedDataUri } from "@appstrate/core/file-uri";
 import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
 import { SchemaForm, type SchemaFormProps } from "../src/schema-form/index.tsx";
 import { dropOn, fire, installComposerDocument } from "./composer-document.ts";
@@ -87,6 +88,7 @@ async function open(
   return {
     at,
     sent,
+    byId,
     /** What was written in the field. */
     written: () => written.map((values) => values.field),
     values: () => written.at(-1),
@@ -154,6 +156,14 @@ describe("what a file field says", () => {
     expect(html).toMatch(/<ul id="root_field__error"[^>]*><li[^>]*>refused</);
   });
 
+  it("is its label over the whole of it, a full one included, which has no control left", async () => {
+    const { at, byId, control } = await open({ ...ONE, title: "Pieces" }, "upload://a");
+    expect(control()).toBeUndefined();
+    const group = elementsOf(at).find((node) => node.attributes.get("role") === "group")!;
+    expect(byId(group.attributes.get("aria-labelledby")!)!.textContent).toBe("Pieces");
+    expect(group.textContent).toBe("a");
+  });
+
   it("is in an empty zone the formats and the size it takes, the platform's at most", async () => {
     const said = async (constraint?: object, field = ONE) =>
       (await open(field, undefined, { constraint })).control()!.textContent;
@@ -171,14 +181,15 @@ describe("what a file field says", () => {
   it("is what its host knows of each file it holds, whoever that host is by then", async () => {
     const stored = "appfile://file_1";
     const own = "upload://2";
-    const { at, show, drawn } = await open(LIST, [stored, own, "https://x.test"]);
-    expect(drawn()).toEqual(["file_1", "2"]);
+    const inline = strippedDataUri("application/pdf", "bail.pdf");
+    const { at, show, drawn } = await open(LIST, [stored, own, "https://x.test", inline]);
+    expect(drawn()).toEqual(["file_1", "2", "bail.pdf"]);
     const known: Record<string, ReturnType<ReturnType<typeof formFiles>["fileOf"]>> = {
       [stored]: { uri: stored, name: "mars.pdf", type: "application/pdf", size: 2048 },
       [own]: new File(["x"], "scan.png", { type: "image/png" }),
     };
     await show({ files: formFiles({ fileOf: (uri) => known[uri] }) });
-    expect(drawn()).toEqual(["mars.pdf", "scan.png"]);
+    expect(drawn()).toEqual(["mars.pdf", "scan.png", "bail.pdf"]);
     expect(at.textContent).toContain("mars.pdf2.0 KB");
     // The picture of the one whose bytes are here.
     expect(elementsOf(at).filter(({ tagName }) => tagName === "IMG")).toHaveLength(1);
@@ -284,13 +295,13 @@ describe("a choice of files", () => {
   it("keeps the files that are up when another fails, whose reason is said at once", async () => {
     const { take, land, fail, drawn, written } = await open(LIST, ["upload://kept"]);
     await take(pdf("a"), pdf("b"), pdf("c"));
-    await fail("a", "storage_limit_exceeded");
-    const full = "a.pdf: settings:file.storageLimit";
-    expect(drawn()).toEqual(["kept", full, "b.pdf: going", "c.pdf: going"]);
+    await fail("a", "internal_error");
+    const broken = expect.stringMatching(/^a\.pdf: common:apiError\.internal_error /);
+    expect(drawn()).toEqual(["kept", broken, "b.pdf: going", "c.pdf: going"]);
     await land("b");
     await fail("c");
     expect(written()).toEqual([["upload://kept", "upload://b"]]);
-    expect(drawn()).toEqual(["kept", "b", full, "c.pdf: settings:file.failed"]);
+    expect(drawn()).toEqual(["kept", "b", broken, "c.pdf: settings:file.failed"]);
   });
 
   it("writes nothing when none of it is taken", async () => {
@@ -327,6 +338,14 @@ describe("a file on its way", () => {
     expect(written()).toEqual([]);
   });
 
+  it("is none for a picker that answers once its field has left the screen", async () => {
+    const { control, leave, sent } = await open(ONE);
+    await fire(control()!, "onClick");
+    leave();
+    await choose(pdf("a"));
+    expect(sent.size).toBe(0);
+  });
+
   it("holds every other change of its field until it is up", async () => {
     const { take, land, show, control, removals } = await open(LIST, ["upload://kept"]);
     const held = () => [control()!, ...removals()].map((node) => node.attributes.has("disabled"));
@@ -356,17 +375,38 @@ describe("a field that takes nothing", () => {
     expect(picker()).toBeUndefined();
   });
 
-  it("refuses what is dropped on its zone, and keeps it from the page behind", async () => {
+  // Else the browser opens the file in place of the page.
+  it.each([
+    ["a single one that holds its file", ONE, "upload://a", {}],
+    ["a list that is full", { ...LIST, maxItems: 1 }, ["upload://a"], {}],
+    ["a disabled one", LIST, ["upload://a"], { disabled: true }],
+  ])("refuses what is dropped on %s", async (_, field, value, props) => {
+    const { removals, control, sent } = await open(field, value, props);
+    for (const node of [removals()[0]!.parentNode as Drawn, control()].filter((each) => each))
+      expect(await dropOn(node!, pdf("b"))).toEqual({ prevented: true, effect: "none" });
+    expect(sent.size).toBe(0);
+  });
+});
+
+describe("a file dropped on a field", () => {
+  it("goes up from its empty zone, which takes no other meanwhile, nor loses the focus", async () => {
     const { control, sent } = await open(ONE);
     const zone = control()!;
     expect(await dropOn(zone, pdf("a"))).toEqual({ prevented: true, effect: "copy" });
     expect(await dropOn(zone, pdf("b"))).toEqual({ prevented: true, effect: "none" });
     expect([...sent.keys()]).toEqual(["a.pdf"]);
-    // Else the browser gives the drop to what is behind, and opens the file: so does a disabled button.
     expect(zone.attributes.has("disabled")).toBe(false);
-    expect(propsOf(zone)).not.toHaveProperty(
-      "className",
-      expect.stringContaining("pointer-events-none"),
-    );
+  });
+
+  it("goes up from the files it holds, and from the button under them", async () => {
+    const { control, removals, land, drawn } = await open(LIST, ["upload://a"]);
+    for (const [name, node] of [
+      ["b", () => removals()[0]!.parentNode as Drawn],
+      ["c", () => control()!],
+    ] as const) {
+      expect(await dropOn(node(), pdf(name))).toEqual({ prevented: true, effect: "copy" });
+      await land(name);
+    }
+    expect(drawn()).toEqual(["a", "b", "c"]);
   });
 });

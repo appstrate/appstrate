@@ -8,15 +8,13 @@
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorId, type WidgetProps } from "@rjsf/utils";
-import { isAttachmentUri } from "@appstrate/core/file-uri";
 import type { FileFieldLimits } from "@appstrate/core/form";
-import { formatBytes } from "@appstrate/core/format";
 import { cn } from "../cn.ts";
 import { Button } from "../components/button.tsx";
 import { ChosenFile } from "../files/chosen-file.tsx";
 import { openPicker } from "../files/picker.ts";
-import { boundsOf, judgeOf, refusalText, type FileRefusal } from "../files/refusals.ts";
-import { outcomeOf, type StoredFile } from "../files/uploads.ts";
+import { boundsOf, judgeOf, limitsText, refusalText, type FileRefusal } from "../files/refusals.ts";
+import { addressesIn, outcomeOf, unknownAt } from "../files/uploads.ts";
 import { useFileDrop } from "../use-file-drop.ts";
 import { FileHostContext } from "./context.ts";
 
@@ -28,14 +26,6 @@ interface Chosen {
   /** Absent: it is on its way. */
   refusal?: FileRefusal;
 }
-
-/** A file its host knows nothing of. */
-const unknownAt = (uri: string): StoredFile => ({
-  uri,
-  name: uri.slice(uri.indexOf("://") + 3),
-  type: "",
-  size: 0,
-});
 
 export function FileWidget({
   id,
@@ -49,14 +39,14 @@ export function FileWidget({
   const host = useContext(FileHostContext)!;
   const { t, locale } = host;
   const limits = options as FileFieldLimits;
-  const { accept, multiple, maxSize } = limits;
-  const most = boundsOf(limits);
+  const { multiple } = limits;
 
-  const held = [value].flat().filter(isAttachmentUri);
+  const held = addressesIn(value);
   const [chosen, setChosen] = useState<readonly Chosen[]>([]);
   const closed = disabled || readonly;
   const locked = closed || chosen.some(({ refusal }) => !refusal);
 
+  const root = useRef<HTMLDivElement>(null);
   /** As they stand when an upload ends, or when the field leaves the screen. */
   const now = useRef({ held, chosen });
   useLayoutEffect(() => {
@@ -65,7 +55,8 @@ export function FileWidget({
   useEffect(() => () => now.current.chosen.forEach(({ stop }) => stop.abort()), []);
 
   const add = async (files: readonly File[]) => {
-    if (files.length === 0) return;
+    // A picker may answer once its field has left the screen.
+    if (files.length === 0 || !root.current) return;
     const judge = judgeOf(limits, now.current.held.length);
     const added = files.map((file, at): Chosen => {
       return { at, file, stop: new AbortController(), refusal: judge(file) };
@@ -76,8 +67,7 @@ export function FileWidget({
         if (each.refusal) return [];
         const end = await outcomeOf(host.upload(each.file, each.stop.signal));
         if ("uri" in end) return [{ ...end, stop: each.stop }];
-        const refusal: FileRefusal = { kind: "failed", code: end.refused };
-        setChosen((all) => all.map((one) => (one === each ? { ...one, refusal } : one)));
+        setChosen((all) => all.map((one) => (one === each ? { ...one, ...end } : one)));
         return [];
       }),
     );
@@ -89,7 +79,8 @@ export function FileWidget({
     onChange(multiple ? [...now.current.held, ...uris] : uris[0]);
   };
 
-  const { over, area } = useFileDrop(locked ? null : add);
+  const full = held.length >= boundsOf(limits).count;
+  const { over, area } = useFileDrop(locked || full ? null : add);
   const control = {
     id,
     type: "button",
@@ -99,7 +90,13 @@ export function FileWidget({
   } as const;
 
   return (
-    <>
+    <div
+      ref={root}
+      role="group"
+      aria-labelledby={`${id}-label`}
+      className="flex flex-col gap-1.5"
+      {...area}
+    >
       <div className="flex flex-wrap items-start gap-1.5 empty:hidden">
         {held.map((uri, index) => (
           <ChosenFile
@@ -138,28 +135,24 @@ export function FileWidget({
           className={cn(
             "text-muted-foreground focus-visible:ring-ring flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center text-sm font-normal transition-colors focus-visible:ring-2 focus-visible:outline-none",
             over && "border-primary bg-primary/5",
-            // Not `disabled`: it still refuses a drop, which the browser would open in place of the page.
+            // Not `disabled`, which would take the focus off it while its files go up.
             locked ? "opacity-60" : "hover:border-muted-foreground/50 cursor-pointer",
           )}
-          {...area}
         >
           {t("settings:file.dragDrop")}
-          {accept && (
-            <span className="mt-1 text-xs">{refusalText({ kind: "type", accept }, host)}</span>
-          )}
-          {maxSize && (
-            <span className="mt-1 text-xs">
-              {t("settings:file.maxSize", { size: formatBytes(most.size, locale) })}
+          {limitsText(limits, host).map((line) => (
+            <span key={line} className="mt-1 text-xs">
+              {line}
             </span>
-          )}
+          ))}
         </button>
       ) : (
-        held.length < most.count && (
+        !full && (
           <Button {...control} variant="outline" size="sm" className="self-start" disabled={locked}>
             {t("settings:file.addFile")}
           </Button>
         )
       )}
-    </>
+    </div>
   );
 }

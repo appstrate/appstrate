@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
+import type { JSONSchema7 } from "@appstrate/core/form";
 import type { AgentDetail } from "@appstrate/shared-types";
 import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
@@ -18,16 +19,17 @@ installSpaStorage({
 });
 
 const { client } = await import("../../api/client.ts");
+const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
+const { placesOf } = await import("../../test/attach-files.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme } = await import("../../test/mount-node.tsx");
 const { testSpace } = await import("../../test/space-context.ts");
 const { drafts, uploads } = await import("../../stores/composer-drafts.ts");
 const { AgentActions } = await import("../package-detail/agent-actions.tsx");
 const { PackageActionsMenu } = await import("../package-detail/package-actions-menu.tsx");
-const { AgentVersionField } = await import("../package-version-select.tsx");
+const { AgentVersionField, PackageVersionSelect } = await import("../package-version-select.tsx");
 const { RunOverridesPanel } = await import("../run-overrides-panel.tsx");
-const { DependencyOverridesSection } = await import("../dependency-overrides-section.tsx");
 // Loaded here: the first test that draws a form would wait for it.
 await import("@appstrate/ui/schema-form");
 
@@ -40,16 +42,29 @@ afterEach(() => {
   uploads.clear();
 });
 const SPACES = [testSpace("spc_a", ["agents:read", "agents:run"])];
-const input: AgentDetail["input"] = {
-  schema: { type: "object", properties: { sujet: { type: "string", title: "Sujet" } } },
+const SUBJECT: JSONSchema7 = { type: "string", title: "Sujet" };
+/** `sources`: the fields a level gives, whose values this reader is not shown. */
+const input = (
+  properties: Record<string, JSONSchema7>,
+  required: string[] = [],
+  sources: AgentDetail["input"]["in_force"]["sources"] = {},
+): AgentDetail["input"] => ({
+  schema: { type: "object", properties, required },
   values: {},
   locked_fields: [],
   organization: { values: {} },
-  in_force: { values: {}, sources: {} },
-};
+  in_force: { values: {}, sources },
+});
+
+const METHOD = { id: "@acme/methode", name: "Méthode", version: "^1.0.0", home_writable: true };
+const TONE = { id: "@acme/ton", home_writable: false };
 
 /** The dialog of an agent whose published versions take the `versions` given, and what it sends. */
-async function opened(versions: Record<string, AgentDetail["message"]>) {
+async function opened(
+  versions: Record<string, AgentDetail["message"]>,
+  inputs: Record<string, AgentDetail["input"]> = {},
+  skills: Record<string, AgentDetail["dependencies"]["skills"]> = {},
+) {
   const sent: { version?: string; body: unknown }[] = [];
   let latest = "1.0.0";
   /** An agent is read once this settles. */
@@ -65,6 +80,7 @@ async function opened(versions: Record<string, AgentDetail["message"]>) {
     ) => {
       const isAgent = path === "/api/packages/agents/{scope}/{name}";
       if (isAgent) await reading;
+      const version = params?.query?.version ?? "published";
       return {
         data: isAgent
           ? reporter({
@@ -72,8 +88,9 @@ async function opened(versions: Record<string, AgentDetail["message"]>) {
               home_space_id: "spc_a",
               active: true,
               version: latest,
-              input,
-              message: versions[params?.query?.version ?? "published"] ?? null,
+              input: inputs[version] ?? input({ sujet: SUBJECT }),
+              message: versions[version] ?? null,
+              dependencies: { skills: skills[version], integrations: [] },
             })
           : nothing,
         response: new Response(),
@@ -102,9 +119,20 @@ async function opened(versions: Record<string, AgentDetail["message"]>) {
     .find(({ label }) => label === "Lancer avec options…")!;
   await act(async () => entry.onSelect!());
   const form = await dialogForm(page, mount, SPACES, composer);
+  const skillRows = () => form.propsOf(PackageVersionSelect).filter(({ type }) => type === "skill");
   return {
     ...form,
     sent,
+    /** What each skill may run at, before its published versions. */
+    skills: () =>
+      skillRows().map(({ packageId, leadingOptions }) => [
+        packageId,
+        ...leadingOptions!.map(({ label }) => label),
+      ]),
+    pickSkill: (id: string, version: string) =>
+      skillRows()
+        .find(({ packageId }) => packageId === id)!
+        .onChange(version),
     holdReads: (until?: Promise<unknown>) => (reading = until),
     publish: async (version: string) => {
       latest = version;
@@ -137,6 +165,7 @@ describe("« Lancer avec options… »", () => {
       { version: "published", body: { message, input: { sujet: "Mars" } } },
     ]);
     expect(form.isOpen()).toBe(false);
+    expect(drafts.get(DRAFT)).toMatchObject({ text: "", files: [] });
   });
 
   it("asks what the version picked takes, and gives back what was written once it takes it", async () => {
@@ -178,22 +207,98 @@ describe("« Lancer avec options… »", () => {
     expect(form.launches()).toBe(true);
   });
 
+  it("asks for the files and the parameters of the last version read, until another is", async () => {
+    const facture: JSONSchema7 = {
+      type: "string",
+      format: "uri",
+      contentMediaType: "application/pdf",
+      title: "Facture",
+    };
+    const tone: JSONSchema7 = { type: "string", title: "Ton" };
+    const form = await opened(
+      { published: TAKES, "1.0.0": TAKES },
+      { "1.0.0": input({ facture, ton: tone }, ["facture"]) },
+    );
+    expect(placesOf(form)).toEqual([]);
+    await form.pickVersion("1.0.0");
+    const asked = () => [placesOf(form), !!form.field("root_ton"), !!form.field("root_sujet")];
+    expect(asked()).toEqual([["Joindre au message", "Facture"], true, false]);
+    expect(form.text()).toContain("À remplir : Facture.");
+    await form.attachTo("Facture", note);
+    await form.settle();
+    let answered = () => {};
+    form.holdReads(new Promise<void>((land) => (answered = land)));
+    await form.pickVersion("0.9.0");
+    expect(asked()).toEqual([["Joindre au message", "Facture"], true, false]);
+    answered();
+    await form.settle();
+    expect(asked()).toEqual([[], false, true]);
+    await form.pickVersion("1.0.0");
+    await form.type("Sec", "root_ton");
+    await form.submit();
+    expect(form.sent).toEqual([
+      { version: "1.0.0", body: { input: { ton: "Sec", facture: "upload://note.pdf" } } },
+    ]);
+  });
+
+  it("offers the draft of a skill to who may write that skill", async () => {
+    const form = await opened({}, {}, { published: [METHOD, TONE] });
+    expect(form.text()).toContain("Méthode");
+    expect(form.skills()).toEqual([
+      ["@acme/methode", "Hériter (^1.0.0)", "Brouillon (copie de travail)"],
+      ["@acme/ton", "Hériter (pin du manifeste)"],
+    ]);
+  });
+
+  it("draws no skill for a caller who is told none: they may launch the agent, not read it", async () => {
+    const form = await opened({}, {}, { published: undefined });
+    expect(form.skills()).toEqual([]);
+    expect(form.text()).not.toContain("Dépendances");
+    expect(form.launches()).toBe(true);
+  });
+
+  it("keeps the skills of the last version read, until another is, or when it cannot be", async () => {
+    const form = await opened({}, {}, { published: [METHOD], "1.0.0": [TONE], "0.9.0": [METHOD] });
+    const shown = () => form.skills().map(([id]) => id);
+    await form.pickVersion("1.0.0");
+    expect(shown()).toEqual(["@acme/ton"]);
+    const read = Promise.withResolvers<void>();
+    form.holdReads(read.promise);
+    await form.pickVersion("0.9.0");
+    expect(shown()).toEqual(["@acme/ton"]);
+    read.resolve();
+    await form.settle();
+    expect(shown()).toEqual(["@acme/methode"]);
+    const unread = Promise.reject(new ApiError("internal_error", "no", 500));
+    unread.catch(() => {});
+    form.holdReads(unread);
+    await form.pickVersion("0.8.0");
+    expect(shown()).toEqual(["@acme/methode"]);
+    expect(form.launches()).toBe(true);
+  });
+
+  it("does not ask for what a level gives, though its reader is not shown it", async () => {
+    const given = input({ sujet: SUBJECT }, ["sujet"], { sujet: "space" });
+    const form = await opened({ published: TAKES }, { published: given });
+    await form.submit();
+    expect(form.sent).toEqual([{ version: "published", body: {} }]);
+  });
+
   it.each<[string, (form: Awaited<ReturnType<typeof opened>>) => Promise<unknown>, object]>([
     ["a version is published", (form) => form.publish("2.0.0"), {}],
     [
       "its model and a skill's version change",
       async (form) => {
         const [panel] = form.propsOf(RunOverridesPanel);
-        const [skills] = form.propsOf(DependencyOverridesSection);
         await act(async () => {
           panel!.onChange({ ...panel!.value, model_id_override: "autre-modele" });
-          skills!.onChange({ "@acme/methode": "1.0.0" });
+          form.pickSkill("@acme/methode", "1.0.0");
         });
       },
       { modelId: "autre-modele", dependency_overrides: { "@acme/methode": "1.0.0" } },
     ],
   ])("launches nothing by a press while a file goes up, then %s", async (_, change, chosen) => {
-    const form = await opened({ published: TAKES });
+    const form = await opened({ published: TAKES }, {}, { published: [METHOD] });
     const upload = Promise.withResolvers<Response>();
     spyOn(globalThis, "fetch").mockReturnValueOnce(upload.promise);
     await form.attach(note);

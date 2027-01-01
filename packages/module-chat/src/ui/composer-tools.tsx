@@ -72,7 +72,7 @@ export function ComposerTools() {
           <div className="flex min-w-0 items-center gap-1.5 max-md:hidden" data-chip-row="" />
         }
       >
-        <AttachButton composer={composer} hint={t("composer.attachHint")} />
+        <AttachButton composer={composer} />
         <PopoverTrigger
           render={
             <Button

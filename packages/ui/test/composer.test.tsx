@@ -25,6 +25,7 @@ import {
   elementsOf,
   givenTo,
   installPlainDocument,
+  linesOf,
   propsOf,
   type Drawn,
 } from "./plain-document.ts";
@@ -143,7 +144,7 @@ const DRAWN: Record<Surface, (composer: Composer, slots: Slots) => ReactNode> = 
       attach={<></>}
       tools={
         <>
-          <AttachButton composer={composer} hint="Dans « Mon espace »" />
+          <AttachButton composer={composer} />
           <button type="button" disabled={!composer.pick} onClick={() => composer.pick?.()}>
             Joindre
           </button>
@@ -276,18 +277,20 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
   const control = (name: string) => controls().find((each) => nameOf(each).startsWith(name));
   const isOff = (name: string) => control(name)!.attributes.has("disabled");
   const field = () => control("Message ")!;
-  /** The menu that is open: what it asks, and its rows. */
+  /** The menu that is open: what it asks, and the name of each row, then what is said under it. */
   const menu = () => {
     const [root] = givenTo(at, DropdownMenu);
     if (!root?.open) return undefined;
     const { title, children } = givenTo(at, DropdownMenuContent)[0]!;
-    const rows = children as ReactElement<{ children: string; onClick: () => void }>[];
+    const rows = children as ReactElement<{ children: ReactNode; onClick: () => void }>[];
+    const lines = rows.map(({ props }) => linesOf(props.children));
     return {
       title,
-      rows: rows.map(({ props }) => props.children),
+      lines,
+      rows: lines.map(([name]) => name),
       choose: (row: string) =>
         act(async () => {
-          rows.find(({ props }) => props.children === row)!.props.onClick();
+          rows[lines.findIndex(([name]) => name === row)]!.props.onClick();
           root.onOpenChange!(false);
         }),
     };
@@ -317,8 +320,8 @@ async function open(surface: Surface, over: Partial<Given> = {}, box: Slots = {}
     press,
     choose,
     text: () => on.drafts.get(given.draftKey).text,
-    /** What is said on hover of its controls. */
-    hints: () => givenTo(at, TooltipContent).map(({ children }) => children),
+    /** What is said on hover of each of its controls. */
+    hints: () => givenTo(at, TooltipContent).map(({ children }) => linesOf(children as ReactNode)),
     /** The files on screen, each with all that is said of it. */
     chips: () => said("data-testid", "message-file"),
     says: () => said("role", "status"),
@@ -580,6 +583,27 @@ describe("a file keeps the message", () => {
     const message = { text: "", files: [uploaded(0, "a.pdf")] };
     expect(box.sent).toEqual([{ message, fields: { contract: ["upload://1"] } }]);
   });
+
+  it.each(THREADS)(
+    "alone in a field that needs more, named with their number: %s",
+    async (surface) => {
+      const pair = { ...STATEMENTS, limits: { ...STATEMENTS.limits, minFiles: 2 } };
+      const places = [MESSAGE, pair];
+      const box = await open(surface, { places });
+      await box.write("Relis");
+      expect([box.says(), box.ready()]).toEqual([[""], true]);
+      await box.show({ places: [MESSAGE, { ...pair, required: true }] });
+      const few = ["composer.missing composer.atLeast Relevés 2"];
+      expect([box.says(), box.ready()]).toEqual([few, false]);
+      await box.show();
+      await box.attach("Relevés", file("mars.csv"));
+      await box.land(0);
+      expect([box.says(), box.ready()]).toEqual([few, false]);
+      await box.attach("Relevés", file("avril.csv"));
+      await box.land(1);
+      expect([box.says(), box.ready()]).toEqual([[""], true]);
+    },
+  );
 });
 
 describe("while a file goes up", () => {
@@ -771,17 +795,41 @@ describe("a file goes", () => {
     expect(box.sent[0]!.fields).toEqual({ contract: ["upload://0"], statements: ["upload://1"] });
   });
 
-  it("where its surface says, on hover of the button, and says nothing without", async () => {
-    expect((await open("assistant")).hints()).toEqual(["Dans « Mon espace »"]);
-    expect((await open("studio")).hints()).toEqual([]);
-  });
+  it.each<[string, FilePlace, string[]]>([
+    ["its name alone", { id: "note", label: "Note", limits: {} }, ["Note"]],
+    [
+      "what its surface says of it",
+      { id: null, limits: { multiple: true }, description: "Dans « Mon espace »" },
+      [IN_MESSAGE, "Dans « Mon espace »"],
+    ],
+    [
+      "the formats and the size it declares",
+      { ...CONTRACT, description: "Signé.", limits: { accept: ".pdf", maxSize: 2048 } },
+      ["Contrat", "Signé. · settings:file.formats .pdf · settings:file.maxSize 2,0 Ko"],
+    ],
+    [
+      "that the settings give it a file",
+      { ...CONTRACT, limits: {}, inSettings: true },
+      ["Contrat", "composer.fileInSettings"],
+    ],
+  ])(
+    "in a place that says %s, on hover when it is alone, else in the menu",
+    async (_, place, lines) => {
+      const alone = await open("runs", { places: [place] });
+      expect(alone.hints()).toEqual([lines]);
+      const among = await open("runs", { places: [STATEMENTS, place] });
+      expect(among.hints()).toEqual([]);
+      await among.press("composer.attach");
+      expect(among.menu()!.lines[1]).toEqual(lines);
+    },
+  );
 
   it("nowhere yet while it has no space, which is said", async () => {
     const box = await open("assistant", { space: { unavailable: "Pas d’espace personnel" } });
     expect([box.isOff("composer.attach"), box.isOff("Joindre")]).toEqual([true, true]);
     const said = nameOf(box.control("composer.attach")!.parentNode as Drawn);
     expect(said).toBe("Pas d’espace personnel");
-    expect(box.hints()).toEqual(["Pas d’espace personnel"]);
+    expect(box.hints()).toEqual([["Pas d’espace personnel"]]);
     await box.write("Relis");
     expect(box.ready()).toBe(true);
     await box.drop(file("a.pdf"));
@@ -1120,6 +1168,21 @@ describe("the keyboard", () => {
 });
 
 describe("what the box says", () => {
+  it("is why it needs a message, where its surface says so, then what else it lacks", async () => {
+    const needed = "Cet agent a besoin d’un message.";
+    const places = [MESSAGE, { ...CONTRACT, required: true }];
+    const box = await open("studio", { needed, places });
+    expect(box.says()).toEqual([`${needed} composer.missing Contrat`]);
+    await box.write("Relis");
+    expect(box.says()).toEqual(["composer.missing Contrat"]);
+    await box.attach("Contrat", file("a.pdf"));
+    await box.write(" ");
+    expect(box.says()).toEqual([needed]);
+    await box.write("Relis");
+    await box.land(0);
+    expect([box.says(), box.ready()]).toEqual([[""], true]);
+  });
+
   it("is one thing at a time, the first to do, then its host's note", async () => {
     const note = "Suit le run 1.";
     const parameters = { missing: ["Période"], check };

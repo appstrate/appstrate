@@ -25,6 +25,7 @@ import {
   type AgentInputSettings,
   type AgentLaunchInput,
 } from "@appstrate/core/input-resolution";
+import type { AgentDetail } from "@appstrate/shared-types";
 import type { FilePlace } from "@appstrate/ui/composer/files";
 
 /** Narrows a wrapper to `keys` with its per-field metadata; a `required` naming an absent property would make the subset unsatisfiable, so it is dropped. `null` when empty. */
@@ -138,7 +139,7 @@ export interface MessageParameters {
  * The input a form draws, whose `required` are the fields a launch that sends none is refused for:
  * neither one whose value the reader is not shown, nor a file when the launch continues a run.
  */
-export function formInput(input: MessageInput, continuesRun: boolean): MessageInput {
+function formInput(input: MessageInput, continuesRun: boolean): MessageInput {
   const values = Object.fromEntries(
     Object.keys(input.schema.properties).map((key) => [key, undefined]),
   );
@@ -146,7 +147,7 @@ export function formInput(input: MessageInput, continuesRun: boolean): MessageIn
   return { ...input, schema: { ...input.schema, required: open } };
 }
 
-function parametersOf(input: MessageInput, continuesRun: boolean): MessageParameters {
+export function messageParameters(input: MessageInput, continuesRun: boolean): MessageParameters {
   const keys = getOrderedKeys(input.schema, input.property_order);
   const open = keys.filter((key) => !input.locked_fields.includes(key));
   const files = open.filter((key) => isFileField(input.schema.properties[key]));
@@ -162,13 +163,6 @@ function parametersOf(input: MessageInput, continuesRun: boolean): MessageParame
   };
 }
 
-/** Of a message that continues a run: no file is required. */
-export const messageParameters = (input: MessageInput): MessageParameters =>
-  parametersOf(input, true);
-
-export const firstMessageParameters = (input: MessageInput): MessageParameters =>
-  parametersOf(input, false);
-
 export interface MessageTakes {
   /** `null`: the agent takes no message, which the launch says. */
   message: AgentMessageDeclaration | null;
@@ -176,18 +170,49 @@ export interface MessageTakes {
   parameters: MessageParameters | null;
 }
 
-export const filePlaces = ({ message, parameters }: MessageTakes): FilePlace[] => [
-  ...(message?.attachments ? [{ id: null, limits: { multiple: true } } as const] : []),
-  ...(parameters?.files ?? []).map((id) => {
-    const { input, requiredFiles } = parameters!;
-    return {
-      id,
-      label: fieldTitle(input, id),
-      limits: fileFieldLimits(input.schema.properties[id]!, input.file_constraints?.[id]),
-      required: requiredFiles.includes(id),
-    };
-  }),
-];
+/** What a launch of the agent takes, as its detail says. */
+export const launchTakes = (
+  { message, input }: Pick<AgentDetail, "message" | "input">,
+  continuesRun: boolean,
+) => ({ message, parameters: messageParameters(launchInput(input), continuesRun) });
+
+export function filePlaces({ message, parameters }: MessageTakes): FilePlace[] {
+  const places: FilePlace[] = message?.attachments
+    ? [{ id: null, limits: { multiple: true } }]
+    : [];
+  if (!parameters) return places;
+  const { input, files, requiredFiles } = parameters;
+  const { open: notGiven } = missingRequiredFields(
+    { ...input, schema: { ...input.schema, required: files } },
+    { continuesRun: false },
+  );
+  return [
+    ...places,
+    ...files.map((id) => {
+      const field = input.schema.properties[id]!;
+      return {
+        id,
+        label: fieldTitle(input, id),
+        description: field.description,
+        limits: fileFieldLimits(field, input.file_constraints?.[id]),
+        required: requiredFiles.includes(id),
+        inSettings: !notGiven.includes(id),
+      };
+    }),
+  ];
+}
+
+/** The addresses each of the `fields` holds, as the input has them: one, or the list of a field of several. */
+export const fileValues = (
+  { schema }: SchemaWrapper,
+  fields: Readonly<Record<string, string[]>>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, uris]) => [
+      key,
+      isMultipleFileField(schema.properties[key]!) ? uris : uris[0],
+    ]),
+  );
 
 /**
  * Those of the `settings` prepared that still go with a message, all while `takes` is not known: the
@@ -206,34 +231,17 @@ export function takenSettings(
 }
 
 /**
- * The launch input that goes with a message: the fields `asked` with what fills them, the settings
- * that differ from their value, the files of the `fields`. `filled` is what the forms fill in by
- * themselves, `settings` what the person set.
+ * The launch input that goes with a message, less its files: the fields `asked` with what fills them,
+ * the settings that differ from their value. `filled` is what the forms fill in by themselves,
+ * `settings` what the person set.
  */
-export function messageInputValues(
+export const messageInputValues = (
   { input, asked }: Pick<MessageParameters, "input" | "asked">,
-  {
-    fields = {},
-    filled,
-    settings,
-  }: {
-    /** The addresses each file field holds. */
-    fields?: Readonly<Record<string, string[]>>;
-    filled: Record<string, unknown>;
-    settings: Record<string, unknown>;
-  },
-): Record<string, unknown> {
-  return {
-    ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
-    ...changedInputValues(input, input, settings),
-    ...Object.fromEntries(
-      Object.entries(fields).map(([key, uris]) => [
-        key,
-        isMultipleFileField(input.schema.properties[key]!) ? uris : uris[0],
-      ]),
-    ),
-  };
-}
+  { filled, settings }: { filled: Record<string, unknown>; settings: Record<string, unknown> },
+): Record<string, unknown> => ({
+  ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
+  ...changedInputValues(input, input, settings),
+});
 
 /** Compact rendering of a resolved value for read-only display; `undefined` = no layer supplies one. */
 export function formatInputValue(value: unknown): string {

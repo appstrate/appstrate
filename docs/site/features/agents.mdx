@@ -212,7 +212,7 @@ An agent that takes a [message](#message) is one people talk to: it answers one 
 In the web app:
 
 - The agent wears a **Conversation** badge in the agent lists, its page gives **Conversation agent** as its type, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
-- **Run** asks for the message first, with its files when the agent takes some, then for the input. While a required message is missing, the run cannot start.
+- **Run** asks for the message first, with its files and those of the file fields, then for the rest of the input. While a required message or file is missing, the run cannot start.
 - In the **Journal** of its runs, [each message stands above its answer](/features/continuing-runs#read-a-conversation), and a box sends the next one.
 - People write to it directly in [a conversation of their chat](/using-appstrate/chat#conversations-with-agents): they pick it on the **To:** line of a new conversation, or click **Discuss in the chat**, in the **Actions** menu of its page or on the page of one of its runs.
 

@@ -2,7 +2,7 @@
 
 /**
  * The message of a launch, in the dialogs that ask for one: written and sent as everywhere, kept until
- * a launch is accepted, and given back by « Relancer ».
+ * a launch is accepted, and given back by « Relancer ». The files of its fields, in its box too.
  */
 
 import type { Page } from "@playwright/test";
@@ -23,12 +23,24 @@ const note = {
   buffer: Buffer.from("Contrat Dupont"),
 };
 
-/** An agent that needs a message and `fields`, the dialog it is launched from, and what that sends. */
+/** A field that needs two files, and what a launch gives it. */
+const PIECES = {
+  pieces: {
+    type: "array",
+    title: "Pièces",
+    minItems: 2,
+    items: { type: "string", format: "uri", contentMediaType: "text/plain" },
+  },
+};
+const TWO_FILES = { pieces: Array(2).fill(expect.stringMatching(/^upload:\/\//)) };
+
+/** An agent that needs `fields` and a message, the dialog it is launched from, and what that sends. */
 async function launchable(
   page: Page,
   apiClient: ApiClient,
   org: Org,
   fields: Record<string, object> = { sujet: { type: "string", title: "Sujet" } },
+  takesMessage = true,
 ) {
   await seedModel(apiClient);
   const { id } = await createAgentWithInputSchema(
@@ -39,7 +51,7 @@ async function launchable(
     {
       displayName: "Contrats",
       required: Object.keys(fields),
-      message: { required: true, attachments: true },
+      ...(takesMessage && { message: { required: true, attachments: true } }),
     },
   );
   const sent: { message?: { text?: string; files?: string[] }; input?: object }[] = [];
@@ -231,19 +243,11 @@ test("a file its fields lack takes the focus, and says which field it is", async
   apiClient,
   browserCtx: { org },
 }) => {
-  const agent = await launchable(page, apiClient, org, {
-    pieces: {
-      type: "array",
-      title: "Pièces",
-      minItems: 2,
-      items: { type: "string", format: "uri", contentMediaType: "text/plain" },
-    },
-  });
-  const { dialog, message } = agent;
+  const agent = await launchable(page, apiClient, org, PIECES, false);
+  const { dialog, launch } = agent;
   await page.goto(addressesOf(org).studio(packageRest("agent", agent.id)));
   await agent.open();
-  await message.fill("Compare");
-  await message.press("Enter");
+  await launch.click();
 
   const pieces = dialog.getByRole("button", { name: "Pièces * + Ajouter un fichier", exact: true });
   await expect(pieces).toBeFocused();
@@ -256,7 +260,7 @@ test("a file its fields lack takes the focus, and says which field it is", async
   // It is there from its choice, and holds the launch until it is up.
   await expect(pieces).toBeEnabled();
   // The button that adds one stands for the field once it holds some.
-  await message.press("Enter");
+  await launch.click();
   await expect(pieces).toBeFocused();
   await expect(pieces).toHaveText("+ Ajouter un fichier");
   await expect(pieces).toHaveAccessibleDescription("Ajoutez au moins 2 éléments.");
@@ -266,12 +270,39 @@ test("a file its fields lack takes the focus, and says which field it is", async
   await (await chooser).setFiles({ ...note, name: "avenant.txt" });
   await expect(dialog.getByText("avenant.txt", { exact: true })).toBeVisible();
   await expect(pieces).toBeEnabled();
+  await launch.click();
+  await expect(page).toHaveURL(atPath(addressesOf(org).studio(runRest(agent.id, LAUNCHED))));
+  expect(agent.sent).toEqual([{ input: TWO_FILES }]);
+});
+
+test("with a message, its box says the files a field lacks, and takes them under its name", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  const agent = await launchable(page, apiClient, org, PIECES);
+  const { dialog, message, launch } = agent;
+  const lacks = dialog.getByText("À remplir : Pièces (2 fichiers minimum).", { exact: true });
+  const pieces = dialog.getByRole("group", { name: "Pièces", exact: true });
+  const choose = async (name: string) => {
+    await dialog.getByRole("button", { name: "Joindre des fichiers" }).click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("menuitem", { name: /^Pièces/ }).click();
+    await (await chooser).setFiles({ ...note, name });
+    await expect(pieces).toContainText(name);
+  };
+  await page.goto(addressesOf(org).studio(packageRest("agent", agent.id)));
+  await agent.open();
+  await message.fill("Compare");
+  await expect(lacks).toBeVisible();
+
+  await choose("contrat.txt");
+  await expect(lacks).toBeVisible();
+  await expect(launch).toBeDisabled();
+  await choose("avenant.txt");
+  await expect(lacks).toHaveCount(0);
+  await expect(launch).toBeEnabled();
   await message.press("Enter");
   await expect(page).toHaveURL(atPath(addressesOf(org).studio(runRest(agent.id, LAUNCHED))));
-  expect(agent.sent).toEqual([
-    {
-      message: { text: "Compare" },
-      input: { pieces: Array(2).fill(expect.stringMatching(/^upload:\/\//)) },
-    },
-  ]);
+  expect(agent.sent).toEqual([{ message: { text: "Compare" }, input: TWO_FILES }]);
 });

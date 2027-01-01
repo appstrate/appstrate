@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useReducer, useRef, type ReactNode } from "react";
+import { useMemo, useReducer, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { FieldError } from "@appstrate/ui/components/field";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
-import { isWritten } from "@appstrate/ui/composer/drafts";
-import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { useAgentComposer } from "../hooks/use-agent-composer";
 import { useIsLaunching } from "../hooks/use-mutations";
-import { filePlaces } from "../lib/agent-input";
+import { filePlaces, fileValues, subsetWrapper, type launchTakes } from "../lib/agent-input";
+import type { Said } from "../lib/run-launch";
 import {
   AgentInputForm,
   type AgentInputFormHandle,
@@ -23,7 +21,8 @@ const NO_DRAFT = "";
 
 /**
  * The dialog a run is launched from: the message to its agent, in the box every message has, over its
- * parameters. « Lancer » is the action of that box.
+ * parameters. « Lancer » is the action of that box, which holds every file, those of the fields
+ * included; without a message the form draws its file fields itself.
  */
 export function LaunchForm({
   title,
@@ -35,12 +34,14 @@ export function LaunchForm({
   takes,
   isRead = true,
   kept,
-  parameters,
+  value,
+  onChange,
+  stored,
   autoFocus = true,
   onLaunch,
   head,
   children,
-}: {
+}: Pick<AgentInputFormProps, "value" | "onChange" | "stored"> & {
   title: string;
   onClose: () => void;
   agentName: string;
@@ -48,15 +49,15 @@ export function LaunchForm({
   /** Where it launches, and where its files go up. */
   spaceId: string;
   draftKey: string;
-  /** `null`: it takes no message, and what is written waits under its key. */
-  takes: AgentMessageDeclaration | null;
+  /** When it takes no message, what is written waits under its key. */
+  takes: ReturnType<typeof launchTakes>;
   /** Until then nothing leaves. */
   isRead?: boolean;
-  /** Why one is needed though the agent can go without, or takes none: nothing leaves then. */
-  kept?: string | false;
-  parameters: Pick<AgentInputFormProps, "wrapper" | "settings" | "value" | "onChange" | "stored">;
+  /** Why a message is needed though the agent can go without, or takes none: nothing leaves then. */
+  kept?: string;
   autoFocus?: boolean;
-  onLaunch: (message: { text: string; files: StoredFile[] }) => void;
+  /** With every value, whether the box or the form holds it. */
+  onLaunch: (said: Said, values: AgentInputFormProps["value"]) => void;
   head?: ReactNode;
   children?: ReactNode;
 }) {
@@ -64,19 +65,32 @@ export function LaunchForm({
   const form = useRef<AgentInputFormHandle>(null);
   const [uploads, countUpload] = useReducer((count: number, by: number) => count + by, 0);
   const isPending = useIsLaunching(draftKey);
-  const needed = takes?.required ? t("common:apiError.message_required") : kept;
+  const { message, parameters } = takes;
+  const { input, files } = parameters;
+  const needed = message?.required ? t("common:apiError.message_required") : kept;
   const composer = useAgentComposer({
     spaceId,
-    draftKey: takes ? draftKey : NO_DRAFT,
+    draftKey: message ? draftKey : NO_DRAFT,
     recipient: packageId,
-    places: filePlaces({ message: takes, parameters: null }),
-    needs: takes && needed ? "message" : "nothing",
+    places: message ? filePlaces(takes) : [],
+    needs: needed ? "message" : "nothing",
+    needed,
     // A field shows its own uploads.
-    blocked: !isRead || uploads > 0 || (!takes && !!kept),
+    blocked: !isRead || uploads > 0,
     parameters: { missing: [], check: () => form.current?.validate() ?? true },
     sending: isPending,
-    send: onLaunch,
+    send: (said, fields) => {
+      if (!message) return onLaunch(null, value);
+      const others = Object.entries(value).filter(([key]) => !files.includes(key));
+      onLaunch(said, { ...Object.fromEntries(others), ...fileValues(input, fields) });
+    },
   });
+  const wrapper = useMemo(() => {
+    if (!message) return parameters.form;
+    const keys = Object.keys(parameters.form.schema.properties);
+    const others = keys.filter((key) => !parameters.files.includes(key));
+    return subsetWrapper(parameters.form, others) ?? undefined;
+  }, [message, parameters]);
   return (
     <FormModal
       inSpace
@@ -93,23 +107,26 @@ export function LaunchForm({
       formProps={{ noValidate: true }}
     >
       {head}
-      {takes ? (
+      {message ? (
         <ComposerBox
           data-testid="launch-message"
           composer={composer}
           label={t("run.message.label", { agent: agentName })}
           autoFocus={autoFocus}
-          note={!isWritten(composer) && needed}
         />
       ) : (
         <FieldError>{kept}</FieldError>
       )}
       <AgentInputForm
-        {...parameters}
         ref={form}
+        wrapper={wrapper}
+        settings={input}
+        value={value}
+        onChange={onChange}
+        stored={stored}
         onUploads={countUpload}
         disabled={isPending}
-        autoFocus={autoFocus && !takes && shouldAutofocusComposer()}
+        autoFocus={autoFocus && !message && shouldAutofocusComposer()}
       />
       {children}
     </FormModal>

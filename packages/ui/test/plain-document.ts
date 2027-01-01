@@ -8,6 +8,7 @@
 
 import { afterAll, beforeAll } from "bun:test";
 import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 const noop = () => {};
 
@@ -177,6 +178,12 @@ export function givenTo<P>(at: HTMLElement, component: (props: P) => ReactNode):
   visit(root.stateNode.current);
   return given;
 }
+
+/** The texts of `node`, each apart: of what was given to a popup, say. */
+export const linesOf = (node: ReactNode) =>
+  renderToStaticMarkup(node)
+    .split(/<[^>]*>/)
+    .filter(Boolean);
 
 /**
  * Installs the document for the calling file, over the `window` it may already have, and removes it

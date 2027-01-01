@@ -103,11 +103,11 @@ describe("a draft", () => {
     drafts.put("one", { text: "Relis ceci", files: [STORED] });
     expect(drafts.get("one").text).toBe("Relis ceci");
     drafts.put("one", { text: "Et ceci" });
-    drafts.put("one", { text: "", files: [STORED] });
+    drafts.put("one", { text: "", files: [STORED], place: "contrat" });
     expect(drafts.get("one").text).toBe("Relis ceci\n\nEt ceci");
     expect(drafts.get("one").files.map(({ source, place }) => ({ source, place }))).toEqual([
       { source: STORED, place: null },
-      { source: STORED, place: null },
+      { source: STORED, place: "contrat" },
     ]);
     expect(new Set(drafts.get("one").files.map(({ id }) => id)).size).toBe(2);
     // Stored already: it goes as it is.

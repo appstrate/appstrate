@@ -5,6 +5,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { act } from "react";
 import { toast } from "sonner";
+import { strippedDataUri } from "@appstrate/core/file-uri";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument } from "../../../../../packages/ui/test/plain-document.ts";
@@ -56,37 +57,46 @@ const TOLD: Partial<EnrichedRun> = {
   file_counts: { input: 2, output: 0 },
 };
 
+interface Taken {
+  message?: object | null;
+  schema?: object;
+  locked_fields?: string[];
+  /** What the space gives its fields. */
+  values?: Record<string, unknown>;
+}
+
 /**
- * The form « Relancer » opens on `run`, whose agent is `agent` at the version it is asked at. Its
- * launches are refused, unless `answer` says otherwise.
+ * The form « Relancer » opens on `run`, whose agent is `agent` at the version it is asked at, on the
+ * page `shown` says. Its launches are refused, unless `answer` says otherwise.
  */
 async function rerunning(
   run: Partial<EnrichedRun>,
-  agent: (version?: string) => { message?: object | null; schema?: object },
+  agent: (version?: string) => Taken,
   answer: "accepted" | Error | Promise<unknown> = new ApiError("message_too_large", "no", 400),
+  shown: Parameters<typeof view>[1] = {},
 ) {
   const sent: unknown[] = [];
   const page = await view([message(1, null, run)], {
     permissions: MAY,
     agent: (version) => {
-      const { message = null, schema = PARAMETERS } = agent(version);
-      return {
-        message,
-        input: {
-          ...{ schema, values: {}, locked_fields: [], organization: { values: {} } },
-          in_force: { values: {}, sources: {} },
-        },
-      };
+      const { message = null, schema = PARAMETERS, ...settings } = agent(version);
+      const { locked_fields = [], values = {} } = settings;
+      const sources = Object.fromEntries(Object.keys(values).map((key) => [key, "space"]));
+      return { message, input: { schema, locked_fields, in_force: { values, sources } } };
     },
     files: [
       fileFixture({ id: "file_note", name: "note.txt", purpose: "user_upload" }),
       fileFixture({ id: "file_facture", name: "mars.pdf", purpose: "user_upload" }),
     ],
-    post: (_path, { params, body }) => {
+    post: (path, { params, body }) => {
+      if (path === "/api/uploads") {
+        return { uri: `upload://${body.name}`, url: "https://storage.test/put" };
+      }
       sent.push({ ...params.query, ...body });
       if (answer instanceof Error) throw answer;
       return answer === "accepted" ? { id: "run_2", spaceId: "spc_a", warnings: [] } : answer;
     },
+    ...shown,
   });
   const open = async () => {
     await page.press("Relancer");
@@ -99,14 +109,14 @@ async function rerunning(
 const REPLAY = { version: "1.0.0", rerun_from: "run_1" };
 
 describe("« Relancer »", () => {
-  it("opens on what the run was given, its files by name and size, and sends nothing of it again", async () => {
+  it("opens on what the run was given, its files in the box, and sends nothing of it again", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     expect(form.title()).toBe("Lancer Rapport trimestriel");
     expect(form.message()!.value).toBe("Trie mes courriels");
     expect(form.field("root_sujet")!.value).toBe("Mars");
     expect(form.files()).toEqual(["Retirer note.txt", "Retirer mars.pdf"]);
-    expect(form.text()).toContain("note.txt3 o");
-    expect(form.text()).toContain("mars.pdf12 o");
+    expect(form.text()).toMatch(/note\.txt3 o.*Facture.*mars\.pdf12 o/);
+    expect(!!form.field("root_facture")).toBe(false);
     await form.submit();
     expect(form.sent).toEqual([REPLAY]);
   });
@@ -132,6 +142,114 @@ describe("« Relancer »", () => {
     ]);
   });
 
+  it("sends the parameters whole once a field lost its file, or was given another", async () => {
+    const form = await rerunning(TOLD, () => ({ message: TAKES }));
+    await form.press("Retirer mars.pdf");
+    await form.submit();
+    await form.attachTo("Facture", new File(["x"], "avril.pdf", { type: "application/pdf" }));
+    await form.settle();
+    await form.submit();
+    expect(form.sent).toEqual([
+      { ...REPLAY, input: { sujet: "Mars" } },
+      { ...REPLAY, input: { sujet: "Mars", facture: "upload://avril.pdf" } },
+    ]);
+  });
+
+  it.each<[string, () => Parameters<typeof view>[1]]>([
+    [
+      "could not be read",
+      () => {
+        const filesHeld = Promise.reject(new ApiError("internal_error", "no", 500));
+        filesHeld.catch(() => {});
+        return { filesHeld };
+      },
+    ],
+    [
+      "are not for its reader to read",
+      () => ({ permissions: MAY.filter((may) => may !== "files:read") }),
+    ],
+  ])("opens all the same when the files of the run %s, each by its address", async (_, shown) => {
+    const form = await rerunning(TOLD, () => ({ message: TAKES }), undefined, shown());
+    // Nothing says that its field does not take it.
+    expect(form.files()).toEqual(["Retirer note.txt", "Retirer file_facture"]);
+    expect(form.text()).not.toContain("Formats acceptés");
+    expect(form.launches()).toBe(true);
+    await form.submit();
+    expect(form.sent).toEqual([REPLAY]);
+  });
+
+  it("does not wait for the files of a run that was given none", async () => {
+    const run = { input: { sujet: "Mars" }, file_counts: { input: 0, output: 0 } };
+    const filesHeld = new Promise(() => {});
+    const form = await rerunning(run, () => ({ message: TAKES }), undefined, { filesHeld });
+    expect(form.field("root_sujet")!.value).toBe("Mars");
+  });
+
+  it("names a file sent inside the input, which goes back as it is", async () => {
+    const facture = strippedDataUri("application/pdf", "bail.pdf");
+    const form = await rerunning({ ...TOLD, input: { sujet: "Mars", facture } }, () => ({
+      message: TAKES,
+    }));
+    expect(form.files()).toEqual(["Retirer note.txt", "Retirer bail.pdf"]);
+    await form.submit();
+    await form.type("Avril", "root_sujet");
+    await form.submit();
+    expect(form.sent).toEqual([REPLAY, { ...REPLAY, input: { sujet: "Avril", facture } }]);
+  });
+
+  it.each<[string, Taken]>([
+    ["is no more", { schema: { type: "object", properties: {} } }],
+    ["the space decides of", { locked_fields: ["facture"] }],
+  ])("leaves out of the box the file of a field that %s", async (_, agent) => {
+    const form = await rerunning(TOLD, () => ({ message: TAKES, ...agent }));
+    expect(form.files()).toEqual(["Retirer note.txt"]);
+    await form.submit();
+    expect(form.sent).toEqual([REPLAY]);
+  });
+
+  it("launches with a file its field takes no more, and judges one chosen since", async () => {
+    const photo = { id: "file_photo", name: "photo.png", mime: "image/png" };
+    const run = { ...TOLD, input: { sujet: "Mars", facture: "appfile://file_photo" } };
+    const files = [fileFixture({ ...photo, purpose: "user_upload" })];
+    const form = await rerunning(run, () => ({ message: TAKES }), undefined, { files });
+    expect(form.files()).toEqual(["Retirer note.txt", "Retirer photo.png"]);
+    expect(form.launches()).toBe(true);
+    await form.submit();
+    expect(form.sent).toEqual([REPLAY]);
+
+    await form.attachTo("Facture", new File(["x"], "scan.png", { type: "image/png" }));
+    await form.settle();
+    expect(form.text()).toContain("scan.png. Formats acceptés : .pdf");
+    expect(form.text()).not.toContain("photo.png. ");
+    expect(form.launches()).toBe(false);
+  });
+
+  it("has a file of its message taken away, once that takes none and no field is for it", async () => {
+    const message = { required: false, attachments: false };
+    const form = await rerunning(TOLD, () => ({ message }));
+    expect(form.text()).toContain("note.txt. Ne peut pas être joint ici");
+    expect(form.launches()).toBe(false);
+    await form.press("Retirer note.txt");
+    await form.submit();
+    expect(form.sent).toEqual([{ ...REPLAY, message: { text: "Trie mes courriels" } }]);
+  });
+
+  it("leaves its files to the form of an agent that takes no message, and sends them as the form does", async () => {
+    const schema = {
+      ...PARAMETERS,
+      properties: { ...PARAMETERS.properties, annexe: { ...PDF, title: "Annexe" } },
+    };
+    // Given by the space since: the run had none.
+    const values = { annexe: "appfile://file_annexe" };
+    const form = await rerunning({ ...TOLD, message: null }, () => ({ schema, values }));
+    await form.press("Avancé");
+    expect(form.files()).toEqual(["Retirer mars.pdf", "Retirer file_annexe"]);
+    await form.submit();
+    await form.press("Retirer mars.pdf");
+    await form.submit();
+    expect(form.sent).toEqual([REPLAY, { ...REPLAY, input: { sujet: "Mars", ...values } }]);
+  });
+
   it("asks what the version it launches takes, not the one the page shows", async () => {
     const form = await rerunning({ message: null, input: { sujet: "Mars" } }, (version) =>
       version === "1.0.0" ? {} : { message: TAKES, schema: { type: "object", properties: {} } },
@@ -155,16 +273,17 @@ describe("« Relancer »", () => {
   });
 
   it.each([
-    ["asks for a file its agent needs by now", {}, []],
+    ["waits for a file its agent needs by now, and names it", {}, []],
     ["asks for none for a run that continues another", continuing({ id: "run_0" }), [REPLAY]],
   ])("%s", async (_, follows, sent) => {
     const form = await rerunning({ ...TOLD, input: { sujet: "Mars" }, ...follows }, () => ({
       message: TAKES,
       schema: { ...PARAMETERS, required: ["facture"] },
     }));
+    expect(form.text().includes("À remplir : Facture.")).toBe(sent.length === 0);
+    expect(form.launches()).toBe(sent.length > 0);
     await form.submit();
     expect(form.sent).toEqual(sent);
-    expect(form.text().includes("Ce champ est requis.")).toBe(sent.length === 0);
   });
 
   it("does not leave with an emptied message, which the run would give back, and says so", async () => {
@@ -182,15 +301,17 @@ describe("« Relancer »", () => {
     expect(form.text()).not.toContain(kept);
   });
 
-  it("opens on the message written in it before, and on the run's once that is emptied", async () => {
+  it("opens on what its box held before, and on what the run was given once that is emptied", async () => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }));
     await form.write("Classe");
-    await form.press("Retirer note.txt");
+    await form.press("Retirer mars.pdf");
+    await form.type("Avril", "root_sujet");
     await form.close();
     const again = await form.reopen();
     expect(again.message()!.value).toBe("Classe");
-    // The parameters start again from the run.
-    expect(again.files()).toEqual(["Retirer mars.pdf"]);
+    expect(again.files()).toEqual(["Retirer note.txt"]);
+    // The parameters under it start again from the run.
+    expect(again.field("root_sujet")!.value).toBe("Mars");
 
     // Left with the form open.
     await form.page.go("/o/acme/s/spc_a/chat");
@@ -200,6 +321,7 @@ describe("« Relancer »", () => {
     const back = await form.reopen();
     expect(back.message()!.value).toBe("Classe");
     await back.write("");
+    await back.press("Retirer note.txt");
     await back.close();
     const last = await form.reopen();
     expect(last.message()!.value).toBe("Trie mes courriels");
@@ -232,9 +354,12 @@ describe("« Relancer »", () => {
     expect(form.sent).toEqual([REPLAY, { ...REPLAY, message: { text: "Trie mes courriels" } }]);
   });
 
-  it("is over once it launches", async () => {
+  it.each([
+    ["what the run was told", TOLD.message!.text],
+    ["something else", "Classe"],
+  ])("is over once it launches, told %s", async (_, text) => {
     const form = await rerunning(TOLD, () => ({ message: TAKES }), "accepted");
-    await form.write("Classe");
+    await form.write(text);
     await form.submit();
     expect(form.sent).toHaveLength(1);
     expect(form.isOpen()).toBe(false);

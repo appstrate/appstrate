@@ -264,7 +264,8 @@ describe("editing a message", () => {
     const c = await open(first);
     await c.act(() => c.editor("trn_1").open());
     // Where it goes is said there too.
-    expect(givenTo(c.at, AttachButton).map(({ hint }) => hint)).toEqual(["composer.attachHint"]);
+    const [button] = givenTo(c.at, AttachButton);
+    expect(button!.composer.places).toMatchObject([{ description: "composer.attachHint" }]);
     await c.act(() => c.editor("trn_1").remove(0));
     await c.act(() => c.editor("trn_1").attach());
     await c.act(() => c.editor("trn_1").send());

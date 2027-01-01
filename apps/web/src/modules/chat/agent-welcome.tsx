@@ -13,7 +13,7 @@ import { useAgentModelBlocker } from "../../hooks/use-agent-readiness";
 import { useSendMessage } from "../../hooks/use-mutations";
 import { packageDetailQueryOptions, usePackageDetail } from "../../hooks/use-packages";
 import { useCurrentOrgId } from "../../hooks/use-scope";
-import { firstMessageParameters, launchInput, type MessageTakes } from "../../lib/agent-input";
+import { launchTakes } from "../../lib/agent-input";
 import { servedVersion, VERSION_DRAFT } from "../../lib/version-selector";
 
 /**
@@ -36,13 +36,8 @@ export function AgentWelcome({
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const { data: agent } = usePackageDetail("agent", packageId);
-  const input = agent && launchInput(agent.input);
   // An agent that stops taking messages leaves the box as it is: the launch says so.
-  const declared = agent?.message ?? null;
-  const takes = useMemo<MessageTakes | undefined>(
-    () => input && { message: declared, parameters: firstMessageParameters(input) },
-    [input, declared],
-  );
+  const takes = useMemo(() => agent && launchTakes(agent, false), [agent]);
   const version = agent && servedVersion(agent);
   const blocker = useAgentModelBlocker(packageId);
   const end = useEndMessage();

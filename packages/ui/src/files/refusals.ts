@@ -7,12 +7,10 @@ import type { FileFieldLimits } from "@appstrate/core/form";
 import { extensionForMime } from "@appstrate/core/naming";
 import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
 import type { Words } from "../words.ts";
+import type { UploadRefusal } from "./uploads.ts";
 
 export type FileRefusal =
-  | { kind: "type"; accept: string }
-  | { kind: "size" | "count"; max: number }
-  /** Its upload was refused. */
-  | { kind: "failed"; code: string };
+  { kind: "type"; accept: string } | { kind: "size" | "count"; max: number } | UploadRefusal;
 
 /**
  * Whether `accept`, an HTML attribute, names a file: by its extension (`.ext`), its media type
@@ -42,15 +40,15 @@ export const boundsOf = ({ multiple, maxFiles = Infinity, maxSize }: FileFieldLi
 
 /**
  * Judges the files of one place in the order they were chosen, `held` being there already. One of
- * another type or too large takes no room.
+ * another type or too large takes no room, unless it is `kept`: the number alone refuses that one.
  */
 export function judgeOf(limits: FileFieldLimits, held = 0) {
   const { accept } = limits;
   const { count, size } = boundsOf(limits);
   let taken = held;
-  return (file: Pick<File, "name" | "type" | "size">): FileRefusal | undefined => {
-    if (accept && !matchesAccept(file, accept)) return { kind: "type", accept };
-    if (file.size > size) return { kind: "size", max: size };
+  return (file: Pick<File, "name" | "type" | "size">, kept = false): FileRefusal | undefined => {
+    if (!kept && accept && !matchesAccept(file, accept)) return { kind: "type", accept };
+    if (!kept && file.size > size) return { kind: "size", max: size };
     taken += 1;
     return taken > count ? { kind: "count", max: count } : undefined;
   };
@@ -64,13 +62,6 @@ function readableAccept(accept: string): string {
     .join(", ");
 }
 
-/** The sentence of an upload's refusal, by its code. */
-const UPLOAD_REFUSALS: ReadonlyMap<string, string> = new Map([
-  ["storage_limit_exceeded", "settings:file.storageLimit"],
-  ["upload_staging_limit_exceeded", "common:apiError.upload_staging_limit_exceeded"],
-  ["rate_limited", "common:apiError.rate_limited"],
-]);
-
 /** No key of `chat`, which loads on demand: a form that read one would wait for it. */
 export function refusalText(refusal: FileRefusal, { t, locale }: Words): string {
   switch (refusal.kind) {
@@ -80,7 +71,22 @@ export function refusalText(refusal: FileRefusal, { t, locale }: Words): string 
       return t("settings:file.tooLarge", { max: formatBytes(refusal.max, locale) });
     case "count":
       return t("settings:file.maxFiles", { count: refusal.max });
-    case "failed":
-      return t(UPLOAD_REFUSALS.get(refusal.code) ?? "settings:file.failed");
+    case "failed": {
+      const { code, message } = refusal;
+      const generic = t("settings:file.failed");
+      // The app's sentence for it quotes the server's English.
+      if (code === "storage_limit_exceeded") return t("settings:file.storageLimit");
+      return code ? t(`common:apiError.${code}`, { message, defaultValue: generic }) : generic;
+    }
   }
+}
+
+/** What a place says of the files it takes, as far as it declares it: their formats, their size. */
+export function limitsText(limits: FileFieldLimits, words: Words): string[] {
+  const { accept, maxSize } = limits;
+  const size = formatBytes(boundsOf(limits).size, words.locale);
+  return [
+    ...(accept ? [refusalText({ kind: "type", accept }, words)] : []),
+    ...(maxSize ? [words.t("settings:file.maxSize", { size })] : []),
+  ];
 }

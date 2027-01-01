@@ -42,7 +42,6 @@ const DEPS = {
   homeWritable: true,
   hasFileInputs: false,
   agentIntegrations: [],
-  skills: [],
 };
 
 function renderForm(qc = new QueryClient()): string {

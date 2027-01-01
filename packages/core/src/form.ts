@@ -92,6 +92,8 @@ export interface FileFieldLimits {
   accept?: string;
   /** Maximum size of each file, in bytes. */
   maxSize?: number;
+  /** Minimum number of files of a list, once it holds any. */
+  minFiles?: number;
   /** Maximum number of files of a list. */
   maxFiles?: number;
 }
@@ -117,6 +119,7 @@ export function fileFieldLimits(prop: JSONSchema7, constraint?: FileConstraint):
     ...(multiple ? { multiple } : {}),
     ...(accept ? { accept } : {}),
     ...(constraint?.max_size != null ? { maxSize: constraint.max_size } : {}), // canonical-casing-exempt: the file widget's own option name, never written to a manifest
+    ...(prop.minItems != null ? { minFiles: prop.minItems } : {}),
     ...(prop.maxItems != null ? { maxFiles: prop.maxItems } : {}),
   };
 }

@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import { UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
 import { judgeOf, refusalText, type FileRefusal } from "../src/files/refusals.ts";
+import type { Words } from "../src/words.ts";
 
 const file = (name: string, type = "", size = 1) => ({ name, type, size });
 const PDF = "application/pdf";
@@ -101,14 +102,14 @@ it.each<[FileRefusal, string]>([
   [{ kind: "type", accept: "image/*,application/pdf" }, "settings:file.formats image/*, " + PDF],
   [{ kind: "size", max: 2048 }, "settings:file.tooLarge 2,0 Ko"],
   [{ kind: "count", max: 2 }, "settings:file.maxFiles 2"],
-  [{ kind: "failed", code: "storage_limit_exceeded" }, "settings:file.storageLimit"],
-  [
-    { kind: "failed", code: "upload_staging_limit_exceeded" },
-    "common:apiError.upload_staging_limit_exceeded",
-  ],
-  [{ kind: "failed", code: "rate_limited" }, "common:apiError.rate_limited"],
-  [{ kind: "failed", code: "failed" }, "settings:file.failed"],
+  // In the app's own sentence, which may quote the server's words.
+  [{ kind: "failed", code: "unauthorized", message: "no" }, "common:apiError.unauthorized no"],
+  [{ kind: "failed", code: "storage_limit_exceeded", message: "no" }, "settings:file.storageLimit"],
+  // One the app has no sentence for, and what never answered.
+  [{ kind: "failed", code: "unheard_of", message: "no" }, "settings:file.failed"],
+  [{ kind: "failed", message: "Failed to fetch" }, "settings:file.failed"],
 ])("says of %j: %s", (refusal, text) => {
-  const t = (key: string, params = {}) => [key, ...Object.values(params)].join(" ");
+  const t: Words["t"] = (key, { defaultValue, ...params } = {}) =>
+    key.endsWith("unheard_of") ? String(defaultValue) : [key, ...Object.values(params)].join(" ");
   expect(refusalText(refusal, { t, locale: "fr" })).toBe(text);
 });

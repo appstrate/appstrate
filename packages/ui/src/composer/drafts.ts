@@ -36,8 +36,14 @@ export interface Drafts {
   remove: (key: string, fileId: string) => void;
   /** Uploads there those that are not, nor on their way. */
   addTo: (key: string, spaceId: string, fileIds: readonly string[]) => void;
-  /** Below what is written. A file this page uploaded is that one again, in the space it is in. */
-  put: (key: string, given: { text: string; files?: readonly StoredFile[] }) => void;
+  /**
+   * Below what is written, its files in the message or the field `place` names. A file this page
+   * uploaded is that one again, in the space it is in.
+   */
+  put: (
+    key: string,
+    given: { text: string; files?: readonly StoredFile[]; place?: PlaceId },
+  ) => void;
   /** Puts in `to` all that `from` holds, uploads under way included; `from` is over. */
   move: (from: string, to: string) => void;
   /** Dates again what is written: its person chose to go on from there. */
@@ -143,7 +149,7 @@ export function createDrafts({ stage, fileOf }: Pick<Uploads, "stage" | "fileOf"
       set(key, { ...draft, files: draft.files.filter(({ id }) => id !== fileId) });
     },
     addTo,
-    put: (key, { text, files = [] }) => {
+    put: (key, { text, files = [], place = null }) => {
       const draft = get(key);
       const added = files.map((given): DraftFile => {
         const own = fileOf(given.uri);
@@ -151,7 +157,7 @@ export function createDrafts({ stage, fileOf }: Pick<Uploads, "stage" | "fileOf"
           own?.spaceId === undefined
             ? { source: given, in: {} }
             : { source: own.file, in: { [own.spaceId]: { uri: given.uri } } };
-        return { id: String(++made), place: null, ...held };
+        return { id: String(++made), place, ...held };
       });
       set(key, { ...draft, text: below(draft.text, text), files: [...draft.files, ...added] });
     },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { PlusIcon } from "lucide-react";
 import { Button } from "../components/button.tsx";
 import {
@@ -10,13 +10,14 @@ import {
   DropdownMenuTrigger,
 } from "../components/dropdown-menu.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/tooltip.tsx";
+import { limitsText } from "../files/refusals.ts";
 import { takesFile, type FilePlace } from "./files.ts";
 import type { Composer } from "./use-composer.ts";
 
 function Tip({
   says,
   ...trigger
-}: { says: string } & Pick<ComponentProps<typeof TooltipTrigger>, "render" | "children">) {
+}: { says: ReactNode } & Pick<ComponentProps<typeof TooltipTrigger>, "render" | "children">) {
   return (
     <Tooltip>
       <TooltipTrigger {...trigger} />
@@ -27,14 +28,29 @@ function Tip({
   );
 }
 
+/** A place by its name, over what its person is told of it. */
+function PlaceName({ place, composer: { t, locale } }: { place: FilePlace; composer: Composer }) {
+  const told = [
+    place.description,
+    ...limitsText(place.limits, { t, locale }),
+    place.id !== null && place.inSettings && t("composer.fileInSettings"),
+  ].filter(Boolean);
+  return (
+    <span className="flex flex-col md:max-w-56">
+      {place.id === null ? t("composer.attachToMessage") : place.label}
+      {told.length > 0 && <span className="text-muted-foreground text-xs">{told.join(" · ")}</span>}
+    </span>
+  );
+}
+
 /**
- * `＋`: the file picker for the one place there is, else a menu of the places by name. While files are
- * for none, the menu asks which one they go to; those it does not take keep waiting. `hint`: said on
- * hover of the picker's button.
+ * `＋`: the file picker for the one place there is, named on hover, else a menu of the places. While
+ * files are for none, the menu asks which one they go to; those it does not take keep waiting.
  */
-export function AttachButton({ composer, hint }: { composer: Composer; hint?: string }) {
+export function AttachButton({ composer }: { composer: Composer }) {
   const { places, files, space, menuOpen, setMenuOpen, t } = composer;
-  if (places.length === 0) return null;
+  const [only] = places;
+  if (!only) return null;
   const unplaced = files.filter(({ mark }) => mark?.kind === "unplaced");
   const asks = unplaced.length > 0;
   const unavailable = !asks && "unavailable" in space ? space.unavailable : undefined;
@@ -60,7 +76,7 @@ export function AttachButton({ composer, hint }: { composer: Composer; hint?: st
       </Tip>
     );
   }
-  if (!menu) return hint ? <Tip says={hint} render={button} /> : button;
+  if (!menu) return <Tip says={<PlaceName place={only} composer={composer} />} render={button} />;
   const choose = (place: FilePlace) => {
     if (!asks) composer.pick?.(place.id);
     for (const file of unplaced) if (takesFile(place, file)) composer.place(file.id, place.id);
@@ -77,7 +93,7 @@ export function AttachButton({ composer, hint }: { composer: Composer; hint?: st
           .filter((place) => !asks || unplaced.some((file) => takesFile(place, file)))
           .map((place) => (
             <DropdownMenuItem key={place.id ?? ""} onClick={() => choose(place)}>
-              {place.id === null ? t("composer.attachToMessage") : place.label}
+              <PlaceName place={place} composer={composer} />
             </DropdownMenuItem>
           ))}
       </DropdownMenuContent>

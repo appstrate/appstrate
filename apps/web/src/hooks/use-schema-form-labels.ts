@@ -4,11 +4,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { SchemaFormLabels } from "@appstrate/ui/schema-form";
 
-/**
- * Builds the `labels` prop for `<SchemaForm>` from the i18next `settings`
- * namespace so the shared core widget picks up Appstrate's FR/EN strings.
- * Stable until the language changes, so `<SchemaForm>`'s own memos hold.
- */
+/** The `labels` of `<SchemaForm>`, in the reader's language. Stable until it changes, so the form's own memos hold. */
 export function useSchemaFormLabels(): Required<SchemaFormLabels> {
   const { t, i18n } = useTranslation(["settings", "common"]);
   return useMemo<Required<SchemaFormLabels>>(

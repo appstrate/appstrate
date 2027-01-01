@@ -3,7 +3,8 @@
 /** The addresses of the files a page uploaded: how long each serves, and what takes its place. */
 
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
-import { createUploads, outcomeOf, renewed } from "../src/files/uploads.ts";
+import { strippedDataUri } from "@appstrate/core/file-uri";
+import { addressesIn, createUploads, outcomeOf, renewed, unknownAt } from "../src/files/uploads.ts";
 
 const MINUTE = 60_000;
 const file = new File(["x"], "contrat.pdf", { type: "application/pdf" });
@@ -203,13 +204,40 @@ describe("how an upload ended", () => {
 
   it.each([
     [
-      "the code that refused it",
-      Object.assign(new Error(), { code: "rate_limited" }),
-      "rate_limited",
+      "the code and the words of what refused it",
+      Object.assign(new Error("slow down"), { code: "rate_limited" }),
+      { code: "rate_limited", message: "slow down" },
     ],
-    ["a word of its own when it was stopped", new DOMException("", "AbortError"), "failed"],
-    ["a word of its own when nothing answered", "offline", "failed"],
-  ])("is %s", async (_, error, refused) => {
-    expect(await outcomeOf(Promise.reject(error))).toEqual({ refused });
+    ["words alone when nothing answered", new TypeError("offline"), { message: "offline" }],
+    // It has a code, a number.
+    ["words alone when it was stopped", new DOMException("no", "AbortError"), { message: "no" }],
+    ["nothing when nothing is said of it", undefined, { message: "" }],
+  ])("is %s", async (_, error, said) => {
+    expect(await outcomeOf(Promise.reject(error))).toEqual({
+      refusal: { kind: "failed", ...said },
+    });
+  });
+});
+
+describe("the files of a value", () => {
+  const INLINE = strippedDataUri("application/pdf", "bail signé.pdf");
+
+  it("are the addresses it holds, one or a list, less what is none", () => {
+    expect(addressesIn("upload://1")).toEqual(["upload://1"]);
+    expect(addressesIn(["appfile://file_1", "https://x.test", 3, null, INLINE])).toEqual([
+      "appfile://file_1",
+      INLINE,
+    ]);
+    for (const none of [undefined, null, "", {}]) expect(addressesIn(none)).toEqual([]);
+  });
+
+  it("have the end of their address for a name, or the one it says", () => {
+    expect(unknownAt("appfile://file_1")).toEqual({
+      uri: "appfile://file_1",
+      name: "file_1",
+      type: "",
+      size: 0,
+    });
+    expect(unknownAt(INLINE).name).toBe("bail signé.pdf");
   });
 });

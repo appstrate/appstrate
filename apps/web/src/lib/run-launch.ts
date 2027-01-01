@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LaunchMessage } from "@appstrate/core/agent-message";
-import type { SchemaWrapper } from "@appstrate/core/form";
-import type { AgentInputSettings } from "@appstrate/core/input-resolution";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { asRecord } from "@appstrate/core/safe-json";
 import type { EnrichedRun } from "@appstrate/shared-types";
-import type { StoredFile } from "@appstrate/ui/files/uploads";
+import { addressesIn, type StoredFile } from "@appstrate/ui/files/uploads";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
-import {
-  changedInputValues,
-  messageInputValues,
-  sameInputValue,
-  type MessageParameters,
-} from "./agent-input";
+import { sameInputValue } from "./agent-input";
 import { withDeclaredConnections } from "./connection-set";
 import { splitPackageRef } from "./package-paths";
 import { runSaid } from "./run-said";
@@ -45,6 +39,8 @@ export interface RunLaunch {
   generation?: ModelGenerationSettings;
   /** `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`; "draft" runs the working copy, else replaces the manifest pin. */
   dependencyOverrides?: Record<string, string>;
+  /** It carries what its box held, whose draft ends with it. Never sent. */
+  drafted?: true;
 }
 
 /** It names `spaceId` itself, so the launch never depends on the address it leaves from. */
@@ -140,43 +136,24 @@ export function retryLaunch<L extends Pick<RunLaunch, "connectionOverrides">>(
   return { ...launch, connectionOverrides: Object.keys(picks).length > 0 ? picks : undefined };
 }
 
-export type LaunchContent = Pick<RunLaunch, "message" | "input">;
+export type LaunchContent = Pick<RunLaunch, "message" | "input" | "drafted">;
 
-const launchContent = (
-  message: LaunchMessage | undefined,
-  input: Record<string, unknown>,
-): LaunchContent => ({
-  ...(message ? { message } : {}),
-  ...(Object.keys(input).length > 0 ? { input } : {}),
-});
+/** What a box holds of the message; `null`: there was none to write in. */
+export type Said = { text: string; files: readonly { uri: string }[] } | null;
 
-interface Said {
-  text: string;
-  files: readonly { uri: string }[];
-}
-
-/** `said` as a launch brings it, word for word: none when it is blank and no file comes with it. */
-function launchMessage({ text, files }: Said): LaunchMessage | undefined {
-  const written = text.trim() !== "";
-  if (!written && files.length === 0) return undefined;
-  return {
-    ...(written ? { text } : {}),
+/** The message is brought word for word, and left out when it is blank and no file comes with it. */
+export function launchContent(said: Said, input: Record<string, unknown>): LaunchContent {
+  const { text = "", files = [] } = said ?? {};
+  const message = {
+    ...(text.trim() !== "" ? { text } : {}),
     ...(files.length > 0 ? { files: files.map(({ uri }) => uri) } : {}),
   };
+  return {
+    ...(Object.keys(message).length > 0 ? { message } : {}),
+    ...(Object.keys(input).length > 0 ? { input } : {}),
+    ...(said ? { drafted: true } : {}),
+  };
 }
-
-export const launchFromMessage = (
-  parameters: MessageParameters | null,
-  message: Said,
-  given: Parameters<typeof messageInputValues>[1],
-): LaunchContent =>
-  launchContent(launchMessage(message), parameters ? messageInputValues(parameters, given) : {});
-
-export const launchFromForm = (
-  { wrapper, settings }: { wrapper: SchemaWrapper; settings: AgentInputSettings },
-  { message, values }: { message: Said; values: Record<string, unknown> },
-): LaunchContent =>
-  launchContent(launchMessage(message), changedInputValues(wrapper, settings, values));
 
 export function saidAgain(run: EnrichedRun): { text: string; files: StoredFile[] } {
   const said = runSaid(run);
@@ -187,16 +164,29 @@ export function saidAgain(run: EnrichedRun): { text: string; files: StoredFile[]
 }
 
 /**
- * What a form changed of `run`, whose replay takes the rest from it. `values` once a parameter was
- * changed, and then all of them, even none: they stand for the run's.
+ * What a form changed of `run`, whose replay takes the rest from it. The `values` go whole, even none,
+ * once one was `edited`, or the box holds other files than the run's in one of the `files` fields.
  */
 export function changedFromRun(
   run: EnrichedRun,
-  { message, values }: { message: Said; values?: Record<string, unknown> },
+  said: Said,
+  {
+    values,
+    edited,
+    files,
+  }: { values: Record<string, unknown>; edited: boolean; files: readonly string[] },
 ): LaunchContent {
-  const said = launchMessage(message);
-  const same = sameInputValue(said, launchMessage(saidAgain(run)));
-  return { ...(said && !same ? { message: said } : {}), ...(values ? { input: values } : {}) };
+  const { message, ...content } = launchContent(said, {});
+  const again = launchContent(saidAgain(run), {});
+  const given = asRecord(run.input);
+  const moved =
+    said !== null &&
+    files.some((key) => !sameInputValue(addressesIn(values[key]), addressesIn(given[key])));
+  return {
+    ...content,
+    ...(message && !sameInputValue(message, again.message) ? { message } : {}),
+    ...(edited || moved ? { input: values } : {}),
+  };
 }
 
 /** The page's draft of the message an agent is launched with in a space, whichever dialog asks for it. */
@@ -250,12 +240,11 @@ export function launchRefusal(err: unknown): LaunchRefusal | null {
  * the run could bind another account, whereas the server refuses an undeclared key, 400).
  */
 export function launchFromOptions({
-  message,
-  input,
   version,
   overrides,
   declaredIntegrations,
   dependencyOverrides,
+  ...content
 }: RunWithOptionsSubmit): RunLaunch {
   const {
     model_id_override: modelId,
@@ -263,8 +252,7 @@ export function launchFromOptions({
     connection_overrides: connectionOverrides,
   } = withDeclaredConnections(overrides, declaredIntegrations);
   return {
-    ...(message ? { message } : {}),
-    ...(input ? { input } : {}),
+    ...content,
     version,
     ...(modelId ? { modelId } : {}),
     ...(generation ? { generation } : {}),

@@ -2,14 +2,35 @@
 
 /** The files a page uploads. An address serves for a while; the page keeps the file it was made of. */
 
+import { isAttachmentUri, strippedDataUriName } from "@appstrate/core/file-uri";
+
 /** A file the platform keeps: it goes as it is. */
 export interface StoredFile {
   uri: string;
   name: string;
+  /** Empty while it is not known. */
   type: string;
   /** Bytes; 0 while it is not known. */
   size: number;
 }
+
+/**
+ * The addresses in the value of a file field, one or a list: what a run keeps of a file sent inside its
+ * input is one, though it opens nothing.
+ */
+export const addressesIn = (value: unknown): string[] =>
+  [value]
+    .flat()
+    .filter((each) => typeof each === "string")
+    .filter((each) => isAttachmentUri(each) || strippedDataUriName(each) !== null);
+
+/** A file of which its address alone is known. */
+export const unknownAt = (uri: string): StoredFile => ({
+  uri,
+  name: strippedDataUriName(uri) ?? uri.slice(uri.indexOf("://") + 3),
+  type: "",
+  size: 0,
+});
 
 /** Rejects once `signal` aborts. `spaceId` absent: the space the page's address names. */
 export type Upload = (
@@ -31,16 +52,25 @@ export interface Uploads {
   clear: () => void;
 }
 
-/** How an upload ended: its address, or the code of what refused it. */
-export type UploadOutcome = { uri: string } | { refused: string };
+/** What refused an upload. Only the platform's own refusals have a `code`. */
+export interface UploadRefusal {
+  kind: "failed";
+  code?: string;
+  /** In the server's words, which a sentence of the app may quote. */
+  message: string;
+}
 
-/** Never rejects. What never answered has no code of its own. */
+/** How an upload ended: its address, or what refused it. */
+export type UploadOutcome = { uri: string } | { refusal: UploadRefusal };
+
+/** Never rejects. */
 export const outcomeOf = (upload: Promise<string>): Promise<UploadOutcome> =>
   upload.then(
     (uri) => ({ uri }),
     (error: unknown) => {
-      const code = error instanceof Error && "code" in error ? error.code : undefined;
-      return { refused: typeof code === "string" ? code : "failed" };
+      const { code, message = "" } = (error ?? {}) as { code?: unknown; message?: string };
+      // That of a stopped one is a number.
+      return { refusal: { kind: "failed", message, ...(typeof code === "string" && { code }) } };
     },
   );
 

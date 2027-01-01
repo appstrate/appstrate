@@ -33,7 +33,7 @@ const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { packageKeys } = await import("../../lib/query-keys.ts");
 const { testSpace } = await import("../../test/space-context.ts");
 const { message, runPage } = await import("../../test/run-page.tsx");
-const { attachWith, placesOf, PLUS } = await import("../../test/attach-files.ts");
+const { attachWith, placesOf, PLUS, toldOf } = await import("../../test/attach-files.ts");
 const { PopoverContent, Popover } = await import("@appstrate/ui/components/popover");
 const { InputFields, LockedFields } = await import("../../components/agent-input-form.tsx");
 // Loaded here: the first test that draws a form would wait for it.
@@ -166,17 +166,13 @@ async function opened(
       return { ...structuredClone(run), warnings: [] };
     },
   });
-  const { fetch } = globalThis;
-  globalThis.fetch = ((url: string, init?: RequestInit) =>
-    url === "https://storage.test/put"
-      ? Promise.resolve(new Response())
-      : fetch(url, init)) as typeof globalThis.fetch;
   await page.settle();
   return { ...page, runs, sent, staged, held, versions };
 }
 
 const REFUSED = () => {
-  throw new ApiError("invalid_input", "no", 400, undefined, { param: "input.periode" });
+  const item = { field: "input.periode", code: "invalid_input", message: "must be string" };
+  throw new ApiError("validation_failed", "no", 400, [item]);
 };
 
 describe("the message box takes what the agent declares", () => {
@@ -237,6 +233,29 @@ describe("the message box takes what the agent declares", () => {
       ),
     ]);
   });
+
+  it.each<[string, Parameters<typeof input>[1]]>([
+    ["shown to its reader", { values: { releve: "appfile://file_1" } }],
+    ["not shown to them", { hidden: ["releve"] }],
+  ])(
+    "a file field the space gives its file, %s: said, and nothing is sent of it until another is given",
+    async (_, given) => {
+      const agent = input({ factures: INVOICES, releve: STATEMENT }, given);
+      const page = await opened(agent, { answer: REFUSED });
+      expect(toldOf(page, "Factures PDF")).toBe("Formats acceptés : .pdf");
+      const told = "Formats acceptés : .csv · Déjà fourni par les réglages de l’agent";
+      expect(toldOf(page, "Relevé CSV")).toBe(told);
+      await page.type("Et là ?", text(page));
+      await page.submit();
+      await pick(page, "Relevé CSV", file("mars.csv", "text/csv"));
+      await page.settle();
+      await page.submit();
+      expect(page.sent).toEqual([
+        launch({ text: "Et là ?" }),
+        launch({ text: "Et là ?" }, { releve: "upload://mars.csv" }),
+      ]);
+    },
+  );
 
   it("other fields: behind « Paramètres », with their values, sent once changed", async () => {
     const page = await opened(
@@ -555,7 +574,7 @@ describe("what the box holds", () => {
     await write(page);
     await page.submit();
     await page.settle();
-    expect(boxOf(page).textContent).toContain("Paramètres invalides");
+    expect(boxOf(page).textContent).toContain("Paramètres invalides, champ « periode »");
     expect(page.written()).toEqual(["Et là ?"]);
     expect(files(page)).toEqual(["mars.csv"]);
     await page.submit();
@@ -812,6 +831,20 @@ describe("while the agent is read", () => {
     expect(boxOf(page) === box).toBe(true);
     expect(buttons(page)).toEqual(["Joindre des fichiers", "Paramètres", "Envoyer"]);
     expect(sending(page)).toBe(true);
+  });
+
+  it("again, as each event of its runs has it: what is being typed stays, in the same field", async () => {
+    let running_runs = 0;
+    const fields = input({ seuil: { type: "number" } }, { required: ["seuil"] });
+    const page = await opened(() => ({ ...fields, running_runs }));
+    const [field] = fieldsIn(page);
+    await page.type("1.", field);
+    running_runs = 1;
+    await act(async () => page.queryClient.invalidateQueries({ queryKey: packageKeys.all }));
+    await page.settle();
+    // One made anew would lose the focus, and the point.
+    expect(fieldsIn(page)[0] === field).toBe(true);
+    expect(propsOf(field!)).toMatchObject({ value: "1." });
   });
 
   it("cannot be: nothing is sent, what was prepared stays until it is read again", async () => {

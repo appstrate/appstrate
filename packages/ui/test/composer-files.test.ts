@@ -3,8 +3,10 @@
 /** What keeps each file of a draft from leaving, for whom the message is and from where it goes. */
 
 import { describe, expect, it } from "bun:test";
+import { strippedDataUri } from "@appstrate/core/file-uri";
 import type { DraftFile, PlaceId } from "../src/composer/drafts.ts";
-import { judgeFiles, placeFor, type FilePlace } from "../src/composer/files.ts";
+import { judgeFiles, placeFor, type FileMark, type FilePlace } from "../src/composer/files.ts";
+import { unknownAt } from "../src/files/uploads.ts";
 
 const MESSAGE: FilePlace = { id: null, limits: { multiple: true, maxSize: 100 } };
 const CONTRACT: FilePlace = {
@@ -49,5 +51,44 @@ describe("where a file goes", () => {
     expect(judged([file("a.pdf", null)], [])).toEqual([untaken]);
     expect(judged([file("a.pdf", null)], [TABLE])).toEqual([untaken]);
     expect(judged([file("a.pdf", null, 11)], [CONTRACT, TABLE])).toEqual([untaken]);
+  });
+});
+
+describe("a stored file", () => {
+  const PNG = { name: "plan.png", type: "image/png", size: 1 };
+  const LARGE = { name: "bail.pdf", type: "application/pdf", size: 101 };
+  const RUNS = "appfile://file_1";
+  const stored = (uri: string, known: object, id: PlaceId): DraftFile => ({
+    id: uri,
+    source: { ...unknownAt(uri), ...known },
+    place: placeFor("agent", id),
+    in: {},
+  });
+  const TYPE: FileMark = { kind: "type", accept: CONTRACT.limits.accept! };
+
+  it.each<[string, object, FileMark]>([
+    ["of another type", PNG, TYPE],
+    ["too large", LARGE, { kind: "size", max: 10 }],
+    ["known by its address alone", {}, TYPE],
+  ])("%s, is refused as an upload, and kept where a run had it", (_, known, mark) => {
+    const marks = (...uris: string[]) =>
+      judged(
+        uris.map((uri) => stored(uri, known, "contract")),
+        [CONTRACT],
+      ).map((file) => file.mark);
+    expect(marks("upload://upl_1")).toEqual([mark]);
+    expect(marks(strippedDataUri("image/png", "plan.png"))).toEqual([null]);
+    // It takes its room all the same.
+    expect(marks(RUNS, RUNS)).toEqual([null, { kind: "count", max: 1 }]);
+  });
+
+  it("is judged like any other once it lost the place a run had it in", () => {
+    const lost = (known: object) => judged([stored(RUNS, known, null)], [CONTRACT])[0]!.mark;
+    expect(lost(PNG)).toEqual({ kind: "untaken" });
+    expect(lost({})).toEqual({ kind: "untaken" });
+    expect(lost({ ...LARGE, size: 10 })).toEqual({ kind: "unplaced" });
+    expect(judged([stored(RUNS, LARGE, "gone")], [MESSAGE])).toEqual([
+      { to: null, mark: { kind: "size", max: 100 } },
+    ]);
   });
 });

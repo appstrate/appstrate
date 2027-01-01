@@ -837,9 +837,10 @@ picks a model uses this component.
   goes at the next choice.
 - **The import dialog** (`components/import-modal.tsx`) refuses a file in the same words (`refusalText`).
 - **A form that launches an agent** (`components/launch-form.tsx`) opens on the message box when the agent
-  takes a message, over the parameters: « Lancer » sends both. A required message holds it and says so. A
-  re-run's form is read at the version it launches and opens on what the run was given; what its reader
-  did not touch is not sent.
+  takes a message, over the parameters: « Lancer » sends both. Every file goes in that box, those of the
+  file fields too, and the form draws the other parameters; without a message it draws them all. A required
+  message or file holds the launch, and the box says so. A re-run's form is read at the version it launches
+  and opens on what the run was given, its files in the box; what its reader did not touch is not sent.
 - **A schedule's forms** (« Nouvelle planification », « Entrées par défaut » in its Paramètres) hold a text
   over the parameters, as the version it runs declares it: `ScheduleMessageControl`, a field and not the
   box (Enter breaks a line), which says that no file is sent when the agent takes some. A required message
@@ -863,9 +864,11 @@ one alone has goes in a slot.
 - **Its own width shapes it** (`@md/composer:`, in its slots too): narrow, one line; wide, the text over
   the buttons. It waits as `ComposerSkeleton`.
 - **`＋`** opens the file picker, or a menu when there are several places: « Joindre au message », then the
-  file fields. Its `hint` is the surface's to give (the assistant's says where a file is saved). A file
-  dropped on the conversation or pasted goes with the message when it takes any, else to the only field,
-  else the menu asks.
+  file fields. Under each name stands what is told of the place: the description of its field, its formats
+  and size, whether the agent's settings already give it a file, and for the assistant where a file is
+  saved. The only place there is has no menu: the same words are the tooltip of `＋`. A file dropped on the
+  conversation or pasted goes with the message when it takes any, else to the only field, else the menu
+  asks.
 - **A file goes up as it is chosen**, in the message's space. One that cannot go stays, with the reason
   under it, read out as it appears, and holds the message.
 - **One line says what holds the message**, in place of the surface's `note`. While a file goes up its

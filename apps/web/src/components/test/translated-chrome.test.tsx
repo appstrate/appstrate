@@ -37,10 +37,14 @@ describe("a refused file in French", () => {
     [{ kind: "size", max: 2048 }, "Trop volumineux : 2,0 Ko maximum"],
     [{ kind: "count", max: 1 }, "Maximum 1 fichier"],
     [{ kind: "count", max: 2 }, "Maximum 2 fichiers"],
-    [{ kind: "failed", code: "failed" }, "Échec du téléversement."],
+    [{ kind: "failed", message: "Failed to fetch" }, "Échec du téléversement."],
     [
-      { kind: "failed", code: "storage_limit_exceeded" },
+      { kind: "failed", code: "storage_limit_exceeded", message: "no" },
       "Stockage insuffisant pour cette organisation.",
+    ],
+    [
+      { kind: "failed", code: "unauthorized", message: "no session" },
+      "Authentification refusée : no session",
     ],
   ])("has its sentence for %j", (refusal, sentence) => {
     expect(render(<Refusal refusal={refusal} />)).toBe(`<p>${sentence}</p>`);
