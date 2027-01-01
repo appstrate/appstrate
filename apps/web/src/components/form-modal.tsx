@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { DialogFooter } from "@appstrate/ui/components/dialog";
 import { FieldError } from "@appstrate/ui/components/field";
-import { isInputMethodKey } from "@appstrate/ui/composer/send-key";
+import { isInputMethodKey } from "@appstrate/ui/keyboard";
 import { Modal } from "./modal";
 
 /**

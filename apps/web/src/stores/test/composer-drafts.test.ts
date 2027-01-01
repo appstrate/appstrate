@@ -11,8 +11,8 @@ installFakeStorage();
 const { client } = await import("../../api/client.ts");
 const { cacheOrgStore, settleCacheOrg } = await import("../../lib/cache-org.ts");
 const { clearSession } = await import("../../lib/clear-session.ts");
-const { queryClient } = await import("../../lib/query-client.ts");
-const { drafts, uploads } = await import("../composer-drafts.ts");
+const { drafts } = await import("../composer-drafts.ts");
+const { uploads } = await import("../uploads.ts");
 
 const file = new File(["x"], "contrat.pdf", { type: "application/pdf" });
 const KEY = "exchange:run_1";
@@ -48,13 +48,16 @@ beforeEach(() => {
 });
 
 describe("the messages the page is writing", () => {
-  it("end with the organization, the files they uploaded too", async () => {
+  it("end with the organization, the files they uploaded first", async () => {
     enter("org_a");
     await write();
     enter("org_a");
     expect(left()).toEqual(WRITTEN);
+    const told: unknown[] = [];
+    const stop = drafts.subscribe(() => told.push(left()));
     enter("org_b");
-    expect(left()).toEqual(NOTHING);
+    stop();
+    expect(told).toEqual([NOTHING]);
   });
 
   it("end with the session", async () => {
@@ -68,13 +71,5 @@ describe("the messages the page is writing", () => {
     await write();
     enter("org_a");
     expect(left()).toEqual(WRITTEN);
-  });
-
-  it("have the storage gauge read again as a file lands", async () => {
-    const gauge = ["get", "/api/orgs/{orgId}", {}];
-    queryClient.setQueryData(gauge, {});
-    await write();
-    expect(queryClient.getQueryState(gauge)?.isInvalidated).toBe(true);
-    queryClient.clear();
   });
 });

@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@appstrate/ui/components/dialog";
-import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
+import { shouldAutofocus } from "@appstrate/ui/keyboard";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { INTEGRATED_TABLE_SURFACE } from "../lib/table-surface";
 import { WorkingSpaceName } from "./space-name";
@@ -48,7 +48,7 @@ const CONTROL = "a[href], button:not(:disabled), input, select, textarea, [tabin
  */
 function firstFocus(dialog: HTMLElement | null) {
   const first = dialog?.querySelector(CONTROL);
-  return shouldAutofocusComposer() && !first?.matches("[data-slot='dialog-close']") ? true : dialog;
+  return shouldAutofocus() && !first?.matches("[data-slot='dialog-close']") ? true : dialog;
 }
 
 export function Modal({

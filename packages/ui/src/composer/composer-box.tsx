@@ -19,10 +19,11 @@ import { Button } from "../components/button.tsx";
 import { FieldError } from "../components/field.tsx";
 import { Spinner } from "../components/spinner.tsx";
 import { Textarea } from "../components/textarea.tsx";
+import { shouldAutofocus } from "../keyboard.ts";
 import { useFileDrop } from "../use-file-drop.ts";
 import { AttachButton } from "./attach-button.tsx";
 import { ComposerFiles, type FileSlots } from "./composer-files.tsx";
-import { isFocusInSidePanel, shouldAutofocusComposer } from "./composer-focus.ts";
+import { isFocusInSidePanel } from "./composer-focus.ts";
 import {
   COMPOSER_ACTIONS_CLASS,
   COMPOSER_BOX_CLASS,
@@ -109,10 +110,10 @@ export function ComposerBox({
       ?.focus({ preventScroll: true });
   /** After a press: on a touch screen the keyboard would rise. */
   const giveFocusBack = () => {
-    if (shouldAutofocusComposer()) focusField();
+    if (shouldAutofocus()) focusField();
   };
   const onAppear = useEffectEvent(() => {
-    if (!autoFocus || !shouldAutofocusComposer() || isFocusInSidePanel()) return;
+    if (!autoFocus || !shouldAutofocus() || isFocusInSidePanel()) return;
     const { activeElement, body } = document;
     if (autoFocus === "if-free" && activeElement && activeElement !== body) return;
     focusField();

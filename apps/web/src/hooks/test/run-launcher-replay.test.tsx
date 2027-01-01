@@ -25,7 +25,7 @@ const { launchedRunSpace, useRunLauncher } = await import("../use-mutations.ts")
 const { studioPath } = await import("../../lib/addresses.ts");
 const { errorMessage } = await import("../../lib/mutation-error.ts");
 const { queryClient: appClient } = await import("../../lib/query-client.ts");
-const { uploads } = await import("../../stores/composer-drafts.ts");
+const { uploads } = await import("../../stores/uploads.ts");
 
 const AGENT = "@acme/mailer";
 const CRM = "@acme/crm";

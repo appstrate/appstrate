@@ -44,7 +44,7 @@ import {
   WorkingStatus,
 } from "@appstrate/ui/transcript/turn-footer";
 import { FileChip } from "@appstrate/ui/components/file-chip";
-import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
+import { shouldAutofocus } from "@appstrate/ui/keyboard";
 import { resolveAttachmentContent, UNNAMED_FILE } from "./run-events.ts";
 import { resolvedUploadsSnapshot, subscribeResolvedUploads } from "./upload.ts";
 import { actsIn, useChatHost, useChatTransport, useReplyTrace } from "./runtime-context.ts";
@@ -469,7 +469,7 @@ function Composer({ recipient, queue }: { recipient?: React.ReactNode; queue: Me
         placeholder={placeholder}
         shortPlaceholder={named}
         // A phone would open its keyboard on arrival, before anything was asked for.
-        autofocus={shouldAutofocusComposer()}
+        autofocus={shouldAutofocus()}
         inThread
         escape={running ? stop : undefined}
         recipient={recipient}

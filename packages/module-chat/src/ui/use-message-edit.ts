@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useAui, useAuiState, useThreadViewportStore } from "@assistant-ui/react";
 import { isWritten } from "@appstrate/ui/composer/drafts";
-import { isInputMethodKey } from "@appstrate/ui/composer/send-key";
+import { isInputMethodKey } from "@appstrate/ui/keyboard";
 import type { PendingTurn, UserThreadMessage } from "./chat-thread.ts";
 import { focusThreadComposer } from "./focus-composer.ts";
 import { useConversationPath, useMessageLeft } from "./conversation-path.ts";

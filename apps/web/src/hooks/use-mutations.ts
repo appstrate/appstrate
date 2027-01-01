@@ -56,7 +56,8 @@ import {
   type LaunchContent,
   type RunLaunch,
 } from "../lib/run-launch";
-import { drafts, uploads } from "../stores/composer-drafts";
+import { drafts } from "../stores/composer-drafts";
+import { uploads } from "../stores/uploads";
 import { ThreadConversationContext, useThreadDrafts } from "../components/run-thread/thread-drafts";
 import { useLaunchWarningsToast } from "./use-launch-warnings-toast";
 import { useRunPageLink, type RunPageState } from "./use-run-page-href";

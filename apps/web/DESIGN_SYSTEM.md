@@ -877,13 +877,14 @@ one alone has goes in a slot.
   person writes on, the button is off and Enter does nothing: a press is never kept to send later.
 - **Enter sends**, on a phone too; Shift+Enter breaks a line (`isSendKey`).
 - **Its field takes the focus** where the surface asks (`autoFocus`), never from the side panel, and on a
-  touch screen only when its person just asked to write (`composer-focus.ts`): a sent message being edited
-  (`message-edit.tsx`), a queued one taken back.
-- **A draft is the page's** (`stores/composer-drafts.ts`), never a component's: it outlives its box, until
-  sent, emptied, or the organization or the page is left; an edit's « Annuler » ends it too. Keys: `new`,
-  then the conversation's id; `from:<run>`, `exchange:<first run>`, `launch:<agent>:<space>`;
-  `rerun:<run>` and `edit:<turn>`, which open on the message sent when nothing is held; `sent:<id>`, on
-  its way to the assistant, and `queue:<conversation>`, waiting to leave for it.
+  touch screen (`shouldAutofocus`, `packages/ui/src/keyboard.ts`, as for a dialog) only when its person just
+  asked to write: a sent message being edited (`message-edit.tsx`), a queued one taken back.
+- **A draft is the page's** (`stores/composer-drafts.ts`, which uploads through `stores/uploads.ts`), never
+  a component's: it outlives its box, until sent, emptied, or the organization or the page is left; an
+  edit's « Annuler » ends it too. Keys: `new`, then the conversation's id; `from:<run>`,
+  `exchange:<first run>`, `launch:<agent>:<space>`; `rerun:<run>` and `edit:<turn>`, which open on the
+  message sent when nothing is held; `sent:<id>`, on its way to the assistant, and `queue:<conversation>`,
+  waiting to leave for it.
 - **A message the assistant did not take is not lost**: it goes back to its box, above what was written
   since. At once when it was an edit or a retry cannot help, if that box holds nothing; else as another
   one leaves, or as its reader does. What is queued goes back under it as its reader leaves.

@@ -4,7 +4,7 @@ import { useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { FieldError } from "@appstrate/ui/components/field";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
-import { shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
+import { shouldAutofocus } from "@appstrate/ui/keyboard";
 import { useAgentComposer } from "../hooks/use-agent-composer";
 import { useIsLaunching } from "../hooks/use-mutations";
 import {
@@ -153,7 +153,7 @@ export function LaunchForm({
         stored={stored}
         onUploads={countUpload}
         disabled={isPending}
-        autoFocus={autoFocus && !message && shouldAutofocusComposer()}
+        autoFocus={autoFocus && !message && shouldAutofocus()}
       />
       {children}
     </FormModal>

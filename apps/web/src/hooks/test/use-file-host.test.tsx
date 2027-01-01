@@ -8,7 +8,7 @@ import { installFakeStorage } from "../../test/fake-storage.ts";
 installFakeStorage();
 const { client } = await import("../../api/client.ts");
 const { queryClient } = await import("../../lib/query-client.ts");
-const { uploads } = await import("../../stores/composer-drafts.ts");
+const { uploads } = await import("../../stores/uploads.ts");
 const { useFileHost } = await import("../use-file-host.ts");
 const { renderInSpace } = await import("../../test/space-context.ts");
 

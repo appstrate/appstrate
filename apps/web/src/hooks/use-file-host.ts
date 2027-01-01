@@ -2,7 +2,7 @@
 
 import type { StoredFile } from "@appstrate/ui/files/uploads";
 import type { FileHost } from "@appstrate/ui/schema-form";
-import { uploads } from "../stores/composer-drafts";
+import { uploads } from "../stores/uploads";
 import { useCurrentSpaceId } from "./use-scope";
 import { useWords } from "./use-words";
 

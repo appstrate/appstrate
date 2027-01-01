@@ -13,8 +13,15 @@ import { removeOrgScopedQueries } from "./query-keys";
 
 export const cacheOrgStore = createStore<{ orgId: string | null }>()(() => ({ orgId: null }));
 
-export function cacheHoldsOtherOrg(cached: string | null, orgId: string): boolean {
+export function cacheHoldsOtherOrg(cached: string | null, orgId: string | null): boolean {
   return cached !== null && cached !== orgId;
+}
+
+/** Left for another one or with the session. The first one settles in: what is there is its own. */
+export function onOrgLeft(forget: () => void): void {
+  cacheOrgStore.subscribe(({ orgId }, left) => {
+    if (cacheHoldsOtherOrg(left.orgId, orgId)) forget();
+  });
 }
 
 /**

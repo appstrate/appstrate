@@ -29,6 +29,7 @@
     "./cn": "./src/cn.ts",
     "./context-window": "./src/context-window.ts",
     "./identity-colors": "./src/identity-colors.ts",
+    "./keyboard": "./src/keyboard.ts",
     "./keyset-paging": "./src/keyset-paging.ts",
     "./sse-reconnect": "./src/sse-reconnect.ts",
     "./transcript/state": "./src/transcript/transcript-state.ts",

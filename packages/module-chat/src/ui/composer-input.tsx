@@ -14,8 +14,9 @@ import { LexicalComposerInput } from "@assistant-ui/react-lexical";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { mergeRegister } from "@lexical/utils";
 import { COMMAND_PRIORITY_HIGH, KEY_ENTER_COMMAND } from "lexical";
-import { isFocusInSidePanel, shouldAutofocusComposer } from "@appstrate/ui/composer/composer-focus";
+import { isFocusInSidePanel } from "@appstrate/ui/composer/composer-focus";
 import { isSendKey } from "@appstrate/ui/composer/send-key";
+import { shouldAutofocus } from "@appstrate/ui/keyboard";
 import { useConversationPath } from "./conversation-path.ts";
 import { useChatCommands } from "./use-chat-commands.ts";
 import { markdownDirectiveFormatter } from "@appstrate/shared-types/chat/directives";
@@ -78,7 +79,7 @@ function RefocusPlugin() {
   useEffect(() => {
     if (was.current.running === running && was.current.draftKept === draftKept) return;
     was.current = { running, draftKept };
-    if (shouldAutofocusComposer() && document.activeElement === document.body) editor.focus();
+    if (shouldAutofocus() && document.activeElement === document.body) editor.focus();
   }, [editor, running, draftKept]);
   return null;
 }

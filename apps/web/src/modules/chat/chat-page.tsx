@@ -48,7 +48,8 @@ import { RenameModal } from "../../components/rename-modal";
 import { ResourceErrorState } from "../../components/page-states";
 import { ChatConversationSkeleton } from "../../components/loading-skeletons";
 import { useViewAs } from "../../stores/view-as-store";
-import { drafts, uploads } from "../../stores/composer-drafts";
+import { drafts } from "../../stores/composer-drafts";
+import { uploads } from "../../stores/uploads";
 import {
   INITIAL_CONVERSATION_SIDEBAR_STATE,
   conversationSidebarReducer,
