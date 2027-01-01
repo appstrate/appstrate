@@ -335,15 +335,17 @@ describe("messageParameters", () => {
     } as unknown as Parameters<typeof messageParameters>[0];
     return { first: messageParameters(input, false), next: messageParameters(input, true) };
   };
+  /** Whether the box asks for the file. */
+  const asksFor = (parameters: ReturnType<typeof messageParameters>) =>
+    filePlaces({ message: null, parameters }).some((place) => place.id && place.required);
 
   it("requires the file no message gave yet, which the next ones do not", () => {
     const { first, next } = parametersOf({});
-    expect(first.requiredFiles).toEqual(["piece"]);
-    expect(next.requiredFiles).toEqual([]);
+    expect([first, next].map(asksFor)).toEqual([true, false]);
     const { schema } = first.form;
     expect(schema.required).toEqual(["piece"]);
     const form = { ...first.form, schema: { ...schema, required: [] } };
-    expect(next).toEqual({ ...first, requiredFiles: [], form });
+    expect(next).toEqual({ ...first, form });
   });
 
   it("asks for a parameter called `message` like any other", () => {
@@ -358,13 +360,13 @@ describe("messageParameters", () => {
     ["is given by a level", {}, { values: { piece: "file://a" }, sources: { piece: "space" } }],
     ["is given a value the reader is not shown", {}, { sources: { piece: "organization" } }],
   ])("requires no file that %s", (_why, piece, over) => {
-    expect(parametersOf(piece, over).first.requiredFiles).toEqual([]);
+    expect(asksFor(parametersOf(piece, over).first)).toBe(false);
   });
 
   it("requires the one whose default is empty, a list included", () => {
-    expect(parametersOf({ default: "" }).first.requiredFiles).toEqual(["piece"]);
+    expect(asksFor(parametersOf({ default: "" }).first)).toBe(true);
     const several = { type: "array", items: PDF, format: undefined, default: [] };
-    expect(parametersOf(several).first.requiredFiles).toEqual(["piece"]);
+    expect(asksFor(parametersOf(several).first)).toBe(true);
   });
 });
 

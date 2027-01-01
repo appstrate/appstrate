@@ -50,9 +50,10 @@ export function RunActions({
   const qc = useQueryClient();
   const orgId = useCurrentOrgId();
   const files = useSpaceReadScope("files:read", run.spaceId);
+  const given = asRecord(run.input);
   const review = useMutation({
     mutationFn: async () => {
-      const [launched, given] = await Promise.all([
+      const [launched, listed] = await Promise.all([
         // The form asks what the version it launches takes, which is not always the one the page shows.
         qc.fetchQuery(
           packageDetailQueryOptions(
@@ -62,8 +63,8 @@ export function RunActions({
             replayVersion(run.version_ref, agent?.home_writable),
           ),
         ),
-        // Only for what they are called: the form opens without.
-        files.enabled && run.file_counts.input > 0
+        // Only for what the files of its fields are called: the form opens without.
+        files.enabled && addressesIn(Object.values(given).flat()).length > 0
           ? qc
               .fetchQuery({
                 ...$api.queryOptions("get", "/api/files", {
@@ -76,7 +77,7 @@ export function RunActions({
       ]);
       return {
         agent: launched,
-        stored: given?.data.map(({ uri, name, mime, size }) => ({ uri, name, type: mime, size })),
+        stored: listed?.data.map(({ uri, name, mime, size }) => ({ uri, name, type: mime, size })),
       };
     },
   });
@@ -112,7 +113,6 @@ export function RunActions({
         const { message, parameters } = launchTakes(agent, !!run.previous_response_id);
         if (!message || isWritten(drafts.get(draftKey))) return;
         drafts.put(draftKey, saidAgain(run));
-        const given = asRecord(run.input);
         for (const key of parameters.files) {
           const files = addressesIn(given[key]).map(
             (uri) => stored?.find((file) => file.uri === uri) ?? unknownAt(uri),

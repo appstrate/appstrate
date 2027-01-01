@@ -116,8 +116,6 @@ export type MessageInput = AgentLaunchInput & AgentInputSettings;
 export interface MessageParameters {
   input: MessageInput;
   files: string[];
-  /** Those of `files` that must hold one. */
-  requiredFiles: string[];
   /** Asked at each message: required, and given by no level. */
   asked: string[];
   /** The others, which have a value or can go without. */
@@ -148,7 +146,6 @@ export function messageParameters(input: MessageInput, continuesRun: boolean): M
     input,
     form: formInput(input, continuesRun),
     files,
-    requiredFiles: files.filter((key) => missing.includes(key)),
     asked: others.filter((key) => missing.includes(key)),
     settings: others.filter((key) => !missing.includes(key)),
   };
@@ -167,15 +164,17 @@ export const launchTakes = (
   continuesRun: boolean,
 ) => ({ message, parameters: messageParameters(launchInput(input), continuesRun) });
 
-export function filePlaces({ message, parameters }: MessageTakes): FilePlace[] {
+/** `values` stand over the settings', as those of a run launched again do. */
+export function filePlaces(takes: MessageTakes, values?: Record<string, unknown>): FilePlace[] {
+  const { message, parameters } = takes;
   const places: FilePlace[] = message?.attachments
     ? [{ id: null, limits: { multiple: true } }]
     : [];
   if (!parameters) return places;
-  const { input, files, requiredFiles } = parameters;
+  const { input, files, form } = parameters;
   const { open: notGiven } = missingRequiredFields(
     { ...input, schema: { ...input.schema, required: files } },
-    { continuesRun: false },
+    { continuesRun: false, values },
   );
   return [
     ...places,
@@ -186,7 +185,7 @@ export function filePlaces({ message, parameters }: MessageTakes): FilePlace[] {
         label: fieldTitle(input, id),
         description: field.description,
         limits: fileFieldLimits(field, input.file_constraints?.[id]),
-        required: requiredFiles.includes(id),
+        required: notGiven.includes(id) && form.schema.required!.includes(id),
         inSettings: !notGiven.includes(id),
       };
     }),

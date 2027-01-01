@@ -21,6 +21,7 @@ installSpaStorage({
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { queryClient: appClient } = await import("../../lib/query-client.ts");
+const { toldOf } = await import("../../test/attach-files.ts");
 const { dialogForm } = await import("../../test/dialog-form.tsx");
 const { inAcme, nameOf } = await import("../../test/mount-node.tsx");
 const { drafts } = await import("../../stores/composer-drafts.ts");
@@ -178,11 +179,11 @@ describe("« Relancer »", () => {
     expect(form.sent).toEqual([REPLAY]);
   });
 
-  it("does not wait for the files of a run that was given none", async () => {
-    const run = { input: { sujet: "Mars" }, file_counts: { input: 0, output: 0 } };
+  it("waits for no list of files when those of the run came with its message, which names them", async () => {
+    const run = { ...TOLD, input: { sujet: "Mars" }, file_counts: { input: 1, output: 0 } };
     const filesHeld = new Promise(() => {});
     const form = await rerunning(run, () => ({ message: TAKES }), undefined, { filesHeld });
-    expect(form.field("root_sujet")!.value).toBe("Mars");
+    expect(form.files()).toEqual(["Retirer note.txt"]);
   });
 
   it("names a file sent inside the input, which goes back as it is", async () => {
@@ -248,6 +249,51 @@ describe("« Relancer »", () => {
     await form.press("Retirer mars.pdf");
     await form.submit();
     expect(form.sent).toEqual([REPLAY, { ...REPLAY, input: { sujet: "Mars", ...values } }]);
+  });
+
+  describe("a file field the settings have files for", () => {
+    const LEASE = "appfile://file_bail";
+    const schema = {
+      type: "object",
+      properties: {
+        ...PARAMETERS.properties,
+        pieces: { type: "array", items: PDF, title: "Pièces" },
+      },
+    };
+    const values = { facture: "appfile://file_avril", pieces: ["appfile://file_avril"] };
+    const given = (input: object) => ({ message: null, input: { sujet: "Mars", ...input } });
+    const IN_SETTINGS = "Fourni par les réglages de l’agent";
+
+    it.each([
+      [
+        "has none once emptied, when it takes several",
+        "Pièces",
+        { pieces: [LEASE] },
+        { pieces: [] },
+      ],
+      ["has none when the run was given none", "Pièces", { pieces: [] }, { pieces: [] }],
+      ["has theirs when the run was not given it", "Pièces", {}, {}],
+      ["has theirs once emptied, when it takes one", "Facture", { facture: LEASE }, {}],
+    ])("%s, and says so", async (_, title, input, sent) => {
+      const form = await rerunning(given(input), () => ({ message: TAKES, schema, values }));
+      await form.submit();
+      for (const remove of form.files()) await form.press(remove);
+      // Theirs serve where nothing is sent.
+      expect(toldOf(form, title)!.includes(IN_SETTINGS)).toBe(!("pieces" in sent));
+      await form.type("Avril", "root_sujet");
+      await form.submit();
+      expect(form.sent).toEqual([REPLAY, { ...REPLAY, input: { sujet: "Avril", ...sent } }]);
+    });
+
+    it("is asked for once emptied, when it takes several and needs one", async () => {
+      const agent = { message: TAKES, schema: { ...schema, required: ["pieces"] }, values };
+      const form = await rerunning(given({ pieces: [LEASE] }), () => agent);
+      expect(form.launches()).toBe(true);
+      await form.press("Retirer file_bail");
+      expect(form.text()).toContain("À remplir : Pièces.");
+      expect(form.launches()).toBe(false);
+      expect(toldOf(form, "Pièces")).not.toContain(IN_SETTINGS);
+    });
   });
 
   it("asks what the version it launches takes, not the one the page shows", async () => {

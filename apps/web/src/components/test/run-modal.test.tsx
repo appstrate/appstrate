@@ -299,7 +299,7 @@ describe("« Lancer » of an agent that takes a message", () => {
   it("is over with its launch too when the box held the file of a field alone", async () => {
     const form = await pressed({
       message: { required: false, attachments: false },
-      input: input({ facture: INVOICE }),
+      input: input({ facture: INVOICE, pieces: { type: "array", items: INVOICE } }),
     });
     await form.attachTo("Facture", file("mars.pdf"));
     await form.settle();
@@ -376,6 +376,23 @@ describe("« Lancer » of an agent that takes no message", () => {
     expect(form.sent).toEqual([
       { input: { facture: "upload://mars.pdf", pieces: ["upload://mai.pdf"] } },
     ]);
+  });
+
+  it("waits for a file on its way up in one of its fields, then leaves with it", async () => {
+    const form = await pressed({ input: input({ facture: INVOICE }) });
+    await form.settle();
+    const uploaded = Promise.withResolvers<void>();
+    form.held["mars.pdf"] = uploaded.promise;
+    await form.pick("root_facture", file("mars.pdf"));
+    await form.settle();
+    expect(form.launches()).toBe(false);
+    await form.submit();
+    expect(form.sent).toEqual([]);
+    uploaded.resolve();
+    await form.settle();
+    expect(form.launches()).toBe(true);
+    await form.submit();
+    expect(form.sent).toEqual([{ input: { facture: "upload://mars.pdf" } }]);
   });
 
   it("says how many files a list needs, and asks for none where it may be left empty", async () => {

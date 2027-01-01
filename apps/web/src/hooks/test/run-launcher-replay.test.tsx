@@ -23,8 +23,10 @@ const { ApiError } = await import("../../api/errors.ts");
 const { render } = await import("../../test/render.tsx");
 const { launchedRunSpace, useRunLauncher } = await import("../use-mutations.ts");
 const { studioPath } = await import("../../lib/addresses.ts");
+const { launchDraftKey } = await import("../../lib/run-launch.ts");
 const { errorMessage } = await import("../../lib/mutation-error.ts");
 const { queryClient: appClient } = await import("../../lib/query-client.ts");
+const { drafts } = await import("../../stores/composer-drafts.ts");
 const { uploads } = await import("../../stores/uploads.ts");
 
 const AGENT = "@acme/mailer";
@@ -135,6 +137,21 @@ describe("useRunLauncher — replaying a refused launch", () => {
     launch.retry({});
     await settled();
     expect(sentPicks()).toEqual([{ [CRM]: ["c_gone"] }, undefined]);
+  });
+
+  it("keeps what its box holds while it is refused, which ends with the replay that is accepted", async () => {
+    post
+      .mockRejectedValueOnce(refusal(CRM, "not_connected"))
+      .mockResolvedValue({ data: { id: "run_1", warnings: [] } });
+    const key = launchDraftKey(AGENT, "spc_b");
+    drafts.write(key, "Trie", null);
+    const launch = launcher();
+    launch.launch({ message: { text: "Trie" }, drafted: true }, "spc_b");
+    await settled();
+    expect(drafts.get(key).text).toBe("Trie");
+    launch.retry({ [CRM]: ["c_new"] });
+    await settled();
+    expect(drafts.get(key).text).toBe("");
   });
 });
 

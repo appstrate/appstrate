@@ -2,6 +2,7 @@
 
 import { useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { isMultipleFileField } from "@appstrate/core/form";
 import { FieldError } from "@appstrate/ui/components/field";
 import { ComposerBox } from "@appstrate/ui/composer/composer-box";
 import { shouldAutofocus } from "@appstrate/ui/keyboard";
@@ -94,12 +95,17 @@ export function LaunchForm({
       else setFilled((held) => [...held, { key, of: start[key], value }]);
     }
   };
+  // A list of files the run was given is what the box holds: left out, the settings would fill it.
+  const lists = files.filter(
+    (key) => given && key in given && isMultipleFileField(input.schema.properties[key]!),
+  );
+  const empty = Object.fromEntries(lists.map((key) => [key, []]));
   const needed = message?.required ? t("common:apiError.message_required") : kept;
   const composer = useAgentComposer({
     spaceId,
     draftKey: message ? draftKey : NO_DRAFT,
     recipient: packageId,
-    places: message ? filePlaces(takes) : [],
+    places: message ? filePlaces(takes, empty) : [],
     needs: needed ? "message" : "nothing",
     needed,
     // A field shows its own uploads.
@@ -109,7 +115,8 @@ export function LaunchForm({
     send: (said, fields) => {
       if (!message) return onLaunch(null, values, edited);
       const others = Object.entries(values).filter(([key]) => !files.includes(key));
-      onLaunch(said, { ...Object.fromEntries(others), ...fileValues(input, fields) }, edited);
+      const held = fileValues(input, { ...empty, ...fields });
+      onLaunch(said, { ...Object.fromEntries(others), ...held }, edited);
     },
   });
   const wrapper = useMemo(() => {
