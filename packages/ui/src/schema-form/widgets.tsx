@@ -5,11 +5,10 @@
 
 import { deepEquals, type WidgetProps } from "@rjsf/utils";
 import { cn } from "../cn.ts";
-import { Checkbox } from "../components/checkbox.tsx";
 import { Combobox } from "../components/combobox.tsx";
-import { Label } from "../components/label.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import type { SchemaFormContext } from "./context.ts";
+import { CheckLine } from "./outline.tsx";
 export { FileWidget } from "./file-widget.tsx";
 
 interface EnumOption {
@@ -37,20 +36,15 @@ export function TextareaWidget(props: WidgetProps) {
 export function CheckboxWidget(props: WidgetProps) {
   const { id, value, onChange, required, disabled, label } = props;
   return (
-    <div className="flex items-center gap-2">
-      <Checkbox
-        id={id}
-        checked={Boolean(value)}
-        disabled={disabled}
-        onCheckedChange={(checked) => onChange(checked === true)}
-      />
-      {label && (
-        <Label htmlFor={id} className="cursor-pointer font-normal">
-          {label}
-          {required && " *"}
-        </Label>
-      )}
-    </div>
+    <CheckLine
+      id={id}
+      checked={Boolean(value)}
+      disabled={disabled}
+      onCheckedChange={(checked) => onChange(checked === true)}
+    >
+      {label}
+      {required && " *"}
+    </CheckLine>
   );
 }
 
@@ -105,23 +99,21 @@ export function MultiSelectWidget(props: WidgetProps) {
   return (
     <div id={id} className="flex flex-col gap-2">
       {enumOptions.map((option, index) => (
-        <div key={index} className="flex items-center gap-2">
-          <Checkbox
-            id={`${id}-${index}`}
-            checked={isPicked(option)}
-            disabled={disabled}
-            onCheckedChange={(on) =>
-              onChange(
-                enumOptions
-                  .filter((o, i) => (i === index ? on === true : isPicked(o)))
-                  .map((o) => o.value),
-              )
-            }
-          />
-          <Label htmlFor={`${id}-${index}`} className="cursor-pointer font-normal">
-            {option.label}
-          </Label>
-        </div>
+        <CheckLine
+          key={index}
+          id={`${id}-${index}`}
+          checked={isPicked(option)}
+          disabled={disabled}
+          onCheckedChange={(on) =>
+            onChange(
+              enumOptions
+                .filter((o, i) => (i === index ? on === true : isPicked(o)))
+                .map((o) => o.value),
+            )
+          }
+        >
+          {option.label}
+        </CheckLine>
       ))}
     </div>
   );

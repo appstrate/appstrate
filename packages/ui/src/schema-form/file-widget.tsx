@@ -17,6 +17,7 @@ import { boundsOf, judgeOf, limitsText, refusalText, type FileRefusal } from "..
 import { addressesIn, outcomeOf, unknownAt } from "../files/uploads.ts";
 import { useFileDrop } from "../use-file-drop.ts";
 import { FileHostContext } from "./context.ts";
+import { FORM_FIELD_CLASS, FORM_FILE_ZONE_CLASS } from "./outline.tsx";
 
 interface Chosen {
   /** Its rank among those chosen with it. */
@@ -94,7 +95,7 @@ export function FileWidget({
       ref={root}
       role="group"
       aria-labelledby={`${id}-label`}
-      className="flex flex-col gap-1.5"
+      className={FORM_FIELD_CLASS}
       {...area}
     >
       <div className="flex flex-wrap items-start gap-1.5 empty:hidden">
@@ -133,7 +134,7 @@ export function FileWidget({
           aria-disabled={locked || undefined}
           aria-label={t("settings:file.addFile")}
           className={cn(
-            "text-muted-foreground focus-visible:ring-ring flex flex-col items-center justify-center rounded-lg border-2 border-dashed p-6 text-center text-sm font-normal transition-colors focus-visible:ring-2 focus-visible:outline-none",
+            FORM_FILE_ZONE_CLASS,
             over && "border-primary bg-primary/5",
             // Not `disabled`, which would take the focus off it while its files go up.
             locked ? "opacity-60" : "hover:border-muted-foreground/50 cursor-pointer",

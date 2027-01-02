@@ -11,6 +11,7 @@
   "sideEffects": false,
   "exports": {
     "./schema-form": "./src/schema-form/index.tsx",
+    "./schema-form/outline": "./src/schema-form/outline.tsx",
     "./components/ui-labels": "./src/components/ui-labels.ts",
     "./components/model-generation-labels": "./src/components/model-generation-labels.ts",
     "./components/model-picker-groups": "./src/components/model-picker-groups.ts",

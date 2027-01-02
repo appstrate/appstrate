@@ -23,6 +23,7 @@ import { Input } from "../components/input.tsx";
 import { Label } from "../components/label.tsx";
 import type { SchemaFormContext } from "./context.ts";
 import { describeDateValue, type DateEcho } from "./date-echo.ts";
+import { FORM_CLASS, FORM_FIELD_CLASS, FORM_GROUP_CLASS, FORM_LIST_CLASS } from "./outline.tsx";
 
 const echoId = (id: string) => `${id}-echo`;
 const warningId = (id: string) => `${id}-year-warning`;
@@ -179,7 +180,7 @@ export function FieldTemplate(props: FieldTemplateProps) {
   const showDescription = rawDescription && !isContainer;
 
   return (
-    <div className={cn("flex flex-col gap-1.5", classNames)}>
+    <div className={cn(FORM_FIELD_CLASS, classNames)}>
       {showLabel && (
         <Label id={`${id}-label`} htmlFor={id}>
           {label}
@@ -236,7 +237,7 @@ export function ObjectFieldTemplate(props: ObjectFieldTemplateProps) {
   const { title, description, properties, fieldPathId } = props;
   const isRoot = fieldPathId?.$id === "root";
   return (
-    <div className={isRoot ? "flex flex-col gap-6" : "flex flex-col gap-4"}>
+    <div className={isRoot ? FORM_CLASS : FORM_GROUP_CLASS}>
       {title && !isRoot && <h3 className="text-sm font-medium">{title}</h3>}
       {description && !isRoot && <p className="text-muted-foreground text-xs">{description}</p>}
       {properties.map((p) => (
@@ -308,7 +309,7 @@ export function ArrayFieldTemplate(props: ArrayFieldTemplateProps) {
   const description = (uiSchema?.["ui:description"] as string | undefined) ?? schema.description;
   const ctx = (registry.formContext ?? {}) as SchemaFormContext;
   return (
-    <div className="space-y-3">
+    <div className={FORM_LIST_CLASS}>
       {title && <h3 className="text-sm font-medium">{title}</h3>}
       {description && <p className="text-muted-foreground text-xs">{description}</p>}
       {items && items.length > 0 && <div className="flex flex-col gap-2">{items}</div>}

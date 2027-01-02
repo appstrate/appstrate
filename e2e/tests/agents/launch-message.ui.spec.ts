@@ -13,6 +13,7 @@ import { mockRunTranscript, userEntry } from "../../helpers/chat-transcript.ts";
 import { seedModel } from "../../helpers/models.ts";
 import { exchangeRuns, stubRunTree } from "../../helpers/run-tree.ts";
 import { createAgentWithInputSchema } from "../../helpers/seed.ts";
+import { steady } from "../../helpers/steady.ts";
 
 type Org = Parameters<typeof addressesOf>[0];
 
@@ -305,4 +306,28 @@ test("with a message, its box says the files a field lacks, and takes them under
   await message.press("Enter");
   await expect(page).toHaveURL(atPath(addressesOf(org).studio(runRest(agent.id, LAUNCHED))));
   expect(agent.sent).toEqual([{ message: { text: "Compare" }, input: TWO_FILES }]);
+});
+
+test("the box stays in its place when the code of the form arrives", async ({
+  authedPage: page,
+  apiClient,
+  browserCtx: { org },
+}) => {
+  const code = Promise.withResolvers<void>();
+  await page.route(/assets\/schema-form-.*\.js/, async (route) => {
+    await code.promise;
+    await route.continue();
+  });
+  const agent = await launchable(page, apiClient, org);
+  const attach = agent.dialog.getByRole("button", { name: "Joindre des fichiers" });
+  const place = async () => (await attach.boundingBox())!;
+  await page.goto(addressesOf(org).studio(packageRest("agent", agent.id)));
+  await agent.open();
+  const before = await steady(page, place);
+  await expect(agent.subject).toHaveCount(0);
+
+  code.resolve();
+  await agent.subject.fill("Échéances");
+  const after = await place();
+  expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThanOrEqual(1);
 });

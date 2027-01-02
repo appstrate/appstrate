@@ -831,7 +831,9 @@ picks a model uses this component.
 - **A form built from a JSON Schema** (agent input, config, schedule inputs) is `SchemaForm` from
   `@appstrate/ui/schema-form`, imported through `LazySchemaForm` (`components/lazy-schema-form.tsx`),
   which keeps RJSF and AJV out of the entry chunk and gives the form its labels and its files; an agent's
-  input form is `components/agent-input-form.tsx`.
+  input form is `components/agent-input-form.tsx`. While they load, `SchemaFormOutline`
+  (`packages/ui/src/schema-form/outline.tsx`) draws each field in the boxes of the form: a kind of field
+  the form gains is drawn there too.
 - **Its file fields** draw each file as the message box does (`ChosenFile`, `packages/ui/src/files/`): one
   on its way up holds the launch and can be taken away; a refused one says why under it, holds nothing and
   goes at the next choice.
