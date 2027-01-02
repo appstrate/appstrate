@@ -183,9 +183,9 @@ describe("the input", () => {
     expect(results).toEqual([]);
     expect(message).toBe("Four\n\nFive");
     expect(earlier).toEqual([
-      { role: "user", text: "One" },
-      { role: "user", text: "Two" },
-      { role: "assistant", text: "Three, no" },
+      { role: "user", content: "One" },
+      { role: "user", content: "Two" },
+      { role: "assistant", content: "Three, no" },
     ]);
   });
 

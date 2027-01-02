@@ -24,9 +24,9 @@ const spec = (
 ).get.responses["200"].content["application/json"].schema;
 const core = z.toJSONSchema(meContextSchema, { io: "input" }) as Schema;
 
-/** Every object level, by path: its property names and which are required. */
+/** Every object level, by path, a nullable one included: its property names and which are required. */
 function levels(schema: Schema, path = "$", out = new Map<string, string>()) {
-  const target = schema.items ?? schema;
+  const target = schema.items ?? schema.anyOf?.find((member) => member.properties) ?? schema;
   if (target.properties) {
     out.set(
       path,

@@ -40,6 +40,11 @@ async function seedLogStep(runId: string, orgId: string, message: string): Promi
 const transcriptOf = (runId: string) =>
   db.select().from(transcriptEntries).where(eq(transcriptEntries.runId, runId));
 
+async function runOf(id: string) {
+  const [run] = await db.select().from(runs).where(eq(runs.id, id));
+  return run!;
+}
+
 async function backdatePackage(id: string, daysAgo: number): Promise<void> {
   const date = new Date(Date.now() - daysAgo * 86_400_000);
   await db.update(packages).set({ createdAt: date }).where(eq(packages.id, id));
@@ -110,6 +115,50 @@ describe("compactInlineRuns", () => {
     const [preservedRun] = await db.select().from(runs).where(eq(runs.id, run.id));
     expect(preservedRun).toBeDefined();
     expect(preservedRun?.status).toBe("success");
+  });
+
+  it("erases what was said to an expired inline run, not its parameters nor its files", async () => {
+    const message = {
+      text: "Said",
+      files: [{ uri: "appfile://file_a", name: "a.txt", mime_type: "text/plain", size: 1 }],
+    };
+    const reportedHistory = [{ role: "user" as const, content: "Before" }];
+    const run = {
+      orgId: ctx.orgId,
+      spaceId: ctx.defaultSpaceId,
+      status: "success" as const,
+      input: { topic: "Kept" },
+      contextFiles: ["appfile://file_b"],
+      reportedHistory,
+    };
+    const said = { ...run, message, messageAuthored: true };
+    const inline = (prompt: string) =>
+      seedInlineAgent({ orgId: ctx.orgId, createdBy: ctx.user.id, manifest, prompt });
+    const [expired, recent] = [await inline("old"), await inline("recent")];
+    const saved = await seedPackage({ orgId: ctx.orgId, createdBy: ctx.user.id });
+    await backdatePackage(expired, 60);
+    await backdatePackage(saved.id, 60);
+    const erased = [
+      await seedRun({ ...said, packageId: expired }),
+      await seedRun({ ...run, packageId: expired }),
+    ];
+    const kept = [
+      await seedRun({ ...said, packageId: recent }),
+      await seedRun({ ...said, packageId: saved.id }),
+    ];
+
+    await compactInlineRuns(30);
+
+    const { input, contextFiles } = run;
+    const nothing = {
+      input,
+      contextFiles,
+      message: null,
+      messageAuthored: null,
+      reportedHistory: null,
+    };
+    for (const { id } of erased) expect(await runOf(id)).toMatchObject(nothing);
+    for (const { id } of kept) expect(await runOf(id)).toMatchObject(said);
   });
 
   it("does not compact non-ephemeral packages even if old", async () => {

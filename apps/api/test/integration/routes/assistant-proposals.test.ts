@@ -347,7 +347,7 @@ describe("the click", () => {
       packageId: assistant.packageId,
       userId: ctx.user.id,
       enabled: true,
-      input: { message: "Sum up the new leads" },
+      message: { text: "Sum up the new leads" },
       connectionOverrides: { [CRM]: [connectionId] },
     });
     expect(schedule!.nextRunAt).not.toBeNull();
@@ -357,7 +357,7 @@ describe("the click", () => {
       resourceId: schedule!.id,
       after: {
         timezone: "America/Toronto",
-        input: { message: "Sum up the new leads" },
+        message: { text: "Sum up the new leads" },
         connectionOverrides: { [CRM]: [connectionId] },
         actorId: ctx.user.id,
       },
@@ -483,7 +483,7 @@ describe("the click", () => {
       userId: ctx.user.id,
       name: "Morning",
       cronExpression: "0 8 * * *",
-      input: { message: "Old", extra: "kept" },
+      message: { text: "Old" },
     });
     const change = await propose([
       { kind: "schedule", action: "change", id: existing.id, request: "New", enabled: false },
@@ -496,7 +496,9 @@ describe("the click", () => {
     expect((await decided(change.id, "accept")).status).toBe("applied");
     expect((await db.select().from(schedules))[0]).toMatchObject({
       enabled: false,
-      input: { message: "New", extra: "kept" },
+      name: "Morning",
+      cronExpression: "0 8 * * *",
+      message: { text: "New" },
     });
     const removal = await propose([{ kind: "schedule", action: "remove", id: existing.id }]);
     expect((await decided(removal.id, "accept")).status).toBe("applied");

@@ -10,9 +10,11 @@ import { describe, it, expect, beforeEach, spyOn } from "bun:test";
 import { db } from "@appstrate/db/client";
 import { chatSessions } from "@appstrate/db/schema";
 import { transcriptStep } from "@appstrate/afps-runtime/events";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { TRANSCRIPT_ENTRY_BYTE_LIMIT, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { truncateAll } from "../../helpers/db.ts";
 import { createTestContext, type TestContext } from "../../helpers/auth.ts";
+import { said, seedConversation, seedMessage } from "../../helpers/message-fixtures.ts";
 import { seedPackage, seedRun } from "../../helpers/seed.ts";
 import { logger } from "../../../src/lib/logger.ts";
 import {
@@ -139,6 +141,43 @@ describe("transcript store", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("cuts a run's task over the limit, never what a person wrote in a conversation", async () => {
+    const scope = { orgId: ctx.orgId };
+    // Twice as long in JSON: over the limit by itself.
+    const words = "\n".repeat(AGENT_MESSAGE_MAX_BYTES);
+    const partsOf = async (id: string) => {
+      const [stored] = await listTranscriptEntries(scope, { runId: id }, { limit: 1 });
+      return (stored as Extract<TranscriptEntryBody, { role: "user" }>).parts;
+    };
+
+    await appendTranscriptEntry(scope, { runId }, said("user", words));
+    const [task] = await partsOf(runId);
+    expect(task).toMatchObject({
+      type: "text",
+      content: expect.stringMatching(/\n…\(truncated, 262144 bytes\)$/),
+    });
+
+    const message = await seedMessage(ctx, null, await seedConversation(ctx), { entries: [] });
+    const section = { key: "spaces", text: "x".repeat(TRANSCRIPT_ENTRY_BYTE_LIMIT) };
+    await appendTranscriptEntry(
+      scope,
+      { runId: message.id },
+      {
+        kind: "message",
+        role: "user",
+        parts: [
+          { type: "platform", now: "2026-12-30T08:00:00Z", sections: [section] },
+          { type: "text", content: words },
+        ],
+      },
+    );
+    const [platform, text] = await partsOf(message.id);
+    expect(platform).toMatchObject({
+      sections: [{ key: "spaces", text: expect.stringMatching(/x…\(truncated, 524288 bytes\)$/) }],
+    });
+    expect(text?.type === "text" && text.content === words).toBe(true);
   });
 
   it("stores an entry within the limit whole, however long its parts", async () => {

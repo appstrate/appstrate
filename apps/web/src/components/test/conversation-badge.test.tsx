@@ -21,8 +21,8 @@ describe("the « Conversation » badge", () => {
     displayName: "Un nom d'agent vraiment très long pour un petit écran",
     type: "agent",
   } as const;
-  function Name({ messageField }: { messageField: string | null }) {
-    return usePackageNameColumn("agent").cell({ ...item, messageField });
+  function Name({ conversation }: { conversation: boolean }) {
+    return usePackageNameColumn("agent").cell({ ...item, conversation });
   }
   const inSpace = (node: React.ReactElement) =>
     renderInSpace(node, {
@@ -31,17 +31,17 @@ describe("the « Conversation » badge", () => {
     });
 
   it("follows the name on the card, which is cut before it", () => {
-    const html = inSpace(<PackageCard {...item} messageField="request" />);
+    const html = inSpace(<PackageCard {...item} conversation />);
     expect(html).toMatch(
       /<h2 class="[^"]*truncate[^"]*">.*<\/h2><span class="[^"]*shrink-0[^"]*">Conversation</,
     );
-    expect(inSpace(<PackageCard {...item} messageField={null} />)).not.toContain("Conversation");
+    expect(inSpace(<PackageCard {...item} conversation={false} />)).not.toContain("Conversation");
   });
 
   it("is its icon alone in a narrow table, the word from 32rem", () => {
-    const html = inSpace(<Name messageField="request" />);
+    const html = inSpace(<Name conversation />);
     expect(html).toMatch(/<svg[^>]*@lg\/table:hidden[^>]*aria-label="Conversation"/);
     expect(html).toMatch(/class="[^"]*hidden @lg\/table:inline[^"]*">Conversation</);
-    expect(inSpace(<Name messageField={null} />)).not.toContain("Conversation");
+    expect(inSpace(<Name conversation={false} />)).not.toContain("Conversation");
   });
 });

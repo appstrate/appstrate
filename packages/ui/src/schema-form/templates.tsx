@@ -15,7 +15,7 @@ import type {
   MultiSchemaFieldTemplateProps,
 } from "@rjsf/utils";
 import { useState } from "react";
-import { getInputProps } from "@rjsf/utils";
+import { errorId, getInputProps } from "@rjsf/utils";
 import { Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import { cn } from "../cn.ts";
 import { Button } from "../components/button.tsx";
@@ -23,6 +23,7 @@ import { Input } from "../components/input.tsx";
 import { Label } from "../components/label.tsx";
 import type { SchemaFormContext } from "./context.ts";
 import { describeDateValue, type DateEcho } from "./date-echo.ts";
+import { FORM_CLASS, FORM_FIELD_CLASS, FORM_GROUP_CLASS, FORM_LIST_CLASS } from "./outline.tsx";
 
 const echoId = (id: string) => `${id}-echo`;
 const warningId = (id: string) => `${id}-year-warning`;
@@ -166,24 +167,22 @@ export function FieldTemplate(props: FieldTemplateProps) {
 
   if (hidden) return <div className="hidden">{children}</div>;
 
-  // File widget renders its own label so we skip the FieldTemplate label.
   const widget = (uiSchema as Record<string, unknown>)?.["ui:widget"];
-  const isFileWidget = widget === "file";
   // Objects and arrays render labels via TitleField, so don't double up here —
-  // unless a custom single-control widget (multi-select) is in play, in which
-  // case we DO want the field-level label.
-  const isSingleControlWidget = widget === "multiselect";
+  // unless a custom single-control widget (multi-select, files) is in play, in
+  // which case we DO want the field-level label.
+  const isSingleControlWidget = widget === "multiselect" || widget === "file";
   const isContainer =
     !isSingleControlWidget && (schema.type === "object" || schema.type === "array");
 
-  const showLabel = displayLabel && !isFileWidget && !isContainer && label;
+  const showLabel = displayLabel && !isContainer && label;
 
-  const showDescription = rawDescription && !isFileWidget && !isContainer;
+  const showDescription = rawDescription && !isContainer;
 
   return (
-    <div className={cn("flex flex-col gap-1.5", classNames)}>
+    <div className={cn(FORM_FIELD_CLASS, classNames)}>
       {showLabel && (
-        <Label htmlFor={id}>
+        <Label id={`${id}-label`} htmlFor={id}>
           {label}
           {required && " *"}
         </Label>
@@ -191,7 +190,7 @@ export function FieldTemplate(props: FieldTemplateProps) {
       {showDescription && <p className="text-muted-foreground text-xs">{rawDescription}</p>}
       {children}
       {rawErrors && rawErrors.length > 0 && (
-        <ul className="flex flex-col gap-0.5">
+        <ul id={errorId(id)} className="flex flex-col gap-0.5">
           {rawErrors.map((err, i) => (
             <li key={i} className="text-destructive text-xs">
               {err}
@@ -238,7 +237,7 @@ export function ObjectFieldTemplate(props: ObjectFieldTemplateProps) {
   const { title, description, properties, fieldPathId } = props;
   const isRoot = fieldPathId?.$id === "root";
   return (
-    <div className={isRoot ? "flex flex-col gap-6" : "flex flex-col gap-4"}>
+    <div className={isRoot ? FORM_CLASS : FORM_GROUP_CLASS}>
       {title && !isRoot && <h3 className="text-sm font-medium">{title}</h3>}
       {description && !isRoot && <p className="text-muted-foreground text-xs">{description}</p>}
       {properties.map((p) => (
@@ -310,7 +309,7 @@ export function ArrayFieldTemplate(props: ArrayFieldTemplateProps) {
   const description = (uiSchema?.["ui:description"] as string | undefined) ?? schema.description;
   const ctx = (registry.formContext ?? {}) as SchemaFormContext;
   return (
-    <div className="space-y-3">
+    <div className={FORM_LIST_CLASS}>
       {title && <h3 className="text-sm font-medium">{title}</h3>}
       {description && <p className="text-muted-foreground text-xs">{description}</p>}
       {items && items.length > 0 && <div className="flex flex-col gap-2">{items}</div>}

@@ -1202,9 +1202,36 @@ describe("launchStartRun launch body", () => {
       expect(result.ok).toBe(false);
       const { payload } = (result as { step: { payload: Record<string, unknown> } }).step;
       expect(payload).toMatchObject({ code: "invalid_argument", arguments: named });
-      expect(String(payload.error)).toContain("Pass what this run must work on in `input`");
+      expect(String(payload.error)).toContain(
+        "Say what this run must do in `message` when the agent takes one, else in `input`",
+      );
       expect(captured()).toBeUndefined();
     }
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["agent", { kind: "agent", scope: "@acme", name: "writer", input: { topic: "Leave" } }],
+    ["inline", { kind: "inline", manifest: { display_name: "Leave" }, prompt: "Read them" }],
+    ["answer", { kind: "answer", previous_response_id: "run_0", answer: "Monthly" }],
+  ])("kind:%s sends its `message` as it is, or refuses one it cannot read", async (_, call) => {
+    const { fetchImpl, captured } = captureLaunch();
+    const options = { origin: "https://test.local", headers: {}, fetch: fetchImpl };
+    for (const message of ["Two days off", ["Two days off"]]) {
+      expect(await launchStartRun({ ...call, message }, options)).toMatchObject({
+        ok: false,
+        step: {
+          payload: {
+            code: "invalid_argument",
+            arguments: ["message"],
+            error: expect.stringContaining('`{"text": "…", "files": ["appfile://file_abc123"]}`'),
+          },
+        },
+      });
+    }
+    expect(captured()).toBeUndefined();
+    const message = { text: " Two days off\n", files: ["upload://upl_1"] };
+    expect((await launchStartRun({ ...call, message }, options)).ok).toBe(true);
+    expect(captured()!.body).toMatchObject({ message });
   });
 
   it("kind:agent launches when a model fills the inline arguments with nothing", async () => {

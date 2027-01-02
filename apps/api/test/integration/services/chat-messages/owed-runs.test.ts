@@ -226,6 +226,7 @@ describe("runs owed to a conversation", () => {
       spaceId: ctx.defaultSpaceId,
       versionRef: "1.2.0",
       status: "running",
+      originRunId: null,
     };
     const conversation = { orgId: ctx.orgId, sessionId };
     expect(await lastAgentRuns(conversation, "writer")).toEqual([run]);
@@ -285,6 +286,7 @@ describe("runs owed to a conversation", () => {
         id: `@inline/r-${crypto.randomUUID()}`,
         ephemeral: true,
         draftManifest: { display_name },
+        draftContent: `Write ${display_name}.`,
       });
       const opening = previous
         ? (await db.select().from(runs).where(eq(runs.id, previous)))[0]!
@@ -318,8 +320,10 @@ describe("runs owed to a conversation", () => {
             spaceId: ctx.defaultSpaceId,
             versionRef: "draft",
             status: "success",
+            originRunId: null,
             inline: {
               manifest: { display_name: "Relevé de juin" },
+              prompt: "Write Relevé de juin.",
               modelId: "model_a",
               generation: { reasoning_level: "high" },
               connectionOverrides: { "@acme/gmail": ["conn_1"] },

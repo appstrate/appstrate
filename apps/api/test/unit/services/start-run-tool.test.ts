@@ -22,7 +22,8 @@ const LAUNCH = {
   scope: "@acme",
   name: "triage",
   version: "1.0.0",
-  input: { message: "Sort them" },
+  message: { text: "Sort them" },
+  input: { since: "Monday" },
   previous_response_id: "run_1",
   connection_overrides: { "@acme/crm": ["conn_1"] },
   modelId: "sonnet",
@@ -39,6 +40,7 @@ const ANSWER = {
   kind: "answer",
   previous_response_id: "run_1",
   answer: "Monthly",
+  message: { text: "From January" },
   connection_overrides: { "@acme/crm": ["conn_1"] },
 };
 

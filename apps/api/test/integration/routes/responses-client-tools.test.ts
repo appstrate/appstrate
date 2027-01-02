@@ -64,9 +64,14 @@ const output = (call_id: string, given: string): ResponseInputItem => ({
 
 describe("the application's tools on the Responses API", () => {
   const api = responsesSuite();
+  let agent: string;
   let bodies: string[];
-  beforeEach(() => {
+  beforeEach(async () => {
     bodies = [];
+    agent = await seedServedAgent(api.ctx, "painter", {
+      ...NOTE_TOOL,
+      message: {},
+    });
   });
 
   /** Plays `answers` to the model's requests in order, then "Done.". */
@@ -81,7 +86,7 @@ describe("the application's tools on the Responses API", () => {
   }
 
   const create = (params: Partial<ResponseCreateParamsNonStreaming> = {}) =>
-    api.client.responses.create({ model: api.agent, input: "Paint it.", ...params });
+    api.client.responses.create({ model: agent, input: "Paint it.", ...params });
   const handOver = () => create({ tools: [ASK, OPEN] });
 
   const handed = ({ output }: ApiResponse) =>
@@ -112,7 +117,7 @@ describe("the application's tools on the Responses API", () => {
     serve({ text: "Let me ask.", calls: [ask("call_a")] }, { text: "Lyon it is." });
     const events: ResponseStreamEvent[] = [];
     const stream = api.client.responses.stream({
-      model: api.agent,
+      model: agent,
       input: "Paint it.",
       tools: [ASK, OPEN],
     });
@@ -203,7 +208,7 @@ describe("the application's tools on the Responses API", () => {
         { role: "user", content: "In June." },
       ],
     });
-    expect((await runEnded(second.id)).input).toEqual({ message: "In June." });
+    expect((await runEnded(second.id)).message).toEqual({ text: "In June.", files: [] });
     expect(lastMessages(bodies[1]!, 3)).toMatchObject([
       { role: "tool", tool_call_id: "call_a", content: "Lyon" },
       { role: "tool", tool_call_id: "call_b", content: "opened" },
@@ -307,17 +312,6 @@ describe("the application's tools on the Responses API", () => {
     expect(bodies).toHaveLength(2);
     expect(types(response)).toEqual(["message"]);
     expect(response.output_text).toBe("Never mind.");
-  });
-
-  it("shows the calls of a run that asked the person a question beside them, and takes their outputs", async () => {
-    serve({ calls: [ask("call_a")] }, { text: "Lyon it is." });
-    const { id } = await handOver();
-    await db.update(runs).set({ status: "input_required" }).where(eq(runs.id, id));
-    const read = await api.client.responses.retrieve(id);
-    expect(read).toMatchObject({ status: "completed", completed_at: expect.any(Number) });
-    expect(types(read)).toEqual(["function_call"]);
-    const next = await create({ previous_response_id: id, input: [output("call_a", "Lyon")] });
-    expect(next.output_text).toBe("Lyon it is.");
   });
 
   it("shows no call of a run that failed or was stopped", async () => {

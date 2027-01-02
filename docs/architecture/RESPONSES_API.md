@@ -30,26 +30,30 @@ credential bound to a space, an API key or an end user's token, needs no header;
 
 - `model` is `@scope/name`, or `@scope/name@<version>` with the selectors of the launch: a version, a
   dist-tag, a range or `draft`.
-- `input`, a text or a list of messages, becomes the agent's input: the user messages that end the
-  list, joined by a blank line, go to its message field, and what precedes them to its `history`
-  field, a list of `{ role, text }`. Tool calls and reasoning are dropped (but for the results of client
-  tools, below), images and files refused.
+- `input` is a text or a list of messages. The user messages that end the list, joined by a blank line,
+  are what the caller says; what precedes them is a history the application reports. Tool calls and
+  reasoning are dropped (but for the results of client tools, below), images and files refused.
   An `item_reference`, the way a client sends back an item of a stored response, is first replaced by
   the item it names (`references.ts`): the item's id names its run, which is read as
   `GET /api/responses/{id}` reads it, so an item of a run the caller may not read is a missing one.
-  The agent's own schema then judges the whole, as at any launch. Earlier messages are refused when it
-  declares no `history`.
 
-  The message field is the one the manifest names (`_meta["dev.appstrate/interaction"].message_field`).
-  An agent that names none is called all the same (`toAgentInput`). `history` aside, the text goes to
-  its only required field, or to its only field when none is required; without any field, not even
-  `history`, it is passed as `message`, which the prompt shows, and which a schema closed to undeclared
-  fields refuses. Otherwise, `history` declared alone included, the text must be a JSON object that fills
-  the fields, or the request is refused with their names. The schema alone decides, never a default, a
-  stored value or a lock: a setting changed in a space must not change how a client's text is read. A
-  field that takes no text gets the JSON the text holds. That is judged without the coercion of a
-  launch, which would accept `"42"` for a number and leave it a text. A text that is not JSON stays one:
-  a number accepts `007` that way, since the launch coerces to judge, and refuses `many`.
+  What the agent declares decides what becomes of the text (`toAgentRequest`), by the rule of every door
+  ([AGENT_MESSAGE.md](./AGENT_MESSAGE.md)):
+  - An agent that takes a message is given the text as it is, the words of a JSON object included. The
+    format has no place for parameters beside it, so a required one with no value in force is refused
+    (`agent_requires_parameters`), and the native launch named.
+  - An agent that takes none is given its parameters, the JSON object the text holds, which its schema
+    judges as at any launch. Any other text is refused (`agent_takes_no_message`).
+
+  `messageRefusal` (`services/message-refusal.ts`) judges both, as for every door. This one only tells
+  it when it can send no parameter (`sendsParameters`), and gives its refusals the `param` of its own
+  format: `input`.
+
+  The history is recorded on the run apart from the message (`runs.reported_history`) and shown to the
+  model in the task, before the message, as what the application reports. It never gains authority: no
+  instruction is read from it, and an `assistant` message it holds is quoted, never an entry of the
+  transcript, which keeps only what a model wrote. A run that continues this one reads it once, in the
+  exchange. An agent that takes no message refuses it.
 
 - `previous_response_id` is the launch parameter of that name (`RUN_TREES.md`), and `input` then holds
   what is new alone: the results of the calls that response handed over, a message, or both.
@@ -135,8 +139,8 @@ OpenAI's words. The other doors (the run
 API, the chat, `start_run`) do not know the tools. They may continue such a run without a result, and
 the model is told that the call has none.
 
-- Results come before the message, as the model reads them. With results alone, the run has no input
-  and the agent's input schema judges nothing.
+- Results come before the message, as the model reads them. With results alone, the run has
+  neither message nor input, even when its agent requires one.
 - A result with no `previous_response_id`, after the last item the model wrote, is refused: there is no
   stored call it could answer. An older one is dropped with the calls of the history.
 - A result over the size of a transcript entry is refused, never cut.
@@ -162,8 +166,8 @@ declared no tool as well. `openingResults` takes its output apart from the other
 - Who may answer, and once, is the rule of every door (`RUN_TREES.md`), but for one point: a
   run that continues the asking one and ended `failed`, `timeout` or `cancelled` does not count as its
   answer here (`AnswerDoor.resends`), while no run continues it in turn. Results cannot be replayed (below), so the
-  application sends its request again: the same results, the same answer and the same message as the
-  first time (`assertSameRequest`), or it is refused (`409 run_already_answered`).
+  application sends its request again: the same results, the same answer and the same message as
+  the first time (`assertSameRequest`), or it is refused (`409 run_already_answered`).
 
 `rerun_from` refuses a run whose `client_tools` is not NULL (`409 run_has_client_tools`): it replays an
 input, and neither the tools nor the results are part of it.

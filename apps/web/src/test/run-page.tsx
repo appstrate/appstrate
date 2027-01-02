@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from "bun:test";
 import { act, Suspense, type ReactNode } from "react";
 import { Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { ChatAgentCommand } from "@appstrate/shared-types/chat/commands";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
@@ -20,6 +21,8 @@ import { runExchangeKeys, runKeys } from "../lib/query-keys.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { RunDetailPage } from "../pages/run-detail.tsx";
 import { authStore } from "../stores/auth-store.ts";
+import { drafts } from "../stores/composer-drafts.ts";
+import { uploads } from "../stores/uploads.ts";
 import { agentConversationRow } from "../../../../packages/module-chat/test/test-host.ts";
 import { propsOf } from "../../../../packages/ui/test/plain-document.ts";
 import { mountNode, nameOf } from "./mount-node.tsx";
@@ -45,9 +48,9 @@ export const message = (
     root_run_id: null,
     message_session_id: null,
     agent_name: "reporter",
-    message_field: "message",
+    message: { text: `Question ${n}`, files: [] },
+    input: null,
     can_message: true,
-    input: { message: `Question ${n}` },
     file_counts: { input: 0, output: 0 },
     tool_call_count: 0,
     cost: 0.01,
@@ -74,6 +77,7 @@ interface Posted {
 
 interface ListedAgent {
   id: string;
+  message?: AgentMessageDeclaration | null;
   display_name?: string;
   icon?: string;
   color?: string;
@@ -92,6 +96,8 @@ interface Shown {
   transcripts?: Record<string, unknown[] | (() => unknown)>;
   /** Those of a run (`runId`) answer its reads alone. */
   files?: { id?: string; runId?: string | null }[];
+  /** They are answered once this settles. */
+  filesHeld?: Promise<unknown>;
   /** The runs below those of the exchange, in one tree. */
   tree?: EnrichedRun[];
   /** The agents of every space the reader reaches; a function answers instead (a failure, a wait). */
@@ -193,6 +199,8 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
     streams.length = 0;
     globalThis.fetch = (async (input: string | Request) => {
       const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
+      // The storage takes every file.
+      if (url.hostname === "storage.test") return new Response();
       const { pathname, searchParams } = url;
       if (pathname.endsWith("/realtime/transcript")) {
         streams.push(searchParams.get("runId")!);
@@ -212,16 +220,22 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
       return { data: {}, response: new Response() };
     }) as never);
   });
-  afterEach(() => {
+  /** As its tab closes: with what is mounted go the drafts and the uploads, which outlive it. */
+  const close = () => {
     leave();
     leave = () => {};
+    drafts.clear();
+    uploads.clear();
+  };
+  afterEach(() => {
+    close();
     put.mockRestore();
     globalThis.fetch = real.fetch;
   });
 
   /** The page of the last of `messages`, given oldest first, answered. */
   async function view(messages: EnrichedRun[], shown: Shown = {}) {
-    leave();
+    close();
     streams.length = 0;
     put.mockClear();
     ({ stream, onRead } = shown);
@@ -312,6 +326,7 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
         if (path.endsWith("/persistence")) reads.push(`persistence ${params.query?.kind}`);
         if (path === "/api/files") {
           reads.push(`files ${params.query?.runId}`);
+          await shown.filesHeld;
           return list(files.filter(({ runId }) => !runId || runId === params.query?.runId));
         }
         if (path === "/api/files/{id}") return files.find((file) => file.id === id);
@@ -324,12 +339,9 @@ export function runPage(container: () => HTMLElement, chatPage?: ReactNode) {
             home_writable: true,
             space_ids: ["spc_a"],
             dependencies: { skills: [], integrations: [] },
+            message: { required: false, attachments: false },
             input: {
-              schema: {
-                type: "object",
-                properties: { message: { type: "string" } },
-              },
-              message_field: "message",
+              schema: { type: "object", properties: {} },
               locked_fields: [],
               in_force: { values: {}, sources: {} },
             },

@@ -137,7 +137,7 @@ describe("the card of a proposed change", () => {
       "send (peut modifier)",
       "pro@example.test",
       "Créer la planification « Point du matin »",
-      "Résume mes courriels",
+      "MessageRésume mes courriels",
       "(Europe/Paris)",
       "Il n’aura pas accès à Appstrate",
       "Désactiver la mémoire",

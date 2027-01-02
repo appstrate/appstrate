@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Order preservation, the concurrency cap, and abort-on-first-rejection — the
- * property callers that roll back partial work rely on.
+ * Order preservation, the concurrency cap, and a rejection that leaves no
+ * callback running — the property callers that roll back partial work rely on.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -74,31 +74,27 @@ describe("mapWithConcurrency", () => {
     expect(started).toBeLessThan(10);
   });
 
-  // The property the deleted `mapBounded` lacked, pinned deterministically: a
-  // gate holds every surviving worker until after the rejection has surfaced,
-  // so "what started" is not a function of timer-callback ordering. The old
-  // pool started all 10 here; this one starts only the 4 that were in flight.
-  it("starts NO further item once a callback has rejected", async () => {
+  it("rejects with the first failure in time, once those in flight have settled", async () => {
     const started: number[] = [];
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-
+    const settled: number[] = [];
     const pending = mapWithConcurrency(
       Array.from({ length: 10 }, (_, i) => i),
       4,
       async (i) => {
         started.push(i);
-        if (i === 2) throw new Error("boom");
-        await gate;
-        return i;
+        if (i === 2) throw new Error("first");
+        await Bun.sleep(5 * i);
+        settled.push(i);
+        if (i === 0) throw new Error("second");
       },
     );
 
-    await expect(pending).rejects.toThrow("boom");
-    // Let the three still-blocked workers resume: they must break out of the
-    // loop instead of pulling items 4-9.
-    release();
-    await tick();
+    await expect(pending).rejects.toThrow("first");
     expect(started).toEqual([0, 1, 2, 3]);
+    expect(settled).toEqual([0, 1, 3]);
+  });
+
+  it("rejects when a callback rejects with nothing", async () => {
+    await expect(mapWithConcurrency([1], 1, () => Promise.reject())).rejects.toBeUndefined();
   });
 });

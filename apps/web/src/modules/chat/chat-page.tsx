@@ -4,7 +4,7 @@
 // module package (`@appstrate/module-chat/ui`); this wrapper is the ONLY place
 // the shell imports the module, and it injects everything the module needs:
 // scoping headers, navigation, the file services (preview, authenticated
-// download, authenticated image preview, staged upload) and the translator.
+// download, authenticated image preview), the page's drafts and uploads, and the translator.
 // Lazy-loaded behind `features.chat`. The shell around it is the app's layout,
 // shared with Studio and kept mounted across a product switch; the chat's own
 // part of it, the conversation list, is `chat-sidebar.tsx` (the only other
@@ -20,9 +20,9 @@ import {
   ChatPage,
   ChatTransportProvider,
   ConversationNotFound,
+  NEW_DRAFT_KEY,
   SelectConversationProvider,
   type AttachTarget,
-  type NewMessage,
   type OpenFile,
   type OpenThreadItem,
   type ReplyTrace,
@@ -47,9 +47,9 @@ import { NotFoundPage } from "../../components/route-gate";
 import { RenameModal } from "../../components/rename-modal";
 import { ResourceErrorState } from "../../components/page-states";
 import { ChatConversationSkeleton } from "../../components/loading-skeletons";
-import { formatBytes } from "../../lib/format-bytes";
 import { useViewAs } from "../../stores/view-as-store";
-import { useUploadInSpace } from "../../hooks/use-upload";
+import { drafts } from "../../stores/composer-drafts";
+import { uploads } from "../../stores/uploads";
 import {
   INITIAL_CONVERSATION_SIDEBAR_STATE,
   conversationSidebarReducer,
@@ -90,6 +90,9 @@ import {
   useAssistantModel,
   useDeleteAssistantMemory,
 } from "../../hooks/use-assistant";
+
+/** The history entries whose prepared text was put in the draft: Back may lead to one again. */
+const putOf = new Set<string>();
 
 export function ChatModulePage() {
   // The composer's preferences are per user: bind them before the composer paints.
@@ -161,7 +164,7 @@ export function ChatModulePage() {
   const startAgent =
     conversationId || startRun || !space ? null : startAgentOf(location.search, space);
   const startKey = startRun ?? (startAgent && `${startAgent.packageId} ${startAgent.spaceId}`);
-  const { assistantId, started, start, firstMessageOf, carried, writeTo } =
+  const { assistantId, started, start, firstMessageOf, arrived, writeTo } =
     useNewConversation(startKey);
   // The one with an agent last on screen, until it is read: just stored, or out of the loaded list
   // and to be read by itself.
@@ -223,25 +226,24 @@ export function ChatModulePage() {
     },
     [navigate, chat, markStarted],
   );
-  const chooseRecipient = (
-    agent: { packageId: string; spaceId: string } | null,
-    message: NewMessage,
-  ) => {
+  const chooseRecipient = (agent: { packageId: string; spaceId: string } | null) => {
     const to =
       agent && space ? studio(chatAgentRest(agent.packageId, agent.spaceId, space)) : chat();
     if (to === here) return;
     dispatchSidebar({ type: "conversation-change" });
-    writeTo(to, message);
+    writeTo(to);
   };
   const { lineFor, step: recipientStep } = useRecipientChoice({
     enabled: !conversationId && !startRun,
-    arrived: carried !== null,
+    arrived,
     onChoose: chooseRecipient,
   });
-  const newMessage = useMemo<NewMessage>(
-    () => carried ?? { text: readChatDraft(location.state) ?? "", files: [] },
-    [carried, location.state],
-  );
+  const prepared = readChatDraft(location.state);
+  useEffect(() => {
+    if (!prepared || putOf.has(location.key)) return;
+    putOf.add(location.key);
+    drafts.put(NEW_DRAFT_KEY, { text: prepared });
+  }, [prepared, location.key]);
   const agentConversations = useAgentConversations();
   const agentName = useConversationAgentName();
   // What the chat may do is judged over the spaces it acts in, not the working one.
@@ -324,9 +326,6 @@ export function ChatModulePage() {
     [reachableLink, studio],
   );
   const packageHref = useReachablePackageLink();
-  // The very same uploader every SchemaForm file field uses — including its
-  // refresh of the org storage gauge — into the space the chat names for each file.
-  const uploadFile = useUploadInSpace();
   const queryClient = useQueryClient();
   // The assistant creates and imports packages: the lists show them as the editor's would.
   const onPackagesChanged = useCallback(() => refreshPackageLists(queryClient), [queryClient]);
@@ -366,16 +365,19 @@ export function ChatModulePage() {
             <AgentConversation
               key={conversation.id}
               conversation={conversation}
-              draft={carried}
               recipient={
                 startAgent
-                  ? lineFor({
-                      packageId: startAgent.packageId,
-                      name: agentName(conversation.agent),
-                      icon: conversation.agent.icon,
-                      color: conversation.agent.color,
-                      spaceId: conversation.spaceId,
-                    })
+                  ? (disabled) =>
+                      lineFor(
+                        {
+                          packageId: startAgent.packageId,
+                          name: agentName(conversation.agent),
+                          icon: conversation.agent.icon,
+                          color: conversation.agent.color,
+                          spaceId: conversation.spaceId,
+                        },
+                        disabled,
+                      )
                   : undefined
               }
               first={starting && firstMessageOf(conversation.id)}
@@ -393,7 +395,7 @@ export function ChatModulePage() {
         t={translate}
         {...words}
         canWrite={can("chat:write")}
-        onNew={carried ? () => chooseRecipient(null, carried) : onConversationChange}
+        onNew={onConversationChange}
       />
     </>
   );
@@ -460,7 +462,6 @@ export function ChatModulePage() {
               transport={transport}
               conversationId={conversationId ?? null}
               newConversationId={assistantId}
-              initialDraft={newMessage}
               recipient={lineFor(null)}
               onConversationChange={onConversationChange}
               composerBand={runningAgents}
@@ -469,7 +470,8 @@ export function ChatModulePage() {
               replyTrace={replyTrace}
               useFileImageSrc={useFileImageSrc}
               useConversationFiles={useReplyFiles}
-              uploadFile={uploadFile}
+              drafts={drafts}
+              uploads={uploads}
               t={translate}
               can={can}
               canIn={canIn}
@@ -478,7 +480,6 @@ export function ChatModulePage() {
               modelConfigs={modelConfigs}
               assistantModel={assistantModel}
               modelCredentials={modelCredentials}
-              formatBytes={formatBytes}
               lang={i18n.language}
               modelCompaction={modelCompaction}
               onPackagesChanged={onPackagesChanged}

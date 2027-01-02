@@ -82,10 +82,9 @@ export function downloadRunFileStream(
 
 /**
  * Roll back files streamed in during upload-consume when a run aborts
- * before its row exists (e.g. a size/MIME mismatch or input-validation
- * failure mid-trigger). The manifest is not yet the deletion index at this
- * stage — it may be absent or partial — so the caller passes the doc names it
- * attempted.
+ * before its row exists (e.g. a size/MIME mismatch mid-trigger). The manifest
+ * is not yet the deletion index at this stage — it may be absent or partial —
+ * so the caller passes the doc names it attempted.
  *
  * The run row never committed, so there is no business transaction to join: the
  * deletions go through the transactional outbox in their OWN short transaction

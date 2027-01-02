@@ -10,9 +10,10 @@
  * External runners happy with the raw template alone (`renderPrompt`)
  * can skip this helper. The sections it builds (System / Environment /
  * Skills / Integrations / Deliverables / Output Format for the system
- * prompt; Launch / User Input / Files / Checkpoint / Pinned Slots / Memory for the
- * task) represent one reasonable convention for an AFPS-style agent;
- * platforms and CLIs may compose it as-is or override specific option fields.
+ * prompt; Launch / User Input / Files / Checkpoint / Pinned Slots / Memory /
+ * Reported History / Message for the task) represent one reasonable convention
+ * for an AFPS-style agent; platforms and CLIs may compose it as-is or override
+ * specific option fields.
  */
 
 import type { ExecutionContext } from "../types/execution-context.ts";
@@ -22,21 +23,12 @@ import { bundleSkillFileUri, type BundleSkill, type BundleSkills } from "./bundl
 import { PI_SKILLS_DIR } from "./workspace-layout.ts";
 import { promptPart, stateParts, type KnownContext } from "./carried-state.ts";
 import { filesPart, type LeftOutFile } from "./files-part.ts";
+import { inlineCode } from "./inline-code.ts";
+import { messageParts } from "./message-part.ts";
+import type { ReportedMessage } from "@appstrate/core/agent-message";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
 import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 import { jsonText } from "@appstrate/afps-shared/json-text";
-
-/**
- * CommonMark inline code span: the fence is one backtick longer than the
- * longest run inside the text, padded with spaces when the text starts or
- * ends with a backtick so the fence cannot merge with it.
- */
-function inlineCode(text: string): string {
-  const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(longestRun + 1);
-  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
-  return `${fence}${pad}${text}${pad}${fence}`;
-}
 
 const XML_ENTITIES: Record<string, string> = {
   "&": "&amp;",
@@ -165,6 +157,10 @@ export interface PlatformPromptOptions {
   outputSchema?: Record<string, unknown>;
   /** Uploaded files surfaced in `## Files`. */
   uploads?: ReadonlyArray<PromptViewUpload>;
+  /** The text of the run's message, as it was written: empty when the message is files alone. */
+  message?: string;
+  /** What the application that launched the run says was said before, oldest first. */
+  reportedHistory?: readonly ReportedMessage[];
 
   /**
    * Opt-in `## Deliverables` section (platform runs only): how a file is
@@ -251,7 +247,7 @@ export interface PlatformPrompt {
   systemPrompt: string;
   /**
    * The run's first user message: the data of this run (input, files, the state
-   * left by previous runs), then the agent's template, strictly last. A run that
+   * left by previous runs, the message), then the agent's template, strictly last. A run that
    * continues another leaves out what the conversation holds, an agent's own template first.
    */
   task: string;
@@ -375,7 +371,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
   // ─── Section model ─────────────────────────────────────────
   // Two messages. The system prompt holds what instructs the agent and
   // describes its environment; the task holds what this run brings (input,
-  // files) and what previous runs left (checkpoint, pinned slots, memories).
+  // files, message) and what previous runs left (checkpoint, pinned slots, memories).
   // That state is data the agent works on, written by an agent run, and it
   // changes from one run to the next: in the system prompt it would claim
   // the authority of the platform's instructions and void the provider's
@@ -531,10 +527,7 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
 
   // Launched on results or an answer alone, it was given no input to list the fields of.
   const { results, question } = opts.continues ?? {};
-  const answersAlone =
-    (results || question === "answered") &&
-    question !== "in_message" &&
-    Object.keys(input).length === 0;
+  const answersAlone = (results || question) && Object.keys(input).length === 0;
   if (nonFileInputEntries.length > 0 || (inputProps && !answersAlone)) {
     const lines = ["## User Input\n"];
     if (inputProps) {
@@ -570,6 +563,9 @@ export function renderPlatformPrompt(opts: PlatformPromptOptions): PlatformPromp
 
   // --- Checkpoint, pinned slots, memories ---
   taskParts.push(...stateParts(context, opts.continues?.known));
+
+  // --- Reported history, message ---
+  taskParts.push(...messageParts(opts.reportedHistory ?? [], opts.message));
 
   if (!opts.continues || opts.continues.promptIsRequest || newInstructions(opts)) {
     taskParts.push(taskParts.length > 0 ? promptPart(opts.template) : opts.template);
@@ -709,6 +705,9 @@ function launchParagraphs(opts: PlatformPromptOptions): string[] {
         ", under new instructions: follow those at the end of this message, no longer the earlier ones.";
     } else if (continues.question) {
       follow = ": carry on from there, with what you were answered.";
+    } else if (opts.message !== undefined) {
+      follow =
+        ": the instructions given there still hold, and what you are asked now is at the end of this message.";
     }
     paragraphs.push(
       `This run continues the conversation above${where}${follow} What it does not state again has not changed.`,

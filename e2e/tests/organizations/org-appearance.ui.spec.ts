@@ -62,11 +62,11 @@ for (const width of [1440, 390]) {
       context.fillRect(0, 0, 16, 16);
       return canvas.toDataURL("image/png").split(",")[1]!;
     });
-    await settings.locator('input[type="file"]').setInputFiles({
-      name: "logo.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(base64, "base64"),
-    });
+    const choosing = page.waitForEvent("filechooser");
+    await settings.getByRole("button", { name: "Importer une image", exact: true }).click();
+    await (
+      await choosing
+    ).setFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") });
     await expect.poll(async () => (await stored()).icon).toMatch(/^data:image\/webp;base64,/);
     const image = (await stored()).icon!;
     // With an image, the picker says the colour shows through its transparent parts.

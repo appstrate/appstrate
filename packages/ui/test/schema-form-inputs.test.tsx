@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { WidgetProps } from "@rjsf/utils";
 import { SchemaForm } from "../src/schema-form/index.tsx";
 import { MultiSelectWidget, SelectWidget } from "../src/schema-form/widgets.tsx";
+import { formFiles } from "./form-files.ts";
 
 const browserLanguages = Object.getOwnPropertyDescriptor(globalThis.navigator, "languages");
 
@@ -30,6 +31,7 @@ function inputTag(property: Record<string, unknown>): string {
   const html = renderToStaticMarkup(
     <SchemaForm
       wrapper={{ schema: { type: "object", properties: { field: property } } }}
+      files={formFiles()}
       formData={{}}
     />,
   );
@@ -44,6 +46,7 @@ describe("SchemaForm inputs", () => {
       <SchemaForm
         wrapper={{ schema: { type: "object", properties: { field: { type: "string" } } } }}
         uiSchema={{ "ui:submitButtonOptions": { norender: false, submitText: "Internal submit" } }}
+        files={formFiles()}
         formData={{ field: "kept" }}
       />,
     );
@@ -87,14 +90,14 @@ describe("SchemaForm inputs", () => {
   });
 });
 
-it("draws the message field on several lines, with its error's border", () => {
+it("draws a long text on several lines, with its error's border", () => {
   const draw = (extraErrors?: object) =>
     renderToStaticMarkup(
       <SchemaForm
         wrapper={{
-          schema: { type: "object", properties: { field: { type: "string" } } },
-          message_field: "field",
+          schema: { type: "object", properties: { field: { type: "string", maxLength: 4000 } } },
         }}
+        files={formFiles()}
         formData={{ field: "one\ntwo" }}
         extraErrors={extraErrors}
       />,

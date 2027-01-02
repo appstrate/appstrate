@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Authed uploader behind `<SchemaForm upload={...} />` (`useUploadClient`), typed against the spec.
+ * Authed uploader of the page's files (`uploads`, `stores/uploads.ts`), typed against the spec.
  * Step 1 (descriptor) goes through the typed client so `/api/uploads` gets the
  * same org/app headers and ApiError semantics as every other call; step 2 PUTs
  * the raw bytes to the returned pre-signed URL (S3/MinIO/FS sink — raw fetch

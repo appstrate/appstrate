@@ -2,8 +2,8 @@
 
 /**
  * The model of the open conversation, and the picker's changes to it. The conversation's row is the
- * truth, a change in flight projected over it; a conversation the server does not hold yet keeps
- * its choice here, and its first message carries it. Nothing is kept for another conversation.
+ * truth, a change in flight projected over it; until it holds a choice, the one made is kept here,
+ * and the first message the server accepts carries it. Nothing is kept for another conversation.
  */
 
 import { useCallback, useMemo, useState } from "react";
@@ -90,7 +90,7 @@ export function useConversationModel({
   // By field: the row changes on every signal of the conversation, its model rarely.
   const { model_id, generation } = {
     ...NO_MODEL_CHOICE,
-    ...(stored ?? localChange),
+    ...(stored?.model_id || stored?.generation ? stored : localChange),
     ...merged(pending),
   };
   const conversation = useMemo<ModelChoice>(
@@ -120,21 +120,18 @@ export function useConversationModel({
   );
 
   // A change still on its way is carried by the message too, which may arrive first.
-  const getTurn = useLatest({ kept: localChange ?? {}, sending: merged(pending), listed });
-  const getChosen = useLatest({ chosen: conversation.model_id, shown: selected.id });
+  const getTurn = useLatest({ conversation, sending: merged(pending), listed, shown: selected.id });
   const choiceForTurn = useCallback(
     (creating: boolean): ModelChoiceChange => {
-      const { kept, sending, listed } = getTurn();
-      const { chosen, shown } = getChosen();
+      const { conversation, sending, listed, shown } = getTurn();
+      const { model_id: chosen } = conversation;
       // The chosen model is served no more: the message goes to the one the picker names instead.
-      const replaced = chosen !== null && shown !== null && chosen !== shown;
-      return {
-        ...(creating || !listed ? kept : {}),
-        ...sending,
-        ...(replaced ? { model_id: shown } : {}),
-      };
+      if (chosen !== null && shown !== null && chosen !== shown) {
+        return { ...sending, model_id: shown };
+      }
+      return creating || !listed ? conversation : sending;
     },
-    [getTurn, getChosen],
+    [getTurn],
   );
 
   return useMemo(

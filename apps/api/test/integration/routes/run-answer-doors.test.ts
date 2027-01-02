@@ -118,7 +118,9 @@ describe("a run that asked", () => {
     ctx = await createTestContext({ orgSlug: "answers" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     scriptModel(async () => "Done.");
-    agentId = await seedServedAgent(ctx, "assistant");
+    agentId = await seedServedAgent(ctx, "assistant", {
+      message: {},
+    });
     shadowId = await seedInlineAgent({
       orgId: ctx.orgId,
       createdBy: ctx.user.id,
@@ -215,7 +217,10 @@ describe("a run that asked", () => {
   });
   const DOORS: Record<string, Door> = {
     "POST /agents/…/run": {
-      ask: (runId) => [`/api/agents/${agentId}/run`, { previous_response_id: runId }],
+      ask: (runId) => [
+        `/api/agents/${agentId}/run`,
+        { previous_response_id: runId, message: { text: "Monthly." } },
+      ],
     },
     "POST /responses": {
       ask: (runId) => [
@@ -288,11 +293,11 @@ describe("a run that asked", () => {
         let previous: Parameters<typeof seedTurn>[2] = { previous: asked };
         for (const status of by) {
           const first = previous.previous === asked;
-          const input = first ? { message: "Monthly." } : null;
+          const said = { message: { text: "Monthly.", files: [] }, messageAuthored: true };
           const next = await seedTurn(ctx, asked.packageId!, {
             ...previous,
             status,
-            input,
+            ...(first ? said : {}),
             taskStored: !first,
           });
           if (first) {

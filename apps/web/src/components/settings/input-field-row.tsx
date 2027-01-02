@@ -3,8 +3,6 @@
 import type { ReactNode } from "react";
 import type { SchemaWrapper } from "@appstrate/core/form";
 import { LazySchemaForm as SchemaForm } from "../lazy-schema-form";
-import type { useSchemaFormLabels } from "../../hooks/use-schema-form-labels";
-import type { useUploadClient } from "../../hooks/use-upload";
 import { subsetWrapper } from "../../lib/agent-input";
 
 /** One input as a settings row: its field, then a `hint` (left, text) and a `control` (right, acts). */
@@ -14,8 +12,6 @@ export function InputFieldRow({
   value,
   placeholder,
   disabled,
-  labels,
-  upload,
   onValueChange,
   hint,
   control,
@@ -26,8 +22,6 @@ export function InputFieldRow({
   /** Read in the empty field: the value it takes when left empty. */
   placeholder?: string;
   disabled?: boolean;
-  labels: ReturnType<typeof useSchemaFormLabels>;
-  upload: ReturnType<typeof useUploadClient>;
   onValueChange: (next: unknown) => void;
   hint?: ReactNode;
   control?: ReactNode;
@@ -62,8 +56,6 @@ export function InputFieldRow({
           constAsDefaults: "never",
           arrayMinItems: { populate: "never" },
         }}
-        upload={upload}
-        labels={labels}
         disabled={disabled}
         onChange={(e) => onValueChange((e.formData as Record<string, unknown>)[fieldKey])}
       />

@@ -5,11 +5,12 @@
  * and when, and what the page does while the exchange goes on.
  */
 
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
+import { dynamicIconImports } from "lucide-react/dynamic";
 import { act, type ReactElement } from "react";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
-import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
+import type { AgentListItem, EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
 import type { RunPanelPage } from "../../lib/run-panel.ts";
 import {
   elementsOf,
@@ -33,7 +34,8 @@ afterEach(() => {
 
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
-const { paginatedRunsKeys, runExchangeKeys, runKeys } = await import("../../lib/query-keys.ts");
+const { agentsKeys, paginatedRunsKeys, runExchangeKeys, runKeys } =
+  await import("../../lib/query-keys.ts");
 const { CopyButton } = await import("@appstrate/ui/components/copy-button");
 const { fileFixture } = await import("../../test/render.tsx");
 const { message, runPage, said } = await import("../../test/run-page.tsx");
@@ -61,8 +63,8 @@ const { view, markedRead } = runPage(container);
 type Page = Awaited<ReturnType<typeof view>>;
 
 const WRITER = ["runs:read", "agents:read", "agents:run"];
-/** A task agent's run, given values and told nothing. */
-const TASK: Partial<EnrichedRun> = { message_field: null, input: { sujet: "Les baleines" } };
+/** A run given parameters and told nothing. */
+const TASK: Partial<EnrichedRun> = { message: null, input: { sujet: "Les baleines" } };
 const detailOf = (id: string) => runKeys.detail("org_1", "spc_a", id);
 /** The end of the row of a run that ended. */
 const ofRun = (number: number) => `4,2 ssuccèsRun #${number}`;
@@ -242,7 +244,7 @@ describe("the parts of a thread", () => {
   });
 
   it("copy what each side said, the person's words as they wrote them", async () => {
-    const runs = [message(1, null), message(2, 1, { input: { message: "" } })];
+    const runs = [message(1, null), message(2, 1, { message: null })];
     const page = await view(runs, {
       transcripts: { run_1: [said("Je cherche."), ...ACTS, said("Voilà.", "4")] },
     });
@@ -269,16 +271,24 @@ describe("the parts of a thread", () => {
     expect(pick.mock.calls).toEqual([["run_1"]]);
   });
 
-  it("holds a place for the words of a person, not for those its agent has no field for", async () => {
-    const places = async (message_field: string | null) => {
-      const runs = [message(1, null, { message_field }), message(2, 1, { message_field })];
-      const page = await view(runs, { held: { run_1: new Promise(() => {}) } });
+  it("holds a place for the words of a person, not where its agent takes no message", async () => {
+    const places = async (takes: AgentListItem["message"]) => {
+      const exchange = Promise.withResolvers<void>();
+      const held = { run_1: new Promise(() => {}) };
+      const page = await view([message(1, null), message(2, 1)], {
+        exchange: exchange.promise,
+        held,
+      });
+      const agents = [{ id: "@acme/reporter", message: takes }];
+      page.queryClient.setQueryData(agentsKeys.list("org_1", "spc_a"), agents);
+      await act(async () => exchange.resolve());
+      await page.settle(1);
       return page.skeletons();
     };
-    expect(await places(null)).toBeLessThan(await places("message"));
+    expect(await places(null)).toBeLessThan(await places({ required: false, attachments: false }));
   });
 
-  it("are the agent's side alone, when no field of its input holds a message", async () => {
+  it("are the agent's side alone, when nothing was said to it", async () => {
     const page = await view([message(1, null, TASK)]);
     expect(page.said()).toBe(`Message de l’agentRéponse 1Trace${ofRun(1)}`);
     expect(page.hrefs()).toEqual([traceOf("run_1")]);
@@ -777,8 +787,34 @@ describe("the person's side", () => {
     expect(await asked({ ...inline, inline_prompt: null })).toContain("n’est plus conservé");
   });
 
+  it("is the message of an inline run that took one, not the instructions it runs by", async () => {
+    const inline = { package_ephemeral: true, packageId: "@inline/x", inline_prompt: "Sois bref" };
+    expect(await asked(inline)).toMatch(/^Question 1Message de l’agentRéponse 1/);
+  });
+
+  it("is its message alone, whatever its parameters are called", async () => {
+    const input = { message: "Le paramètre", prompt: "L’autre", sujet: "Les baleines" };
+    expect(await asked({ input })).toMatch(/^Question 1Message de l’agentRéponse 1/);
+    expect(await asked({ message: null, input })).toMatch(/^Message de l’agentRéponse 1/);
+  });
+
+  it("has what an application says came before folded above it, apart, never copied with it", async () => {
+    const reported_history = [
+      { role: "user" as const, content: "Quel tarif ?" },
+      { role: "assistant" as const, content: "**12 €**" },
+    ];
+    const page = await view([message(1, null, { reported_history })]);
+    const line = "Échange rapporté par l’application · 2 messages";
+    expect(page.said()).toBe(`${line}Question 1Message de l’agentRéponse 1Trace${ofRun(1)}`);
+    expect(page.questions()).toEqual(["Question 1"]);
+    await page.press(line);
+    expect(page.said()).toStartWith(`${line}MessageQuel tarif ?Réponse**12 €**Question 1`);
+    expect(page.questions()).toEqual(["Question 1"]);
+    expect(page.propsOf(CopyButton)[0]!.getValue?.()).toBe("Question 1");
+  });
+
   it("is said not to be shown to the reader's role, in the place of each", async () => {
-    const over = { input: null };
+    const over = { message: null, message_withheld: true, input: null };
     const runs = [message(1, null, over), message(2, 1, over)];
     const permissions = ["runs:read"];
     const withheld = await view([...runs, message(3, 2)], { permissions });
@@ -788,11 +824,27 @@ describe("the person's side", () => {
     expect(withheld.said().match(/Indisponible/g)).toHaveLength(2);
   });
 
+  it("is shown with what the reader's role does not show of it, in words true of each", async () => {
+    const reader = {
+      permissions: ["runs:read"],
+      spaces: { role: { preset_role: "viewer", name: "viewer" } },
+    };
+    const refused = "Votre rôle (Lecteur) ne donne pas accès à";
+    const history = message(1, null, { message_withheld: true });
+    expect((await view([history], reader)).said()).toStartWith(
+      `Question 1${refused} l’échange rapporté par l’application avant ce message.`,
+    );
+    const all = message(1, null, { message: null, message_withheld: true, input: null });
+    expect((await view([all], reader)).said()).toStartWith(
+      `${refused} ce qui a été dit à l’agent.`,
+    );
+  });
+
   it("says nothing of a role that hides no words", async () => {
     const permissions = ["runs:read"];
     expect(await asked({}, permissions)).toMatch(/^Question 1Message.*Réponse 1/);
-    // An agent that names no field for words shows nothing of its input to anyone.
-    expect(await asked({ ...TASK, input: null }, permissions)).toMatch(/^Message.*Réponse 1/);
+    // Parameters withheld are said where they are read, in the Overview.
+    expect(await asked({ message: null, input: null }, permissions)).toMatch(/^Message.*Réponse 1/);
   });
 
   it("says above the page's run too which run brought the result of an external tool", async () => {
@@ -805,9 +857,25 @@ describe("the person's side", () => {
 });
 
 describe("what a run came to", () => {
+  /** A file of a message, as its run recorded it. */
+  const attached = (name: string, mime_type = "text/markdown") => ({
+    uri: `appfile://file_0000000${name.charAt(0)}`,
+    name,
+    mime_type,
+    size: 12,
+  });
+  const listedAs = (name: string) =>
+    fileFixture({
+      id: `file_0000000${name.charAt(0)}`,
+      name,
+      purpose: "user_upload",
+      runId: null,
+      capabilities: { metadata: true, download: true, preview: true, keep: false, delete: false },
+    });
+
   it("shows the files given with the message and those published with the answer", async () => {
     const files = [
-      fileFixture({ id: "file_in", name: "notes.md", purpose: "user_upload", runId: null }),
+      listedAs("notes.md"),
       fileFixture({
         id: "file_out",
         name: "rapport.md",
@@ -816,35 +884,73 @@ describe("what a run came to", () => {
         capabilities: { metadata: true, download: true, preview: true, keep: true, delete: true },
       }),
     ];
-    const run = message(1, null, { file_counts: { input: 1, output: 1 } });
+    const run = message(1, null, {
+      message: { text: "Question 1", files: [attached("notes.md")] },
+      file_counts: { input: 1, output: 1 },
+    });
     const page = await view([run], { files });
-    expect(page.said()).toMatch(/notes\.md.*Question 1.*Réponse 1.*rapport\.md/);
+    expect(page.said()).toMatch(/^notes\.mdQuestion 1.*Réponse 1.*rapport\.md/);
     expect(page.names()).toContain("Ouvrir: rapport.md");
     const refused = await view([run], { files, permissions: ["runs:read", "agents:read"] });
     expect(refused.reads).not.toContain("files run_1");
     expect(refused.said()).not.toContain("rapport.md");
     expect(refused.said()).toContain("Indisponible");
-    // What a task agent was given is in its Trace.
-    const task = await view([{ ...run, ...TASK }], { files });
-    expect(task.said()).toMatch(/^Message de l’agentRéponse 1rapport\.md/);
+    // Its message says which files it came with, to who may not open them.
+    expect(refused.said()).toStartWith("notes.mdQuestion 1");
+    expect(refused.names().filter((name) => name.includes("notes.md"))).toEqual([]);
   });
 
-  it("shows the files of a message in the order they were given", async () => {
+  it("leaves the files of a run launched with parameters alone to its Trace", async () => {
+    const input = { sujet: "Les baleines", notes: "appfile://file_0000000n" };
+    const over = { message: null, input, file_counts: { input: 1, output: 0 } };
+    const page = await view([message(1, null, over)], { files: [listedAs("notes.md")] });
+    expect(page.said()).toMatch(/^Message de l’agentRéponse 1Trace/);
+  });
+
+  it("shows the files of a message in the order they were sent, then a field's under its name", async () => {
     // As the API lists them: the latest first.
-    const files = ["b", "a"].map((name) =>
-      fileFixture({
-        id: `file_0000000${name}`,
-        name: `${name}.md`,
-        purpose: "user_upload",
-        runId: null,
-      }),
-    );
-    const input = {
-      message: "Lis",
-      files: ["a", "b"].map((name) => `appfile://file_0000000${name}`),
-    };
-    const run = message(1, null, { input, file_counts: { input: 2, output: 0 } });
-    expect((await view([run], { files })).said()).toMatch(/a\.md.*b\.md.*Lis/);
+    const files = ["d.md", "c.csv", "b.md", "a.md"].map(listedAs);
+    const run = message(1, null, {
+      message: { text: "Lis", files: [attached("a.md"), attached("b.md")] },
+      input: {
+        releve: "appfile://file_0000000c",
+        // Sent inside the input itself: its name alone is kept.
+        logo: "data:image/png;name=logo.png;base64,",
+        ton: "Sobre",
+      },
+      context_files: ["appfile://file_0000000d"],
+      file_counts: { input: 4, output: 0 },
+    });
+    const page = await view([run], { files });
+    expect(page.said()).toStartWith("a.mdb.mdRelevec.csvLogologo.pngFichiers de contexted.mdLis");
+  });
+
+  it("shows the files of a message as it recorded them, until they are listed", async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const run = message(1, null, {
+      message: { text: "Lis", files: [attached("a.md")] },
+      input: { releve: "appfile://file_0000000c" },
+      file_counts: { input: 2, output: 0 },
+    });
+    const page = await view([run], { files: ["c.csv", "a.md"].map(listedAs), filesHeld: promise });
+    expect(page.said()).toStartWith("a.mdReleveLis");
+    expect(page.skeletons()).toBe(1);
+    await act(async () => resolve());
+    await page.settle();
+    expect(page.said()).toStartWith("a.mdRelevec.csvLis");
+    expect(page.skeletons()).toBe(0);
+  });
+
+  it("opens no file of a message that the reader's own list does not have", async () => {
+    // Who did not launch the run is told neither its name nor its type.
+    const run = message(1, null, {
+      message: { text: "Lis", files: [attached("file", "application/octet-stream")] },
+      userId: "usr_other",
+      file_counts: { input: 1, output: 0 },
+    });
+    const page = await view([run], { files: [] });
+    expect(page.said()).toStartWith("fileLis");
+    expect(page.names().filter((name) => /Ouvrir|Télécharger/.test(name))).toEqual([]);
   });
 
   it("says why it failed, or that it was stopped, under what was done", async () => {
@@ -944,7 +1050,7 @@ describe("what is read again as a run ends", () => {
   });
 
   it("is not the run that asked, read for its questions while it is off screen", async () => {
-    const page = await view([asking(settled), message(2, 1, { input: null })], {
+    const page = await view([asking(settled), message(2, 1, { message: null })], {
       transcripts: { run_1: ASKS, run_2: ANSWERS },
       near: [],
     });
@@ -964,7 +1070,7 @@ describe("where a thread opens", () => {
   });
 
   it("is the chat for a chat message: its run alone, and the way there", async () => {
-    const chat = { message_session_id: "chs_1", message_field: null, input: null };
+    const chat = { message_session_id: "chs_1" };
     const page = await view([message(1, null, chat), message(2, 1, chat)]);
     expect(page.reads).not.toContain("exchange");
     expect(page.parts()).toHaveLength(1);
@@ -975,7 +1081,7 @@ describe("where a thread opens", () => {
 });
 
 describe("the page of a chat message's run", () => {
-  const CHAT = { message_session_id: "chs_1", message_field: null, input: null };
+  const CHAT = { message_session_id: "chs_1" };
   const sent = (...parts: object[]) => ({ ...said("", "1"), role: "user", parts });
   const text = (content: string) => ({ type: "text", content });
   const file = (name: string) => ({
@@ -1048,6 +1154,9 @@ describe("the page of a chat message's run", () => {
   });
 
   describe("an agent it names", () => {
+    // An icon loads as it is first drawn, which `settle` does not wait for.
+    beforeAll(() => Promise.all([dynamicIconImports["chart-bar"](), dynamicIconImports.mail()]));
+
     const agent = (name: string, icon: string | null) => ({
       ...{ name, title: "Bilan", description: "", packageId: "@acme/bilan", spaceId: "spc_a" },
       ...{ icon, color: null, integrations: [] },
@@ -1106,8 +1215,8 @@ describe("the page of a chat message's run", () => {
     });
   });
 
-  it("says it to a reader of no agent, whatever the run's own input", async () => {
-    for (const over of [{}, { message_field: "request", of_assistant: true }]) {
+  it("says it to a reader of no agent, the assistant's included", async () => {
+    for (const over of [{}, { of_assistant: true }]) {
       const page = await open([sent(text("Bonjour")), REPLY], over, { permissions: ["runs:read"] });
       expect(page.said()).toBe(`Bonjour${SAYS}`);
     }
@@ -1271,7 +1380,7 @@ describe("a question", () => {
   it.each(["spc_a", "all"] as const)(
     "ends the run that asked, its answer opening the next (%s), each run read once",
     async (space) => {
-      const page = await view([asking(settled), message(2, 1, { input: null })], {
+      const page = await view([asking(settled), message(2, 1, { message: null })], {
         space,
         transcripts,
       });
@@ -1303,9 +1412,14 @@ describe("a question", () => {
     );
   });
 
+  it("answered with a message beside it, has the next run open on both", async () => {
+    const page = await view([asking(settled), message(2, 1)], { transcripts });
+    expect(page.said()).toMatch(/Run #1.*Quel format \?PDFPar AliceQuestion 2.*Réponse 2/);
+  });
+
   it("answered twice, has the versions under the answer", async () => {
-    const again = message(3, 1, { input: null });
-    const page = await view([asking(settled), message(2, 1, { input: null }), again], {
+    const again = message(3, 1, { message: null });
+    const page = await view([asking(settled), message(2, 1, { message: null }), again], {
       transcripts: { ...transcripts, run_3: [answered({ skipped: true }), said("Réponse 3", "2")] },
     });
     expect(cards(page)).toEqual([CARD]);
@@ -1321,7 +1435,12 @@ describe("a question", () => {
   });
 
   it("of an inline run, does not have its prompt said again with the answer", async () => {
-    const inline = { package_ephemeral: true, packageId: "@inline/x", inline_prompt: "Range tout" };
+    const inline = {
+      package_ephemeral: true,
+      packageId: "@inline/x",
+      inline_prompt: "Range tout",
+      message: null,
+    };
     const runs = [asking({ ...settled, ...inline }), message(2, 1, inline)];
     const waits = await view(runs, {
       transcripts: { ...transcripts, run_2: () => new Promise(() => {}) },
@@ -1335,7 +1454,7 @@ describe("a question", () => {
   });
 
   it("whose run is not there leaves its answer to open the next", async () => {
-    const deleted = { previous_response_id: null, previous_run: null, input: null };
+    const deleted = { previous_response_id: null, previous_run: null, message: null };
     const answers = [{ choices: ["PDF", "Word"], text: "en A4" }, {}];
     const page = await view([message(2, 1, deleted)], {
       transcripts: { run_2: [answered({ answers }), said("Réponse 2", "2")] },
@@ -1634,7 +1753,7 @@ describe("what the page holds of the run shown", () => {
     expect(page.names()).toContain("Sortie structurée");
     expect(page.text()).not.toContain("total_ttc");
     expect(refused()).toBe(false);
-    expect(page.propsOf(RunModal).map(({ open }) => open)).toEqual([false]);
+    expect(page.propsOf(RunModal)).toEqual([]);
   });
 
   it("is told of each file the next run publishes, however many the one before had", async () => {
@@ -1673,7 +1792,7 @@ describe("going on from the Journal", () => {
     "takes an answer to its run (%s): the parts on screen stay, none is read again",
     async (space) => {
       const runs = [asking({ question: question({ can_answer: true }) })];
-      const next = message(2, 1, { input: null, status: "running" });
+      const next = message(2, 1, { message: null, status: "running" });
       const page = await view(runs, {
         space,
         transcripts: { run_1: ASKS, run_2: [ANSWERS[0]] },
@@ -1707,7 +1826,7 @@ describe("going on from the Journal", () => {
     const page = await view([message(1, null), waits], {
       at: "run_1",
       transcripts: { run_2: ASKS },
-      post: () => launched(message(3, 2, { input: null })),
+      post: () => launched(message(3, 2, { message: null })),
     });
     await page.press("Passer");
     await page.settle();
@@ -1741,7 +1860,7 @@ describe("going on from the Journal", () => {
     expect(sent).toMatchObject([
       [
         "/api/agents/{scope}/{name}/run",
-        { input: { message: "Question 3" }, previous_response_id: "run_2" },
+        { message: { text: "Question 3" }, previous_response_id: "run_2" },
       ],
     ]);
     expect(page.address()).toBe("REPLACE run_3");
@@ -1802,13 +1921,16 @@ describe("the message box", () => {
   const field = (page: Page) =>
     elementsOf(boxOf(page)!).find(({ tagName }) => tagName === "TEXTAREA")!;
   const note = (page: Page) => boxOf(page)!.textContent;
+  /** What its main action is called. */
+  const action = (page: Page) =>
+    nameOf(elementsOf(boxOf(page)!).find(({ attributes }) => attributes.get("type") === "submit")!);
   /** The key, in the field; `page.submit` is the button. */
   const enter = (page: Page) =>
     act(async () => {
       const { onKeyDown } = propsOf(field(page)) as unknown as {
         onKeyDown: (event: object) => void;
       };
-      onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} });
+      onKeyDown({ nativeEvent: { key: "Enter" }, preventDefault() {} });
     });
   /** Its button, where a question's form is drawn too. */
   const submitBox = (page: Page) =>
@@ -1820,6 +1942,7 @@ describe("the message box", () => {
         .indexOf(boxOf(page)!),
     );
   const MOVED = "La conversation a changé pendant que vous écriviez.";
+  const CLOSED = "Ce run ne prend plus de message. Votre texte reste ici.";
 
   it("stands under the last run of the thread, which it follows, whichever the page is of", async () => {
     const runs = [message(1, null), message(2, 1)];
@@ -1834,7 +1957,8 @@ describe("the message box", () => {
         return launched(next);
       },
     });
-    expect(note(page)).toBe("Envoyer");
+    expect(note(page)).toBe("");
+    expect(action(page)).toBe("Envoyer");
     await page.type("Question 3", page.area());
     expect(sending(page)).toBe(true);
     await page.submit();
@@ -1964,7 +2088,8 @@ describe("the message box", () => {
     };
     /** Nothing leaves by the key; the button names run `n`, and sends after it. */
     const asksFor = async (page: Reading, n: number) => {
-      expect(note(page)).toContain(`${MOVED}Envoyer après le run #${n}`);
+      expect(note(page)).toContain(MOVED);
+      expect(action(page)).toBe(`Envoyer après le run #${n}`);
       await enter(page);
       expect(page.sent).toEqual([]);
       expect(page.written()).toEqual(["Et là ?"]);
@@ -2055,7 +2180,7 @@ describe("the message box", () => {
         async (page) => {
           await page.arrive([4, 2]);
           await page.moves(() => void page.runs.push(mute(5, 3)));
-          expect(boxOf(page)).toBeUndefined();
+          expect(note(page)).toContain(CLOSED);
           await page.press("Version suivante");
           await page.settle();
         },
@@ -2095,7 +2220,7 @@ describe("the message box", () => {
       await page.type("Et là ?", field(page));
       await change(page);
       expect(note(page)).not.toContain(MOVED);
-      expect(note(page)).toMatch(/Envoyer$/);
+      expect(action(page)).toBe("Envoyer");
       await enter(page);
       expect(page.sent).toEqual([`run_${after}`]);
     });
@@ -2107,7 +2232,7 @@ describe("the message box", () => {
       await page.arrive([4, 3]);
       expect(page.questions()).toContain("Question 4");
       expect(note(page)).not.toContain(MOVED);
-      expect(note(page)).not.toContain("Envoyer après");
+      expect(action(page)).toBe("Envoyer");
     });
 
     it("asks for no click when its reader answered the card meanwhile, until another run follows", async () => {
@@ -2131,9 +2256,10 @@ describe("the message box", () => {
       await page.settle();
       expect(page.address()).toBe("REPLACE run_2");
       expect(page.written().slice(-1)).toEqual(["Et là ?"]);
-      expect(note(page)).toMatch(/Envoyer$/);
+      expect(action(page)).toBe("Envoyer");
       await page.moves(() => void runs.push(message(3, 2)));
-      expect(note(page)).toContain(`${MOVED}Envoyer après le run #3`);
+      expect(note(page)).toContain(MOVED);
+      expect(action(page)).toBe("Envoyer après le run #3");
     });
 
     it("asks for the click before it answers a question that took the place of its last run", async () => {
@@ -2141,7 +2267,8 @@ describe("the message box", () => {
       await page.type("Oui, envoie", field(page));
       const asks = asking({ question: question({ can_answer: true }) }, 4, 2);
       await page.moves(() => void page.runs.splice(2, 1, asks));
-      expect(note(page)).toContain(`${MOVED}Envoyer après le run #4`);
+      expect(note(page)).toContain(MOVED);
+      expect(action(page)).toBe("Envoyer après le run #4");
       await enter(page);
       expect(page.sent).toEqual([]);
       await submitBox(page);
@@ -2172,13 +2299,15 @@ describe("the message box", () => {
       expect(sent).toEqual(["run_2", "run_4"]);
     });
 
-    it("unless no message may follow its last run: the box is where one may", async () => {
+    it("unless no message may follow its last run: it waits where one may", async () => {
       const page = await reading();
       await page.type("Et là ?", field(page));
       await page.moves(() => void page.runs.push(mute(4, 3)));
       // Nowhere else to go.
       expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 3", "Question 4"]);
-      expect(page.written()).toEqual([]);
+      expect(page.written()).toEqual(["Et là ?"]);
+      expect(note(page)).toContain(CLOSED);
+      expect(sending(page)).toBe(false);
       await page.arrive([5, 2]);
       expect(page.questions()).toEqual(["Question 1", "Question 2", "Question 5"]);
       expect(page.written()).toEqual(["Et là ?"]);
@@ -2331,7 +2460,7 @@ describe("the message box", () => {
     const page = await view(
       [
         asking(settled),
-        message(2, 1, { input: null }),
+        message(2, 1, { message: null }),
         asking({ question: question({ can_answer: true }) }, 3, 2),
       ],
       {
@@ -2424,7 +2553,7 @@ describe("the message box", () => {
     expect(area.attributes.get("placeholder")).toBe("Répondre à la question…");
     await page.type("En PDF", area);
     await submitBox(page);
-    expect(sent).toMatchObject([{ input: { message: "En PDF" }, previous_response_id: "run_1" }]);
+    expect(sent).toEqual([{ message: { text: "En PDF" }, previous_response_id: "run_1" }]);
     expect(boxOf(page) === box).toBe(true);
     answer.resolve();
     await page.settle();
@@ -2460,7 +2589,7 @@ describe("the message box", () => {
     expect(field(page).attributes.get("placeholder")).toBe("Répondre à la question…");
     await page.type("En PDF", field(page));
     await enter(page);
-    expect(sent).toMatchObject([{ input: { message: "En PDF" }, previous_response_id: "run_3" }]);
+    expect(sent).toEqual([{ message: { text: "En PDF" }, previous_response_id: "run_3" }]);
   });
 
   it("stays from the send to the end of the run it launched, which then says whether it does", async () => {
@@ -2528,9 +2657,7 @@ describe("the message box", () => {
         await page.settle();
         expect(!!boxOf(page)).toBe(may);
         if (!may) continue;
-        // What was being written leaves with the page.
-        expect(propsOf(writes()!)).toHaveProperty("value", at === 0 ? "Et là ?" : "");
-        await page.type("Et là ?", writes());
+        expect(propsOf(writes()!)).toHaveProperty("value", "Et là ?");
         expect(sending(page)).toBe(false);
       }
       expect(page.reads).not.toContain("run run_2");
@@ -2554,6 +2681,30 @@ describe("the message box", () => {
       }
     },
   );
+
+  it.each<[string, EnrichedRun, Partial<EnrichedRun>, string]>([
+    ["its run takes no more message", message(1, null), {}, CLOSED],
+    [
+      "its question was answered out of sight",
+      asking({ question: question({ can_answer: true }) }),
+      { ...settled, answered_by_run_id: null } as Partial<EnrichedRun>,
+      "Répondu dans un run que vous ne pouvez pas lire",
+    ],
+  ])("keeps what is written once %s, to be read and erased", async (_what, run, over, says) => {
+    const page = await view([run], { permissions: WRITER });
+    await page.type("Et là ?", field(page));
+    await page.moves(() => Object.assign(run, { can_message: false }, over));
+    await page.go("/o/acme/s/spc_a/runs");
+    await page.settle();
+    await page.go(agentPage("run_1"));
+    await page.settle();
+    expect(note(page)).toContain(says);
+    expect(propsOf(field(page))).toMatchObject({ value: "Et là ?", readOnly: false });
+    expect(sending(page)).toBe(false);
+    await page.type("", field(page));
+    await page.settle();
+    expect(boxOf(page)).toBeUndefined();
+  });
 
   describe("on a page opened from a list, its run still to be read", () => {
     /** The page of `run` drawn off its row; `read` lets its own read answer. */
@@ -2589,7 +2740,7 @@ describe("the message box", () => {
       const box = boxOf(page);
       await page.type("Et là ?", page.area());
       expect(sending(page)).toBe(false);
-      const enter = { key: "Enter", nativeEvent: {}, preventDefault() {} };
+      const enter = { nativeEvent: { key: "Enter" }, preventDefault() {} };
       const press = () =>
         act(async () =>
           (propsOf(page.area()!) as unknown as { onKeyDown: (event: object) => void }).onKeyDown(
@@ -2731,7 +2882,7 @@ describe("a question settled from here", () => {
       post: (path) => {
         posted.push(path);
         settle(run);
-        if (run.answered) runs.push(message(2, 1, { input: null }));
+        if (run.answered) runs.push(message(2, 1, { message: null }));
         throw failure;
       },
     });
@@ -2784,7 +2935,7 @@ describe("a question settled from here", () => {
       transcripts: { run_1: ASKS, run_2: ANSWERS },
       post: () => {
         Object.assign(runs[0]!, settled);
-        runs.push(message(2, 1, { input: null }));
+        runs.push(message(2, 1, { message: null }));
         return { ...runs[1]!, status: "running", warnings: [] };
       },
     });
@@ -2810,7 +2961,7 @@ describe("a question settled from here", () => {
       const runs = [asking({ question: question({ can_answer: true, can_abandon: true }) })];
       const page = await view(runs, {
         transcripts: { run_1: ASKS },
-        post: () => launched(message(2, 1, { input: null })),
+        post: () => launched(message(2, 1, { message: null })),
       });
       const stale = listed(page, ...runs);
       await settles(page);

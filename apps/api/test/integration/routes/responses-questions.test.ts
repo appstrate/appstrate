@@ -61,13 +61,6 @@ describe("a question of an agent on the Responses API", () => {
     agent = await seedServedAgent(api.ctx, "asker", {
       dependencies: { integrations: { [PLATFORM_INTEGRATION_ID]: "^1.0.0" } },
       integrations_configuration: { [PLATFORM_INTEGRATION_ID]: { tools: ["ask_user"] } },
-      input: {
-        schema: {
-          type: "object",
-          properties: { message: { type: "string" } },
-          required: ["message"],
-        },
-      },
     });
   });
 
@@ -266,6 +259,9 @@ describe("a question of an agent on the Responses API", () => {
       ["paint", "call_p", "completed"],
       ["ask_user", "call_q", "completed"],
     ]);
+    const read = await api.client.responses.retrieve(asked.id);
+    expect(read).toMatchObject({ status: "completed", completed_at: expect.any(Number) });
+    expect(read.output).toEqual(asked.output);
     const [painted, france] = [output("call_p", "Blue."), output("call_q", "France")];
     const missing = "No tool output found for function call call_p.";
     for (const input of [[france], [france, says("Go on.")], [says("France.")]]) {
@@ -273,6 +269,7 @@ describe("a question of an agent on the Responses API", () => {
     }
     expect(await refusal(goOn(asked, painted))).toMatchObject({
       status: 400,
+      code: "answer_required",
       param: "input",
       message: expect.stringContaining("output of its `ask_user` call"),
     });
@@ -291,12 +288,15 @@ describe("a question of an agent on the Responses API", () => {
       const next = await goOn(asked, ...input);
       expect(next.output_text).toBe("Done.");
       expect(results(bodies.at(-1)!)).toEqual([["call_p", "Blue."], question]);
-      expect((await runEnded(next.id)).input).toEqual(said ? { message: said } : null);
+      expect(await runEnded(next.id)).toMatchObject({
+        message: said ? { text: said, files: [] } : null,
+        input: null,
+      });
       // Who reads the run that asked is told the answer, after the results or not.
-      const read = await getTestApp().request(`/api/runs/${asked.id}`, {
+      const run = await getTestApp().request(`/api/runs/${asked.id}`, {
         headers: authHeaders(api.ctx),
       });
-      expect(await read.json()).toMatchObject({
+      expect(await run.json()).toMatchObject({
         answered_by_run_id: next.id,
         question: {
           answer: input.some((item) => item === france)
@@ -355,7 +355,11 @@ describe("a question of an agent on the Responses API", () => {
     const replay = ({ id }: { id: string }) =>
       postJson(api.ctx, `/api/agents/${agent}/run`, { rerun_from: id });
     const { id } = await created(await replay(alone));
-    expect(await runEnded(id)).toMatchObject({ status: "success", input: { message: "Quickly." } });
+    expect(await runEnded(id)).toMatchObject({
+      status: "success",
+      message: { text: "Quickly.", files: [] },
+      input: null,
+    });
     expect(await openingAnswer(scope(), id)).toEqual({ answers: [{ text: "France" }] });
     const refused = await replay(beside);
     expect(refused.status).toBe(409);

@@ -7,53 +7,38 @@
  * is hosted elsewhere (`run-creation.ts`): neither comes here.
  */
 
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
-import { ASK_USER_TOOL_NAME, type QuestionOutcome } from "@appstrate/core/question";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { prefixedId } from "@appstrate/db/ids";
-import { invalidRequest, type ResolutionFieldError } from "../lib/errors.ts";
+import type { ResolutionFieldError } from "../lib/errors.ts";
 import { assertConnectionOverridesAllowed } from "../lib/launch-schemas.ts";
 import type { LoadedPackage } from "../types/index.ts";
 import { versionRefOf } from "./agent-version-resolver.ts";
 import type { ContextAuditInput } from "./audit.ts";
 import { runInlinePreflight } from "./inline-run-preflight.ts";
-import {
-  assertContextFilesFieldAvailable,
-  assertPromptFilesCoveredByInput,
-  injectContextFiles,
-  normalizeContextFileUris,
-} from "./inline-run.ts";
+import { assertPromptFilesGiven } from "./inline-run.ts";
 import {
   deleteOrphanShadowPackage,
   insertShadowPackage,
   isInlineShadowPackageId,
 } from "./inline-shadow-package.ts";
-import {
-  resolveRunInput,
-  type ParsedInput,
-  type RunInputCaller,
-  type RunInputOptions,
-} from "./input-parser.ts";
 import { toLaunchOverrides } from "./integration-connection-resolver.ts";
 import type { IntegrationManifestCache } from "./integration-service.ts";
 import { assertRunCapacityReady } from "./orchestrator/agent-runtime-readiness.ts";
 import { getPackageSettingsInForce } from "./package-settings.ts";
-import { notAwaitingAnswer } from "./run-answer.ts";
+import type { RunInputCaller } from "./request-files.ts";
 import {
-  continuedTurn,
-  previousContextUnavailable,
-  type ConversationTurn,
-  type RunContinuation,
-} from "./run-continuation.ts";
+  resolveRequest,
+  type LaunchRequest,
+  type RequestedAgent,
+  type ResolvedRequest,
+} from "./request-resolution.ts";
 import { filesConsumedEvents } from "./run-input-files.ts";
 import {
   prepareAndExecuteRun,
   resolveRunPreflight,
   type RunPipelineParams,
 } from "./run-pipeline.ts";
-import { openingResponse, questionOf } from "./run-question.ts";
 import { deleteRunWorkspace } from "./run-workspace-storage.ts";
 import { assertAssistantLaunch } from "./assistant/launch.ts";
 
@@ -72,8 +57,7 @@ export interface RunDefinition extends Pick<
   agent: LoadedPackage;
   /** Shared by the preflight and the pipeline: one read per integration, of one version. */
   manifestCache: IntegrationManifestCache;
-  /** What its input resolves through, beside what the caller sends. */
-  inputOptions: Pick<RunInputOptions, "editorDefaults" | "lockedFields" | "injectedInput">;
+  settings?: RequestedAgent["settings"];
   warnings: ResolutionFieldError[];
 }
 
@@ -122,7 +106,7 @@ export async function savedAgentDefinition(
     generationConfig: settings.generationConfig,
     generationConfigOverride: options.generationConfigOverride,
     runSize: settings.runSize,
-    inputOptions: { editorDefaults: settings.values, lockedFields: settings.locked },
+    settings,
     ...resolved,
     warnings: await resolveRunPreflight({
       ...preflight,
@@ -140,20 +124,13 @@ export async function inlineDefinition(
     "modelIds" | "generationConfig" | "generationConfigOverride" | "runSize"
   >,
 ): Promise<RunDefinition> {
-  const { body } = preflight;
   const { agent, launchOverrides, manifestCache, warnings } = await runInlinePreflight(preflight);
-  assertContextFilesFieldAvailable(agent.manifest, body.input);
-  const { manifest, inputPatch } = injectContextFiles(
-    agent.manifest,
-    normalizeContextFileUris(body.context_files),
-  );
   return {
     ...settings,
-    agent: { ...agent, manifest },
+    agent,
     dependencyOverrides: preflight.dependencyOverrides ?? null,
     launchOverrides,
     manifestCache,
-    inputOptions: { injectedInput: inputPatch },
     warnings,
   };
 }
@@ -179,48 +156,8 @@ export interface RunLaunchDoor extends Pick<
 }
 
 /** What the caller asks of this run alone. */
-interface RunRequest extends Pick<
-  RunPipelineParams,
-  "launchedBy" | "clientTools" | "loopLimits" | "openingEntries" | "conversation"
-> {
-  input: Record<string, unknown> | undefined;
-  /** The run it replays, whose input is used without `input`. */
-  replayed?: RunInputOptions["replayed"];
-  fromDashboard?: RunInputOptions["fromDashboard"];
-  continuation?: RunContinuation | undefined;
-  /**
-   * How it answers the run it continues, which asked. A reply stands for an input; without one, the
-   * input is the answer.
-   */
-  answer?: QuestionOutcome | undefined;
-}
-
-/** What the run opens on for the question of the run it continues, if that one waits for an answer. */
-async function answerTo(
-  orgId: string,
-  turn: ConversationTurn | undefined,
-  answer: QuestionOutcome | undefined,
-  answersAlone: boolean,
-): Promise<TranscriptEntryBody | undefined> {
-  if (!turn) return undefined;
-  const id = turn.runId;
-  if (turn.status !== "input_required") {
-    if (answer) throw notAwaitingAnswer({ id, status: turn.status });
-    return undefined;
-  }
-  const question = await questionOf({ orgId }, id);
-  if (!question) {
-    if (answer) throw previousContextUnavailable(id);
-    return undefined;
-  }
-  if (answersAlone && (!answer || "in_message" in answer)) {
-    throw invalidRequest(
-      `Run '${id}' also asked a question, which the results do not answer: send the output of its \`${ASK_USER_TOOL_NAME}\` call with them, or a message.`,
-      "input",
-    );
-  }
-  return openingResponse(question, answer);
-}
+type RunRequest = LaunchRequest &
+  Pick<RunPipelineParams, "launchedBy" | "clientTools" | "loopLimits" | "conversation">;
 
 /** Resolves once the run's row exists and its loop is dispatched; a refusal leaves nothing behind. */
 export async function launchRun(
@@ -228,65 +165,41 @@ export async function launchRun(
   definition: RunDefinition,
   request: RunRequest,
 ): Promise<{ runId: string; packageId: string; warnings: ResolutionFieldError[] }> {
-  // Before the input's files and the inline package: refused while run capacity is starting.
+  // Before the request's files and the inline package: refused while run capacity is starting.
   assertRunCapacityReady();
   const { caller, audit, signal, ...recorded } = door;
   const { orgId, spaceId, actor } = caller;
-  const { inputOptions, warnings, ...launched } = definition;
+  const { settings, warnings, ...launched } = definition;
   const { agent } = launched;
-  const { input, replayed, fromDashboard, answer, ...asked } = request;
+  const { launchedBy, clientTools, loopLimits, conversation, ...asked } = request;
   const inline = isInlineShadowPackageId(agent.id);
   if (!inline) await assertAssistantLaunch(agent.id, actor, door.launchedFrom);
-  // The agent's input schema is for a message: results or a reply alone bring none.
-  const replies = answer !== undefined && !("in_message" in answer);
-  const answersAlone =
-    (!!asked.openingEntries?.length || replies) && input === undefined && !replayed?.input;
-  const response = await answerTo(
-    orgId,
-    asked.continuation && continuedTurn(asked.continuation),
-    answer,
-    answersAlone,
-  );
-  const inputSchema =
-    agent.manifest.input?.schema && !answersAlone
-      ? asJSONSchemaObject(agent.manifest.input.schema)
-      : undefined;
 
-  // Minted before the input is read: its files stream straight into the run's storage.
+  // Minted before the request is resolved: its files stream straight into the run's storage.
   const runId = prefixedId("run");
-  let parsed: ParsedInput;
+  let resolved: ResolvedRequest;
   let runWarnings: ResolutionFieldError[];
   try {
-    parsed = await resolveRunInput(caller, { input }, runId, inputSchema, {
-      ...(answersAlone ? {} : inputOptions),
-      replayed,
-      fromDashboard,
-      continuation: asked.continuation,
-    });
+    resolved = await resolveRequest(caller, asked, runId, { agent, settings });
     signal?.throwIfAborted();
     if (inline) {
-      const givenBack = parsed.givenBackFiles?.map((file) => file.id);
-      assertPromptFilesCoveredByInput(agent.prompt, parsed.input, inputSchema, givenBack);
+      const given = [...resolved.consumedFiles, ...resolved.givenBackFiles].map(({ id }) => id);
+      assertPromptFilesGiven(agent.prompt, given);
       const createdBy = actor.type === "user" ? actor.id : null;
       await insertShadowPackage({ orgId, createdBy, agent });
     }
     runWarnings = await prepareAndExecuteRun({
       ...recorded,
       ...launched,
-      ...asked,
-      ...(response ? { openingEntries: [...(asked.openingEntries ?? []), response] } : {}),
-      answer,
+      ...resolved,
+      launchedBy,
+      clientTools,
+      loopLimits,
+      conversation,
       runId,
       orgId,
       spaceId,
       actor,
-      input: parsed.input ?? null,
-      authoredFields: parsed.authoredFields,
-      files: parsed.uploadedFiles,
-      pendingFiles: parsed.pendingFiles,
-      consumedFileIds: parsed.consumedFiles?.map((file) => file.id),
-      givenBackFileIds: parsed.givenBackFiles?.map((file) => file.id),
-      leftOutFiles: parsed.leftOutFiles,
     });
   } catch (err) {
     await deleteRunWorkspace(runId);
@@ -307,7 +220,7 @@ export async function launchRun(
         ...(door.runTree ? { parentRunId: door.runTree.origin.runId } : {}),
       },
     },
-    ...filesConsumedEvents(runId, parsed),
+    ...filesConsumedEvents(runId, resolved),
   ]);
   return { runId, packageId: agent.id, warnings: [...warnings, ...runWarnings] };
 }

@@ -13,7 +13,12 @@ import {
   deriveResponseReserveTokens,
 } from "@appstrate/core/token-budget";
 import { isRasterImageMime } from "@appstrate/core/mime";
-import { FILES_PER_KIND_PER_MESSAGE, TURN_PDF_MAX_BYTES } from "@appstrate/runner-pi/file-input";
+import {
+  FILES_PER_KIND_PER_MESSAGE,
+  TURN_PDF_MAX_BYTES,
+  type FileDelivery,
+} from "@appstrate/runner-pi/file-input";
+import type { Draft } from "@appstrate/ui/composer/drafts";
 import { contextReading, type ConversationContext } from "./turn-context.ts";
 
 /**
@@ -123,34 +128,28 @@ export function fitSentenceKey(fit: ModelFit, compaction: boolean): string {
   return compaction ? "model.fit.window" : "model.fit.windowNotSummarized";
 }
 
-export interface DraftFile {
-  name: string;
-  mime: string;
-  size: number;
-}
-
 /**
  * An estimate of the tokens a draft adds to the next request, as the engine sends it: its text,
  * every file as a pointer line, an image's pixels only to a model that reads images, a PDF only
  * to one that reads PDFs and within the turn's byte cap. Any other file is its pointer alone: the
- * model reads it with a tool if it chooses to. `null` capabilities (not known) count nothing.
+ * model reads it with a tool if it chooses to.
  */
 export function estimateDraftTokens(
-  draft: { textLength: number; files: readonly DraftFile[] },
-  model: { readsImages: boolean | null; readsPdf: boolean | null },
+  draft: Pick<Draft, "text" | "files">,
+  sends: FileDelivery,
 ): number {
-  let tokens = Math.ceil(draft.textLength / CHARS_PER_TOKEN);
+  let tokens = Math.ceil(draft.text.length / CHARS_PER_TOKEN);
   let images = 0;
   let pdfs = 0;
   let pdfBytes = TURN_PDF_MAX_BYTES;
-  for (const file of draft.files) {
+  for (const { source: file } of draft.files) {
     tokens += Math.ceil((file.name.length + POINTER_LINE_CHARS) / CHARS_PER_TOKEN);
-    if (isRasterImageMime(file.mime)) {
-      if (model.readsImages === true && images < FILES_PER_KIND_PER_MESSAGE) {
+    if (isRasterImageMime(file.type)) {
+      if (sends.image && images < FILES_PER_KIND_PER_MESSAGE) {
         images++;
         tokens += IMAGE_TOKENS;
       }
-    } else if (file.mime === "application/pdf" && model.readsPdf === true) {
+    } else if (file.type === "application/pdf" && sends.pdf) {
       if (pdfs < FILES_PER_KIND_PER_MESSAGE && file.size > 0 && file.size <= pdfBytes) {
         pdfs++;
         pdfBytes -= file.size;

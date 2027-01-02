@@ -207,6 +207,78 @@ export const RETIRED_API_INTEGRATIONS = [
   "@appstrate/stripe",
 ] as const;
 
+/** Over a `line` of a stored `history`: a message, which is a role, a text and nothing else. */
+const HISTORY_LINE = sql`(CASE jsonb_typeof(line) WHEN 'object' THEN
+  line ->> 'role' IN ('user', 'assistant') AND jsonb_typeof(line -> 'text') = 'string'
+  AND line - 'role' - 'text' = '{}' END IS TRUE)`;
+
+/** Over `runs r`: the `history` of its input is a list of messages, or an empty one. */
+const HISTORY = sql`(CASE jsonb_typeof(r.input -> 'history') WHEN 'array' THEN NOT EXISTS (
+  SELECT 1 FROM jsonb_array_elements(r.input -> 'history') line WHERE NOT ${HISTORY_LINE})
+  ELSE false END)`;
+
+/**
+ * Every assistant, with its `former` fields: `message` and `history`, which the platform gave it, in
+ * its definition still or not. One that has another form there is a parameter its owner wrote instead.
+ */
+const ASSISTANTS = sql`(SELECT p.id, p.org_id, s.id AS space_id, p.draft_manifest AS manifest, ARRAY(
+    SELECT name FROM jsonb_each('{
+      "message": {"type": "string", "maxLength": 100000},
+      "history": {"type": "array", "items": {"properties": {"role": {}, "text": {}}}}}') given(name, form)
+    WHERE (p.draft_manifest #> '{input,schema,properties}' -> name @> form) IS NOT FALSE) AS former
+  FROM spaces s JOIN packages p ON p.id = s.assistant_package_id)`;
+
+/** Over an assistant `a`: it declares no message, and holds a former field. */
+const ASSISTANT_DEFINITIONS = sql`(a.manifest #> '{_meta,dev.appstrate/interaction,message}' IS NULL
+  AND a.manifest #> '{input,schema,properties}' ?| a.former)`;
+
+/** Over an assistant `a`: it requires a message, or will once `0081` has run. */
+const MESSAGE_REQUIRED = sql`(${ASSISTANT_DEFINITIONS} OR a.manifest @>
+  '{"_meta": {"dev.appstrate/interaction": {"message": {"required": true}}}}')`;
+
+/**
+ * Over a schedule `ps` of an assistant `a`: its text, blank or not, is still in its input. A schedule
+ * or a run that has a message was written by this release: what its input holds is parameters.
+ */
+const ASSISTANT_SCHEDULES = sql`(ps.package_id = a.id AND ps.message IS NULL AND ${MESSAGE_REQUIRED}
+  AND 'message' = ANY (a.former) AND jsonb_typeof(ps.input -> 'message') = 'string')`;
+
+/**
+ * Each former field still in the input of a run outside the chat, both being former once its
+ * assistant is no more. `told`: it holds what the platform took there, a text or a list of messages.
+ */
+const ASSISTANT_RUN_FIELDS = sql`(SELECT r.id, name,
+    CASE name WHEN 'message' THEN jsonb_typeof(r.input -> name) = 'string' ELSE ${HISTORY} END AS told
+  FROM runs r LEFT JOIN ${ASSISTANTS} a ON a.id = r.package_id
+    CROSS JOIN LATERAL unnest(COALESCE(a.former, '{message,history}')) name
+  WHERE r.of_assistant AND r.message_session_id IS NULL AND r.message IS NULL AND r.input ? name
+    AND (a.id IS NULL OR ${MESSAGE_REQUIRED}))`;
+
+/**
+ * What `scripts/migration/0081-assistant-message.ts` moves, which it imports: while it is `awaited`,
+ * the `0081` entry counts exactly the rows the script changes. The schedules and runs of an
+ * assistant that may be launched without a message are out of it: what they hold under either name
+ * is a parameter its owner named so.
+ */
+export const ASSISTANT_MESSAGE = {
+  /**
+   * An assistant in the old form that nobody saved: `createOrgItem` writes both dates as one, a save
+   * a later `updated_at`. Only a build of `main` leaves one and no request can: what a member saves
+   * never keeps the platform from starting. For the boot alone: the script converts every row.
+   */
+  awaited: sql`EXISTS (SELECT 1 FROM ${ASSISTANTS} a JOIN packages p ON p.id = a.id
+    WHERE ${ASSISTANT_DEFINITIONS} AND p.updated_at = p.created_at)`,
+  assistants: ASSISTANTS,
+  definitions: ASSISTANT_DEFINITIONS,
+  required: MESSAGE_REQUIRED,
+  schedules: ASSISTANT_SCHEDULES,
+  runFields: ASSISTANT_RUN_FIELDS,
+  /** How many rows are in the old form, awaited or not. */
+  left: sql`((SELECT count(*) FROM ${ASSISTANTS} a WHERE ${ASSISTANT_DEFINITIONS})
+    + (SELECT count(*) FROM package_schedules ps, ${ASSISTANTS} a WHERE ${ASSISTANT_SCHEDULES})
+    + (SELECT count(DISTINCT id) FROM ${ASSISTANT_RUN_FIELDS} field WHERE told))::int`,
+};
+
 /**
  * Transitional boot refusals: one entry per one-off data script that must run before the
  * platform serves. An entry goes with everything its `removeWhen` names, once the upgrade floor
@@ -380,6 +452,25 @@ export const PENDING_DATA_SCRIPTS: readonly PendingDataScript[] = [
       "the upgrade floor reaches the release that ships `0080`: delete this entry, " +
       "`RETIRED_API_INTEGRATIONS`, the script, " +
       "`scripts/test/0080-retire-api-integrations.test.ts` and the `0080` section of " +
+      "`scripts/migration/README.md`.",
+  },
+  {
+    script: "scripts/migration/0081-assistant-message.ts",
+    opens: { migration: "0156" },
+    pending: (database) =>
+      count(
+        database,
+        sql`SELECT CASE WHEN ${ASSISTANT_MESSAGE.awaited} THEN ${ASSISTANT_MESSAGE.left}
+          ELSE 0 END AS pending`,
+      ),
+    consequence:
+      "Assistants still take what they are told outside the chat as a parameter named `message`, " +
+      "and their schedules and runs hold it there. It is now a parameter like any other: such an " +
+      "assistant is sent no message, and a run of it shows none.",
+    removeWhen:
+      "the upgrade floor reaches the release that ships `0081`: delete this entry, " +
+      "`ASSISTANT_MESSAGE` and the predicates it is made of, the script, " +
+      "`scripts/test/0081-assistant-message.test.ts` and the `0081` section of " +
       "`scripts/migration/README.md`.",
   },
 ];

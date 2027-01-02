@@ -21,7 +21,6 @@ import { authHeaders, memberContext } from "../../helpers/auth.ts";
 import { db } from "../../helpers/db.ts";
 import { dropNotifyTriggers, notificationsDelivered } from "../../helpers/notify-triggers.ts";
 import {
-  CONVERSATION_FIELDS,
   gatedAnswer,
   NOTE_TOOL,
   responsesSuite,
@@ -35,6 +34,8 @@ import { MAX_STREAMS_PER_PRINCIPAL } from "../../../src/lib/realtime-limits.ts";
 
 /** A run as it was launched: it may have started by then. */
 const LAUNCHED = expect.stringMatching(/^(queued|in_progress)$/);
+
+const TEXT = { type: "string" };
 
 /** The error of a response its caller may no longer read. */
 const ACCESS_ENDED = {
@@ -109,7 +110,8 @@ describe("the Responses API", () => {
         id: response.id,
         packageId: api.agent,
         status: "success",
-        input: { message: "Say hello" },
+        message: { text: "Say hello", files: [] },
+        input: null,
       });
       expect(response.created_at).toBe(Math.floor(run.startedAt.getTime() / 1000));
       expect(response.completed_at).toBe(Math.floor(run.completedAt!.getTime() / 1000));
@@ -124,242 +126,159 @@ describe("the Responses API", () => {
       expect([named.model, latest.model]).toEqual([`${api.agent}@1.0.0`, `${api.agent}@2.0.0`]);
     });
 
-    /** An agent whose `message_field` is `q`, `field` in its input, beside other fields. */
-    const listening = (field: object) =>
-      seedServedAgent(api.ctx, "listener", {
-        fields: { message: { type: "string" }, q: field, topic: { type: "string" } },
-        _meta: { "dev.appstrate/interaction": { message_field: "q" } },
-      });
+    const said = (role: "user" | "assistant", content: string) => ({ role, content });
 
-    it.each([
-      ["a text, never read as JSON", { type: "string" }, '{"topic":"rain"}', '{"topic":"rain"}'],
-      ["a number", { type: "number" }, "42", 42],
-      ["a boolean", { type: "boolean" }, "true", true],
-    ])("gives the text to the message field, %s", async (_, field, input, taken) => {
-      const agent = await listening(field);
-      await api.client.responses.create({ model: agent, input });
-      expect(await onlyRun()).toMatchObject({ input: { q: taken }, messageField: "q" });
-    });
-
-    it("gives a file field the address the text holds, refused as any launch refuses one", async () => {
-      const agent = await listening({
-        type: "string",
-        format: "uri",
-        contentMediaType: "application/pdf",
-      });
-      const refused = await api.client.responses
-        .create({ model: agent, input: "not an address" })
-        .catch((err: unknown) => err as { status?: number; message?: string });
-      expect(refused).toMatchObject({ status: 400, message: expect.stringContaining("q") });
-      expect(await db.select().from(runs)).toEqual([]);
-    });
-
-    it("records no message field for an agent that names none", async () => {
-      const model = await seedServedAgent(api.ctx, "unnamed", { _meta: {} });
-      await api.client.responses.create({ model, input: "Hi" });
-      expect(await onlyRun()).toMatchObject({ input: { message: "Hi" }, messageField: null });
-    });
-
-    it("puts the last user messages in the message field and the ones before in `history`, without the tool calls", async () => {
-      const talker = await seedServedAgent(api.ctx, "talker", {
-        ...NOTE_TOOL,
-        fields: CONVERSATION_FIELDS,
-      });
-      script({ name: "note", arguments: { content: "A fact" } }, "Hello there.");
-      const first = await api.client.responses.create({ model: talker, input: "Which city?" });
-
-      await api.client.responses.create({
-        model: talker,
-        input: [
-          { role: "user", content: "Which city?" },
-          { type: "function_call", call_id: "c1", name: "look", arguments: "{}" },
-          { type: "function_call_output", call_id: "c1", output: "Lyon" },
-          ...(first.output as ResponseInput),
-          { role: "user", content: [{ type: "input_text", text: "Lyon." }] },
-          { role: "user", content: "And its river?" },
-        ],
-      });
-
-      const [, second] = await db.select().from(runs).orderBy(runs.startedAt);
-      expect(second!.input).toEqual({
-        message: "Lyon.\n\nAnd its river?",
-        history: [
-          { role: "user", text: "Which city?" },
-          { role: "assistant", text: "Hello there." },
-        ],
-      });
-    });
-
-    const TEXT = { type: "string" };
-    const LIST = { type: "array", items: TEXT };
-    const one = (field: object, more: object = {}) => ({
-      properties: { q: field },
-      required: ["q"],
-      ...more,
-    });
-    type Reading = [
-      label: string,
-      schema: object | undefined,
-      input: ResponseInput | string,
-      taken: Record<string, unknown>,
-      shown: string,
-    ];
-    const readings: Reading[] = [
-      [
-        "a field called `message` among several, which is no message field by its name",
-        { properties: { message: TEXT, topic: TEXT } },
-        '{"topic":"rain"}',
-        { topic: "rain" },
-        "**topic** (string, optional):  — `rain`",
-      ],
-      ["an agent without input", undefined, "Hi", { message: "Hi" }, "**message**: Hi"],
-      ["an agent without field", { properties: {} }, "Hi", { message: "Hi" }, "**message**: Hi"],
-      [
-        "the only required field",
-        { properties: { depth: { type: "number" }, question: TEXT }, required: ["question"] },
-        "Why?",
-        { question: "Why?" },
-        "**question** (string, required):  — `Why?`",
-      ],
-      [
-        "the only field, optional",
-        { properties: { question: TEXT } },
-        "Why?",
-        { question: "Why?" },
-        "**question** (string, optional):  — `Why?`",
-      ],
-      [
-        "several required fields, one with a default",
-        {
-          properties: { topic: TEXT, tone: { ...TEXT, default: "warm" }, depth: TEXT },
-          required: ["topic", "tone"],
-        },
-        '{"topic":"rain","depth":"full"}',
-        { topic: "rain", tone: "warm", depth: "full" },
-        "**depth** (string, optional):  — `full`",
-      ],
-      [
-        "several optional fields",
-        { properties: { topic: TEXT, tone: TEXT } },
-        '{"tone":"cold"}',
-        { tone: "cold" },
-        "**tone** (string, optional):  — `cold`",
-      ],
-      [
-        "the only required field beside `history`",
-        {
-          properties: { history: CONVERSATION_FIELDS.history, question: TEXT, tone: TEXT },
-          required: ["history", "question"],
-        },
-        [
-          { role: "user", content: "Hi" },
-          { role: "assistant", content: "Hello" },
-          { role: "user", content: "Why?" },
-        ],
-        {
-          question: "Why?",
-          history: [
-            { role: "user", text: "Hi" },
-            { role: "assistant", text: "Hello" },
-          ],
-        },
-        "**question** (string, required):  — `Why?`",
-      ],
-      [
-        "the only field beside `history`, with no earlier message",
-        { properties: { history: CONVERSATION_FIELDS.history, question: TEXT } },
-        "Why?",
-        { question: "Why?" },
-        "**question** (string, optional):  — `Why?`",
-      ],
-      [
-        "the only required field, which `properties` do not list",
-        { properties: {}, required: ["topic"] },
-        "rain",
-        { topic: "rain" },
-        "**topic**: rain",
-      ],
-      [
-        "several required fields, one of which `properties` do not list",
-        { properties: { q: TEXT }, required: ["q", "extra"] },
-        '{"q":"rain","extra":"warm"}',
-        { q: "rain", extra: "warm" },
-        "**q** (string, required):  — `rain`",
-      ],
-      [
-        "several fields and no other, without the `__proto__` a launch drops",
-        { properties: { topic: TEXT, tone: TEXT }, additionalProperties: false },
-        '{"topic":"rain","__proto__":{"tone":"warm"}}',
-        { topic: "rain" },
-        "**topic** (string, optional):  — `rain`",
-      ],
-      ["a number", one({ type: "number" }), "42", { q: 42 }, "`42`"],
-      ["a number, a text when no JSON", one({ type: "number" }), "007", { q: "007" }, "`007`"],
-      ["a boolean", one({ type: "boolean" }), "true", { q: true }, "`true`"],
-      ["a list", one(LIST), '["a","b"]', { q: ["a", "b"] }, '`["a","b"]`'],
-      ["an object", one({ type: "object" }), '{"a":1}', { q: { a: 1 } }, '`{"a":1}`'],
-      [
-        "a list whose JSON escapes a NUL, replaced",
-        one(LIST),
-        '["a\\u0000b"]',
-        { q: ["a\uFFFDb"] },
-        '`["a\uFFFDb"]`',
-      ],
-      [
-        "several fields, one whose JSON escapes a NUL, replaced",
-        { properties: { topic: TEXT, tone: TEXT } },
-        '{"topic":"a\\u0000b"}',
-        { topic: "a\uFFFDb" },
-        "**topic** (string, optional):  — `a\uFFFDb`",
-      ],
-      ["one value of a set", one({ enum: [1, 2] }), "2", { q: 2 }, "`2`"],
-      ["a text that reads as JSON", one(TEXT), "[1]", { q: "[1]" }, "`[1]`"],
-      ["a text or null", one({ type: ["string", "null"] }), "null", { q: "null" }, "`null`"],
-      [
-        "a number or a text",
-        one({ anyOf: [{ type: "number" }, TEXT] }),
-        "1.50",
-        { q: "1.50" },
-        "`1.50`",
-      ],
-      [
-        "an address or a list of them",
-        one({ anyOf: [{ ...TEXT, format: "uri" }, LIST] }),
-        '["https://example.com"]',
-        { q: ["https://example.com"] },
-        '`["https://example.com"]`',
-      ],
-      [
-        "a type defined elsewhere",
-        one({ $ref: "#/$defs/tags" }, { $defs: { tags: LIST } }),
-        '["a"]',
-        { q: ["a"] },
-        '`["a"]`',
-      ],
-    ];
-    it.each(readings)("gives the text to %s", async (_, schema, input, taken, shown) => {
-      const agent = await seedServedAgent(api.ctx, "reader", {
-        input: schema && { schema: { type: "object", ...schema } },
-      });
+    /** The request the model of `input`'s run was sent, as it is read. */
+    async function asked(model: string, input: ResponseInput | string) {
       const requests: string[] = [];
       scriptModel(async (body) => {
         requests.push(body);
         return "Hello there.";
       });
-
-      await api.client.responses.create({ model: agent, input });
-
-      expect((await onlyRun()).input).toEqual(taken);
+      await api.client.responses.create({ model, input });
       const { messages } = JSON.parse(requests[0]!) as { messages: { content: unknown }[] };
-      expect(JSON.stringify(messages.at(-1)!.content)).toContain(
-        JSON.stringify(shown).slice(1, -1),
-      );
+      return JSON.stringify(messages.at(-1)!.content);
+    }
+    const shows = (task: string, text: string) =>
+      expect(task).toContain(JSON.stringify(text).slice(1, -1));
+
+    it.each<[string, ResponseInput | string, string]>([
+      ["a text", "Hi", "Hi"],
+      ["a text to the letter", "  Hi\n", "  Hi\n"],
+      ["a text that reads as its parameters", '{"topic":"rain"}', '{"topic":"rain"}'],
+      ["a text that reads as an empty object", "{}", "{}"],
+      [
+        "every message, none being an answer",
+        [said("user", "Hi"), { role: "user", content: [{ type: "input_text", text: "There" }] }],
+        "Hi\n\nThere",
+      ],
+    ])(
+      "is the message of an agent that takes one, and no parameter: %s",
+      async (_, input, text) => {
+        const agent = await seedServedAgent(api.ctx, "talker", {
+          fields: { topic: TEXT, message: TEXT },
+          message: {},
+        });
+        shows(await asked(agent, input), text);
+        expect(await onlyRun()).toMatchObject({
+          message: { text, files: [] },
+          input: null,
+          reportedHistory: null,
+        });
+      },
+    );
+
+    it("is the last messages of the user, what was said before them reported, without the tool calls", async () => {
+      script({ name: "note", arguments: { content: "A fact" } }, "Hello there.");
+      const first = await api.client.responses.create({ model: api.agent, input: "Which city?" });
+
+      await api.client.responses.create({
+        model: api.agent,
+        input: [
+          said("user", "Which city?"),
+          { type: "function_call", call_id: "c1", name: "look", arguments: "{}" },
+          { type: "function_call_output", call_id: "c1", output: "Lyon" },
+          ...(first.output as ResponseInput),
+          { role: "user", content: [{ type: "input_text", text: "Lyon." }] },
+          said("user", "And its river?"),
+        ],
+      });
+
+      const [, second] = await db.select().from(runs).orderBy(runs.startedAt);
+      expect(second).toMatchObject({
+        message: { text: "Lyon.\n\nAnd its river?", files: [] },
+        reportedHistory: [said("user", "Which city?"), said("assistant", "Hello there.")],
+        input: null,
+      });
+    });
+
+    it("comes with what was said before it, beside a parameter called `history`", async () => {
+      const agent = await seedServedAgent(api.ctx, "archivist", {
+        fields: { history: { type: "array", items: TEXT, default: ["a parameter"] } },
+        message: {},
+      });
+      const earlier = [said("user", "Which city?"), said("assistant", "Lyon.")];
+      const task = await asked(agent, [...earlier, said("user", "And its river?")]);
+      const [parameters, reported] = task.split("## Reported History") as [string, string];
+      shows(parameters, '`["a parameter"]`');
+      expect(parameters).not.toContain("Which city?");
+      for (const { content } of earlier) shows(reported, content);
+      expect(await onlyRun()).toMatchObject({
+        message: { text: "And its river?", files: [] },
+        input: { history: ["a parameter"] },
+        reportedHistory: earlier,
+      });
+    });
+
+    it.each<[string, string, object, string]>([
+      [
+        "some, the others at their default",
+        '{"topic":"rain"}',
+        { topic: "rain", tone: "warm" },
+        "**topic** (string, optional):  — `rain`",
+      ],
+      [
+        "one the schema does not list",
+        ' {"message":"Hi"}\n',
+        { message: "Hi", tone: "warm" },
+        "**tone** (string, optional):  — `warm`",
+      ],
+      ["none", "{}", { tone: "warm" }, "**tone** (string, optional):  — `warm`"],
+      [
+        "one whose JSON escapes a NUL, replaced",
+        '{"topic":"a\\u0000b"}',
+        { topic: "a\uFFFDb", tone: "warm" },
+        "**topic** (string, optional):  — `a\uFFFDb`",
+      ],
+      [
+        "a list, without the `__proto__` a launch drops",
+        '{"tags":["a"],"__proto__":{"topic":"rain"}}',
+        { tags: ["a"], tone: "warm" },
+        '`["a"]`',
+      ],
+    ])(
+      "is the parameters of an agent that takes no message, as a JSON object: %s",
+      async (_, input, taken, shown) => {
+        const agent = await seedServedAgent(api.ctx, "form", {
+          fields: {
+            topic: TEXT,
+            tone: { ...TEXT, default: "warm" },
+            tags: { type: "array", items: TEXT },
+          },
+          message: null,
+        });
+        shows(await asked(agent, input), shown);
+        expect(await onlyRun()).toMatchObject({ message: null, reportedHistory: null });
+        expect((await onlyRun()).input).toEqual({ ...taken });
+      },
+    );
+
+    it("starts an agent that takes a message on it alone once its required parameters have a value", async () => {
+      const agent = await seedServedAgent(api.ctx, "mixed", {
+        input: {
+          schema: {
+            type: "object",
+            properties: { topic: TEXT, tone: { ...TEXT, default: "warm" } },
+            required: ["topic", "tone"],
+          },
+        },
+      });
+      const stored = await getTestApp().request(`/api/agents/${agent}/input-settings`, {
+        method: "PUT",
+        headers: { ...authHeaders(api.ctx), "Content-Type": "application/json" },
+        body: JSON.stringify({ values: { topic: "rain" }, locked_fields: ["topic"] }),
+      });
+      expect(stored.status).toBe(200);
+      await api.client.responses.create({ model: agent, input: "Hi" });
+      expect(await onlyRun()).toMatchObject({
+        message: { text: "Hi", files: [] },
+        input: { topic: "rain", tone: "warm" },
+      });
     });
 
     it("reads an item sent by its id as the item itself", async () => {
       const talker = await seedServedAgent(api.ctx, "talker", {
         ...NOTE_TOOL,
-        fields: CONVERSATION_FIELDS,
         output: { schema: { type: "object", properties: { city: { type: "string" } } } },
       });
       script(
@@ -380,11 +299,11 @@ describe("the Responses API", () => {
       });
 
       const [, second] = await db.select().from(runs).orderBy(runs.startedAt);
-      expect(second!.input).toEqual({
-        message: "And its river?",
-        history: [
-          { role: "user", text: "Which city?" },
-          ...texts(first).map((text) => ({ role: "assistant", text })),
+      expect(second).toMatchObject({
+        message: { text: "And its river?", files: [] },
+        reportedHistory: [
+          { role: "user", content: "Which city?" },
+          ...texts(first).map((content) => ({ role: "assistant", content })),
         ],
       });
       expect(texts(first)).toContain('{"city":"Lyon"}');
@@ -571,7 +490,11 @@ describe("the Responses API", () => {
     });
     expect(second).toMatchObject({ status: "completed", previous_response_id: first.id });
     const [, run] = await db.select().from(runs).orderBy(runs.startedAt);
-    expect(run).toMatchObject({ previousRunId: first.id, input: { message: "Again" } });
+    expect(run).toMatchObject({
+      previousRunId: first.id,
+      message: { text: "Again", files: [] },
+      reportedHistory: null,
+    });
   });
 
   describe("in the background", () => {

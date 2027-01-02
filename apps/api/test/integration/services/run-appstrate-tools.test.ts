@@ -189,7 +189,7 @@ describe("Appstrate's tools in a run", () => {
       const [row] = await db.select().from(packages).where(eq(packages.id, agent));
       const draftManifest = {
         ...(row!.draftManifest as Record<string, unknown>),
-        input: { schema: { type: "object", properties: { message: { type: "string" } } } },
+        _meta: { "dev.appstrate/interaction": { message: {} } },
       };
       await db.update(packages).set({ draftManifest }).where(eq(packages.id, agent));
       const caller = await launch(agent);

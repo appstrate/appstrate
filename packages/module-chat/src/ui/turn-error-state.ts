@@ -116,6 +116,7 @@ const REFUSAL: Record<string, Fixable | { text: string; fix?: undefined; assista
   org_deleting: { text: "turn.error.orgDeleting" },
   chat_turn_scope_changed: { text: "turn.error.scopeChanged" },
   chat_turn_in_flight: { text: "turn.error.turnInFlight" },
+  message_too_large: { text: "common:apiError.message_too_large" },
   run_already_answered: { text: "common:apiError.run_already_answered" },
   run_not_awaiting_answer: { text: "common:apiError.run_not_awaiting_answer" },
   model_credential_required: {
@@ -276,6 +277,16 @@ function sentenceOf(err: unknown, t: ChatTranslate): string {
   return t(`common:apiError.${code}`, { message, ...blamed, defaultValue: generic });
 }
 
+/**
+ * Whether the send refused with `err` can leave again as it was. A refusal that names an action the
+ * person must take is cleared by it alone, unless it is taken beside the conversation.
+ */
+export function offersRetry(err: unknown): boolean {
+  if (integrationRefusalSchema.safeParse(err).success) return true;
+  const refusal = ownOf(REFUSAL, refusalCode(err));
+  return !refusal || (refusal.fix ? !!refusal.resendable : !!refusal.assistantPage);
+}
+
 /** What a send the server refused, or never answered, says. `ofAgent`: it answered an agent. */
 export function refusalState(
   err: unknown,
@@ -285,9 +296,7 @@ export function refusalState(
   membersProvide: boolean | undefined,
   ofAgent?: boolean,
 ): TurnErrorState {
-  const requestId = problemRequestId(err);
-  // A refusal names an action the user must take: retrying clears it only after the one that is
-  // taken beside the conversation.
+  const known = { requestId: problemRequestId(err), retryable: offersRetry(err) };
   const { data } = integrationRefusalSchema.safeParse(err);
   if (data) {
     const [{ field, code, connect_url }] = data.errors;
@@ -301,23 +310,14 @@ export function refusalState(
         t,
         ofAgent ? ofItsAgent : undefined,
       ),
-      retryable: true,
-      requestId,
+      ...known,
     };
   }
   const refusal = ownOf(REFUSAL, refusalCode(err));
-  if (!refusal) return { text: sentenceOf(err, t), retryable: true, requestId };
-  if (refusal.fix) {
-    const fixed = withFix(refusal, t, can, orgHref, membersProvide);
-    return { ...fixed, retryable: refusal.resendable === true, requestId };
-  }
+  if (!refusal) return { text: sentenceOf(err, t), ...known };
+  if (refusal.fix) return { ...withFix(refusal, t, can, orgHref, membersProvide), ...known };
   const { text, assistantPage } = refusal;
-  return {
-    text: t(text),
-    ...(assistantPage && { assistantPage }),
-    retryable: assistantPage === true,
-    requestId,
-  };
+  return { text: t(text), ...(assistantPage && { assistantPage }), ...known };
 }
 
 /**

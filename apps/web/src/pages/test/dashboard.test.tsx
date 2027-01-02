@@ -11,7 +11,7 @@ import type { ReactElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
 import type { EnrichedRun, EnrichedSchedule } from "@appstrate/shared-types";
 import type { components } from "../../api/client.ts";
-import { DashboardContent, type DashboardData } from "../dashboard-content.tsx";
+import { DashboardContent, DashboardHeader, type DashboardData } from "../dashboard-content.tsx";
 import { orgSlugStore } from "../../lib/request-scope.ts";
 import { render } from "../../test/render.tsx";
 import { makeRun, makeSubRuns } from "../../test/run-fixture.ts";
@@ -54,13 +54,11 @@ function asOrgMember(
 
 function content(overrides: Partial<DashboardData> = {}): DashboardData {
   return {
-    firstName: "Ada",
     spanning: false,
     agents: [],
     agentById: new Map(),
     runs: [],
     runsTotal: 0,
-    runningTotal: 0,
     schedules: [],
     agentName: (run) => run.agent_name ?? run.id,
     ...overrides,
@@ -83,6 +81,7 @@ function makeSchedule(i: number, overrides: Partial<EnrichedSchedule> = {}): Enr
     disabled_reason: null,
     cron_expression: "0 9 * * *",
     timezone: "UTC",
+    message: null,
     input: null,
     generation_config_override: null,
     model_id_override: null,
@@ -196,17 +195,6 @@ describe("the dashboard", () => {
     expect(html).not.toContain("Planifications à venir");
   });
 
-  it("shows the active total even when the latest fifteen runs have finished", () => {
-    const recent = Array.from({ length: 15 }, (_, i) =>
-      makeRun({ id: `run_${i}`, status: "success" }),
-    );
-    const html = asOrgMember(
-      READER,
-      <DashboardContent {...content({ ...listed(...recent), runningTotal: 1, spanning: true })} />,
-    );
-    expect(html).toContain("1 run en cours");
-  });
-
   it("counts every run on its cards, and judges the ones it is handed", () => {
     const runs = (["failed", "running", "success"] as const).map((status) =>
       makeRun({ id: status, packageId: null, status }),
@@ -227,8 +215,9 @@ describe("the dashboard", () => {
   });
 
   it("titles the page with its one h1", () => {
-    const html = asOrgMember(READER, <DashboardContent {...content()} />);
+    const html = asOrgMember(READER, <DashboardHeader firstName="Ada" runningCount={1} />);
     expect(html).toMatch(/<h1[^>]*>Bonjour, Ada<\/h1>/);
+    expect(html).toContain("1 run en cours");
   });
 
   it("gives no success rate until a run has finished", () => {

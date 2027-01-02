@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SchemaForm } from "../src/schema-form/index.tsx";
+import { formFiles } from "./form-files.ts";
 
 const WRAPPER = {
   schema: {
@@ -13,7 +14,7 @@ const WRAPPER = {
 
 function render(labels?: { addItem: string; removeItem: string }): string {
   return renderToStaticMarkup(
-    <SchemaForm wrapper={WRAPPER} formData={{ tags: ["a"] }} labels={labels} />,
+    <SchemaForm wrapper={WRAPPER} files={formFiles()} formData={{ tags: ["a"] }} labels={labels} />,
   );
 }
 

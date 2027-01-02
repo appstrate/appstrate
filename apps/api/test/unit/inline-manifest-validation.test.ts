@@ -42,24 +42,6 @@ describe("validateInlineManifest — happy path", () => {
     expect(result.canonicalManifestJson).toContain('"name":"@acme/inline-test"');
   });
 
-  it("takes a message field its input declares, and refuses any other by name", () => {
-    const naming = (message_field: string) =>
-      validateInlineManifest({
-        manifest: baseManifest({
-          input: { schema: { type: "object", properties: { request: { type: "string" } } } },
-          _meta: { "dev.appstrate/interaction": { message_field } },
-        }),
-        prompt: "Do the thing.",
-        limits: defaults,
-      });
-    expect(naming("request").valid).toBe(true);
-    const refused = naming("topic");
-    expect(refused.valid).toBe(false);
-    expect(refused.errors).toEqual([
-      expect.stringMatching(/^manifest\._meta\..*message_field: .*"topic" is none.*`request`/),
-    ]);
-  });
-
   it("accepts a manifest with dependencies within caps", () => {
     const result = validateInlineManifest({
       manifest: baseManifest({

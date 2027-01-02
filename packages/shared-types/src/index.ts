@@ -7,6 +7,11 @@ import {
   type ModelErrorReason,
 } from "@appstrate/core/model-error";
 import type { z } from "zod";
+import type {
+  AgentMessageDeclaration,
+  RecordedMessage,
+  ReportedMessage,
+} from "@appstrate/core/agent-message";
 import type { ApiAccess } from "@appstrate/core/api-access";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelCost, ModelInputModality } from "@appstrate/core/module";
@@ -135,6 +140,14 @@ export interface RunWireDto {
   scheduleId: string | null;
   status: _RunStatus;
   input: unknown;
+  /** What was said to the agent; null without a message, or when it is withheld from the caller. */
+  message: RecordedMessage | null;
+  /** `message` is withheld, or `reported_history` is, even beside a `message` that is served. */
+  message_withheld: boolean;
+  /** What the calling application says was said before; null for none, and when it is withheld. */
+  reported_history: ReportedMessage[] | null;
+  /** The addresses of the files an inline run was given for context; null for none, or withheld. */
+  context_files: string[] | null;
   /**
    * The tools the calling application declared at launch and executes itself; null when it declared
    * none and answered no call of the run before.
@@ -221,11 +234,6 @@ export interface RunWireDto {
   exchange_id: string | null;
   /** The chat conversation this run is a message of; null on every other run. */
   message_session_id: string | null;
-  /**
-   * The key of `input` that holds what the person said, as the manifest the run executes names it;
-   * null when it names none, or for a run launched before it was recorded. An assistant's run has one too.
-   */
-  message_field: string | null;
   /** The agent was its owner's personal assistant at launch. */
   of_assistant: boolean;
   /**
@@ -321,9 +329,9 @@ export type EnrichedRun = RunWireDto & {
   unread: boolean;
   /**
    * Per-run file counts, always present on enriched list rows. `input` is
-   * the number of distinct `appfile://` references in
-   * the run's persisted input; `output` is the number of files the run
-   * produced.
+   * the number of distinct stored files the run was given, but for those of a
+   * withheld message, and none for a chat message, whose files are its
+   * conversation's; `output` is the number of files it produced.
    */
   file_counts: { input: number; output: number };
   /** `origin_run_id`'s run; null without one, and when the caller may not read that run. */
@@ -519,6 +527,8 @@ export interface ScheduleWireDto {
   disabled_reason: ScheduleDisabledReason | null;
   cron_expression: string;
   timezone: string;
+  /** What each run it fires says to the agent. */
+  message: Pick<RecordedMessage, "text"> | null;
   input: Record<string, unknown> | null;
   generation_config_override: ModelGenerationSettings | null;
   model_id_override: string | null;
@@ -775,8 +785,8 @@ export interface AgentListItem extends BasePackageListItem {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  /** The input field that holds what a person says, named by its saved manifest: it is made to be talked to. */
-  message_field: string | null;
+  /** The message its saved manifest declares it takes; `null` when it takes none. */
+  message: AgentMessageDeclaration | null;
   display_name?: string;
   schema_version?: string;
   author?: string;
@@ -826,7 +836,6 @@ export interface AgentDetail {
   icon: string | null;
   /** Palette key from `_meta["dev.appstrate/ui"].color`; `null` = derived from the id. */
   color: string | null;
-  message_field: string | null;
   /** Manifest-derived; may be absent (the SPA falls back to the id). */
   display_name?: string;
   description?: string;
@@ -862,6 +871,8 @@ export interface AgentDetail {
      */
     integrations: AgentIntegrationEntry[];
   };
+  /** The message a launch of this definition takes; `null` when it takes none. */
+  message: AgentMessageDeclaration | null;
   /**
    * The agent's single parameter schema plus the per-space layers the
    * launch form needs: `values` are the editor's stored defaults (layer 2 of
@@ -899,8 +910,8 @@ export interface AgentDetail {
    * WHICH definition every manifest-derived field above was projected from:
    * `draft` is the author's working copy, `published` a `package_versions`
    * snapshot (the `latest` one, or the one an explicit `?version=` named).
-   * The identity is apart: `display_name`, `icon`, `color` and
-   * `message_field` are the draft's for every reader, as the index shows them.
+   * The identity is apart: `display_name`, `icon` and `color` are the
+   * draft's for every reader, as the index shows them.
    *
    * `definition: "draft"` with `home_writable: false` is the one pair a reader
    * must act on: nothing is published yet, the page is showing the author's
@@ -1689,7 +1700,7 @@ export interface ResolvedRunConfig {
   run_size: RunSize;
   /**
    * `space_packages.input_settings` — layer 2 of the input resolution
-   * (`apps/api/src/services/input-resolution.ts`), on the wire under the same
+   * (`@appstrate/core/input-resolution`), on the wire under the same
    * `{ values, locked_fields }` pair `PUT /api/agents/{scope}/{name}/input-settings`
    * reads and writes.
    */

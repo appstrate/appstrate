@@ -1,52 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What a chat file puts on the shared chip (`file-chip.test.tsx`), staged, sent or produced: its
- * image's thumbnail or its type's icon, its size, and a remove button outside the preview button.
+ * What a stored file of the chat puts on the shared chip (`file-chip.test.tsx`): its image's
+ * thumbnail or its type's icon.
  */
 
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FileAttachment, PendingAttachmentChip } from "../src/ui/file-attachment.tsx";
+import { FileAttachment } from "../src/ui/file-attachment.tsx";
 import { ChatHostProvider } from "../src/ui/runtime-context.ts";
 import { testHost } from "./test-host.ts";
-
-const preview = { label: "Aperçu de a", onActivate: () => {} };
-
-describe("PendingAttachmentChip", () => {
-  it("shows a staged image as a thumbnail in the media square", () => {
-    const file = new File(["x"], "a.png", { type: "image/png" });
-    const html = renderToStaticMarkup(
-      <PendingAttachmentChip name="a.png" file={file} preview={null} remove={null} />,
-    );
-    expect(html).toContain("<img");
-    expect(html).not.toContain("<svg");
-  });
-
-  it("shows any other staged file as its type's icon", () => {
-    const file = new File(["x"], "a.pdf", { type: "application/pdf" });
-    const html = renderToStaticMarkup(
-      <PendingAttachmentChip name="a.pdf" file={file} preview={null} remove={null} />,
-    );
-    expect(html).not.toContain("<img");
-    expect(html).toContain("lucide-file-text");
-  });
-
-  it("places the size inside the preview button and remove in a separate button", () => {
-    const html = renderToStaticMarkup(
-      <PendingAttachmentChip
-        name="a.pdf"
-        file={new File(["x"], "a.pdf", { type: "application/pdf" })}
-        preview={preview}
-        sizeLabel="32 Ko"
-        remove={<button type="button">remove</button>}
-      />,
-    );
-    expect(html).toMatch(
-      /aria-label="Aperçu de a"[^]*32 Ko<\/span><\/button><button type="button">remove/,
-    );
-  });
-});
 
 describe("FileAttachment", () => {
   const render = (mime: string, src: string | null | undefined) =>

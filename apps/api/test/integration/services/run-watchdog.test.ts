@@ -209,7 +209,7 @@ describe("run watchdog — unified stall detection", () => {
         id: runId,
         packageId: "@test/watchdog-agent",
         actor: { type: "user", id: ctx.user.id },
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
         runOrigin: "platform",

@@ -17,6 +17,12 @@
  */
 export const UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
 
+/**
+ * How long a staged upload serves until a launch takes it, in seconds (15 min). The server dates
+ * each upload by it; the page that made one uploads the file again past it.
+ */
+export const UPLOAD_LIFETIME_SECONDS = 15 * 60;
+
 /** Options for creating a direct-upload URL. */
 export interface CreateUploadUrlOptions {
   /** Declared MIME type (advisory; storage adapters may enforce it in the signature). */

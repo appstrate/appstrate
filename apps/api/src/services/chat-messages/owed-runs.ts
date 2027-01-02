@@ -230,6 +230,8 @@ export interface AgentRun {
   /** What a launch names as `version` to run what this run ran. */
   versionRef: string;
   status: string;
+  /** The message that launched it, when it names one. */
+  originRunId: string | null;
   /** What an inline run was composed with; absent, the run is a saved agent's. */
   inline?: InlineComposition;
   /** Of the last run of an agent: its others that wait for an answer, oldest first. */
@@ -239,6 +241,7 @@ export interface AgentRun {
 export interface InlineComposition {
   /** Empty once the run's details were purged. */
   manifest: Record<string, unknown>;
+  prompt: string;
   modelId: string | null;
   generation: ModelGenerationSettings | null;
   connectionOverrides: Record<string, string[]> | null;
@@ -275,10 +278,12 @@ export async function lastAgentRuns(
         spaceId: runs.spaceId,
         versionRef: runs.versionRef,
         status: runs.status,
+        originRunId: runs.originRunId,
       },
       ephemeral: packages.ephemeral,
       inline: {
         manifest: sql<Record<string, unknown>>`${packages.draftManifest}`,
+        prompt: sql<string>`${packages.draftContent}`,
         modelId: runs.modelId,
         generation: runs.generationConfigOverride,
         connectionOverrides: runs.connectionOverrides,

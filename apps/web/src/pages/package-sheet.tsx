@@ -14,6 +14,7 @@ import { TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription } from "@appstrate/ui/components/alert";
 import { Button } from "@appstrate/ui/components/button";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import type { PackageType } from "@appstrate/core/validation";
 import { ApiError } from "../api/client";
 import { DetailTabPanel, DetailTabs, type DetailTab } from "../components/detail-tabs";
@@ -199,6 +200,9 @@ function PackageSheetBody({
 
   const versionLabel = isHistoricalVersion ? versionDetail?.version : undefined;
   const downloadVersion = versionLabel ?? base.version ?? undefined;
+  // The version exported, once read: a draft ahead of it may take another message.
+  const exported = isHistoricalVersion ? versionDetail : latestDiffQuery.data;
+  const exportedMessage = exported ? readAgentMessage(exported.manifest) : agent?.message;
   // The home's verdict, never the space read in: nobody writes a system package or a version.
   const homeWritable = !!base.home_writable;
   const editable = homeWritable && !system && !isHistoricalVersion;
@@ -228,6 +232,7 @@ function PackageSheetBody({
         downloadVersion={downloadVersion}
         onDownload={download}
         onDownloadBundle={type === "agent" ? downloadBundle : undefined}
+        messageRequired={exportedMessage?.required}
         onCreateVersion={() => setCreatingVersion(true)}
         createVersionBlockedReason={unsavedReason}
       />
@@ -361,6 +366,7 @@ function PackageSheetBody({
             packageId={packageId}
             hasUnarchivedChanges={hasTimestampChanges}
             etag={base.etag}
+            messageRequired={!!agent?.message?.required}
           />
         )}
       </DetailTabs>

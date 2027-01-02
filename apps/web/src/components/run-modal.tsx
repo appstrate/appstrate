@@ -1,71 +1,96 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState, type FormEvent } from "react";
+import { Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { FormModal } from "./form-modal";
-import { AgentInputForm, type AgentInputFormHandle } from "./agent-input-form";
-import { initialInputValues, launchInput } from "../lib/agent-input";
+import { asRecord } from "@appstrate/core/safe-json";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
+import { LaunchForm } from "./launch-form";
+import { changedInputValues, launchTakes } from "../lib/agent-input";
+import {
+  changedFromRun,
+  launchContent,
+  launchDraftKey,
+  rerunDraftKey,
+  type LaunchContent,
+} from "../lib/run-launch";
 import { useModels, useAgentModel } from "../hooks/use-models";
 import { useModelConfigs } from "../hooks/use-model-configs";
 import { isModelSelectable } from "@appstrate/core/model-selectable";
 import { isModelPinUnavailable } from "../lib/model-selectability";
 import { ModelBillingHint } from "./model-billing-hint";
-import type { AgentDetail } from "@appstrate/shared-types";
+import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
 
 interface RunModalProps {
   open: boolean;
   onClose: () => void;
+  /** At the version launched, which says what the form asks. */
   agent: AgentDetail;
-  onSubmit: (input: Record<string, unknown>) => void;
-  isPending?: boolean;
-  initialInput?: Record<string, unknown>;
+  /** Where it launches. */
+  spaceId: string;
+  /**
+   * The run launched again: the form opens on the parameters it was given and on the message its
+   * caller drafted from it (`rerunDraftKey`), and answers what changed of both.
+   */
+  replayed?: EnrichedRun;
+  /** The files it was given. */
+  stored?: StoredFile[];
+  onSubmit: (content: LaunchContent) => void;
 }
 
-/** Mounted afresh at each opening, so the fields seed from the agent again. */
+/** Mounted afresh at each opening: it holds nothing set in the last one. */
 export function RunModal({ open, ...props }: RunModalProps) {
-  return open ? <RunModalForm {...props} /> : null;
+  if (!open) return null;
+  return (
+    // The words of the box load with it: the page stays drawn meanwhile.
+    <Suspense fallback={null}>
+      <RunModalForm {...props} />
+    </Suspense>
+  );
 }
 
 function RunModalForm({
   onClose,
   agent,
+  spaceId,
+  replayed,
+  stored,
   onSubmit,
-  isPending,
-  initialInput,
 }: Omit<RunModalProps, "open">) {
   const { t } = useTranslation(["agents"]);
-  const inputRef = useRef<AgentInputFormHandle>(null);
-  // The agent's input carries both halves: the AFPS wrapper and the stored values (the
-  // space's, else the organization's) + the space's locks.
-  const input = launchInput(agent.input);
-  const [inputData, setInputData] = useState<Record<string, unknown>>(() =>
-    initialInputValues(input, input, initialInput),
-  );
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (inputRef.current?.validate() ?? true) onSubmit(inputData);
-  };
+  // Launched again, a run continues the one it continued.
+  const continuesRun = !!replayed?.previous_response_id;
+  const takes = useMemo(() => launchTakes(agent, continuesRun), [agent, continuesRun]);
+  // It carries both halves: the AFPS wrapper and the stored values (the space's, else the
+  // organization's) + the space's locks.
+  const { input } = takes.parameters;
+  const name = agent.display_name ?? agent.id;
 
   return (
-    <FormModal
-      inSpace
+    <LaunchForm
+      title={t("input.title", { name })}
       onClose={onClose}
-      title={t("input.title", { name: agent.display_name })}
-      onSubmit={submit}
-      isPending={isPending}
-      submitLabel={t("input.run")}
-    >
-      <ResolvedModelHint packageId={agent.id} />
-      <AgentInputForm
-        ref={inputRef}
-        wrapper={input}
-        settings={input}
-        value={inputData}
-        onChange={setInputData}
-        autoFocus
-      />
-    </FormModal>
+      agentName={name}
+      packageId={agent.id}
+      spaceId={spaceId}
+      draftKey={replayed ? rerunDraftKey(replayed.id) : launchDraftKey(agent.id, spaceId)}
+      takes={takes}
+      // Without another, the run launched again gives its own.
+      kept={
+        replayed?.message
+          ? t(agent.message ? "run.message.rerunKeeps" : "run.message.rerunNotTaken")
+          : undefined
+      }
+      given={replayed && asRecord(replayed.input)}
+      stored={stored}
+      onLaunch={(said, values) =>
+        onSubmit(
+          replayed
+            ? changedFromRun(replayed, said, input, values)
+            : launchContent(said, changedInputValues(input, input, values)),
+        )
+      }
+      head={<ResolvedModelHint packageId={agent.id} />}
+    />
   );
 }
 

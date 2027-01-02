@@ -20,6 +20,7 @@
  */
 
 import { encrypt } from "@appstrate/connect";
+import type { RecordedMessage } from "@appstrate/core/agent-message";
 import { getEnv } from "@appstrate/env";
 import { mintSinkCredentials, type SinkCredentials } from "../lib/mint-sink-credentials.ts";
 import type { LoadedPackage } from "../types/index.ts";
@@ -52,7 +53,8 @@ interface CreateRunInput {
   spaceId: string;
   actor: Actor | null;
   agent: LoadedPackage;
-  input?: Record<string, unknown> | null;
+  message?: RecordedMessage | null;
+  input: Record<string, unknown>;
   apiKeyId?: string;
   overrideVersionLabel?: string;
   /**
@@ -102,6 +104,7 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
     orgId,
     spaceId,
     actor,
+    message,
     input: runInput,
     apiKeyId,
     contextSnapshot,
@@ -246,11 +249,11 @@ export async function createRun(input: CreateRunInput): Promise<CreateRunResult>
       id: runId,
       packageId: agent.id,
       actor,
-      input: runInput ?? null,
+      message,
+      input: runInput,
       apiKeyId,
       agentScope: agentDenorm.scope,
       agentName: agentDenorm.name,
-      messageField: agentDenorm.messageField,
       runOrigin: "remote",
       modelId: null,
       inferenceRoute: null,

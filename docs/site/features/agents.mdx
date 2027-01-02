@@ -122,16 +122,16 @@ A manifest follows the [AFPS specification](/resources/afps-specification).
 
 The fields the platform reads:
 
-| Field                                              | Meaning                                                                                                                                                                                                                                                                                                                                         |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout`                                          | Run timeout in seconds. Default `300`. Clamped to the platform ceiling (`timeout_ceiling_seconds`, default `1800`). The agent detail returns `effective_timeout_seconds`.                                                                                                                                                                       |
-| `input.schema`                                     | JSON Schema 2020-12 for the run input. Drives the launch form. A `$schema` that names another draft is refused.                                                                                                                                                                                                                                 |
-| `output.schema`                                    | JSON Schema 2020-12 for the result, under the same rule. If set, the run has the `output` tool.                                                                                                                                                                                                                                                 |
-| `dependencies.skills` / `integrations`             | Flat maps of package id to semver range.                                                                                                                                                                                                                                                                                                        |
-| `integrations_configuration.<id>`                  | Per-integration selection: `tools`, `scopes`, `auth_key`, `required`, and the [`api_call` limit](/integrations/agent-access#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                      |
-| `skills_configuration.<id>`                        | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it (Preview). Every key must match a declared skill dependency.                                                                                                                                                                    |
-| `icon`, `_meta["dev.appstrate/ui"].color`          | Optional visual identity of the agent in the web app: `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
-| `_meta["dev.appstrate/interaction"].message_field` | The name of the input field that holds what a person says to the agent, of any type. It makes it [an agent people talk to](#an-agent-people-talk-to) (Preview). It must be a property of `input.schema`. The agent list and detail return it as `message_field` (`null` without one), and each run keeps the one of the version it executes.    |
+| Field                                        | Meaning                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout`                                    | Run timeout in seconds. Default `300`. Clamped to the platform ceiling (`timeout_ceiling_seconds`, default `1800`). The agent detail returns `effective_timeout_seconds`.                                                                                                                                                                       |
+| `input.schema`                               | JSON Schema 2020-12 for the run input. Drives the launch form. A `$schema` that names another draft is refused.                                                                                                                                                                                                                                 |
+| `output.schema`                              | JSON Schema 2020-12 for the result, under the same rule. If set, the run has the `output` tool.                                                                                                                                                                                                                                                 |
+| `dependencies.skills` / `integrations`       | Flat maps of package id to semver range.                                                                                                                                                                                                                                                                                                        |
+| `integrations_configuration.<id>`            | Per-integration selection: `tools`, `scopes`, `auth_key`, `required`, and the [`api_call` limit](/integrations/agent-access#limit-what-api_call-can-do) (Preview). Every key must match a declared integration dependency.                                                                                                                      |
+| `skills_configuration.<id>`                  | `on_demand: true` leaves only the skill's name, description and location in the prompt until the agent needs it (Preview). Every key must match a declared skill dependency.                                                                                                                                                                    |
+| `icon`, `_meta["dev.appstrate/ui"].color`    | Optional visual identity of the agent in the web app: `icon` is `lucide:<name>`, `emoji:<emoji>` or an inline `data:image/webp` or `data:image/png` image, `color` is `neutral`, `transparent` (no tile colour), `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink` or `orange`. Without a `color`, one is derived from the agent id. |
+| `_meta["dev.appstrate/interaction"].message` | The [message](#message) the agent takes, beside `input`: `{ "required": true, "attachments": true }`, both optional. It makes it [an agent people talk to](#an-agent-people-talk-to) (Preview). The agent list and detail return it as `message` (`null` without one).                                                                          |
 
 The platform validates manifests on every write path.
 
@@ -144,6 +144,7 @@ The platform validates manifests on every write path.
 - a catalog of the integrations started for the run (name, description and the `integration://` URI of its `INTEGRATION.md` when it ships one). The agent reads that file with `read_resource` (Preview) before its first call to that integration;
 - the run's launch date and time, in UTC (Preview), then the **User Input** and **Files** of this run. The images and PDFs among them go to the model as such when it can read them ([What the model sees](/features/files#what-the-model-sees)) (Preview);
 - the **Checkpoint** and **Pinned Slots** left by earlier runs (see [Memory](/features/memory));
+- the [message](#message) of the run, word for word, just before your prompt. A run that [continues another](/features/continuing-runs) already holds your prompt, and ends on the message (Preview);
 - a **Deliverables** section telling it to publish the files it writes for the user with `publish_file` and, when the run has a workspace, to put the files its code produces under `./outputs/`;
 - the **Output Format**, with the full schema, when `output.schema` is declared;
 - how the run ends: with a turn that calls no tool, once the work is done and `output` is delivered when there is one. A run that launched [child runs](/features/child-runs) still in progress waits for them by ending its turn (Preview).
@@ -171,34 +172,58 @@ curl -X PUT https://your-instance/api/agents/@acme/support-triage/input-settings
   -d '{ "values": { "max_tickets": 50 }, "locked_fields": ["max_tickets"] }'
 ```
 
-`PUT` replaces the whole input settings of the agent in that space: both members are required. Stored values are validated against the schema with `required` ignored, so a required field can stay empty and be asked at launch. Locking a required field that has no value, in that space or as the author's `default`, is refused (`locked_required_field_empty`); the organization's value does not count.
+`PUT` replaces the whole input settings of the agent in that space: both members are required. Stored values are validated against the schema with `required` ignored, so a required field can stay empty and be asked at launch. Locking a required field that has no value, in that space or as the author's `default`, is refused (`locked_required_field_empty`); the organization's value does not count. An empty value counts as none: `""`, `null`, or a file list without a file (Preview).
 
 Without `agents:read`, run responses do not show the values set by the author, the space, the organization or a schedule. On a run they launched from the dashboard, people still read the fields they filled in themselves; otherwise `input` is `null`.
 
+### Message
+
+An agent may take a message (Preview): what a person says to it for one run, as a text, files or both. It is not an input field: it comes beside the input, and makes the agent [one that people talk to](#an-agent-people-talk-to).
+
+To declare it, open the agent's editor and turn on **Takes a message**, below its icon and colour. Two options then appear under it:
+
+- **Required**: a launch without a message is refused.
+- **Attachments**: the message may carry files, with or without a text. A file alone is a message.
+
+In the manifest, this writes the member `message` of `_meta["dev.appstrate/interaction"]`. An option left out is off, so `"message": {}` is an agent that may receive a text.
+
+```json
+{
+  "_meta": {
+    "dev.appstrate/interaction": { "message": { "required": true, "attachments": true } }
+  }
+}
+```
+
+Nothing else can be set. An agent that needs files of a given type, or a given number of them, declares a file field in its input. When that field is required, no run begins without a file in it, whatever comes with the message, unless it [continues another](/features/continuing-runs) (Preview).
+
+A save that adds a member Appstrate does not know there is refused, with the form to write. An import keeps such a member, without effect, and warns about it. A known member with a value it cannot have is refused everywhere.
+
+Another platform that runs AFPS agents may ignore this part of the manifest, and so run an agent whose message is required without one. The web app says so before you publish such an agent and when you download it, and the CLI after [`packages publish` and `push --create`](/using-appstrate/cli#commands).
+
+A launch sends it in [`message`](/features/runs#from-the-api), beside `input`, and the run returns it under the same name, with the address, name, type and size of each file. It is recorded as it was sent: the input settings of the agent do not apply to it. An input field called `message` is another thing. A [schedule](/features/scheduling) holds one too, as a text alone, and sends it at every run.
+
+Whoever can read the agent reads the message of its runs. Without `agents:read`, people read the message they wrote from the dashboard; for any other one the run says `message_withheld: true`, and `message` is `null`. Its files show their name and type only to the person who launched the run: for anyone else, each is called `file`. The [earlier messages](/api/responses-api#continue-a-conversation) an application sent are never shown without `agents:read`: `message_withheld` is `true` then too, even beside a message people wrote themselves.
+
 #### An agent people talk to
 
-An agent people talk to answers one message per run (Preview). Declare no `output.schema`: the last message of the run is its reply, as text. Launch each following message as a run that [continues the previous one](/features/continuing-runs): it already holds the whole conversation, so the agent needs no field for the earlier answers or for its progress.
+An agent that takes a [message](#message) is one people talk to: it answers one message per run (Preview). Declare no `output.schema`: the last message of the run is its reply, as text. Launch each following message as a run that [continues the previous one](/features/continuing-runs): it already holds the whole conversation, so the agent needs no field for the earlier answers or for its progress.
 
-**Name its message field** (Preview): the input field that holds what the person says. Open the agent's editor and choose it under **Message field**, below its icon and colour. In the manifest, this writes `_meta["dev.appstrate/interaction"].message_field`. You need the right to edit the agent. Any input field can be chosen: a text, a number, a file. A manifest that names a field the input does not have is refused on save, on import and on publish, with the list of the fields it has.
+In the web app:
 
-- The chat and the [Responses API](/api/responses-api) put the person's words in that field, in the version of the agent they run. In the chat, the assistant fills in a file field itself.
 - The agent wears a **Conversation** badge in the agent lists, its page gives **Conversation agent** as its type, and the **Agent type** filter of the **Agents** page keeps these agents, or the others.
-- **Run** asks for the message, on several lines when its field is a plain text, then opens the run.
-- In the **Journal** of its runs, [each message stands above its answer](/features/continuing-runs#read-a-conversation) and, when the message field takes a text, a box sends the next one.
-- When the message field takes a text, people write to it directly in [a conversation of their chat](/using-appstrate/chat#conversations-with-agents): they pick it on the **To:** line of a new conversation, or click **Discuss in the chat**, in the **Actions** menu of its page or on the page of one of its runs.
+- **Run** asks for the message first, with its files and those of the file fields, then for the rest of the input. While a required message or file is missing, the run cannot start.
+- In the **Journal** of its runs, [each message stands above its answer](/features/continuing-runs#read-a-conversation), and a box sends the next one.
+- People write to it directly in [a conversation of their chat](/using-appstrate/chat#conversations-with-agents): they pick it on the **To:** line of a new conversation, or click **Discuss in the chat**, in the **Actions** menu of its page or on the page of one of its runs.
 
-The badge and the filter follow the saved agent, without publishing. The **To:** line follows the version **Run** launches: publish the agent for people who cannot edit it to find it there (Preview). An agent that names no message field can be talked to all the same: the assistant fills in its inputs, and an application follows [where the text goes](/api/responses-api#where-the-text-goes).
-
-One input field name has a meaning by convention (Preview): **`history`**, an array of `{ role, text }` objects, `role` being `user` or `assistant`: what was said before, for an application that keeps the conversation itself. Declare it only if your application needs it: the Responses API refuses earlier messages for an agent without it, and continuing the previous run also gives the agent back what its tools read.
-
-It is an ordinary field everywhere else: the launch form shows it, a schedule can fill it, and the agent reads it in its **User Input**. A manifest with it and a message field is in [Prepare the agent](/api/responses-api#prepare-the-agent). Tell the agent in its prompt how to use `history`, if you declare it.
+The badge and the filter follow the saved agent, without publishing. The **To:** line follows the version **Run** launches: publish the agent for people who cannot edit it to find it there. An agent that takes no message is reached through its input: the assistant fills it in, and an application [sends its parameters](/api/responses-api#where-the-text-goes).
 
 Select the [`run_context`](/features/tools#run-context) platform tool so that the agent can know who it is talking to and link back to the conversation (Preview). It is not a default tool.
 
 In the [chat](/using-appstrate/chat#talking-with-an-agent), people can talk to any saved agent. What it declares decides how direct the exchange is (Preview):
 
-- **A message field that is not a file, and no other required field left without a value**: the agent receives the person's words as they are. Otherwise the assistant fills in the inputs itself.
-- **Exactly one file field, if the agent reads documents**: the files attached to a reply go into it. Make it an array to take several. With no file field or with two, the assistant has to read the file and pass on what matters.
+- **A [message](#message), and no required field left without a value**: the agent receives the person's words as they are. Otherwise the assistant fills in the inputs itself.
+- **Attachments, if the agent reads documents**: the files attached to a reply go with the message. Without them, the assistant has to read the file and pass on what matters.
 - **An answer in text**: it is shown to the person as the agent wrote it. An agent that declares an `output.schema` always goes through the assistant, which presents the data.
 
 ### Output

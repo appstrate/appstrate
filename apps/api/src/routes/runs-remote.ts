@@ -28,6 +28,7 @@ import { runs } from "@appstrate/db/schema";
 import { prefixedId } from "@appstrate/db/ids";
 import { toPgSafe } from "@appstrate/db/pg-safe";
 import { getEnv } from "@appstrate/env";
+import { sentMessage } from "@appstrate/core/agent-message";
 import { FILE_URI_PREFIX, UPLOAD_URI_PREFIX } from "@appstrate/core/file-uri";
 import { logger } from "../lib/logger.ts";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -59,12 +60,14 @@ import {
 } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import type { IntegrationManifestCache } from "../services/integration-service.ts";
-import { collectFileRefs } from "../services/input-parser.ts";
+import { paramOf } from "../services/request-files.ts";
+import { collectFileRefs, judgeRequest } from "../services/request-resolution.ts";
 import {
   assertConnectionOverridesAllowed,
   connectionOverridesSchema,
   dependencyOverridesSchema,
   runInputSchema,
+  runMessageSchema,
 } from "../lib/launch-schemas.ts";
 import {
   insertShadowPackage,
@@ -73,9 +76,10 @@ import {
 import { createRun } from "../services/run-creation.ts";
 import { resolveRunnerContext } from "../lib/runner-context.ts";
 import { resolveRegistryAgent } from "../services/registry-run-resolver.ts";
-import { validateInput } from "../services/schema.ts";
-import { getPackageSettingsInForce } from "../services/package-settings.ts";
-import { resolveEffectiveInput } from "../services/input-resolution.ts";
+import {
+  getPackageSettingsInForce,
+  type PackageSettingsInForce,
+} from "../services/package-settings.ts";
 import { resolveRunPreflight } from "../services/run-pipeline.ts";
 import { launchSpacesLookup } from "../lib/launch-spaces.ts";
 import {
@@ -119,6 +123,9 @@ async function assertSandboxEgressEnforceable(
  * malicious runner from injecting arbitrary blobs.
  */
 const CONTEXT_SNAPSHOT_MAX_BYTES = 16 * 1024;
+
+const NOT_PROVISIONED =
+  "the run executes on the caller's host, whose workspace the platform does not provision";
 
 export const CreateRemoteRunBodySchema = z
   .object({
@@ -169,6 +176,13 @@ export const CreateRemoteRunBodySchema = z
         .strict(),
     ]),
     spaceId: z.string().min(1),
+    message: runMessageSchema
+      .extend({
+        files: z
+          .never(`A remote run takes a \`text\` alone, without files: ${NOT_PROVISIONED}.`)
+          .optional(),
+      })
+      .optional(),
     input: runInputSchema.optional().default({}),
     // Per-run dependency version overrides — run-level, applies to
     // both source shapes. `"draft"` opts a declared skill/integration into its
@@ -228,12 +242,12 @@ function assertNoPlatformFileRefs(
       // kind → scheme off the shared constants so the wire-visible message can
       // never advertise a scheme the platform does not accept.
       const scheme = ref.kind === "upload" ? UPLOAD_URI_PREFIX : FILE_URI_PREFIX;
+      const param = paramOf(ref.origin);
       throw invalidRequest(
-        `Field '${ref.fieldName}' references a platform-stored file (${scheme}) which is ` +
-          "not supported on remote runs — the run executes on the caller's host, whose workspace " +
-          "the platform does not provision. Inline the content as a " +
+        `Field '${param}' references a platform-stored file (${scheme}) which is ` +
+          `not supported on remote runs — ${NOT_PROVISIONED}. Inline the content as a ` +
           "'data:<mime>;name=<file>;base64,<payload>' URI instead.",
-        ref.fieldName,
+        param,
       );
     }
   }
@@ -287,13 +301,12 @@ export function createRunsRemoteRouter() {
 
       let agentForRun: LoadedPackage;
       let overrideVersionLabel: string | undefined;
-      let effectiveInput: Record<string, unknown> | null;
+      // A cataloged agent's alone: an inline one has none.
+      let settings: PackageSettingsInForce | undefined;
       // Attribution path counter — emitted once per request so we can
       // track the inline-vs-registry split over time.
       let attributionPath: "registry" | "inline_shadow";
       let warnings: ResolutionFieldError[];
-      // The models a runner told of none starts on: the settings in force, else the default.
-      let inheritedModelIds: readonly string[] = [];
       // Both preflights seed the versions used for this launch.
       let manifestCache: IntegrationManifestCache;
       let launchOverrides: LaunchOverrides | null;
@@ -351,46 +364,7 @@ export function createRunsRemoteRouter() {
           agentForRun.manifest as unknown as Record<string, unknown>,
         );
 
-        // A cataloged agent has settings in force here, so the run's input
-        // resolves through the same four layers as a platform run: author
-        // defaults < editor defaults < caller input, with locked fields
-        // refused (400 `locked_input_field`). There is no schedule layer here.
-        const {
-          values: storedValues,
-          locked: lockedFields,
-          modelIds,
-        } = await getPackageSettingsInForce({ orgId, spaceId }, agentForRun.id);
-        inheritedModelIds = modelIds;
-        const inputSchema = agentForRun.manifest.input?.schema;
-        effectiveInput = resolveEffectiveInput({
-          ...(inputSchema ? { schema: asJSONSchemaObject(inputSchema) } : {}),
-          editorDefaults: storedValues,
-          lockedFields,
-          overlay: {
-            origin: "input",
-            values:
-              body.input && typeof body.input === "object" && !Array.isArray(body.input)
-                ? (body.input as Record<string, unknown>)
-                : undefined,
-          },
-        });
-
-        // Validate the resolved input against the manifest schema. The
-        // manifest is server-authored (came from our own catalog), so
-        // structural validation is unnecessary — only the AJV schema check.
-        if (inputSchema) {
-          const iv = validateInput(effectiveInput, asJSONSchemaObject(inputSchema));
-          if (!iv.valid) {
-            const first = iv.errors[0]!;
-            throw new ApiError({
-              status: 400,
-              code: "invalid_input",
-              title: "Invalid Input",
-              detail: first.field ? `${first.field}: ${first.message}` : first.message,
-            });
-          }
-        }
-
+        settings = await getPackageSettingsInForce({ orgId, spaceId }, agentForRun.id);
         manifestCache = new Map();
         warnings = await resolveRunPreflight({
           manifestCache,
@@ -409,10 +383,6 @@ export function createRunsRemoteRouter() {
           remoteRunner: true,
           noServeWithoutConnection: true,
         });
-        await assertSandboxEgressEnforceable(
-          agentForRun.manifest as unknown as Record<string, unknown>,
-          manifestCache,
-        );
       } else {
         // Composing: `agents:write` on top of the route's `agents:run` —
         // mirror of `canComposeInline` (@appstrate/core/permissions).
@@ -449,24 +419,12 @@ export function createRunsRemoteRouter() {
           body: {
             manifest: src.manifest,
             prompt: src.prompt,
-            input: body.input,
             connection_overrides: body.connection_overrides,
           },
         });
 
-        await assertSandboxEgressEnforceable(
-          preflight.agent.manifest as unknown as Record<string, unknown>,
-          preflight.manifestCache,
-        );
         agentForRun = preflight.agent;
-        await insertShadowPackage({
-          orgId,
-          createdBy: actor.type === "user" ? actor.id : null,
-          agent: agentForRun,
-        });
         attributionPath = "inline_shadow";
-
-        effectiveInput = preflight.effectiveInput;
         warnings = preflight.warnings;
         launchOverrides = preflight.launchOverrides;
         // Already seeded with the PINNED integration manifests — `createRun`
@@ -474,18 +432,27 @@ export function createRunsRemoteRouter() {
         manifestCache = preflight.manifestCache;
       }
 
-      // Reject platform-stored file inputs (upload:// / appfile://) that can
-      // never reach a remote host's workspace. Applies to both source shapes:
-      // `agentForRun.manifest` is the resolved manifest in either branch.
-      const fileInputSchema = agentForRun.manifest.input?.schema;
+      await assertSandboxEgressEnforceable(
+        agentForRun.manifest as unknown as Record<string, unknown>,
+        manifestCache,
+      );
+      // Before anything is written: a refused request leaves no inline package behind.
+      const { input } = judgeRequest(
+        { agent: agentForRun, settings },
+        { message: body.message, input: body.input, newRequest: true, continuesRun: false },
+      );
+      const inputSchema = agentForRun.manifest.input?.schema;
+      if (inputSchema) assertNoPlatformFileRefs(asJSONSchemaObject(inputSchema), input);
+
+      const { text } = sentMessage(body.message) ?? {};
+      const runner = await resolveRunnerContext(c);
+      if (attributionPath === "inline_shadow") {
+        const createdBy = actor.type === "user" ? actor.id : null;
+        await insertShadowPackage({ orgId, createdBy, agent: agentForRun });
+      }
       const runId = prefixedId("run");
       let result: Awaited<ReturnType<typeof createRun>>;
       try {
-        if (fileInputSchema) {
-          assertNoPlatformFileRefs(asJSONSchemaObject(fileInputSchema), effectiveInput ?? {});
-        }
-
-        const runner = await resolveRunnerContext(c);
         result = await createRun({
           runId,
           orgId,
@@ -493,7 +460,8 @@ export function createRunsRemoteRouter() {
           actor,
           agent: agentForRun,
           ...(overrideVersionLabel ? { overrideVersionLabel } : {}),
-          input: effectiveInput,
+          message: text ? { text, files: [] } : null,
+          input,
           dependencyOverrides,
           launchOverrides,
           apiKeyId: c.get("apiKeyId") ?? undefined,
@@ -535,7 +503,8 @@ export function createRunsRemoteRouter() {
         orgId,
         dependencyOverrides,
         packageId: agentForRun.id,
-        modelIds: inheritedModelIds,
+        // The models a runner told of none starts on: the settings in force, else the default.
+        modelIds: settings?.modelIds ?? [],
         payerUserId: requestPayerUserId(c),
       });
 

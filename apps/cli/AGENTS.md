@@ -11,7 +11,7 @@ Appstrate is a platform for running autonomous AI agents, with a sandbox for the
 - **`appstrate org`** — pin which organization the profile targets (`X-Org-Id`).
 - **`appstrate space`** — pin which space the profile targets (`X-Space-Id`). Required for space-scoped routes (agents, runs, schedules, …).
 - **`appstrate login` / `logout` / `whoami` / `token`** — session management.
-- **`appstrate run`** — launch an agent and follow it to its end.
+- **`appstrate run`** — launch an agent, with a message and files if it takes them, and follow it to its end.
 - **`appstrate packages`** — pull a package into a folder, edit it, push and publish it.
 
 Everything else the user asks for, such as managing webhooks or schedules, is `appstrate api <METHOD> <path>` plus a JSON body. The CLI never hides endpoints from you. All commands: [`README.md`](./README.md#commands).
@@ -56,11 +56,19 @@ appstrate openapi show runAgent --json
 #    and `scope`; there is no `name` or `slug` field.
 appstrate api GET /api/agents | jq '.data[] | {id, display_name, scope}'
 
+# 6b. See what that agent takes. `message` is what you say to it for one run,
+#     beside its parameters. `null`: it takes none, and refuses one. Otherwise
+#     `required` tells whether it refuses to start without one, `attachments`
+#     whether files may come with it. `input.schema` describes the parameters.
+#     `version=published` reads the version a launch runs by default.
+appstrate api GET '/api/packages/agents/@acme/email-sorter?version=published' \
+  | jq '{message, input: .input.schema}'
+
 # 7. Trigger a run. The route is keyed by the scoped package name, NOT by
 #    an opaque id — `POST /api/agents/{scope}/{name}/run`, with the `@`
 #    part of the scope segment. -d @file / -d @- / -d '{"…"}' all work
-#    like curl.
-echo '{"input": {"query": "hello"}}' \
+#    like curl. Leave `message` out for an agent that takes none.
+echo '{"message": {"text": "Sort my unread mail"}, "input": {"mailbox": "work"}}' \
   | appstrate api POST '/api/agents/@acme/email-sorter/run' -d @-
 ```
 
@@ -118,6 +126,14 @@ Full table and exit codes: [`apps/cli/README.md#appstrate-api`](./README.md#apps
 
 ```sh
 curl -fsSL https://get.appstrate.dev | bash    # drops CLI on PATH + runs install
+```
+
+**Send files to an agent (its `message.attachments` is `true`):**
+
+```sh
+# Uploads each file, launches the run with their addresses and follows it to its
+# end. Without --message, the files are the message. --local refuses --attach.
+appstrate run @acme/email-sorter --message "Sort these" --attach ./may.pdf --attach ./june.pdf
 ```
 
 **Trigger an inline run (ephemeral agent, no persistent package):**

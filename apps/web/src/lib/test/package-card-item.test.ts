@@ -18,7 +18,7 @@ const agent = (integrations: AgentListIntegration[]): AgentListItem => ({
   home_space_id: "spc_a",
   icon: null,
   color: null,
-  message_field: null,
+  message: null,
   keywords: [],
   dependencies: { integrations: {} },
   integrations,
@@ -40,9 +40,11 @@ describe("agentCardItem", () => {
     expect(item.integrations?.map((i) => i.id)).toEqual(["@appstrate/gmail"]);
   });
 
-  it("carries the message field, which decides its badge", () => {
-    const item = agentCardItem({ ...agent([]), message_field: "request" });
-    expect(item).toMatchObject({ messageField: "request" });
+  it("is made to be talked to when it takes a message, required or not", () => {
+    const talks = (facts: Partial<AgentListItem>) =>
+      agentCardItem({ ...agent([]), ...facts }).conversation;
+    expect(talks({})).toBe(false);
+    expect(talks({ message: { required: false, attachments: false } })).toBe(true);
   });
 
   it("carries the required integrations not active in the space, which refuse the launch", () => {

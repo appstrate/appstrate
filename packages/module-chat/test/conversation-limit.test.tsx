@@ -8,7 +8,6 @@
 
 import { describe, expect, it } from "bun:test";
 import { useState, type ReactElement, type ReactNode } from "react";
-import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@appstrate/ui/components/tooltip";
@@ -28,6 +27,7 @@ import {
   ChatTransportProvider,
   type AttachTarget,
 } from "../src/ui/runtime-context.ts";
+import { createMessageQueue } from "../src/ui/message-queue.ts";
 import {
   assistantOnly,
   sessionQueryKey,
@@ -36,16 +36,21 @@ import {
   type SessionsCache,
   type SessionSummary,
 } from "../src/ui/sessions.ts";
+import { ThreadDraftProvider } from "../src/ui/thread-draft-provider.tsx";
 import { useSessions, useSessionDetail } from "../src/ui/use-sessions.ts";
 import { transportOf, transportOver } from "./fake-request.ts";
 import { DEFAULT_STORED_SKILLS } from "../src/ui/chat-skills.ts";
 import { conversationScope, sessionRow, testHost } from "./test-host.ts";
+import { ThreadRuntime } from "./thread-fixture.tsx";
 
-/** The assistant-ui runtime the attach button reads. */
-function Runtime({ children }: { children: ReactNode }) {
-  const runtime = useLocalRuntime({ run: async () => ({ content: [] }) });
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
-}
+/** The thread whose message the composer's tools are for. */
+const InThread = ({ children }: { children: ReactNode }) => (
+  <ThreadRuntime messages={[]}>
+    <ThreadDraftProvider draftKey="new" queue={createMessageQueue()}>
+      {children}
+    </ThreadDraftProvider>
+  </ThreadRuntime>
+);
 
 describe("what the first message carries", () => {
   it("is the origin space, and the limit only when it is on", () => {
@@ -409,11 +414,11 @@ describe("the composer's limit chip", () => {
       <QueryClientProvider client={new QueryClient()}>
         <ChatHostProvider value={host}>
           <ConversationScopeProvider value={scope}>
-            <Runtime>
+            <InThread>
               <TooltipProvider>
                 <ComposerTools />
               </TooltipProvider>
-            </Runtime>
+            </InThread>
           </ConversationScopeProvider>
         </ChatHostProvider>
       </QueryClientProvider>,
@@ -488,7 +493,7 @@ describe("the tools panel's limit rows", () => {
       <QueryClientProvider client={new QueryClient()}>
         <ChatHostProvider value={host}>
           <ConversationScopeProvider value={scope}>
-            <Runtime>{body}</Runtime>
+            <InThread>{body}</InThread>
           </ConversationScopeProvider>
         </ChatHostProvider>
       </QueryClientProvider>,
@@ -586,11 +591,11 @@ describe("the composer's attach button", () => {
     return renderToStaticMarkup(
       <ChatHostProvider value={host}>
         <ChatTransportProvider value={transport}>
-          <Runtime>
+          <InThread>
             <TooltipProvider>
               <ComposerTools />
             </TooltipProvider>
-          </Runtime>
+          </InThread>
         </ChatTransportProvider>
       </ChatHostProvider>,
     );
@@ -599,19 +604,22 @@ describe("the composer's attach button", () => {
   it("opens the picker directly in a multi-space view, with no space question", () => {
     const out = render({ spaceId: "spc_me" });
     expect(out).toMatch(/<button[^>]*aria-label="composer.attach"/);
-    expect(out).not.toMatch(/<button[^>]*disabled=""[^>]*aria-label="composer.attach"/);
+    expect(out).not.toMatch(/<button[^>]*aria-label="composer.attach"[^>]*disabled=""/);
     expect(out).not.toContain("composer.attach.choose");
   });
 
   it("is disabled with its reason until the personal space is known", () => {
     const out = render({ unavailable: "loading" });
-    expect(out).toMatch(/<button[^>]*disabled=""[^>]*aria-label="composer.attach"/);
+    expect(out).toMatch(/<button[^>]*aria-label="composer.attach"[^>]*disabled=""/);
     expect(out).toContain("composer.attachUnavailable");
   });
 
-  it("says a role preview has no personal space, rather than loading", () => {
-    const out = render({ unavailable: "preview" });
-    expect(out).toContain("composer.attachPreview");
+  it.each([
+    ["a role preview has no personal space", "preview", "composer.attachPreview"],
+    ["the spaces could not be read", "error", "composer.attachError"],
+  ] as const)("says %s, rather than loading", (_what, unavailable, reason) => {
+    const out = render({ unavailable });
+    expect(out).toContain(reason);
     expect(out).not.toContain("composer.attachUnavailable");
   });
 });

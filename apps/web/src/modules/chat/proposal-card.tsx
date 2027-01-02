@@ -380,7 +380,7 @@ function ScheduleDetail({
           label={t("proposal.frequency")}
           lines={replaced(before ? frequency(before) : undefined, frequency(after))}
         />
-        <Field label={t("proposal.request")} lines={replaced(before?.request, after.request)} />
+        <Field label={t("composer.message")} lines={replaced(before?.request, after.request)} />
         {/* Said when it changes, or when the schedule would be created off. */}
         {(before ? before.enabled !== after.enabled : !after.enabled) && (
           <Field

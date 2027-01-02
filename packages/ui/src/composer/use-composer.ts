@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** What a message being written may do: what its files wait for, what it lacks, when it leaves. */
+
+import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { openPicker } from "../files/picker.ts";
+import type { StoredFile } from "../files/uploads.ts";
+import type { Words } from "../words.ts";
+import { isWritten, type Draft, type Drafts, type PlaceId } from "./drafts.ts";
+import { judgeFiles, placeFor, type FileMark, type FilePlace, type JudgedFile } from "./files.ts";
+
+export interface ComposerGiven extends Words {
+  drafts: Drafts;
+  draftKey: string;
+  /** Whom it is for, an opaque id: the files of its fields never fill another's. */
+  recipient: string;
+  /** What it would follow now, an opaque id; `null` before anything, absent where nothing is followed. */
+  after?: string | null;
+  /**
+   * The message when it takes attachments, and each file field; none: it takes no file. Absent while
+   * that is not read: nothing leaves, and no file is refused.
+   */
+  places?: readonly FilePlace[];
+  /** Where its files go up, or why nowhere. */
+  space: { id: string; name: string } | { unavailable: string };
+  /** What is enough to leave: a word or any file, a word or an attachment, or nothing. */
+  needs?: "something" | "message" | "nothing";
+  /** Why, in a sentence, said in place of its name among what is missing. */
+  needed?: string;
+  /** Why nothing leaves now, unsaid when `true`: what is written stays, and can be emptied. */
+  blocked?: ReactNode;
+  parameters?: {
+    missing: readonly string[];
+    /** One was set: a message is prepared, though nothing is written. */
+    changed?: boolean;
+    /** Validates them, and shows the one at fault. */
+    check: () => boolean;
+  };
+  sending?: boolean;
+  /** `fields`: the addresses each file field holds. The values of the parameters are the surface's. */
+  send: (
+    message: { text: string; files: StoredFile[] },
+    fields: Readonly<Record<string, string[]>>,
+  ) => void;
+}
+
+export interface Composer extends Pick<ComposerGiven, "space" | "t" | "locale"> {
+  places: readonly FilePlace[];
+  text: string;
+  write: (text: string) => void;
+  /** The text now, which an editor may have written since the last render. */
+  read: () => string;
+  files: readonly JudgedFile[];
+  /** Puts files in a place, or where they go by themselves; `null` while it takes none. */
+  attach: ((files: readonly File[], place?: PlaceId) => void) | null;
+  /** Opens the file picker; `null` while it takes none, or has no space to upload in. */
+  pick: ((place?: PlaceId) => void) | null;
+  place: (fileId: string, place: PlaceId) => void;
+  /** The menu of places, which opens by itself on files that could go to several. */
+  menuOpen: boolean;
+  setMenuOpen: (open: boolean) => void;
+  remove: (fileId: string) => void;
+  /** Uploads in this space the files that are not there. */
+  addHere: () => void;
+  submit: () => void;
+  sendable: boolean;
+  /** A request is in flight: what is written stands as it is. */
+  sending: boolean;
+  /** Written after something else than what it would follow. */
+  moved: boolean;
+  /** What keeps it, in one sentence. */
+  says: ReactNode;
+}
+
+/** These end by themselves, or by a gesture on the file. Any other mark refuses it. */
+const WAITS = new Set<FileMark["kind"]>(["unplaced", "elsewhere", "failed", "uploading", "unread"]);
+
+const spaceOf = ({ space }: Pick<ComposerGiven, "space">) => ("id" in space ? space.id : undefined);
+
+function weigh(given: ComposerGiven, draft: Draft) {
+  const { recipient, places, needs = "something", needed, parameters, blocked, sending, t } = given;
+  const files = judgeFiles(draft.files, places, { recipient, spaceId: spaceOf(given) });
+  const marks = files.flatMap(({ mark }) => mark ?? []);
+  const writes =
+    needs === "nothing" ||
+    draft.text.trim() !== "" ||
+    files.some(({ to }) => needs === "something" || to === null);
+  const prepared = files.length > 0 || parameters?.changed;
+  const missing = [
+    // Not named while nothing is prepared.
+    ...(!writes && !needed && prepared ? [t("composer.message")] : []),
+    ...(parameters?.missing ?? []),
+    ...(places ?? []).flatMap((place) => {
+      if (place.id === null) return [];
+      const { label, required, limits } = place;
+      const held = files.filter(({ to }) => to === place.id).length;
+      if (held === 0 ? !required : held >= (limits.minFiles ?? 1)) return [];
+      return limits.minFiles
+        ? t("composer.atLeast", { field: label, count: limits.minFiles })
+        : label;
+    }),
+  ];
+  const lacks = [
+    !writes && needed,
+    missing.length > 0 && t("composer.missing", { fields: missing.join(", ") }),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const sendable =
+    places !== undefined && !sending && !blocked && writes && !lacks && marks.length === 0;
+  return { files, marks, lacks, sendable };
+}
+
+function askedOf(
+  marks: readonly FileMark[],
+  lacks: string,
+  { space, t }: ComposerGiven,
+): string | undefined {
+  const count = (kind: FileMark["kind"]) => marks.filter((mark) => mark.kind === kind).length;
+  const refused = marks.filter(({ kind }) => !WAITS.has(kind)).length;
+  if (refused > 0) return t("composer.files.remove", { count: refused });
+  const unplaced = count("unplaced");
+  if (unplaced > 0) return t("composer.files.place", { count: unplaced });
+  const elsewhere = count("elsewhere");
+  if (elsewhere > 0)
+    return "id" in space
+      ? t("composer.files.add", { count: elsewhere, space: space.name })
+      : space.unavailable;
+  const failed = count("failed");
+  if (failed > 0) return t("composer.files.retry", { count: failed });
+  if (lacks) return lacks;
+  // Last: it ends by itself.
+  const uploading = count("uploading");
+  return uploading > 0 ? t("composer.files.wait", { count: uploading }) : undefined;
+}
+
+export function useComposer(given: ComposerGiven): Composer {
+  const { drafts, draftKey, recipient, after = null, places = [], space, t, locale } = given;
+  const spaceId = spaceOf(given);
+  const now = () => drafts.get(draftKey);
+  const draft = useSyncExternalStore(drafts.subscribe, now, now);
+  const { files, marks, lacks, sendable } = weigh(given, draft);
+
+  /** Sends what is written now, unless something keeps it. */
+  const submit = () => {
+    const { text } = now();
+    const ready = weigh(given, now());
+    if (!ready.sendable || !(given.parameters?.check() ?? true)) return;
+    const sent = ready.files.filter((file) => file.mark === null);
+    const fields: Record<string, string[]> = {};
+    for (const { to, uri } of sent) if (typeof to === "string") (fields[to] ??= []).push(uri);
+    const attached = sent.filter(({ to }) => to === null);
+    given.send(
+      {
+        text,
+        files: attached.map(({ uri, source: { name, type, size } }) => ({ uri, name, type, size })),
+      },
+      fields,
+    );
+  };
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  /** Uploads here those of `ids` that something takes, all by default. */
+  const bring = (ids?: readonly string[]) => {
+    if (spaceId === undefined) return;
+    // One too many goes up all the same: another may leave.
+    const taken = weigh(given, now()).files.filter(
+      ({ mark }) => !mark || mark.kind === "count" || WAITS.has(mark.kind),
+    );
+    drafts.addTo(
+      draftKey,
+      spaceId,
+      taken.map(({ id }) => id).filter((id) => ids?.includes(id) ?? true),
+    );
+  };
+  const own = places.find(({ id }) => id === null) ?? (places.length === 1 ? places[0] : undefined);
+  const takesFiles = places.length > 0 && !given.sending;
+  const attach = (chosen: readonly File[], id = own?.id) => {
+    const place = id === undefined ? undefined : placeFor(recipient, id);
+    const added = chosen.map((file) => drafts.add(draftKey, file, { place, after }));
+    const asked = weigh(given, now()).marks.some(({ kind }) => kind === "unplaced");
+    bring(added);
+    if (place === undefined && asked) setMenuOpen(true);
+  };
+
+  return {
+    places,
+    space,
+    t,
+    locale,
+    text: draft.text,
+    write: (text) => drafts.write(draftKey, text, after),
+    read: () => now().text,
+    files,
+    attach: takesFiles ? attach : null,
+    pick:
+      takesFiles && spaceId !== undefined
+        ? (id) => {
+            const place = places.find((each) => each.id === id) ?? own;
+            openPicker(place?.limits ?? { multiple: true }, (chosen) => attach(chosen, place?.id));
+          }
+        : null,
+    place: (fileId, id) => drafts.place(draftKey, fileId, placeFor(recipient, id)),
+    menuOpen,
+    setMenuOpen,
+    remove: (fileId) => drafts.remove(draftKey, fileId),
+    addHere: () => bring(),
+    submit,
+    sendable,
+    sending: !!given.sending,
+    moved: given.after !== undefined && isWritten(draft) && draft.after !== given.after,
+    says: (given.blocked !== true && given.blocked) || askedOf(marks, lacks, given) || null,
+  };
+}

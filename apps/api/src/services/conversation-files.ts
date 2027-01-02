@@ -53,7 +53,7 @@ interface GivenBackFiles {
 
 /**
  * Copies into the storage of run `runId` the files of the conversation it continues. `own` are the
- * files its own input names: they keep their places, and count first under the caps of a run. A
+ * files its own request names: they keep their places, and count first under the caps of a run. A
  * file that cannot be given is left out and named; none fails the launch.
  */
 export async function giveBackFiles(
@@ -221,7 +221,7 @@ function publishedFiles(steps: readonly NamedFile[], rows: readonly NamedFile[])
 }
 
 /**
- * What a turn was given as input, in the places its launch gave them (`resolveRunInput`): its
+ * What a turn was given as input, in the places its launch gave them (`request-files.ts`): its
  * uploads, the files sent inline, then those it named by id. An `appfile://` value no row or link
  * of the turn answers for is a file deleted since when the turn's message names one more file than
  * is left, and otherwise a text that names a file it was never given.

@@ -43,14 +43,9 @@ async function mount(
   const transport = transportOver(request);
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const result = {} as { current: ConversationModel };
-  let props = { id: "chs_1", stored: initial };
+  let props = { id: "chs_1", stored: initial, models: MODELS };
   function Probe() {
-    result.current = useConversationModel({
-      transport,
-      ...props,
-      assistant: null,
-      models: MODELS,
-    });
+    result.current = useConversationModel({ transport, ...props, assistant: null });
     return null;
   }
   root = createRoot(container());
@@ -130,7 +125,7 @@ describe("a conversation not created yet", () => {
     const page = await mount(undefined);
     await page.pick("mine");
     expect(page.shown()).toBe("mine");
-    expect(page.turn()).toEqual({ model_id: "mine" });
+    expect(page.turn()).toEqual(row("mine"));
     expect(page.patches()).toEqual([]);
   });
 
@@ -138,8 +133,40 @@ describe("a conversation not created yet", () => {
     const page = await mount(undefined);
     await page.pick("mine");
     await page.render({ stored: row("mine") });
-    expect(page.turn(true)).toEqual({ model_id: "mine" });
+    expect(page.turn(true)).toEqual(row("mine"));
     expect(page.turn()).toEqual({});
+  });
+
+  it("keeps the pick when that message was refused for now, its row made without it", async () => {
+    const page = await mount(undefined);
+    await page.pick("mine");
+    await page.render({ stored: row() });
+    expect(page.shown()).toBe("mine");
+    expect(page.turn(true)).toEqual(row("mine"));
+  });
+
+  describe("whose first message was refused, the model it named served no more", () => {
+    const refused = async () => {
+      const page = await mount(undefined);
+      await page.pick("mine");
+      await act(async () => page.current().setGeneration({ temperature: 0.2 }));
+      await page.render({ stored: row(), models: MODELS.filter(({ id }) => id !== "mine") });
+      return page;
+    };
+
+    it("names the model shown, without the settings of the other", async () => {
+      const page = await refused();
+      expect(page.shown()).toBe("org");
+      expect(page.turn(true)).toEqual({ model_id: "org" });
+    });
+
+    it("says what was chosen since: another model, or settings for the one shown", async () => {
+      const page = await refused();
+      for (const since of [row("other"), { ...row(), generation: { temperature: 0.7 } }]) {
+        await page.render({ stored: since });
+        expect(page.turn(true)).toEqual(since);
+      }
+    });
   });
 
   it("gives its pick to no other conversation", async () => {
@@ -147,7 +174,7 @@ describe("a conversation not created yet", () => {
     await page.pick("mine");
     await page.render({ id: "chs_2" });
     expect(page.shown()).toBe("org");
-    expect(page.turn()).toEqual({});
+    expect(page.turn()).toEqual(row());
   });
 
   it("writes a pick made while its first message is on its way once the server holds it", async () => {
@@ -170,6 +197,6 @@ describe("a conversation not created yet", () => {
     await settle();
     await page.render({ stored: undefined });
     expect(page.shown()).toBe("mine");
-    expect(page.turn()).toEqual({ model_id: "mine" });
+    expect(page.turn()).toEqual(row("mine"));
   });
 });

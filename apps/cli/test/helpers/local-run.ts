@@ -58,6 +58,33 @@ export function agentBundle(
   return writeBundleToBuffer(bundle);
 }
 
+/** What an instance at `origin` answers the registration of a local run. */
+export function registeredRun(origin: string) {
+  const run = `${origin}/api/runs/run_1`;
+  return {
+    id: "run_1",
+    url: `${run}/events`,
+    finalize_url: `${run}/events/finalize`,
+    mcp_url: `${run}/mcp`,
+    heartbeat_url: `${run}/events/heartbeat`,
+    secret: "run-secret",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    warnings: [],
+  };
+}
+
+/**
+ * A run that brings its own key, its model served at `origin`: Gemini, whose SDK reads its address
+ * in the env. It is asked at `:streamGenerateContent`.
+ */
+export const geminiAt = (origin: string) => ({
+  args: [
+    ...["--model-source", "env", "--llm-api-key", "test-key"],
+    ...["--model-api", "google-generative-ai", "--model", "gemini-test"],
+  ],
+  env: { GOOGLE_GEMINI_BASE_URL: origin },
+});
+
 /** Runs `bundle` to its end with an API key of the instance at `instance`. */
 export async function runLocalBundle(
   bundle: Uint8Array,

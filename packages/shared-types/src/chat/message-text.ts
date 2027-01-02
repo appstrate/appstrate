@@ -21,7 +21,10 @@ export function submittedText(parts: readonly Part[], options?: { omitAgent?: bo
 }
 
 /** The typed text of a user entry, directives as `/label`, every space and line break kept. */
-function userEntryText(parts: UserEntry["parts"], options?: { omitAgent?: boolean }): string {
+export function userEntryText(
+  parts: UserEntry["parts"],
+  options?: { omitAgent?: boolean },
+): string {
   return readableDirectives(
     parts.map((part) => (part.type === "text" ? part.content : "")).join(""),
     options,

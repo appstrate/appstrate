@@ -56,13 +56,14 @@ appstrate api GET /api/agents
 
 A **platform run** executes on the instance, in its sandbox, as if you had clicked Run in the dashboard. It is the default for a package id, and `--remote` selects it explicitly.
 
-A **remote run** (`runOrigin: "remote"`) executes on your own host, in the `appstrate` process, with your shell, filesystem and environment. You get one with `--local` or with a bundle path. When the CLI has credentials for an instance, it registers the run with its input and streams signed events back. The run then shows in the dashboard with a **Remote** badge.
+A **remote run** (`runOrigin: "remote"`) executes on your own host, in the `appstrate` process, with your shell, filesystem and environment. You get one with `--local` or with a bundle path. When the CLI has credentials for an instance, it registers the run with its input and its message (Preview), and streams signed events back. The run then shows in the dashboard with a **Remote** badge.
 
 |                      | Platform run                                                                                                                 | Remote run                                                                                        |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Command              | `appstrate run @scope/agent`                                                                                                 | `appstrate run @scope/agent --local`, or `appstrate run ./bundle.afps-bundle`                     |
 | Where the agent runs | The instance's sandbox                                                                                                       | Your host                                                                                         |
 | Model                | The instance's. Only `--model <preset id>` is accepted                                                                       | Your own provider key (`env`), or the instance's models through the LLM proxy (`preset`)          |
+| Message (Preview)    | `--message <text>`, and `--attach <path>` for each file, for an agent that [takes them](/features/agents#message)            | `--message <text>` only: a file the instance stores cannot reach your host                        |
 | Integrations         | The platform's connections                                                                                                   | `--integrations remote` (default, through the credential proxy), `local` (a creds file) or `none` |
 | Outbound traffic     | The instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), when one is set                        | Your host's network                                                                               |
 | Reporting            | Native. `--report`, `--report-fallback` and `--sink-ttl` are refused                                                         | `--report auto` by default: on when the run has credentials for an instance                       |
@@ -112,7 +113,7 @@ On an instance with `SANDBOX_EGRESS=closed`, the instance refuses to register a 
 - `--integrations remote|local|none`: through the credential proxy (the default), from a `--creds-file`, or none. With `none`, the run starts even without an integration the agent [requires](#an-integration-the-agent-requires).
 - `--report auto|true|false`: whether the run is registered on the instance. Without registration, integration calls are made outside a run, which a space with direct connection access turned off refuses (`403 credential_proxy_closed`).
 - `--sink-ttl <seconds>`: how long the run may keep reporting, for a run that outlives the default (see [Run liveness](/features/run-liveness)).
-- `--run-id <id>`: a platform run sends it as its [`Idempotency-Key`](/api/idempotency), so repeating the command replays the first launch instead of starting a second run.
+- `--run-id <id>`: a platform run sends it as its [`Idempotency-Key`](/api/idempotency), so repeating the command replays the first launch instead of starting a second run. With `--attach` the files are uploaded again, which is another request: the repeated command is refused with `422 idempotency_conflict` (Preview).
 
 `appstrate run --help` lists every flag, and the [CLI README](https://github.com/appstrate/appstrate/blob/main/apps/cli/README.md#appstrate-run) covers the rest of the command.
 

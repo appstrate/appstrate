@@ -1105,6 +1105,7 @@ describe("files service + routes", () => {
           ...scope,
           actor: userActor,
           payerUserId: null,
+          input: {},
           pendingFiles: [
             { uploadId: goodUpload, fileId: `file_${crypto.randomUUID()}` },
             { uploadId: "upl_does_not_exist", fileId: `file_${crypto.randomUUID()}` },

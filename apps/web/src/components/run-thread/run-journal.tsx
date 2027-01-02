@@ -2,6 +2,7 @@
 
 import { unreadAbove } from "../../lib/conversation-thread";
 import { isInFlight } from "../../lib/run-timeline";
+import { ConversationDropArea } from "./drop-area";
 import { ShownRun } from "./exchange-scope";
 import { MessageBox } from "./message-box";
 import { RunningSubRuns } from "./running-sub-runs";
@@ -23,7 +24,7 @@ export function RunJournal({
   const own = selected ?? last.id;
   const shown = new Set([own, last.id]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <ConversationDropArea className="flex min-h-0 flex-1 flex-col">
       {[...shown].map((id) => (
         <ShownRun
           key={id}
@@ -40,6 +41,6 @@ export function RunJournal({
         )}
         <MessageBox thread={thread} agentName={agentName} />
       </div>
-    </div>
+    </ConversationDropArea>
   );
 }

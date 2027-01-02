@@ -55,10 +55,6 @@ export function AgentSchedulesTab({ packageId }: { packageId: string }) {
   const columns = useScheduleColumns({ showAgentName: false, spanning });
   const create = useScheduleCreation(packageId, detail);
 
-  if (detail && schemaHasFileFields(detail.input?.schema)) {
-    return <EmptyState message={t("schedule.fileInputBlocked")} icon={Ban} compact />;
-  }
-
   const filteredSchedules = (schedules ?? []).filter((schedule) => {
     const state = schedule.enabled ? "active" : "disabled";
     const matchesState = states.length === 0 || states.includes(state);
@@ -101,6 +97,8 @@ export function AgentSchedulesTab({ packageId }: { packageId: string }) {
         empty={
           hasSchedules ? (
             <NoMatchState message={t("detail.schedulesTable.noMatch")} onReset={list.reset} />
+          ) : schemaHasFileFields(detail?.input.schema) ? (
+            <EmptyState message={t("schedule.fileInputBlocked")} icon={Ban} compact />
           ) : (
             <EmptyState message={t("detail.emptySchedule")} icon={CalendarClock} compact>
               <EmptyStateAction

@@ -574,13 +574,13 @@ export const responses = {
    * The 404 shared by both schedule writes.
    *
    * It is NOT one cause on both: `POST` resolves the manifest the schedule will
-   * FIRE and 404s a never-published agent (`assertScheduleTargetValid`), while
+   * FIRE and 404s a never-published agent (`resolveAgentRunVersion`), while
    * `PATCH` loads the schedule row FIRST (`loadScheduleOr404`) — so an unknown
    * schedule id is the DOMINANT 404 there, and the publish cause only reaches
-   * `PATCH` when the patch carries `input` or `version_override`. The description
-   * therefore names every cause and says which operation each belongs to; the
-   * component is shared so the two operations cannot drift, not because they
-   * refuse for identical reasons.
+   * `PATCH` when the patch is judged against that manifest (its own 404 lists
+   * when). The description therefore names every cause and says which operation
+   * each belongs to; the component is shared so the two operations cannot drift,
+   * not because they refuse for identical reasons.
    *
    * It was written out inline on `POST` only, so `PATCH` declared the generic
    * `NotFound` while returning this — and the test that was supposed to catch

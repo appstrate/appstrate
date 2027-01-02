@@ -18,10 +18,8 @@ import { launchChildRun } from "./run-tree-launch.ts";
 import { sharedSandboxRefusal, type SharedSandbox } from "./run-loop/shared-sandbox.ts";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { LaunchOrigin } from "../lib/internal-dispatch.ts";
-import type { QuestionOutcome } from "@appstrate/core/question";
-import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import type { ModelPayer } from "@appstrate/core/model-payer";
-import type { LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
+import type { RunLauncher } from "@appstrate/afps-runtime/bundle";
 import { logger } from "../lib/logger.ts";
 import {
   buildRunContext,
@@ -39,7 +37,7 @@ import { createRun, recordRunUnavailableTools } from "./state/runs.ts";
 import { warningStep } from "./state/transcript.ts";
 import { assistantOwner } from "./assistant/lock.ts";
 import { synthesiseFinalize } from "./run-event-ingestion.ts";
-import { materializeRunUploads, type PendingUploadMaterialization } from "./files.ts";
+import { materializeRunUploads } from "./files.ts";
 import { requireBoundModel, resolveModelCascade } from "./org-models.ts";
 import { loadCredentialBinding } from "./model-providers/credentials.ts";
 import { executeAgentInBackground } from "./run-launcher/execute-background.ts";
@@ -74,8 +72,8 @@ import type { LoadedPackage } from "../types/index.ts";
 import type { Actor } from "../lib/actor.ts";
 import type { ConnectOfferPolicy } from "../lib/connect-offer-policy.ts";
 import type { LaunchSpacesLookup } from "../lib/launch-spaces.ts";
-import type { AppstrateRunPlan, FileReference } from "./run-launcher/types.ts";
-import type { RunContinuation } from "./run-continuation.ts";
+import type { AppstrateRunPlan } from "./run-launcher/types.ts";
+import type { ResolvedRequest } from "./request-resolution.ts";
 import {
   APPSTRATE_TOOLS_NOT_GIVEN,
   launchPlatformCeiling,
@@ -96,7 +94,9 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-export interface RunPipelineParams {
+/** A schedule has of a resolved request its message and its input alone. */
+export interface RunPipelineParams extends Partial<ResolvedRequest> {
+  input: ResolvedRequest["input"];
   runId: string;
   agent: LoadedPackage;
   orgId: string;
@@ -106,28 +106,6 @@ export interface RunPipelineParams {
    * schedule, an API key, a delegate): the door's `requestPayerUserId(c)`.
    */
   payerUserId: string | null;
-  input?: Record<string, unknown> | null;
-  /** See `ParsedInput.authoredFields`. */
-  authoredFields?: string[] | null;
-  files?: FileReference[];
-  /**
-   * Staged uploads to materialize into durable `files` rows once the run
-   * row exists (D1). The persisted `input` already references the pre-minted
-   * `appfile://` ids; the row insert is deferred here because `files.run_id`
-   * is a hard FK. Unset for scheduler runs.
-   */
-  pendingFiles?: PendingUploadMaterialization[];
-  /**
-   * The `appfile://` ids this run consumes as input — written as `file_links`
-   * rows after `createRun` (the run is the FK'd consumer). Chaining-protection
-   * ledger: a consumed doc survives its producer container's deletion via detach.
-   * Unset for scheduler runs (no user input refs).
-   */
-  consumedFileIds?: string[];
-  /** The files of earlier turns among `files`: linked like the inputs, which they are not. */
-  givenBackFileIds?: string[];
-  /** The files of earlier turns the run goes without: its message names them. */
-  leftOutFiles?: readonly LeftOutFile[];
   /** The models asked for, in order: a per-run override, then the settings in force's (`modelIds`). */
   modelIds?: readonly string[];
   /** Persisted agent defaults resolved by preflight. */
@@ -161,18 +139,12 @@ export interface RunPipelineParams {
   runTree?: RunTreeLaunch;
   /** For an inline run a request of a loop launches: what its scope is judged against. */
   launcherScope?: ParentScope | null;
-  /** The conversation the run joins (`previous_response_id`), as `resolveRunContinuation` judged it. */
-  continuation?: RunContinuation | undefined;
   /** Who the run's result goes to, for a door its row does not tell (`AppstrateRunPlan.launchedBy`). */
   launchedBy?: RunLauncher | undefined;
   /** The calling application's tools, for this run alone: no child run is given them. */
   clientTools?: readonly ClientTool[] | undefined;
   /** How far its loop goes, for a door inside the platform: no public API field sets it. */
   loopLimits?: Pick<AppstrateRunPlan, "maxModelCalls" | "onDeadline"> | undefined;
-  /** What the run's transcript opens on: the application's results of the calls handed over to it. */
-  openingEntries?: readonly TranscriptEntryBody[] | undefined;
-  /** How it answers the question of the run it continues. */
-  answer?: QuestionOutcome | undefined;
   /** For a launch from the dashboard: the agent conversation it may be a message of. */
   conversation?: ConversationMove | undefined;
   /**
@@ -321,7 +293,6 @@ export async function prepareAndExecuteRun(
     orgId,
     actor,
     input,
-    files,
     modelIds,
     overrideVersionLabel,
     scheduleId,
@@ -499,8 +470,8 @@ export async function prepareAndExecuteRun(
         spaceId,
         actor,
         modelCascade,
-        input: input ?? undefined,
-        files,
+        input,
+        files: params.uploadedFiles,
         leftOutFiles: params.leftOutFiles,
         modelIds,
         generationConfig: params.generationConfig,
@@ -617,8 +588,12 @@ export async function prepareAndExecuteRun(
         id: runId,
         packageId: agent.id,
         actor,
-        input: input ?? null,
+        message: params.message,
+        messageAuthored: params.messageAuthored,
+        reportedHistory: params.reportedHistory,
+        input,
         authoredFields: params.authoredFields,
+        contextFiles: params.contextFiles,
         scheduleId,
         versionLabel: versionLabel ?? undefined,
         versionRef,
@@ -643,7 +618,6 @@ export async function prepareAndExecuteRun(
         conversation: params.conversation,
         agentScope: agentDenorm.scope,
         agentName: agentDenorm.name,
-        messageField: agentDenorm.messageField,
         dependencyOverrides: params.dependencyOverrides ?? null,
         runOrigin: "platform",
         connectionOverrides: params.launchOverrides?.ids ?? null,
@@ -663,15 +637,15 @@ export async function prepareAndExecuteRun(
         runSize,
         sandboxEgress: plan.sandboxEgress ?? null,
         payerUserId: plan.llmConfig.payerUserId ?? null,
-        consumedFileIds: params.consumedFileIds,
-        givenBackFileIds: params.givenBackFileIds,
+        consumedFileIds: params.consumedFiles?.map(({ id }) => id),
+        givenBackFileIds: params.givenBackFiles?.map(({ id }) => id),
       },
     ),
   );
   const createMs = Date.now() - createStart;
 
   // Materialize the run's staged uploads into durable `files` rows now the
-  // run row exists (deferred from the input-parser by the `files.run_id`
+  // run row exists (deferred from `request-files.ts` by the `files.run_id`
   // FK). NOT best-effort: the persisted run input references these file
   // ids, so a materialization failure would leave a broken run. The batch is
   // rolled back, the run failed here, and the error rethrown for the caller.
@@ -700,8 +674,8 @@ export async function prepareAndExecuteRun(
         throw err;
       }
     } else {
-      // Invariant: an actor-less run should never carry pending uploads (the
-      // input-parser only stages them for a real actor). Unreachable today, but
+      // Invariant: an actor-less run should never carry pending uploads
+      // (`request-files.ts` only stages them for a real actor). Unreachable today, but
       // silently skipping would strand the persisted `appfile://` references —
       // log loudly if it ever regresses.
       logger.warn("pending files dropped: run has no actor to attribute them to", {
@@ -765,6 +739,8 @@ export async function prepareAndExecuteRun(
       ...params.loopLimits,
       ...(params.launchedBy ? { launchedBy: params.launchedBy } : {}),
       ...(params.clientTools?.length ? { clientTools: params.clientTools } : {}),
+      ...(params.message ? { message: params.message } : {}),
+      ...(params.reportedHistory ? { reportedHistory: params.reportedHistory } : {}),
     },
     integrationsUnbound,
     payerUserId,

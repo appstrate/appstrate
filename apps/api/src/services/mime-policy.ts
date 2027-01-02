@@ -9,7 +9,7 @@
  *
  *  - Staged-upload consume (`services/uploads.ts` → run workspace / durable doc)
  *  - Proxy-upload sink (`routes/uploads.ts` — signed-vs-declared Content-Type)
- *  - Inline `data:` URI input (`services/input-parser.ts`)
+ *  - Inline `data:` URI input (`services/request-files.ts`)
  *  - Agent-output ingestion (`services/files.ts` ← `services/run-files-publish.ts`)
  *  - File preview classification (`services/file-preview.ts`)
  *  - MCP `resources/read` inlining (`modules/mcp/tools.ts`)

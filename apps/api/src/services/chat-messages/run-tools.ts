@@ -27,10 +27,11 @@ import {
   type QuestionReply,
 } from "@appstrate/core/question";
 import {
-  missingRequiredFields,
-  textField,
-  type AgentLaunchInput,
-} from "@appstrate/core/input-resolution";
+  readAgentMessage,
+  type AgentMessageDeclaration,
+  type LaunchMessage,
+} from "@appstrate/core/agent-message";
+import { missingRequiredFields, type AgentLaunchInput } from "@appstrate/core/input-resolution";
 import {
   defaultMcpSpaceId,
   projectActiveInSpaces,
@@ -45,14 +46,12 @@ import type { LaunchOrigin } from "../../lib/internal-dispatch.ts";
 import { continuedManifest } from "../asked-run.ts";
 import type { AppstrateMcpAccess } from "../run-loop/tool-sources/appstrate-client.ts";
 import { withLaunchOrigin } from "../run-launcher/platform-fetch.ts";
-import { fieldValue } from "../responses/request.ts";
 import { RunClosedError } from "../state/transcript.ts";
 import type { AgentReply, AskedOfConversation } from "./agent-answer.ts";
 import { sentText } from "@appstrate/shared-types/chat/message-text";
 import { startRunStepsWithinTurnBudget } from "./run-budget.ts";
 import type { AgentRun, InlineComposition } from "./owed-runs.ts";
 import type { UserEntryBody } from "./user-entry.ts";
-import { placeFiles, type FileNotSent } from "./agent-input.ts";
 import { toPiToolResult, withTurnBudgetNote } from "@appstrate/runner-pi/platform-result";
 import type { PiTurnBudget } from "./tool-result.ts";
 import { recordResultSpaces, type TurnSpaces } from "./turn-spaces.ts";
@@ -81,6 +80,12 @@ interface RunToolSchema {
   required?: string[];
 }
 type TurnSpace = TurnSpaces["spaces"][number];
+
+/** A file of the user's message the agent is not given, as the model reads it. */
+interface FileNotSent {
+  file: string;
+  reason: string;
+}
 
 /** Where a run is launched, and every space the same call could name instead. */
 interface LaunchSpace {
@@ -284,15 +289,20 @@ async function planStart(
   return "refusal" in at ? at : { args, at, answerTo: answerTo as AnswerTo };
 }
 
+interface AgentTakes {
+  message: AgentMessageDeclaration | null;
+  input: AgentLaunchInput;
+}
+
 /**
- * The input the agent of `run` declares on the version the run ran, as the space of the run sets
- * it; a version the caller cannot read is refused as the platform says it.
+ * What the agent of `run` takes on the version the run ran; a version the caller cannot read is
+ * refused as the platform says it.
  */
-async function readAgentInput(
+async function readAgentTakes(
   ctx: RunToolsContext,
   run: AgentRun,
   signal: AbortSignal,
-): Promise<{ input: AgentLaunchInput } | { refusal: Payload }> {
+): Promise<AgentTakes | { refusal: Payload }> {
   const path = `/api/packages/agents/${encodePackageIdPath(run.packageId)}?version=${encodeURIComponent(run.versionRef)}`;
   const { url, headers, fetch } = ctx.access;
   const response = await fetch(new URL(path, url).toString(), {
@@ -304,26 +314,55 @@ async function readAgentInput(
       refusal: { status: response.status, body: await response.json().catch(() => null) },
     };
   }
-  return (await response.json()) as { input: AgentLaunchInput };
+  return (await response.json()) as AgentTakes;
 }
 
+/** What the user attached, for `run`: one this very message launched was given its files then. */
+const filesFor = ({ userParts, turnBudget }: RunToolsContext, { originRunId }: AgentRun) =>
+  originRunId === turnBudget.runId ? [] : userParts.filter((part) => part.type === "file");
+
+type AttachedFiles = ReturnType<typeof filesFor>;
+
+/** Those of `files` that an agent which takes `takes` is given: all, or none and why. */
+function placeFiles(
+  files: AttachedFiles,
+  takes: AgentMessageDeclaration | null,
+): { files: AttachedFiles; filesNotSent: FileNotSent[] } {
+  if (takes?.attachments) return { files, filesNotSent: [] };
+  const reason = takes ? "the agent's message takes a text only" : "the agent takes no message";
+  return {
+    files: [],
+    filesNotSent: files.map(({ name: file, uri }) => ({ file: file ?? uri, reason })),
+  };
+}
+
+const messageOf = (text: string | undefined, files: AttachedFiles): LaunchMessage => ({
+  ...(text !== undefined ? { text } : {}),
+  ...(files.length > 0 ? { files: files.map(({ uri }) => uri) } : {}),
+});
+
 /**
- * The launch of an inline run that goes on from another: composed as that one was, `prompt` being
- * what the message says and its files read beside it. What it took as input the exchange holds. An
- * answer the user reads as it is is a text: no `output` schema then.
+ * The launch of an inline run that goes on from another, composed as that one was. What it took as
+ * input the exchange holds. An answer the user reads as it is is a text: no `output` schema then.
  */
 function inlineLaunch(
-  { inlineRunModel, userParts }: RunToolsContext,
-  { manifest: composed, modelId, generation, connectionOverrides }: InlineComposition,
-  { prompt, answerTo }: { prompt: string; answerTo: AnswerTo },
+  { inlineRunModel }: RunToolsContext,
+  { manifest: composed, prompt, modelId, generation, connectionOverrides }: InlineComposition,
+  {
+    text,
+    attached,
+    answerTo,
+  }: { text: string | undefined; attached: AttachedFiles; answerTo: AnswerTo },
 ): Payload {
   const { output, ...manifest } = continuedManifest(composed);
-  const files = userParts.flatMap((part) => (part.type === "file" ? [part.uri] : []));
+  const takes = readAgentMessage(composed);
+  const { files } = placeFiles(attached, takes);
+  const beside = files.length > 0 ? [] : attached.map(({ uri }) => uri);
   const level = generation?.reasoning_level;
   return {
     manifest: answerTo === "user" || output === undefined ? manifest : { ...manifest, output },
-    prompt,
-    ...(files.length > 0 ? { context_files: files } : {}),
+    ...(takes ? { prompt, message: messageOf(text, files) } : { prompt: text }),
+    ...(beside.length > 0 ? { context_files: beside } : {}),
     ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
     // The model the user chose for inline runs is the launch's to write.
     ...(!inlineRunModel && modelId ? { modelId } : {}),
@@ -331,48 +370,30 @@ function inlineLaunch(
   };
 }
 
-/** Where `text` goes in the agent's input, or the refusal of an agent that takes more or other than a text. */
-function textInput(
-  input: AgentLaunchInput,
-  text: string,
-  withStartRun: Payload,
-): { values: Payload } | { refusal: Payload } {
-  const field = textField(input);
-  if (field === undefined) {
-    return {
-      refusal: {
-        code: "agent_has_no_message_input",
-        error: `This agent names no input field that takes a message: use ${START_RUN} with the arguments in \`start_run\` and the \`input\` the agent declares.`,
-        ...withStartRun,
-      },
-    };
-  }
-  const { open, locked } = missingRequiredFields(input, { [field]: text });
-  if (open.length === 0 && locked.length === 0) {
-    return { values: { [field]: fieldValue(input.schema, field, text) } };
-  }
+/** This tool sends no parameters, and only goes on with a run. */
+function parametersRefusal(input: AgentLaunchInput, withStartRun: Payload): Payload | undefined {
+  const { open, locked } = missingRequiredFields(input, { continuesRun: true });
   const named = (fields: string[]) => fields.map((name) => `\`${name}\``).join(", ");
   if (locked.length > 0) {
     return {
-      refusal: {
-        code: "agent_requires_other_input",
-        error: `This agent requires a value its space locks and leaves empty (${named(locked)}): no launch can give it. Tell the user that it is set in the agent's settings of that space.`,
-      },
+      code: "agent_requires_parameters",
+      error: `This agent requires a value its space locks and leaves empty (${named(locked)}): no launch can give it. Tell the user that it is set in the agent's settings of that space.`,
     };
   }
-  return {
-    refusal: {
-      code: "agent_requires_other_input",
-      error: `This agent requires more than a message (${named(open)}): use ${START_RUN} with the arguments in \`start_run\` and an \`input\` holding them all.`,
+  if (open.length > 0) {
+    return {
+      code: "agent_requires_parameters",
+      error: `This agent requires more than a message (${named(open)}): use ${START_RUN} with the arguments in \`start_run\`, the \`message\`, and an \`input\` holding them all.`,
       ...withStartRun,
-    },
-  };
+    };
+  }
+  return undefined;
 }
 
 /** What an answer to a run is, in the words of the user or of the model; none for a text it cannot be. */
 function replyTo(
   { questions }: AskedOfConversation,
-  ctx: RunToolsContext,
+  attached: AttachedFiles,
   { answer, message }: { answer: QuestionReply | undefined; message: string | undefined },
 ): QuestionReply | undefined {
   if (answer) return answer;
@@ -380,8 +401,8 @@ function replyTo(
     message !== undefined &&
     questions.length === 1 &&
     message.trim().length <= ANSWER_TEXT_MAX_CHARS &&
-    // An answer holds no file: with some, it is a message to an agent that takes one.
-    !ctx.userParts.some((part) => part.type === "file");
+    // Beside files, a text may only announce them: it goes with them, as a message.
+    attached.length === 0;
   return answers ? { answers: [{ text: message.trim() }] } : undefined;
 }
 
@@ -472,8 +493,10 @@ async function planContinue(
 
   const named = saysSomething(call.connection_overrides) ? call.connection_overrides : undefined;
   const picked = named ? { connection_overrides: named } : {};
+  const theirs = sentText(ctx.userParts);
+  const attached = filesFor(ctx, run);
   // Beside a connection, the user's last message may say nothing else.
-  const message = written ?? (named ? undefined : sentText(ctx.userParts));
+  const message = written ?? (named ? undefined : theirs);
   const answer = saysSomething(call.answer) ? readQuestionReply(call.answer) : undefined;
   if (saysSomething(call.answer) && !answer) {
     return {
@@ -494,7 +517,7 @@ async function planContinue(
       },
     };
   }
-  const reply = asked && replyTo(asked, ctx, { answer, message });
+  const reply = asked && replyTo(asked, attached, { answer, message });
   const { scope, name } = parseScopedName(run.packageId)!;
   const continuation = {
     ...(inline
@@ -507,24 +530,39 @@ async function planContinue(
     start_run: { ...continuation, space_id: run.spaceId, answer_to: call.answer_to },
   };
   if (reply) {
+    // A saved agent is read only when there are files to place.
+    const takes =
+      !inline && attached.length > 0
+        ? await readAgentTakes(ctx, run, signal)
+        : { message: readAgentMessage(inline?.manifest) };
+    if ("refusal" in takes) return takes;
+    const { files, filesNotSent } = placeFiles(attached, takes.message);
     return {
-      args: { kind: "answer", previous_response_id: run.id, answer: reply, ...picked },
+      args: {
+        kind: "answer",
+        previous_response_id: run.id,
+        answer: reply,
+        // Without an `answer`, what was written is the reply itself.
+        message: messageOf(answer && written, files),
+        ...picked,
+      },
       at,
       answerTo: call.answer_to,
-      filesNotSent: ctx.userParts.flatMap((part) =>
-        part.type === "file"
-          ? [{ file: part.name ?? part.uri, reason: "an answer to a question holds no file" }]
-          : [],
-      ),
+      filesNotSent,
       ...(inline ? { recompose: withStartRun } : {}),
     };
   }
-  if (message === undefined && asked) return { refusal: answerRequired(asked) };
-  if (message === undefined) {
+  // Files sent alone are a message. A saved agent's version says below whether it takes them.
+  const filesAlone =
+    theirs === undefined &&
+    attached.length > 0 &&
+    (!inline || readAgentMessage(inline.manifest)?.attachments === true);
+  if (message === undefined && !filesAlone) {
+    if (asked) return { refusal: answerRequired(asked) };
     return {
       refusal: {
         code: "missing_argument",
-        error: `${named ? "The user's last message may only name the connection" : "The user wrote no text in the message this turn answers"}: write \`message\`.`,
+        error: `${theirs === undefined ? "The user wrote no text in the message this turn answers" : "The user's last message may only name the connection"}: write \`message\`.`,
         arguments: ["message"],
       },
     };
@@ -536,7 +574,7 @@ async function planContinue(
     const launch = inlineLaunch(
       ctx,
       { ...inline, connectionOverrides },
-      { prompt: message, answerTo: call.answer_to },
+      { text: message, attached, answerTo: call.answer_to },
     );
     return {
       args: { ...continuation, ...launch },
@@ -545,30 +583,37 @@ async function planContinue(
       recompose: withStartRun,
     };
   }
-  const read = await readAgentInput(ctx, run, signal);
-  if ("refusal" in read) return read;
-  const said = textInput(read.input, message, withStartRun);
-  if ("refusal" in said) return asked ? { refusal: answerRequired(asked) } : said;
-  const { values, notSent } = placeFiles(
-    read.input,
-    ctx.userParts.filter((part) => part.type === "file"),
-  );
+  const takes = await readAgentTakes(ctx, run, signal);
+  if ("refusal" in takes) return takes;
+  if (!takes.message) {
+    if (asked) return { refusal: answerRequired(asked) };
+    return {
+      refusal: {
+        code: "agent_takes_no_message",
+        error: `This agent takes no message: use ${START_RUN} with the arguments in \`start_run\` and the \`input\` the agent declares.`,
+        ...withStartRun,
+      },
+    };
+  }
+  // An answer goes on with the parameters of the request it is about.
+  const refusal = asked ? undefined : parametersRefusal(takes.input, withStartRun);
+  if (refusal) return { refusal };
+  const { files, filesNotSent } = placeFiles(attached, takes.message);
   // The user's own message goes whole or not at all.
-  if (written === undefined && notSent.length > 0) {
-    const reasons = notSent.map(({ file, reason }) => `\`${file}\`: ${reason}`).join("; ");
+  if (written === undefined && filesNotSent.length > 0) {
     return {
       refusal: {
         code: "attached_file_not_sent",
-        error: `The agent cannot be given every file of the user's message. ${reasons}. Read what it cannot be given and write in \`message\` what the agent needs from it, or tell the user. An agent with several file fields is given its files by ${START_RUN}, with the arguments in \`start_run\` and an \`input\`.`,
+        error: `The agent's message takes a text only, and the user's comes with files: ${filesNotSent.map(({ file }) => `\`${file}\``).join(", ")}. Read them and write in \`message\` what the agent needs from them, or tell the user. An agent whose \`input\` takes files is given them by ${START_RUN}, with the arguments in \`start_run\`.`,
         ...withStartRun,
       },
     };
   }
   return {
-    args: { ...continuation, input: { ...values, ...said.values }, ...picked },
+    args: { ...continuation, message: messageOf(message, files), ...picked },
     at,
     answerTo: call.answer_to,
-    filesNotSent: notSent,
+    filesNotSent,
   };
 }
 
@@ -794,7 +839,7 @@ export function runToolExtensions(
         name: CONTINUE_RUN_TOOL,
         description:
           "Continue the last run of an agent of this conversation. Without `message`, the user's last message is sent to it word for word. " +
-          "The files attached to that message go with it either way. " +
+          `The files attached to that message go with it either way, and with an \`answer\`, unless you launched that run in this same turn: it has those you gave it, and ${START_RUN} gives it another. ` +
           "When their message answers two agents, call both at once, each with its part: `answer_to` is `user` for both, or `you` if the message also asks you something.",
         parameters: continueRunParameters(schema),
       },

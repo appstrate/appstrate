@@ -2,11 +2,10 @@
 
 import type { AgentDetail } from "@appstrate/shared-types";
 import { isNeverPublishedForReader } from "../hooks/use-agent-readiness";
+import { hasInputFields } from "./agent-input";
 
-export function agentHasInput(agent: AgentDetail): boolean {
-  const properties = agent.input?.schema?.properties;
-  return !!properties && Object.keys(properties).length > 0;
-}
+export const hasLaunchForm = (agent: Pick<AgentDetail, "message" | "input">): boolean =>
+  !!agent.message || hasInputFields(agent.input);
 
 /** A requested run opens the input form only where a click on the button would. */
 export function runInputOpens({
@@ -26,6 +25,6 @@ export function runInputOpens({
     canRun &&
     !!detail &&
     !isNeverPublishedForReader(detail) &&
-    agentHasInput(detail)
+    hasLaunchForm(detail)
   );
 }

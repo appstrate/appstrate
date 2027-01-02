@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Creating a schedule, as a modal: the agent, a name, when it fires and the agent's
- * inputs, with what may decide whether it can be created folded away (who it runs as,
+ * Creating a schedule, as a modal: the agent, a name, when it fires, what the agent is told and
+ * its inputs, with what may decide whether it can be created folded away (who it runs as,
  * the version, the model, the connections). Mounted by whoever offers it, while open.
  */
 
@@ -10,6 +10,7 @@ import { PendingButton } from "@/components/app-ui/pending-button";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import { isBlankMessage } from "@appstrate/core/agent-message";
 import type { ScheduleWireDto } from "@appstrate/shared-types";
 import { Button } from "@appstrate/ui/components/button";
 import { Field, FieldDescription, FieldGroup } from "@appstrate/ui/components/field";
@@ -26,6 +27,7 @@ import { AgentVersionField } from "./package-version-select";
 import { RunOverridesPanel } from "./run-overrides-panel";
 import { ScheduleActorConnectionChoice } from "./schedule-actor-connection-choice";
 import { ScheduleConnectionAnswer } from "./schedule-connection-answer";
+import { ScheduleMessageControl } from "./schedule-message-control";
 import { ErrorState } from "./page-states";
 import { SettingsSkeleton } from "./loading-skeletons";
 import { NoAccessState } from "./route-gate";
@@ -36,7 +38,12 @@ import { useAuth } from "../hooks/use-auth";
 import { useAgents, usePackageDetail } from "../hooks/use-packages";
 import { useAgentConnectionReadiness } from "../hooks/use-integrations";
 import { useCreateSchedule, useScheduleFormDeps } from "../hooks/use-schedules";
-import { changedInputValues, hasInputFields, initialInputValues } from "../lib/agent-input";
+import {
+  changedInputValues,
+  hasInputFields,
+  initialInputValues,
+  withoutEmptied,
+} from "../lib/agent-input";
 import {
   type SubmittedPicks,
   picksAfterActorChange,
@@ -102,6 +109,8 @@ function NewScheduleForm({
   const { data: agents } = agentsQuery;
   const agentsPending = isQueryInFlight(agentsQuery);
   const [picked, setPicked] = useState<string | undefined>(initialAgentId);
+  // Held over the form, which starts again with each agent: the text stays.
+  const [message, setMessage] = useState("");
   const agentId = picked ?? agents?.[0]?.id;
   if (!agentId && agentsQuery.isError) return <ErrorState error={agentsQuery.error} />;
 
@@ -125,7 +134,15 @@ function NewScheduleForm({
         <SettingsSkeleton />
       ) : agentId ? (
         // A new agent, a new form: its inputs and connections are another agent's.
-        <ScheduleFields key={agentId} agentId={agentId} onCreated={onCreated} onCancel={onCancel} />
+        <ScheduleFields
+          key={agentId}
+          agentId={agentId}
+          agentName={agents?.find(({ id }) => id === agentId)?.display_name ?? agentId}
+          message={message}
+          onMessageChange={setMessage}
+          onCreated={onCreated}
+          onCancel={onCancel}
+        />
       ) : (
         agents && <p className="text-muted-foreground text-sm">{t("schedule.noAgent")}</p>
       )}
@@ -133,36 +150,35 @@ function NewScheduleForm({
   );
 }
 
-function ScheduleFields({
-  agentId,
-  onCreated,
-  onCancel,
-}: {
+interface ScheduleFieldsProps {
   agentId: string;
+  agentName: string;
+  message: string;
+  onMessageChange: (next: string) => void;
   onCreated: (schedule: ScheduleWireDto) => void;
   onCancel: () => void;
-}) {
+}
+
+function ScheduleFields(props: ScheduleFieldsProps) {
   // The form seeds its inputs once: it waits for the agent detail, or a field
   // locked since would be seeded and refused (400 `locked_input_field`).
-  const { deps, error, denied } = useScheduleFormDeps(agentId);
+  const { deps, error, denied } = useScheduleFormDeps(props.agentId);
   if (error) return <ErrorState error={error} />;
   if (denied) return <NoAccessState />;
   if (!deps) return <SettingsSkeleton />;
-  return (
-    <ScheduleFieldsReady deps={deps} agentId={agentId} onCreated={onCreated} onCancel={onCancel} />
-  );
+  return <ScheduleFieldsReady deps={deps} {...props} />;
 }
 
 export function ScheduleFieldsReady({
   deps,
   agentId,
+  agentName,
+  message,
+  onMessageChange,
   onCreated,
   onCancel,
-}: {
+}: ScheduleFieldsProps & {
   deps: NonNullable<ReturnType<typeof useScheduleFormDeps>["deps"]>;
-  agentId: string;
-  onCreated: (schedule: ScheduleWireDto) => void;
-  onCancel: () => void;
 }) {
   const { t } = useTranslation(["agents", "common"]);
   const { user } = useAuth();
@@ -191,9 +207,12 @@ export function ScheduleFieldsReady({
   const runsAsViewer = !!user && sameActor(runsAs, { userId: user.id });
   const actorName = useActorName(runsAs);
   const firedVersion = versionOverride ?? VERSION_PUBLISHED;
+  const fired = usePackageDetail("agent", agentId, { version: firedVersion });
   // Its `required` flags tell which integrations may run with "Aucune connexion".
-  const firedIntegrations = usePackageDetail("agent", agentId, { version: firedVersion }).data
-    ?.dependencies.integrations;
+  const firedIntegrations = fired.data?.dependencies.integrations;
+  // An agent never published: as the draft the form is read from declares it.
+  const takes = fired.data ? fired.data.message : deps.message;
+  const written = !isBlankMessage({ text: message });
   const picks = overrides.connection_overrides ?? {};
   // The connections shared in the space, which a schedule run as another member may name.
   const readiness = useAgentConnectionReadiness(runsAsViewer ? undefined : agentId, firedVersion);
@@ -235,6 +254,7 @@ export function ScheduleFieldsReady({
         name,
         cron_expression: cron,
         timezone,
+        message,
         input: changedInputValues(wrapper, wrapper, values),
         versionOverride,
         actor,
@@ -250,6 +270,7 @@ export function ScheduleFieldsReady({
   return (
     <form
       className="flex flex-col gap-5"
+      onBlur={() => setValues((held) => initialInputValues(wrapper, wrapper, withoutEmptied(held)))}
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -270,6 +291,14 @@ export function ScheduleFieldsReady({
         onChange={setCron}
         onTimezoneChange={setTimezone}
       />
+      {(takes || written) && (
+        <ScheduleMessageControl
+          takes={takes}
+          agentName={agentName}
+          text={message}
+          onChange={onMessageChange}
+        />
+      )}
       {hasInputFields(wrapper) && (
         <Field>
           <Label>{t("schedule.inputTitle")}</Label>
@@ -350,7 +379,12 @@ export function ScheduleFieldsReady({
         <Button type="button" variant="outline" onClick={onCancel} disabled={create.isPending}>
           {t("btn.cancel")}
         </Button>
-        <PendingButton type="submit" pending={create.isPending} disabled={!cron}>
+        <PendingButton
+          type="submit"
+          pending={create.isPending}
+          // Until the version is read, whether it takes the text is not known.
+          disabled={!cron || fired.isLoading || (takes ? takes.required && !written : written)}
+        >
           {t("btn.create")}
         </PendingButton>
       </div>

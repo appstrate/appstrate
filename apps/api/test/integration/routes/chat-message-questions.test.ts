@@ -983,7 +983,7 @@ describe("a question of the assistant", () => {
         ...scope,
         packageId,
         userId: ctx.user.id,
-        input: { message: "Fais-le" },
+        message: { text: "Fais-le" },
       });
       script(() => ask(COUNTRY));
       await triggerScheduledRun(schedule.id);

@@ -45,7 +45,7 @@ export function PackageCard({
   actions,
   icon,
   identity,
-  messageField,
+  conversation,
   logo,
   integrations,
   inactiveIntegrations,
@@ -155,7 +155,7 @@ export function PackageCard({
                 aria-label={t("list.badgeBuiltIn")}
               />
             )}
-            <ConversationBadge messageField={messageField} />
+            {conversation && <ConversationBadge />}
           </div>
           {/* Two lines held even when it is shorter: the card's height never follows its text. */}
           <p className="text-muted-foreground mt-0.5 line-clamp-2 h-8 text-xs leading-4">

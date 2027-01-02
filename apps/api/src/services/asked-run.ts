@@ -15,8 +15,6 @@ import {
 import type { ResolvedConnectionMap } from "@appstrate/core/integration";
 import { canComposeInline } from "@appstrate/core/permissions";
 import { QUESTION_ABANDONED } from "@appstrate/core/run-status";
-import { asRecord } from "@appstrate/core/safe-json";
-import { AGENT_INTERACTION_META_KEY } from "@appstrate/core/validation";
 import type { EnrichedRun, RunQuestion } from "@appstrate/shared-types";
 import type { Actor } from "../lib/actor.ts";
 import { runNamed } from "../lib/db-helpers.ts";
@@ -58,15 +56,11 @@ export async function readAskedRun(scope: SpaceScope, runId: string) {
 
 /**
  * The manifest of an inline run that goes on from another: what that one took, the exchange holds.
- * No input, so no message field either.
+ * It takes no input, and a message as that one did.
  */
-export function continuedManifest({
-  input: _taken,
-  _meta,
-  ...manifest
-}: Record<string, unknown>): Record<string, unknown> {
-  const { [AGENT_INTERACTION_META_KEY]: _field, ...meta } = asRecord(_meta);
-  return Object.keys(meta).length > 0 ? { ...manifest, _meta: meta } : manifest;
+export function continuedManifest(composed: Record<string, unknown>): Record<string, unknown> {
+  const { input: _taken, ...manifest } = composed;
+  return manifest;
 }
 
 /** The version a launch that answers `run` names: a system agent ships its definition, it has none. */

@@ -147,7 +147,7 @@ describeRequiresPostgres("an erasure and another event at once", () => {
         id: "run_launched",
         packageId: "@leaver/agent",
         actor: { type: "user", id: leaver.user.id },
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
         launchOrigin: { runId: theirs.erasedRuns[0]!, toolCallId: null },

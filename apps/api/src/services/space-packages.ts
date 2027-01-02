@@ -47,7 +47,8 @@ import {
   type IntegrationManifest,
   type IntegrationSourceKind,
 } from "@appstrate/core/integration";
-import { readAgentMessageField, type PackageType } from "@appstrate/core/validation";
+import { readAgentMessage, type AgentMessageDeclaration } from "@appstrate/core/agent-message";
+import type { PackageType } from "@appstrate/core/validation";
 import type { ResolvedRunConfig } from "@appstrate/shared-types";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { spaceListingOrder } from "./space-lookup.ts";
@@ -883,8 +884,8 @@ async function listActivePackageHints<T extends PackageHint>(
 interface ActiveAgentHint extends PackageHint {
   /** Whether the selector-less launch's definition declares an input schema with at least one property. */
   takes_input: boolean;
-  /** The field of that input that holds what a person says to the agent (`readAgentMessageField`). */
-  message_field: string | null;
+  /** The message that definition takes; null when it takes none. */
+  message: AgentMessageDeclaration | null;
   /** Required integrations not active here, in the selector-less launch's definition. */
   inactive_required_integrations: string[];
 }
@@ -920,7 +921,7 @@ export async function listActiveAgentHints(
     ...item,
     takes_input:
       Object.keys(asRecord(asRecord(asRecord(launched[i]!.input).schema).properties)).length > 0,
-    message_field: readAgentMessageField(launched[i]),
+    message: readAgentMessage(launched[i]),
     inactive_required_integrations: inactive[i]!,
   }));
   return { data, truncated, total };
@@ -1003,8 +1004,8 @@ export async function isPackageActiveHere(
  * an agent placed in the space — the caller (route or CLI) decides whether that is a 404 or a "no
  * inheritance, fall back to flags + defaults" signal.
  *
- * `input` republishes the effective stored input values and the space's locks — layer 2 of
- * `services/input-resolution.ts`. The CLI needs them because `appstrate run
+ * `input` republishes the effective stored input values and the space's locks — the editor layer of
+ * `@appstrate/core/input-resolution`. The CLI needs them because `appstrate run
  * @scope/agent --local` executes the bundle on the caller's machine, where no
  * server-side resolution runs.
  */

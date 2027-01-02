@@ -694,7 +694,7 @@ Request bodies and queries are validated with Zod, values described by a manifes
 | Package manifests    | Zod schema with slug regex, typed enums, required fields                         | `@appstrate/core/validation` (`validateManifest()`) |
 | Agent input settings | AJV against manifest input schema                                                | `schema.ts:validateAgainstSchema()`                 |
 | Run input            | AJV against manifest input schema                                                | `schema.ts:validateInput()`                         |
-| Input files          | Per-file and per-run size limits, content sniffed against the declared MIME type | `uploads.ts`, `input-parser.ts`                     |
+| Input files          | Per-file and per-run size limits, content sniffed against the declared MIME type | `uploads.ts`, `request-files.ts`                    |
 | Agent output         | Schema-typed `output` tool + AJV validation at ingestion                         | `schema.ts:validateOutput()`                        |
 | Package imports      | Size limit, manifest validation, content validation                              | `bundle-import.ts`                                  |
 | Package ids          | Slug regex in Zod and in a database CHECK                                        | `packages_id_format`                                |

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { asRecord } from "@appstrate/core/safe-json";
 import { AGENT_INTERACTION_META_KEY, AGENT_UI_META_KEY } from "@appstrate/core/validation";
 
@@ -12,7 +13,7 @@ function agentMetaPatch(
   manifest: Record<string, unknown>,
   metaKey: string,
   field: string,
-  value: string | null,
+  value: string | Record<string, unknown> | null,
 ): { _meta: Record<string, unknown> | undefined } {
   const meta = { ...asRecord(manifest._meta) };
   const entry = { ...asRecord(meta[metaKey]) };
@@ -41,10 +42,23 @@ export function agentAppearancePatch(
   };
 }
 
-/** Names the input field that holds what a person says to the agent; `null` names none. */
-export function agentMessageFieldPatch(
+/**
+ * Declares the message the agent takes; `null` declares none. An option that is off is left out, and
+ * a member of the declaration this version does not read stays as it is.
+ */
+export function agentMessagePatch(
   manifest: Record<string, unknown>,
-  name: string | null,
+  message: AgentMessageDeclaration | null,
 ): Record<string, unknown> {
-  return agentMetaPatch(manifest, AGENT_INTERACTION_META_KEY, "message_field", name);
+  const declared = asRecord(asRecord(manifest._meta)[AGENT_INTERACTION_META_KEY]).message;
+  return agentMetaPatch(
+    manifest,
+    AGENT_INTERACTION_META_KEY,
+    "message",
+    message && {
+      ...asRecord(declared),
+      required: message.required || undefined,
+      attachments: message.attachments || undefined,
+    },
+  );
 }

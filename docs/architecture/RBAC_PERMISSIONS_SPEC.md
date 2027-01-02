@@ -209,14 +209,24 @@ their own run they are served those and nothing else (`readableInput`, `services
 NULL, hence `input: null`, for every other caller: an API key, an MCP client, the CLI, an application,
 a chat message, a schedule, a parent run.
 
-One rule says which fields are theirs (`resolveRunInput`, `services/input-parser.ts`): those given
-another value than the one the field had without them. A launch form sends every value it shows, so
-the request alone does not tell. That value is the one of the run they replay (`rerun_from`), else
-the default in force: the author's, the space's or the organization's. A field left as the replayed
-run had it keeps that run's record: theirs if they gave it there, nobody's if it is another person's
-run or records none. It is no oracle on a default, which the form shows, nor on a locked field, which
-no launch may send. A replay of one's own run confirms a guess: a field they are not shown, sent with
-the value it had there, reads as not theirs. Continuing that run can tell more (`RUN_TREES.md`).
+One rule says which fields are theirs (`resolveParameters`, `services/request-resolution.ts`): those
+given another value than the one the field had without them. The form of a re-run sends every value once
+one is changed, so the request alone does not tell. That value is the one of the run they replay
+(`rerun_from`), else the default in force: the author's, the space's or the organization's. A field left
+as the replayed run had it keeps that run's record: theirs if they gave it there, nobody's if it is
+another person's run or records none. It is no oracle on a default, which the form shows, nor on a
+locked field, which no launch may send. A replay of one's own run confirms a guess: a field they are not
+shown, sent with the value it had there, reads as not theirs. Continuing that run can tell more
+(`RUN_TREES.md`).
+
+**The message of a run follows its own rule**
+([AGENT_MESSAGE.md](./AGENT_MESSAGE.md#who-reads-what)): without `agents:read`, a person reads only the
+one they wrote themselves, from the dashboard. Of any other, they are told that there is one
+(`message_withheld`), and its files are missing from their gallery and counts too. The history an
+application reported is withheld from them, and told, even beside a message they read. The names of its
+files are given to who launched the run only, an upload's name being its creator's alone (`FILES.md`,
+"Capability matrix"). A schedule serves the message and the input it holds to whoever reads schedules
+(`schedules:read`), without `agents:read`, while a run of it withholds both.
 
 The transcript's `user` message stays withheld: it mixes those words with the rest. Inline inputs stay
 visible, and execution and server-side reruns keep the full stored input. `rerun_from` hands that input
@@ -2038,14 +2048,15 @@ Two messages carry the agent's definition:
 - `system`: the platform's instructions (identity, environment, communication contract, skill and
   integration catalogs, deliverables, output format and schema);
 - `user`, the first one: this run's data (input with its imposed values, files, checkpoint, pinned
-  slots, memory), then `---`, then the agent's `prompt.md`.
+  slots, memory, reported history, message), then `---`, then the agent's `prompt.md`, unless the
+  conversation the run continues holds it.
 
-| Run                                       | `system` and first `user` are served to           |
-| ----------------------------------------- | ------------------------------------------------- |
-| registered agent                          | holders of `agents:read` in the run's space       |
-| inline run                                | every reader of the run (it is their own request) |
-| system agent (`packages.source = system`) | nobody (`runs.input` still follows `agents:read`) |
-| no run row                                | nobody                                            |
+| Run                                       | `system` and first `user` are served to                    |
+| ----------------------------------------- | ---------------------------------------------------------- |
+| registered agent                          | holders of `agents:read` in the run's space                |
+| inline run                                | every reader of the run (it is their own request)          |
+| system agent (`packages.source = system`) | nobody (`runs.input` and `runs.message` still follow §3.3) |
+| no run row                                | nobody                                                     |
 
 A run's tool calls are served cut at 2 KiB. One call named by `tool_call_id` is served whole only to a
 reader given both messages: a call can quote the task. A reader given neither also gets no

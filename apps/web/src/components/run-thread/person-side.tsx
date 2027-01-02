@@ -4,28 +4,23 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import type { QuestionOutcome } from "@appstrate/core/question";
-import { extractFileIds } from "@appstrate/core/file-uri";
-import { asRecord } from "@appstrate/core/safe-json";
-import { FileChip } from "@appstrate/ui/components/file-chip";
 import { GivenAnswer } from "@appstrate/ui/transcript/answer-lines";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
-import { UserBubble, UserTurnFiles } from "@appstrate/ui/transcript/turn";
+import { UserBubble } from "@appstrate/ui/transcript/turn";
 import { UserTurnSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import type { useFiles } from "../../hooks/use-files";
 import { useGivenAnswerFacts } from "../../hooks/use-given-answer";
-import { usePermissions } from "../../hooks/use-permissions";
 import { useRoleRefusal } from "../../hooks/use-role-refusal";
 import { roleRefusalText, RUN_INPUT_READ } from "../../lib/role-refusal";
-import { runInputWithheld } from "../../lib/run-external-tools";
 import { runOpening } from "../../lib/run-said";
 import type { OpenFile } from "../side-panel/file-page";
-import { MessageFiles } from "./message-files";
+import { GivenFiles } from "./message-files";
 import { SentMessage } from "./sent-message";
 
 /**
- * What the person said to launch `run`, its detail: their words (`runOpening`) and their files, or the
- * answer it opens on. Nothing to an agent that names no field for words: the Trace holds its input.
- * A chat message's run has no input: its transcript says it (`sent`), when a person wrote it.
+ * What the person said to launch `run`, its detail (`runOpening`): the answer it opens on, the files
+ * they gave, their words. Nothing of its other parameters, which its Trace holds. A chat message's
+ * run has no input: its transcript says it (`sent`), when a person wrote it.
  */
 export function PersonSide({
   run,
@@ -44,37 +39,13 @@ export function PersonSide({
   onOpenFile: OpenFile | undefined;
 }) {
   const { t } = useTranslation("agents");
-  const canReadAgent = usePermissions().can("agents:read");
-  const { reply, said } = runOpening(run, answer);
+  const { reply, said, fields } = runOpening(run, answer);
   const given = useGivenAnswerFacts(run, !!reply);
-  const field = run.message_field;
-  const withheld =
-    run.message_session_id === null &&
-    !reply &&
-    field !== null &&
-    runInputWithheld(run, canReadAgent) &&
-    !(field in asRecord(run.input));
-  const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, withheld);
-  const inlineFileNames = said?.inlineFileNames ?? [];
+  const refusal = useRoleRefusal(run.spaceId, RUN_INPUT_READ, run.message_withheld);
 
   if (reply && given.loading) return <UserTurnSkeleton width="w-2/5" />;
   return (
     <>
-      {said && (run.file_counts.input > 0 || inlineFileNames.length > 0) && (
-        <UserTurnFiles>
-          <MessageFiles
-            runId={run.id}
-            direction="input"
-            count={run.file_counts.input}
-            order={extractFileIds(run.input)}
-            query={files}
-            onOpen={onOpenFile}
-          />
-          {inlineFileNames.map((name, index) => (
-            <FileChip key={index} name={name} title={name} />
-          ))}
-        </UserTurnFiles>
-      )}
       {reply && (
         <UserBubble>
           <GivenAnswer questions={given.questions} outcome={reply} />
@@ -84,13 +55,31 @@ export function PersonSide({
       {sent && run.message_session_id !== null && (
         <SentMessage sessionId={run.message_session_id} parts={sent} onOpenFile={onOpenFile} />
       )}
+      <GivenFiles
+        spaceId={run.spaceId}
+        sent={said?.files ?? []}
+        fields={fields}
+        query={files}
+        onOpen={onOpenFile}
+      />
       {said?.text && <UserBubble>{said.text}</UserBubble>}
       {said?.expired && (
         <UserBubble>
           <span className="text-muted-foreground">{t("run.thread.expired")}</span>
         </UserBubble>
       )}
-      {withheld && <Note>{roleRefusalText(t, "agents:run.snapshotInputNoAccess", refusal)}</Note>}
+      {run.message_withheld && (
+        <Note>
+          {roleRefusalText(
+            t,
+            // Beside a message that is read, what is withheld is the history before it.
+            run.message
+              ? "agents:run.thread.reportedNoAccess"
+              : "agents:run.thread.messageNoAccess",
+            refusal,
+          )}
+        </Note>
+      )}
     </>
   );
 }

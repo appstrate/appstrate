@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The one chip of a file in a conversation, sent, produced or staged: a leading media square (an
- * image's thumbnail, else the file type's icon), the name, then what trails it.
+ * The one chip of a file, sent, produced or being chosen, in a conversation or a form: a leading media
+ * square (an image's thumbnail, else the file type's icon), the name, then what trails it.
  */
 
 import * as React from "react";

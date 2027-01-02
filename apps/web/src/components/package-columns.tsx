@@ -78,7 +78,7 @@ export function usePackageNameColumn(holds?: PackageType, spanning = false): Dat
           name={item.displayName}
           marks={
             <>
-              <ConversationBadge messageField={item.messageField} compact />
+              {item.conversation && <ConversationBadge compact />}
               <PackageSharedFrom homeSpaceId={item.homeSpaceId} system={item.source === "system"} />
               <CountBadge
                 count={item.unreadCount ?? 0}

@@ -42,7 +42,7 @@ import type { ConversationTurn } from "../../lib/conversation-thread";
 import { isModifiedPress } from "@appstrate/ui/row-click";
 import { findRunErrorReason, runErrorText } from "../../lib/run-error";
 import type { RunPanelPage, RunPanelTab } from "../../lib/run-panel";
-import { runOpeningText, takesWords } from "../../lib/run-said";
+import { runOpeningText } from "../../lib/run-said";
 import { shownRunNumber } from "../../lib/run-title";
 import { shownRunStatus } from "../../lib/shown-run-status";
 import { threadPartId, threadVersionsId } from "../../lib/thread-scroll";
@@ -59,6 +59,7 @@ import { KnownAgentIcon } from "./known-agent-icon";
 import { MessageFiles } from "./message-files";
 import { MessageRerun } from "./message-rerun";
 import { PersonSide } from "./person-side";
+import { ReportedHistory } from "./reported-history";
 import { RunQuestion } from "./run-question";
 import { SubRunBlock, SubRunFilesRefusal } from "./sub-run";
 import { ThreadConversationContext } from "./thread-drafts";
@@ -97,6 +98,7 @@ export function ThreadPart({
   first,
   current,
   numbered,
+  wordless,
   panel,
   last,
   following,
@@ -111,6 +113,8 @@ export function ThreadPart({
   current: boolean;
   /** It says which run it is: not in the chat, which reads as one conversation. */
   numbered: boolean;
+  /** Nothing was said to launch it, as far as its row tells (`takesWords`). */
+  wordless: boolean;
   panel: PartPanel;
   /** It ends the branch: read live too, for the message box. */
   last: boolean;
@@ -177,8 +181,6 @@ export function ThreadPart({
   const resumed = !!sent?.some(({ type }) => type === "integration_resumed");
   // Just launched under the one it continues, it has nothing to hold a place for.
   const holdsPlace = first || work.ended;
-  // Its agent names no field for words: nothing is to come on the person's side.
-  const wordless = !takesWords(row) && !opens;
 
   const externalTool = useExternalToolFacts(run, {
     turns: following ?? [],
@@ -259,6 +261,7 @@ export function ThreadPart({
           {t(gap === "deleted" ? "run.thread.gapDeleted" : "run.thread.gapUnreadable")}
         </ThreadRule>
       )}
+      {given?.reported_history && <ReportedHistory lines={given.reported_history} />}
       {/* Its row alone: nothing was said, and there is no other version. */}
       <UserTurn className={cn(!versions && !resumed && "not-has-[>:nth-child(2)]:hidden")}>
         {given ? (
@@ -270,7 +273,7 @@ export function ThreadPart({
             retry={() => void query.refetch()}
           />
         ) : (
-          holdsPlace && !wordless && <UserTurnSkeleton width="w-2/5" />
+          holdsPlace && (opens || !wordless) && <UserTurnSkeleton width="w-2/5" />
         )}
         {!resumed && <UserTurnFooter said={words ? () => words : undefined} versions={versions} />}
       </UserTurn>
@@ -312,7 +315,6 @@ export function ThreadPart({
               <div className="flex flex-wrap gap-1.5">
                 <MessageFiles
                   runId={outcome.id}
-                  direction="output"
                   count={outcome.file_counts.output}
                   query={files}
                   onOpen={openFile}

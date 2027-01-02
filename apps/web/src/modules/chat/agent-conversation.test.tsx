@@ -9,12 +9,16 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { EnrichedRun, RunUpdateEvent } from "@appstrate/shared-types";
+import { installComposerDocument } from "../../../../../packages/ui/test/composer-document.ts";
 import { installPlainDocument, propsOf } from "../../../../../packages/ui/test/plain-document.ts";
 import { installSpaStorage } from "../../test/fake-storage.ts";
 import { mountNode, nameOf } from "../../test/mount-node.tsx";
 import { testSpace } from "../../test/space-context.ts";
 
 const container = installPlainDocument();
+const { focused, choose: chooseFiles } = installComposerDocument();
+/** The fields given the focus since the last time. */
+const fieldsFocused = () => focused().filter(({ tagName }) => tagName === "TEXTAREA");
 /** The window is wide enough for the panel beside the thread. */
 let docks = false;
 installSpaStorage({
@@ -40,6 +44,7 @@ const { orgModelFixture } = await import("../../test/org-model-fixture.ts");
 const { SidePanel } = await import("../../components/side-panel/side-panel.tsx");
 const { ThreadScroller } = await import("../../components/run-thread/thread-scroller.tsx");
 const { breadcrumbStore } = await import("../../stores/breadcrumb-store.ts");
+const { drafts } = await import("../../stores/composer-drafts.ts");
 const { handleSSEMessage, refreshChatSession } = await import("../../hooks/use-global-run-sync.ts");
 const { publishRunStreamOpen } = await import("../../lib/run-updates.ts");
 const { AlertDialogContent } = await import("@appstrate/ui/components/alert-dialog");
@@ -47,6 +52,7 @@ const { DropdownMenuContent, DropdownMenuItem } =
   await import("@appstrate/ui/components/dropdown-menu");
 const { ChatPage } = await import("@appstrate/module-chat/ui");
 const { chatOn, message, runPage, said } = await import("../../test/run-page.tsx");
+const { attachWith } = await import("../../test/attach-files.ts");
 const { ChatModulePage } = await import("./chat-page.tsx");
 const { fileFixture } = await import("../../test/render.tsx");
 const { within } = await import("../../test/mount-node.tsx");
@@ -128,8 +134,7 @@ const signalled = async (page: Page, id = "chs_1") => {
 const enter = (page: Page) =>
   act(async () =>
     (propsOf(page.area()!) as unknown as { onKeyDown: (event: object) => void }).onKeyDown({
-      key: "Enter",
-      nativeEvent: {},
+      nativeEvent: { key: "Enter" },
       preventDefault() {},
     }),
   );
@@ -321,12 +326,7 @@ describe("a message sent from the chat", () => {
     });
     await page.type("Question 4", page.area());
     await page.submit();
-    expect(sent).toEqual([
-      {
-        input: { message: "Question 4" },
-        previous_response_id: "run_3",
-      },
-    ]);
+    expect(sent).toEqual([{ message: { text: "Question 4" }, previous_response_id: "run_3" }]);
   });
 
   it.each(["chat:write", "mcp:read"])(
@@ -446,6 +446,9 @@ describe("a message sent from the chat", () => {
     expect(box.text()).toContain("Répondu dans un run que vous ne pouvez pas lire");
   });
 });
+
+/** Whether its box waits for a message on its way. */
+const waits = (page: Page) => (propsOf(page.area()!) as unknown as { readOnly: boolean }).readOnly;
 
 describe("« Relancer » under the last message of a conversation", () => {
   const failed = { status: "failed", can_message: false } as const;
@@ -577,10 +580,12 @@ describe("« Relancer » under the last message of a conversation", () => {
     expect(reason(await chat(runs, { agent, transcripts }))).toBe(there);
   });
 
-  it("launches once, however fast it is pressed", async () => {
+  it("launches once, however fast it is pressed, and leaves what is written to its reader", async () => {
     const page = await stopped({ launch: () => new Promise(() => {}) });
+    await act(async () => drafts.write("chs_1", "Autre chose", null));
     await page.pressAtOnce("Relancer", "Relancer");
     expect(page.sent).toHaveLength(1);
+    expect(waits(page)).toBe(false);
   });
 
   it.each([
@@ -610,7 +615,7 @@ describe("« Relancer » under the last message of a conversation", () => {
     page.queryClient.getMutationCache().config = appClient.getMutationCache().config;
     await page.press();
     expect(toasted.mock.calls.map(([words]) => words)).toEqual([
-      "Cet agent ne prend plus de message dans cet espace : rien n’a été lancé.",
+      "Cet agent ne reçoit pas de message.",
     ]);
     toasted.mockRestore();
     expect(shown(page)).toBe("Question 1 Question 2 Question 3");
@@ -655,35 +660,21 @@ describe("« Relancer » under the last message of a conversation", () => {
 });
 
 describe("the focus", () => {
-  /** How many times the box took it since the call. */
-  const taken = () => {
-    const create = document.createElement;
-    let times = 0;
-    const spy = spyOn(document, "createElement").mockImplementation((name: string) => {
-      const element = create(name);
-      if (name === "textarea") element.focus = () => void (times += 1);
-      return element;
-    });
-    return { times: () => times, [Symbol.dispose]: () => spy.mockRestore() };
-  };
-
   it("goes to the box as a conversation opens, and never again", async () => {
     docks = true;
-    using focus = taken();
     const runs = [...EXCHANGE];
     const list = [chatOn(3)];
     const page = await chat(runs, { chat: list });
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([page.area()!]);
     runs.push(message(4, 3));
     list[0] = chatOn(4);
     await signalled(page);
     expect(page.questions()).toHaveLength(4);
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([]);
   });
 
   it("goes to it as one starts, which its first message stored takes nothing from", async () => {
     docks = true;
-    using focus = taken();
     const runs = [...EXCHANGE];
     const list: ReturnType<typeof chatOn>[] = [];
     const page = await view(runs, {
@@ -696,20 +687,19 @@ describe("the focus", () => {
         return { ...structuredClone(runs[3]!), warnings: [] };
       },
     });
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([page.area()!]);
     await page.type("Question 4", page.area());
     await page.submit();
     await page.settle();
     expect(page.address()).toMatch(/^REPLACE chs_/);
-    expect(focus.times()).toBe(1);
+    expect(fieldsFocused()).toEqual([]);
   });
 
   it("is left where it is on a touch screen, and on the page of a run", async () => {
-    using focus = taken();
     await chat();
     docks = true;
     await view(EXCHANGE, { permissions: WRITER });
-    expect(focus.times()).toBe(0);
+    expect(fieldsFocused()).toEqual([]);
   });
 });
 
@@ -928,7 +918,7 @@ describe("a new conversation with an agent, at its address", () => {
   type Start = NonNullable<Parameters<typeof view>[1]>;
   const AGENT = "@acme/reporter";
   const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" };
-  /** The agent as its author reads it, asked for what `input` says besides a message. */
+  /** The agent as its author reads it, asked for what `schema` says besides a message. */
   const agentWith = (
     { properties = {}, required = [] }: { properties?: object; required?: string[] } = {},
     over: object = {},
@@ -938,13 +928,9 @@ describe("a new conversation with an agent, at its address", () => {
     has_unarchived_changes: true,
     version: "1.2.0",
     message_space_ids: ["spc_a"],
+    message: { required: false, attachments: false },
     input: {
-      schema: {
-        type: "object",
-        properties: { message: { type: "string" }, ...properties },
-        required,
-      },
-      message_field: "message",
+      schema: { type: "object", properties, required },
       locked_fields: [],
       in_force: { values: {}, sources: {} },
     },
@@ -955,14 +941,22 @@ describe("a new conversation with an agent, at its address", () => {
     version: unknown;
     after: unknown;
     id: string;
-    input: Record<string, unknown>;
+    message: Record<string, unknown>;
+    input?: Record<string, unknown>;
   }
 
-  /** The page at the agent's address; `launch` answers a message, the first run by default. */
+  /**
+   * The page at the agent's address; `launch` answers a message, the first run by default, and
+   * `stored` a file that goes up, at once by default.
+   */
   const open = async ({
     launch,
+    stored = async () => new Response(),
     ...over
-  }: Start & { launch?: (sent: Sent, nth: number) => unknown } = {}) => {
+  }: Start & {
+    launch?: (sent: Sent, nth: number) => unknown;
+    stored?: () => Promise<Response>;
+  } = {}) => {
     const runs: EnrichedRun[] = [];
     const list: ReturnType<typeof chatOn>[] = [];
     const sent: Sent[] = [];
@@ -987,7 +981,7 @@ describe("a new conversation with an agent, at its address", () => {
           version: (params.query as { version?: string }).version,
           after: body.previous_response_id,
           id: String(body.agent_conversation_id),
-          input: JSON.parse(JSON.stringify(body.input)),
+          ...JSON.parse(JSON.stringify({ message: body.message, input: body.input })),
         };
         sent.push(one);
         return launch ? launch(one, sent.length) : accept(one);
@@ -996,7 +990,7 @@ describe("a new conversation with an agent, at its address", () => {
     });
     const { fetch } = globalThis;
     globalThis.fetch = ((url: string, init?: RequestInit) =>
-      url === STORAGE ? Promise.resolve(new Response()) : fetch(url, init)) as typeof fetch;
+      url === STORAGE ? stored() : fetch(url, init)) as typeof fetch;
     const send = async (words?: string) => {
       if (words !== undefined) await page.type(words, page.area());
       await page.submit();
@@ -1006,10 +1000,9 @@ describe("a new conversation with an agent, at its address", () => {
   };
   const STORAGE = "https://storage.test/put";
   const says = (page: Page) => page.byTestId("exchange-message")[0]?.textContent ?? "";
-  const pick = async (page: Page, field: string, name: string) => {
-    const picker = page.elements().find((at) => at.tagName === "INPUT" && nameOf(at) === field)!;
-    const files = [new File(["x"], name, { type: "application/pdf" })];
-    await act(async () => propsOf(picker).onChange({ target: { files, value: "" } }));
+  const attach = attachWith({ choose: chooseFiles });
+  const pick = async (page: Page, place: string, name: string) => {
+    await attach(page, place, new File(["x"], name, { type: "application/pdf" }));
     await page.settle();
   };
   const isUnavailable = (page: Page) => {
@@ -1052,10 +1045,26 @@ describe("a new conversation with an agent, at its address", () => {
         version,
         after: undefined,
         id: expect.stringMatching(/^chs_[0-9a-f]{32}$/),
-        input: { message: "Question 1" },
+        message: { text: "Question 1" },
       },
     ]);
     expect(says(page)).not.toContain(version === "draft" ? "1.2.0" : "brouillon");
+  });
+
+  it("sends nothing while nothing is written, though its agent may be launched without a message", async () => {
+    const page = await open();
+    const send = () => page.buttons().find((button) => nameOf(button) === "Envoyer")!;
+    const holds = async () => {
+      expect(send().hasAttribute("disabled")).toBe(true);
+      await enter(page);
+      await page.submit();
+      await page.settle();
+    };
+    await holds();
+    expect(page.sent).toEqual([]);
+    await page.send("Question 1");
+    await holds();
+    expect(page.sent).toHaveLength(1);
   });
 
   it("says it works on its draft only where the run is recorded as such", async () => {
@@ -1123,25 +1132,37 @@ describe("a new conversation with an agent, at its address", () => {
 
   it("holds the focus from the box that sent to the one under the run", async () => {
     docks = true;
-    const create = document.createElement;
-    const focused: unknown[] = [];
-    using _spy = Object.assign(
-      spyOn(document, "createElement").mockImplementation((name: string) => {
-        const element = create(name);
-        if (name === "textarea") element.focus = () => void focused.push(element);
-        return element;
-      }),
-      {
-        [Symbol.dispose]() {
-          document.createElement = create;
-        },
-      },
-    );
     const page = await open();
-    expect(focused).toEqual([page.area()]);
+    expect(fieldsFocused()).toEqual([page.area()!]);
     await page.send("Question 1");
-    expect(focused).toHaveLength(2);
-    expect(focused[1]).toBe(page.area());
+    expect(fieldsFocused()).toEqual([page.area()!]);
+  });
+
+  it("asks for another click when the published version changes during upload", async () => {
+    let version = "1.2.0";
+    const upload = Promise.withResolvers<Response>();
+    const page = await open({
+      agent: () =>
+        agentWith(
+          { properties: { facture: { ...PDF, title: "Facture" } } },
+          { definition: "published", home_writable: false, version },
+        ),
+      stored: () => upload.promise,
+    });
+    await pick(page, "Facture", "mars.pdf");
+    await page.send("Question 1");
+    version = "2.0.0";
+    await act(async () => page.queryClient.invalidateQueries());
+    await page.settle();
+    upload.resolve(new Response());
+    await page.settle();
+    expect(page.sent).toEqual([]);
+    expect(page.written()).toEqual(["Question 1"]);
+    expect(says(page)).toContain("mars.pdf");
+    await page.send();
+    expect(page.sent).toMatchObject([
+      { version, message: { text: "Question 1" }, input: { facture: "upload://mars.pdf" } },
+    ]);
   });
 
   it("asks for the file it must have, once, and not after a run", async () => {
@@ -1156,13 +1177,32 @@ describe("a new conversation with an agent, at its address", () => {
     await pick(page, "Facture", "mars.pdf");
     expect(says(page)).not.toContain("À remplir");
     await page.send();
-    expect(page.sent.map(({ input }) => input)).toEqual([
-      { message: "Question 1", facture: "upload://mars.pdf" },
+    expect(page.sent).toMatchObject([
+      { message: { text: "Question 1" }, input: { facture: "upload://mars.pdf" } },
     ]);
     await page.type("Question 2", page.area());
     expect(says(page)).not.toContain("À remplir");
     await page.send();
-    expect(page.sent[1]!.input).toEqual({ message: "Question 2" });
+    expect(page.sent[1]!.message).toEqual({ text: "Question 2" });
+    expect(page.sent[1]!.input).toBeUndefined();
+  });
+
+  it("fills no field with a file joined to the message, which it names as missing", async () => {
+    const facture = { properties: { facture: { ...PDF, title: "Facture" } } };
+    const attachments = { message: { required: false, attachments: true } };
+    const agent = agentWith({ ...facture, required: ["facture"] }, attachments);
+    const page = await open({ agent });
+    await pick(page, "Joindre au message", "notes.pdf");
+    await page.send();
+    expect(says(page)).toContain("À remplir : Facture.");
+    expect(says(page)).toContain("notes.pdf");
+    expect(page.sent).toEqual([]);
+    await pick(page, "Facture", "mars.pdf");
+    await page.send();
+    expect(page.sent).toMatchObject([
+      { message: { files: ["upload://notes.pdf"] }, input: { facture: "upload://mars.pdf" } },
+    ]);
+    expect(page.sent[0]!.message).not.toHaveProperty("text");
   });
 
   it("keeps all that is written when it is refused, and its conversation at the next try", async () => {
@@ -1184,14 +1224,13 @@ describe("a new conversation with an agent, at its address", () => {
     expect(page.written()).toEqual(["Question 1"]);
     expect(says(page)).toContain("mars.pdf");
     expect(says(page)).toContain("Agent désactivé");
+    // Where who leaves and starts a new conversation again finds it.
+    expect(drafts.get("new").text).toBe("Question 1");
     await page.send();
     const [one, two] = page.sent;
     expect(two).toEqual(one);
-    expect(two!.input).toEqual({
-      message: "Question 1",
-      facture: "upload://mars.pdf",
-      ton: "formel",
-    });
+    expect(two!.message).toEqual({ text: "Question 1" });
+    expect(two!.input).toEqual({ facture: "upload://mars.pdf", ton: "formel" });
     expect(page.address()).toBe(`REPLACE ${one!.id}`);
   });
 
@@ -1237,6 +1276,8 @@ describe("a new conversation with an agent, at its address", () => {
     expect(page.area()!.selectionStart).toBe("Question 1".length);
     expect(page.text()).toContain("Envoyer après le run #1");
     expect(page.sent).toHaveLength(1);
+    // The next new conversation starts empty.
+    expect(drafts.get("new").text).toBe("");
   });
 
   it("keeps what is written after its answer was lost, in the conversation then opened", async () => {
@@ -1273,14 +1314,14 @@ describe("a new conversation with an agent, at its address", () => {
         await act(async () => settle());
         await page.settle();
       };
+      const refused = (why: Error, nth = 0) => settled(() => launches[nth]!.reject(why));
       return {
         ...page,
         answer: (nth = 0) => settled(() => launches[nth]!.resolve(page.accept(page.sent[nth]!))),
-        lose: (nth = 0) => settled(() => launches[nth]!.reject(new TypeError("Failed to fetch"))),
+        lose: (nth = 0) => refused(new TypeError("Failed to fetch"), nth),
+        refused,
       };
     };
-    const waits = (page: Page) =>
-      (propsOf(page.area()!) as unknown as { readOnly: boolean }).readOnly;
 
     it("is not opened by the list, which may hold it before the answer", async () => {
       const page = await sending();
@@ -1319,6 +1360,7 @@ describe("a new conversation with an agent, at its address", () => {
       await page.settle();
       await page.go(`/o/acme/s/spc_a/chat${AT}`);
       await page.settle();
+      expect(waits(page)).toBe(false);
       await page.type("Autre chose", page.area());
       await page.answer();
       expect(page.address()).toBe("PUSH chat");
@@ -1327,6 +1369,69 @@ describe("a new conversation with an agent, at its address", () => {
       await page.send();
       expect(page.sent[1]!.after).toBeUndefined();
       expect(page.sent[1]!.id).not.toBe(page.sent[0]!.id);
+    });
+
+    it("goes back to the new conversation when it is refused, above what was begun there since", async () => {
+      const page = await sending();
+      await page.go("/o/acme/s/spc_a/chat");
+      await page.settle();
+      expect(drafts.get("new").text).toBe("");
+      await page.go(`/o/acme/s/spc_a/chat${AT}`);
+      await page.settle();
+      await page.type("Autre chose", page.area());
+      await page.lose();
+      expect(page.address()).toBe("PUSH chat");
+      expect(page.written()).toEqual(["Question 1\n\nAutre chose"]);
+      expect(page.sent).toHaveLength(1);
+    });
+
+    it("waits in the new conversation when it is refused after its reader left the chat", async () => {
+      const page = await sending();
+      await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1");
+      await page.lose();
+      expect(drafts.get("new").text).toBe("Question 1");
+    });
+
+    describe("and it is refused", () => {
+      const REFUSALS: [string, Error, string][] = [
+        [
+          "a limit",
+          new ApiError("rate_limited", "slow down", 429),
+          "Trop de requêtes. Patientez un instant avant de réessayer.",
+        ],
+        [
+          "a right lost",
+          new ApiError("forbidden", "no", 403),
+          "Vous n'avez pas les droits nécessaires pour cette action. Vos droits sont détaillés dans Paramètres › Moi ici › Mon accès.",
+        ],
+        [
+          "an account not connected",
+          new ApiError("missing_integration_connection", "no", 409),
+          "Une connexion d'intégration manque ou doit être choisie avant de lancer.",
+        ],
+      ];
+      const toastsOf = async (page: Page, refuse: () => Promise<void>) => {
+        const toasted = spyOn(toast, "error").mockReturnValue("");
+        page.queryClient.getMutationCache().config = appClient.getMutationCache().config;
+        await refuse();
+        const words = toasted.mock.calls.map(([each]) => each);
+        toasted.mockRestore();
+        return words;
+      };
+
+      it.each(REFUSALS)("for %s, says so once wherever its reader went", async (_, why, words) => {
+        const page = await sending();
+        await page.go("/o/acme/s/spc_a/agents/@acme/reporter/runs/run_1");
+        expect(await toastsOf(page, () => page.refused(why))).toEqual([words]);
+        expect(drafts.get("new").text).toBe("Question 1");
+      });
+
+      it("says so in the box that sent it, and there alone", async () => {
+        const [, why, words] = REFUSALS[0]!;
+        const page = await sending();
+        expect(await toastsOf(page, () => page.refused(why))).toEqual([]);
+        expect(says(page)).toContain(words);
+      });
     });
 
     it("is opened in the scope its reader narrowed to meanwhile", async () => {
@@ -1432,9 +1537,8 @@ describe("a new conversation with an agent, at its address", () => {
     let offered = true;
     const page = await open({
       agent: () => {
-        const agent = agentWith();
-        if (offered) return agent;
-        return { ...agent, message_space_ids: [], input: { ...agent.input, message_field: null } };
+        if (offered) return agentWith();
+        return agentWith({}, { message_space_ids: [], message: null });
       },
       launch: () => {
         throw new ApiError("agent_not_active", "no", 409);
@@ -1446,7 +1550,7 @@ describe("a new conversation with an agent, at its address", () => {
     await page.settle();
     expect(page.written()).toEqual(["Question 1"]);
     await page.send();
-    expect(page.sent.map(({ input }) => input)).toEqual([{ message: "Question 1" }]);
+    expect(page.sent.map(({ message }) => message)).toEqual([{ text: "Question 1" }]);
     expect(says(page)).toContain("Cet agent n'est pas activé dans cet espace.");
     expect(page.written()).toEqual(["Question 1"]);
   });
@@ -1715,7 +1819,8 @@ describe("who else reads it", () => {
   it.each(places)("is said by the box and in the header of a shared space, %s", async (_, open) => {
     const page = await open(undefined);
     // Its text is the line under the box; the header's is an icon.
-    expect(page.text()).toMatch(/EnvoyerVisible par les membres autorisés de l’espace Atelier/);
+    const under = page.byTestId("exchange-message")[0]!.parentNode!;
+    expect(under.textContent).toBe("Visible par les membres autorisés de l’espace Atelier");
     expect(mentions(page)).toHaveLength(1);
   });
 

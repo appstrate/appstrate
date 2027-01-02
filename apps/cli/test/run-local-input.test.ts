@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Unit tests for the local input pipeline: `resolveLocalInput` — layers 1-2 a
- * LOCAL `appstrate run` applies underneath the caller's `--input` /
- * `--input-file` — and `validateLocalInput`, the schema gate that runs on its
- * result.
+ * Unit tests for the local input pipeline: `resolveLocalMessage`, which judges
+ * `--message` — then `resolveLocalInput` — layers 1-2 a LOCAL `appstrate run`
+ * applies underneath the caller's `--input` / `--input-file` — and
+ * `validateLocalInput`, the schema gate that runs on its result.
  *
  * The platform resolves `manifest.input.schema` defaults and the
  * per-space stored values on every run, so a local run of the same
@@ -15,8 +15,10 @@
 
 import { describe, it, expect } from "bun:test";
 import type { Bundle } from "@appstrate/afps-runtime/bundle";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import {
   resolveLocalInput,
+  resolveLocalMessage,
   validateLocalInput,
   LockedInputFieldError,
 } from "../src/commands/run/input.ts";
@@ -24,11 +26,11 @@ import { createMemoryIO } from "./helpers/memory-io.ts";
 import { CommandExit } from "../src/lib/io.ts";
 
 /**
- * Minimal Bundle fixture — `resolveLocalInput` only reads the root
- * package's `manifest.input.schema`. Same shortcut as
+ * Minimal Bundle fixture — only the root package's `manifest.input.schema` and
+ * its message declaration are read. Same shortcut as
  * `run-report-source.test.ts`; the rest of the Bundle shape is irrelevant.
  */
-function makeBundle(input?: unknown): Bundle {
+function makeBundle(input?: unknown, message?: unknown): Bundle {
   const root = "@scope/agent@1.0.0";
   const manifest: Record<string, unknown> = {
     name: "@scope/agent",
@@ -36,6 +38,7 @@ function makeBundle(input?: unknown): Bundle {
     type: "agent",
     schema_version: "0.1",
     ...(input !== undefined ? { input } : {}),
+    ...(message !== undefined ? { _meta: { "dev.appstrate/interaction": { message } } } : {}),
   };
   return {
     version: "1.0",
@@ -47,6 +50,53 @@ function makeBundle(input?: unknown): Bundle {
 
 const TONE_BUNDLE = makeBundle({
   schema: { type: "object", properties: { tone: { type: "string", default: "neutral" } } },
+});
+
+describe("resolveLocalMessage", () => {
+  const FIELDS = {
+    schema: { type: "object", properties: { tone: { type: "string" }, lang: { type: "string" } } },
+  };
+
+  it("gives the text as it was written", () => {
+    const text = "  Sort my inbox.\n\n";
+    expect(resolveLocalMessage(makeBundle(undefined, {}), text)).toBe(text);
+  });
+
+  it("gives none for an agent that requires none, a blank text being none", () => {
+    for (const bundle of [makeBundle(undefined, {}), makeBundle(undefined)]) {
+      expect(resolveLocalMessage(bundle, undefined)).toBeUndefined();
+      expect(resolveLocalMessage(bundle, " \n")).toBeUndefined();
+    }
+  });
+
+  it("refuses to start an agent that requires a message without one", () => {
+    const bundle = makeBundle(undefined, { required: true });
+    for (const text of [undefined, " \n"]) {
+      expect(() => resolveLocalMessage(bundle, text)).toThrow(
+        /^Agent '@scope\/agent' needs a message to start: pass --message <text>\.$/,
+      );
+    }
+  });
+
+  it("refuses a message to an agent that takes none, naming the parameters it can be given", () => {
+    const stored = { values: { lang: "fr" }, lockedFields: ["lang"] };
+    expect(() => resolveLocalMessage(makeBundle(FIELDS), "Hello")).toThrow(
+      /takes no message: drop --message, and give its parameters \(tone, lang\) with --input\.$/,
+    );
+    expect(() => resolveLocalMessage(makeBundle(FIELDS), "Hello", stored)).toThrow("(tone)");
+    expect(() => resolveLocalMessage(makeBundle(undefined), "Hello")).toThrow(
+      /takes no message, and no parameter either: drop --message\.$/,
+    );
+  });
+
+  it("refuses a message over the limit, counted in UTF-8 bytes", () => {
+    const bundle = makeBundle(undefined, {});
+    const longest = "é".repeat(AGENT_MESSAGE_MAX_BYTES / 2);
+    expect(resolveLocalMessage(bundle, longest)).toBe(longest);
+    expect(() => resolveLocalMessage(bundle, `${longest}.`)).toThrow(
+      `takes a message of ${AGENT_MESSAGE_MAX_BYTES} bytes at most in UTF-8: shorten --message.`,
+    );
+  });
 });
 
 describe("resolveLocalInput", () => {
@@ -172,9 +222,8 @@ describe("resolveLocalInput — stored input layer (remote package)", () => {
 /**
  * The gate that pairs with the resolver.
  *
- * The platform validates on every launch path (`parseRunInput`, the
- * scheduler, the inline-run preflight all follow `resolveEffectiveInput`
- * with `validateInput`). A local run reaches none of them, so the CLI has to
+ * The platform validates on every launch path (`resolveParameters` follows
+ * `resolveEffectiveInput` with `validateInput`). A local run never reaches it, so the CLI has to
  * run the same check itself or `appstrate run --local` succeeds on an input
  * the dashboard would reject — nothing downstream enforces `required`, the
  * runtime only prints the word next to the field in the platform prompt.
@@ -216,6 +265,37 @@ describe("validateLocalInput", () => {
       expect((err as CommandExit).code).toBe(1);
     }
     expect(stdout()).toContain("topic");
+  });
+
+  it("exits non-zero naming the required file field that names no file", () => {
+    const bundle = makeBundle({
+      schema: {
+        type: "object",
+        properties: {
+          contract: { type: "string", format: "uri", contentMediaType: "application/pdf" },
+        },
+        required: ["contract"],
+      },
+    });
+    const { io, stdout } = createMemoryIO();
+    validateLocalInput(bundle, { contract: "data:application/pdf;base64,AA==" }, io);
+    expect(() => validateLocalInput(bundle, {}, io)).toThrow(CommandExit);
+    expect(stdout()).toContain("contract");
+  });
+
+  it("refuses an empty required file list even without minItems", () => {
+    const file = { type: "string", format: "uri", contentMediaType: "application/pdf" };
+    const bundle = makeBundle({
+      schema: {
+        type: "object",
+        properties: { contracts: { type: "array", items: file } },
+        required: ["contracts"],
+      },
+    });
+    const { io, stdout } = createMemoryIO();
+    const resolved = resolveLocalInput(bundle, { contracts: [] });
+    expect(() => validateLocalInput(bundle, resolved, io)).toThrow(CommandExit);
+    expect(stdout()).toContain("contracts: takes a file, and none is given");
   });
 
   it("exits non-zero naming a field whose value violates the schema", () => {

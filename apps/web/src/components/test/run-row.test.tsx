@@ -62,7 +62,7 @@ describe("RunRow — where it leads", () => {
   });
 
   it("of a reply, counts the runs below it, and leads to the run it continues too", () => {
-    const html = drawn({ ...continuing(), message_field: "message", sub_runs: makeSubRuns() });
+    const html = drawn({ ...continuing(), sub_runs: makeSubRuns() });
     expect(hrefs(html)).toEqual([`${PAGE}run_1`, `${PAGE}run_0`]);
     expect(html).toContain("1 sous-run<");
   });

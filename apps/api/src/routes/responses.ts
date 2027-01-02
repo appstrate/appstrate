@@ -49,7 +49,7 @@ import {
   parseModel,
   readInput,
   RETRIEVE_PARAMETERS,
-  toAgentInput,
+  toAgentRequest,
 } from "../services/responses/request.ts";
 import { toResponse } from "../services/responses/response.ts";
 import type { ResponseEvent } from "../services/responses/schema.ts";
@@ -295,7 +295,7 @@ export function createResponsesRouter() {
         agent: c.get("package"),
         version: targetOf(c).version,
         body: { previous_response_id: body.previous_response_id ?? undefined },
-        inputFor: (agent) => toAgentInput(agent, input),
+        requestFor: (agent) => toAgentRequest(agent, input),
         launchedBy: "application",
         application: { tools, results: input.results },
       });

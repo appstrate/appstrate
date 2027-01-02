@@ -158,6 +158,9 @@ const CONNECTION_PINNED_KEYS: Record<string, string> = {
   "organization:org_default": "error.connectionPinnedOrgDefault",
 };
 
+/** Where a launch names its files: not found there, one is gone or is not its reader's. */
+const LAUNCH_FILES = /^(message\.files$|input\.)/;
+
 /** The translated sentence for a failure, or `null` when it carries no code this SPA knows. */
 function translated(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
@@ -165,6 +168,9 @@ function translated(err: unknown): string | null {
   if (err.code === "connection_pinned") {
     const key = CONNECTION_PINNED_KEYS[`${err.details?.level}:${err.details?.layer}`];
     return i18n.t(key ?? REFUSAL_ERROR_KEYS.connection_pinned, { ns: "agents" });
+  }
+  if (err.code === "not_found" && LAUNCH_FILES.test(err.param ?? "")) {
+    return i18n.t("error.launchFileNotFound", { ns: "common" });
   }
   const [first, ...others] = err.code === "validation_failed" ? fieldErrors(err) : [];
   if (!first) return refusalMessage(err);

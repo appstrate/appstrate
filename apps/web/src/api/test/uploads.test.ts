@@ -2,11 +2,7 @@
 
 /**
  * Protocol guards for `uploadInSpace` — THE uploader behind every file input
- * (`<SchemaForm upload={...} />` via `hooks/use-upload.ts`).
- *
- * The same protocol used to be specified by `packages/ui/test/upload-client.test.ts`,
- * but it covered `createUploader`, a parallel implementation nothing called;
- * #1178 removed both. These cases re-anchor it on the implementation that ships.
+ * (`uploads`, `stores/uploads.ts`).
  *
  * Both legs are injected rather than stubbed on `globalThis.fetch`: the typed
  * client builds a Request from a relative spec path, which only resolves inside

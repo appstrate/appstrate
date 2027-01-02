@@ -69,10 +69,11 @@ export function RunHeaderActions({
           <HeaderActionButton
             className={TOOLBAR_PHONE_ICON}
             onClick={onRerun}
-            disabled={rerunPending || !!rerunRefusal}
+            pending={rerunPending}
+            disabled={!!rerunRefusal}
             title={rerunRefusal ? undefined : t("run.rerun")}
           >
-            <Play className="text-primary" />
+            {!rerunPending && <Play className="text-primary" />}
             <span className={TOOLBAR_PHONE_LABEL}>{t("run.rerun")}</span>
           </HeaderActionButton>
         </DisabledReasonTooltip>

@@ -86,7 +86,15 @@ export const testSpace = (
   id: string,
   permissions: string[],
   name = NAMES[id] ?? id,
-  { studio = true, personal = false }: { studio?: boolean; personal?: boolean } = {},
+  {
+    studio = true,
+    personal = false,
+    role = null,
+  }: {
+    studio?: boolean;
+    personal?: boolean;
+    role?: { preset_role: string; name: string } | null;
+  } = {},
 ) => ({
   id,
   object: "space",
@@ -99,7 +107,7 @@ export const testSpace = (
   name,
   icon: null,
   color: null,
-  role: null,
+  role,
 });
 
 /** Seed the member's organization and its space list for views that read both. */

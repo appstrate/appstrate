@@ -2,9 +2,8 @@
 
 /**
  * Who answers the question a run asked, and that it is answered once. A run that asked ends
- * `input_required` and waits until another run continues it, whatever that one brings (a reply, or
- * an ordinary input), or until it is abandoned. "Answered" is recorded nowhere: it is that a run
- * continues it.
+ * `input_required` and waits until another run continues it, by a reply, a message or, inline, its
+ * prompt, or until it is abandoned. "Answered" is recorded nowhere: it is that a run continues it.
  *
  * Every door that continues a run comes through {@link assertAwaits}, once before the launch is
  * prepared and once under the lock ({@link settleAskingRun}) in the transaction that settles it.
@@ -24,6 +23,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import type { RecordedMessage } from "@appstrate/core/agent-message";
 import type { TranscriptEntryBody } from "@appstrate/core/transcript";
 import { db } from "@appstrate/db/client";
 import { toPgSafe } from "@appstrate/db/pg-safe";
@@ -34,7 +34,7 @@ import { ApiError, conflict, notFound } from "../lib/errors.ts";
 import type { OrgScope, SpaceScope } from "../lib/scope.ts";
 import { actorRunSpaces } from "../lib/space-lookup.ts";
 import { isChatMessage } from "./chat-messages/is-chat-message.ts";
-import { openingResponses } from "./run-opening.ts";
+import { openingResponses, recordedOutcome } from "./run-opening.ts";
 import { readQuestionNotice } from "./state/notifications.ts";
 
 /**
@@ -73,8 +73,8 @@ export interface AnswerDoor {
   /** The run the launch comes from: its dispatch, or the parent in a tree; never a request field. */
   runId: string | null;
   /**
-   * The runs that gave the same answer before and are done again: the one a rerun replays, another
-   * version of a message that answers its own assistant.
+   * The runs that answered before and are done again: the one a rerun replays, whose answer it gives
+   * ({@link assertSameRequest}), another version of a message that answers its own assistant.
    */
   again?: SQL | undefined;
   /**
@@ -231,27 +231,42 @@ const answeredBy = (runId: string, by: string) =>
     { answered_by_run_id: by },
   );
 
+interface SentAnswer {
+  message?: RecordedMessage | null;
+  /** The responses to the calls that run handed over, the one to its question among them. */
+  openingEntries?: readonly TranscriptEntryBody[] | undefined;
+}
+
 /**
- * Refuse, once a run that asked is held, a request sent again that is not the first one: a failure
- * takes back neither the answer nor what came with it. `sent` is what this one opens on, a response
- * to each call the run handed over, and the message it brings.
+ * Refuse, once a run that asked is held, a request that comes again and is not the first one: a
+ * failure takes back neither the answer nor what came with it. Two are the same when they give the
+ * same responses and the same message, whatever the options. A file is its name and its address.
  */
 export async function assertSameRequest(
   tx: Tx,
   scope: OrgScope,
   runId: string,
-  sent: { entries: readonly TranscriptEntryBody[]; input: unknown },
+  { message = null, openingEntries = [] }: SentAnswer,
 ): Promise<void> {
   const [first] = await tx
-    .select({ id: runs.id, input: runs.input })
+    .select({ id: runs.id, message: runs.message })
     .from(runs)
     .where(and(eq(runs.previousRunId, runId), eq(runs.orgId, scope.orgId)))
     .orderBy(asc(runs.startedAt), asc(runs.id))
     .limit(1);
   if (!first) return;
-  const entries = await openingResponses(scope, first.id, sent.entries.length, tx);
+  const request = (entries: readonly TranscriptEntryBody[], said: RecordedMessage | null) => ({
+    // An outcome, whatever the words it was given to the model in.
+    responses: entries.map((entry) => recordedOutcome(entry) ?? entry),
+    text: said?.text,
+    files: said?.files.map(({ name, uri }) => ({ name, uri })),
+  });
+  const responses = await openingResponses(scope, first.id, openingEntries.length, tx);
   // As stored, both.
-  const same = Bun.deepEquals({ entries, input: first.input }, toPgSafe(sent));
+  const same = Bun.deepEquals(
+    request(responses, first.message),
+    toPgSafe(request(openingEntries, message)),
+  );
   if (!same) throw answeredBy(runId, first.id);
 }
 

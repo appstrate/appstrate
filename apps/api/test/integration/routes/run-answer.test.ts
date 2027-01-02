@@ -104,11 +104,15 @@ describe("a question a run asked", () => {
       ...inlineAgentManifest([INTEGRATION]),
       name: agentId,
       version: "1.0.0",
-      // An answer takes none of it.
+      // An answer is asked for none of it.
       input: {
-        schema: { type: "object", properties: { subject: { type: "string" } } },
-        required: ["subject"],
+        schema: {
+          type: "object",
+          properties: { subject: { type: "string" } },
+          required: ["subject"],
+        },
       },
+      _meta: { "dev.appstrate/interaction": { message: {} } },
     };
     await seedAgent({
       id: agentId,
@@ -294,7 +298,7 @@ describe("a question a run asked", () => {
         connectionOverrides: { [INTEGRATION]: [] },
       };
       const launch = (body: Record<string, unknown>) =>
-        post(`/api/agents/${agentId}/run`, { input: { subject: "Monthly" }, ...body });
+        post(`/api/agents/${agentId}/run`, { message: { text: "Monthly" }, ...body });
       const asked = await seedAskingTurn(ctx, agentId, chosen);
       const run = await created(await launch({ previous_response_id: asked.id }));
       expect(await rowOf(run.id)).toMatchObject({ ...chosen, previousRunId: asked.id });
@@ -311,7 +315,8 @@ describe("a question a run asked", () => {
       });
       // A run that asked nothing is continued as it is launched.
       const plain = await seedTurn(ctx, agentId, chosen);
-      const next = await created(await launch({ previous_response_id: plain.id }));
+      const request = { previous_response_id: plain.id, input: { subject: "Invoices" } };
+      const next = await created(await launch(request));
       expect(await rowOf(next.id)).toMatchObject({ modelId, connectionOverrides: null });
     });
 
@@ -323,7 +328,7 @@ describe("a question a run asked", () => {
         await answer(asked.id),
         await post(`/api/agents/${agentId}/run`, {
           previous_response_id: asked.id,
-          input: { subject: "Monthly" },
+          message: { text: "Monthly" },
         }),
       ]) {
         expect(await refusal(refused)).toMatchObject({
@@ -360,7 +365,7 @@ describe("a question a run asked", () => {
           allowAdditionalConnections,
         });
       const launched = (body: Record<string, unknown>) =>
-        post(`/api/agents/${agentId}/run`, { input: { subject: "Monthly" }, ...body });
+        post(`/api/agents/${agentId}/run`, { message: { text: "Monthly" }, ...body });
 
       it.each(["fallback_auto", "member_pin", "org_default", "schedule_override"] as const)(
         "chosen by %s: by a reply, by a message, and run again",
@@ -462,8 +467,7 @@ describe("a question a run asked", () => {
           ...inlineAgentManifest(),
           input: { schema: { type: "object", properties: { request: { type: "string" } } } },
           _meta: {
-            "dev.appstrate/interaction": { message_field: "request" },
-            "dev.appstrate/ui": { color: "blue" },
+            "dev.appstrate/interaction": { message: {} },
           },
         } as unknown as AgentManifest,
         prompt: "List the invoices.",
@@ -481,7 +485,9 @@ describe("a question a run asked", () => {
       const { input, _meta } = composed!.draftManifest as Record<string, unknown>;
       expect({ input, _meta }).toEqual({
         input: undefined,
-        _meta: { "dev.appstrate/ui": { color: "blue" } },
+        _meta: {
+          "dev.appstrate/interaction": { message: {} },
+        },
       });
 
       const runner = await memberHolding(ctx, ["agents:run", "runs:read", "runs:cancel"]);
@@ -587,11 +593,13 @@ describe("a question a run asked", () => {
       ];
       await created(await rerun({ rerun_from: failed.id }, authHeaders(reader)));
       expect((await rerun({ rerun_from: failed.id }, authHeaders(stranger))).status).toBe(404);
-      // An input would be another answer, by either door.
+      // An input or a message would be another answer, by either door.
       for (const door of [{ previous_response_id: asked.id }, { rerun_from: failed.id }]) {
-        expect(await refusal(await rerun({ ...door, input: { subject: "x" } }))).toMatchObject({
-          code: "run_already_answered",
-        });
+        for (const said of [{ input: { subject: "x" } }, { message: { text: "x" } }]) {
+          expect(await refusal(await rerun({ ...door, ...said }))).toMatchObject({
+            code: "run_already_answered",
+          });
+        }
       }
     });
 

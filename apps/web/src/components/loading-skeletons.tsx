@@ -39,11 +39,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { PackageType } from "@appstrate/core/validation";
 import { PACKAGE_TYPE_ROUTE_SEGMENT } from "@appstrate/core/package-files";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import {
-  AgentTurn,
-  COMPOSER_FRAME_CLASS,
-  THREAD_COLUMN_CLASS,
-} from "@appstrate/ui/transcript/turn";
+import { ComposerSkeleton as MessageBoxSkeleton } from "@appstrate/ui/composer/composer-skeleton";
+import { AgentTurn, THREAD_COLUMN_CLASS } from "@appstrate/ui/transcript/turn";
 import { TurnFooter } from "@appstrate/ui/transcript/turn-footer";
 import { AgentTurnSkeleton, ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { cn } from "@appstrate/ui/cn";
@@ -65,7 +62,7 @@ import { SCHEDULE_SETTINGS_SECTIONS } from "../lib/schedule-options";
 import { SETTINGS_RAIL_ROWS, settingsTabsAt } from "../lib/settings-surface";
 import { useAppConfig } from "../hooks/use-app-config";
 import { usePermissions, useWritesInChat } from "../hooks/use-permissions";
-import { useChatFilter } from "../modules/chat/use-chat-runtime";
+import { useChatCan, useChatFilter } from "../modules/chat/use-chat-runtime";
 import { useRecipients } from "../modules/chat/use-recipients";
 import { useListView } from "../stores/list-view-store";
 import { useSpansSpaces } from "../hooks/use-spans-spaces";
@@ -98,6 +95,7 @@ import {
 } from "../hooks/use-scope";
 import { chatConversationOf, isChatAddress, startAgentOf } from "../lib/addresses";
 import type { RunPanelTab } from "../lib/run-panel";
+import { takesWords } from "../lib/run-said";
 
 /** One `status` for assistive technology; the blocks themselves are hidden from it. */
 export function Waiting({ className, children }: { className?: string; children: ReactNode }) {
@@ -508,7 +506,8 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
   const { scope, name } = useParams();
   const packageId = `${scope}/${name}`;
   const listCrumb = usePackageListCrumb("agent", packageId);
-  const agentCrumb = useAgentCrumb(packageId, useListedAgent(packageId), true);
+  const agent = useListedAgent(packageId);
+  const agentCrumb = useAgentCrumb(packageId, agent, true);
   const studio = useStudioPath();
   const inline = scope === "@inline";
   const mayRerun = usePermissions().can("agents:run") && !inline;
@@ -525,7 +524,7 @@ export function RunDetailSkeleton({ panel }: { panel: RunPanel }) {
         badges={1}
         panelToggle={<RunPanelToggle panel={panel} />}
       />
-      <ThreadSkeleton />
+      <ThreadSkeleton wordless={!takesWords({ package_ephemeral: inline }, agent)} />
       <RunPanelFrame
         panel={panel}
         subject={
@@ -1547,7 +1546,7 @@ export function ChatHeaderActionsBlocks({
  * {@link ChatConversationSkeleton}'s shape.
  */
 export function ChatPanelSkeleton() {
-  const canWrite = usePermissions().can("chat:write");
+  const canWrite = useChatCan()("chat:write");
   // A new conversation in a space is limited to it, and its composer shows the chip.
   const limited = useChatFilter().spaceId !== null;
   const recipients = useRecipients();
@@ -1560,13 +1559,17 @@ export function ChatPanelSkeleton() {
           <div className="flex h-8 items-center">
             <Skeleton className="h-6 w-44" />
           </div>
-          <div className="mt-1 flex h-6 items-center md:h-5">
-            <Skeleton className="h-3.5 w-96 max-w-full" />
+          {/* What the chat does, on two lines on a phone. */}
+          <div className="mt-1 flex h-12 flex-col items-center justify-around sm:h-6 md:h-5">
+            <Skeleton className="h-3.5 w-72 sm:w-96" />
+            <Skeleton className="h-3.5 w-56 sm:hidden" />
           </div>
         </div>
         {canWrite ? (
           <ComposerSkeleton
-            head={(recipients.pending || recipients.agents.length > 0) && <RecipientLineSkeleton />}
+            recipient={
+              (recipients.pending || recipients.agents.length > 0) && <RecipientLineSkeleton />
+            }
             placeholder={<Skeleton className="h-4 w-48" />}
             limited={limited}
           />
@@ -1586,7 +1589,7 @@ export function ChatPanelSkeleton() {
 export function ChatConversationSkeleton({ panelOpen }: { panelOpen?: boolean }) {
   // The chat namespace loads with the module: its disclaimer text once loaded, a line until then.
   const { t, i18n } = useTranslation("common");
-  const canWrite = usePermissions().can("chat:write");
+  const canWrite = useChatCan()("chat:write");
   return (
     <>
       <ChatHeaderActionsBlocks conversation panelOpen={panelOpen} />
@@ -1641,18 +1644,20 @@ export function RecipientLineSkeleton({ children }: { children?: ReactNode }) {
 }
 
 /** The box of a conversation with an agent; what it says of its space is known. */
-function MessageBoxBlocks({ spaceId, head }: { spaceId: string | null; head?: ReactNode }) {
+function MessageBoxBlocks({
+  spaceId,
+  recipient,
+}: {
+  spaceId: string | null;
+  recipient?: ReactNode;
+}) {
   return (
     <>
-      <div className={cn(COMPOSER_FRAME_CLASS, "gap-2")}>
-        {head}
-        <div className="min-h-14 px-2 py-2">
-          <SkeletonLine className="w-40 text-sm" />
-        </div>
-        <div className="desktop-pointer:min-h-9 flex min-h-12 items-center justify-end">
-          <Skeleton className="h-10 w-20 rounded-md sm:h-9" />
-        </div>
-      </div>
+      <MessageBoxSkeleton
+        recipient={recipient}
+        placeholder={<SkeletonLine className="w-40" />}
+        attaches={false}
+      />
       <SpaceReadersNote spaceId={spaceId} />
     </>
   );
@@ -1673,7 +1678,7 @@ export function AgentWelcomeSkeleton({ spaceId }: { spaceId: string }) {
           <div>
             <MessageBoxBlocks
               spaceId={spaceId}
-              head={
+              recipient={
                 <RecipientLineSkeleton>
                   <WorkingSpaceName spaceId={spaceId} />
                 </RecipientLineSkeleton>

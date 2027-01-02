@@ -120,8 +120,8 @@ const WIRE_DTO =
 
 const BYTE_LIMIT =
   "`maxSize` here is a byte cap — Hono's body limit, the upload cap, an HTTP " +
-  "response cap, the file widget's prop. It is an ordinary TS parameter name and " +
-  "has nothing to do with the AFPS `max_size` file constraint.";
+  "response cap. It is an ordinary TS parameter name and has nothing to do with " +
+  "the AFPS `max_size` file constraint.";
 
 const EXCLUDED_SCOPES: readonly ExcludedScope[] = [
   // ── Group 1: the user's display name ──
@@ -296,8 +296,6 @@ const EXCLUDED_SCOPES: readonly ExcludedScope[] = [
     keys: ["maxSize"],
     reason: BYTE_LIMIT,
   },
-  { path: "packages/ui/src/schema-form/file-widget.tsx", keys: ["maxSize"], reason: BYTE_LIMIT },
-  { path: "apps/web/src/hooks/use-schema-form-labels.ts", keys: ["maxSize"], reason: BYTE_LIMIT },
 ];
 
 /** Is this (file, key) pair covered by a documented exclusion? */

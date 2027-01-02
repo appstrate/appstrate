@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { LaunchMessage } from "@appstrate/core/agent-message";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
+import { asRecord } from "@appstrate/core/safe-json";
 import type { EnrichedRun } from "@appstrate/shared-types";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import type { RunWithOptionsSubmit } from "../components/run-with-options-modal";
 import { ApiError } from "../api/errors";
+import { inputChanges, launchInputValues, sameInputValue, type MessageInput } from "./agent-input";
 import { withDeclaredConnections } from "./connection-set";
 import { splitPackageRef } from "./package-paths";
+import { runSaid } from "./run-said";
 import { scopeHeader } from "./scoping-headers";
 import { replayVersion } from "./version-selector";
 import {
@@ -17,8 +22,10 @@ import {
 export type ConnectionPicks = Record<string, string[]>;
 
 export interface RunLaunch {
+  /** What is said to the agent, apart from its parameters. */
+  message?: LaunchMessage;
   input?: Record<string, unknown>;
-  /** Replay a prior run, under its persisted input when `input` is absent. */
+  /** Replay a prior run, under its own `message` and `input`, each where it is absent. */
   rerun_from?: string;
   /** The finished run this one continues. Never beside `rerun_from`, which continues the same run by itself. */
   previous_response_id?: string;
@@ -32,11 +39,14 @@ export interface RunLaunch {
   generation?: ModelGenerationSettings;
   /** `{ "@scope/skill": "draft" | "<semver|dist-tag>" }`; "draft" runs the working copy, else replaces the manifest pin. */
   dependencyOverrides?: Record<string, string>;
+  /** It carries what its box held, whose draft ends with it. Never sent. */
+  drafted?: true;
 }
 
 /** It names `spaceId` itself, so the launch never depends on the address it leaves from. */
 export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: string | null) {
   const {
+    message,
     input,
     rerun_from,
     previous_response_id,
@@ -56,6 +66,7 @@ export function runAgentRequest(packageId: string, launch: RunLaunch, spaceId: s
       header: scopeHeader({ spaceId }),
     },
     body: {
+      ...(message !== undefined ? { message } : {}),
       // The spec types free-form input as `Record<string, never>`; the server validates it.
       ...(input !== undefined ? { input: input as Record<string, never> } : {}),
       ...(rerun_from !== undefined ? { rerun_from } : {}),
@@ -125,20 +136,76 @@ export function retryLaunch<L extends Pick<RunLaunch, "connectionOverrides">>(
   return { ...launch, connectionOverrides: Object.keys(picks).length > 0 ? picks : undefined };
 }
 
+export type LaunchContent = Pick<RunLaunch, "message" | "input" | "drafted">;
+
+/** What a box holds of the message; `null`: there was none to write in. */
+export type Said = { text: string; files: readonly { uri: string }[] } | null;
+
+/** The message is brought word for word, and left out when it is blank and no file comes with it. */
+export function launchContent(said: Said, input: Record<string, unknown>): LaunchContent {
+  const { text = "", files = [] } = said ?? {};
+  const message = {
+    ...(text.trim() !== "" ? { text } : {}),
+    ...(files.length > 0 ? { files: files.map(({ uri }) => uri) } : {}),
+  };
+  return {
+    ...(Object.keys(message).length > 0 ? { message } : {}),
+    ...(Object.keys(input).length > 0 ? { input } : {}),
+    ...(said ? { drafted: true } : {}),
+  };
+}
+
+export function saidAgain(run: EnrichedRun): { text: string; files: StoredFile[] } {
+  const said = runSaid(run);
+  return {
+    text: said?.text ?? "",
+    files: (said?.files ?? []).map(({ mime_type: type, ...file }) => ({ ...file, type })),
+  };
+}
+
+/**
+ * What the form changed of `run`, whose replay takes the rest from it. The `values` go whole, even
+ * none, once one is not what that replay gives.
+ */
+export function changedFromRun(
+  run: EnrichedRun,
+  said: Said,
+  input: MessageInput,
+  values: Record<string, unknown>,
+): LaunchContent {
+  const { message, ...content } = launchContent(said, {});
+  const again = launchContent(saidAgain(run), {});
+  const changed = inputChanges(
+    launchInputValues(input, asRecord(run.input)),
+    launchInputValues(input, values),
+  );
+  return {
+    ...content,
+    ...(message && !sameInputValue(message, again.message) ? { message } : {}),
+    ...(Object.keys(changed).length > 0 ? { input: values } : {}),
+  };
+}
+
+/** The page's draft of the message an agent is launched with in a space, whichever dialog asks for it. */
+export const launchDraftKey = (packageId: string, spaceId: string | null) =>
+  `launch:${packageId}:${spaceId}`;
+
+export const rerunDraftKey = (runId: string) => `rerun:${runId}`;
+
 /** Whether `run` answered a question: launched again, it gives the same answer, never another. */
 export const gaveAnswer = (run: Pick<EnrichedRun, "previous_run">): boolean =>
   run.previous_run?.status === "input_required";
 
 /**
- * « Relancer »: the definition `run` executed, as far as this caller may replay it. `input`: what the
- * reader reviewed; left out when they may not, and the server replays the run's own.
+ * « Relancer »: the definition `run` executed, as far as this caller may replay it. `changed`: what
+ * the reader changed of it ({@link changedFromRun}); the server replays the run's own for the rest.
  */
 export function replayLaunch(
   run: Pick<EnrichedRun, "id" | "version_ref">,
   homeWritable: boolean | undefined,
-  input?: Record<string, unknown>,
+  changed?: LaunchContent,
 ): RunLaunch {
-  return { rerun_from: run.id, input, version: replayVersion(run.version_ref, homeWritable) };
+  return { rerun_from: run.id, ...changed, version: replayVersion(run.version_ref, homeWritable) };
 }
 
 export interface LaunchRefusal {
@@ -170,11 +237,11 @@ export function launchRefusal(err: unknown): LaunchRefusal | null {
  * the run could bind another account, whereas the server refuses an undeclared key, 400).
  */
 export function launchFromOptions({
-  input,
   version,
   overrides,
   declaredIntegrations,
   dependencyOverrides,
+  ...content
 }: RunWithOptionsSubmit): RunLaunch {
   const {
     model_id_override: modelId,
@@ -182,7 +249,7 @@ export function launchFromOptions({
     connection_overrides: connectionOverrides,
   } = withDeclaredConnections(overrides, declaredIntegrations);
   return {
-    ...(Object.keys(input).length > 0 ? { input } : {}),
+    ...content,
     version,
     ...(modelId ? { modelId } : {}),
     ...(generation ? { generation } : {}),

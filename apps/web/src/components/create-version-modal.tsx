@@ -19,6 +19,8 @@ interface CreateVersionModalProps {
   hasUnarchivedChanges?: boolean;
   /** The draft's `ETag` as displayed: publishing refuses a draft moved since. */
   etag?: string | null;
+  /** The draft is an agent that asks for a message, which another platform may not know to ask for. */
+  messageRequired: boolean;
 }
 
 export function CreateVersionModal({
@@ -27,6 +29,7 @@ export function CreateVersionModal({
   packageId,
   hasUnarchivedChanges = true,
   etag,
+  messageRequired,
 }: CreateVersionModalProps) {
   const { t } = useTranslation("agents");
   const { data: versionInfo } = useVersionInfo(type, packageId);
@@ -143,6 +146,7 @@ export function CreateVersionModal({
       )}
       {!hasUnarchivedChanges && <p className="text-warning text-sm">{t("version.noChanges")}</p>}
       {!activeVersion && <p className="text-warning text-sm">{t("version.noVersionInManifest")}</p>}
+      {messageRequired && <p className="text-warning text-sm">{t("version.messageRequired")}</p>}
     </FormModal>
   );
 }

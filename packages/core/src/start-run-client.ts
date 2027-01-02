@@ -151,6 +151,8 @@ export interface StartRunClientOptions {
 
 /** What a call launches of its own, beside the agent or the inline run it names. */
 interface NewRunRequest {
+  /** What is said to the agent, for the launch to validate. */
+  message?: Record<string, unknown>;
   input?: Record<string, unknown>;
   /** The map's values are the launch's to validate. */
   connectionOverrides?: Record<string, unknown>;
@@ -176,7 +178,7 @@ export type StartRunRequest =
       contextFiles?: unknown[];
     })
   /** The run that answers `previousResponseId`, which says all of what it runs. */
-  | (Pick<NewRunRequest, "connectionOverrides"> & {
+  | (Pick<NewRunRequest, "message" | "connectionOverrides"> & {
       kind: "answer";
       previousResponseId: string;
       answer: QuestionReply;
@@ -240,7 +242,7 @@ export const continueRunRule = (inline: boolean): string =>
   ". Set it when the request follows up on " +
   "what that run did: a correction, a question about its result, the next step of the same work. " +
   "The new run then knows that run's whole exchange, and the files of the earlier runs come back " +
-  "by themselves, so `input` says only what is new" +
+  "by themselves, so `message` and `input` say only what is new" +
   (inline ? " (for an inline run its `prompt`, beside the `manifest` it needs)" : "") +
   ". Leave it out for a new task, even for the same agent.";
 
@@ -350,6 +352,7 @@ const START_RUN_ARGUMENTS = [
   "scope",
   "name",
   "version",
+  "message",
   "input",
   "manifest",
   "prompt",
@@ -390,6 +393,7 @@ const ANSWER_ARGUMENTS: readonly StartRunArgument[] = [
   "kind",
   "previous_response_id",
   "answer",
+  "message",
   "connection_overrides",
 ];
 
@@ -433,8 +437,16 @@ function refuseUnusable(
     : refuseArguments("invalid_argument", error, names);
 }
 
+/** What each argument that must be a JSON object holds, as its refusal says it. */
+const OBJECT_ARGUMENTS = {
+  message:
+    "holding what is said to the agent, its `text` and its `files` " +
+    '(`{"text": "…", "files": ["appfile://file_abc123"]}`, both optional)',
+  input: 'mapping each input field to its value (`{"field": "value"}`)',
+};
+
 /**
- * The tool's `input` argument — the run's input values.
+ * The tool's `message` or `input` argument.
  *
  * Refused when present but not a plain object, for the reason
  * {@link START_RUN_ARGUMENTS} states: both dispatch branches guard the
@@ -445,25 +457,20 @@ function refuseUnusable(
  * body, which the route accepts as "no input". The run then executes on the
  * agent's stored defaults and answers 201.
  */
-function inputArgument(args: Record<string, unknown>): {
-  input?: Record<string, unknown>;
-  error?: string;
-} {
-  const value = args.input;
+function objectArgument(
+  args: Record<string, unknown>,
+  name: keyof typeof OBJECT_ARGUMENTS,
+): { value?: Record<string, unknown>; error?: string } {
+  const value = args[name];
   if (value === undefined || value === null) return {};
   const record = asRecordOrUndefined(value);
-  if (!record) {
-    return {
-      error:
-        "`input` must be a JSON object mapping each input field to its value " +
-        '(`{"field": "value"}`)' +
-        (typeof value === "string"
-          ? " — pass the object itself, not a JSON-encoded string."
-          : ".") +
-        " Omit the argument entirely when the run needs no input.",
-    };
-  }
-  return { input: record };
+  if (record) return { value: record };
+  return {
+    error:
+      `\`${name}\` must be a JSON object ${OBJECT_ARGUMENTS[name]}` +
+      (typeof value === "string" ? " — pass the object itself, not a string." : ".") +
+      ` Omit the argument entirely when the run needs no ${name}.`,
+  };
 }
 
 /**
@@ -773,7 +780,12 @@ export function shapeStartRun(
     return refuseArguments("unknown_argument", unknownArgs.error, unknownArgs.arguments, accepted);
   }
 
-  const inputArg = inputArgument(args);
+  const messageArg = objectArgument(args, "message");
+  if (messageArg.error) {
+    return refuseArguments("invalid_argument", messageArg.error, ["message"]);
+  }
+
+  const inputArg = objectArgument(args, "input");
   if (inputArg.error) {
     return refuseArguments("invalid_argument", inputArg.error, ["input"]);
   }
@@ -804,8 +816,13 @@ export function shapeStartRun(
     );
   }
 
-  const { overrides } = connectionOverrides;
-  if (kind === "answer") return shapeAnswer(args, overrides);
+  const forAnyKind = {
+    ...(messageArg.value ? { message: messageArg.value } : {}),
+    ...(connectionOverrides.overrides
+      ? { connectionOverrides: connectionOverrides.overrides }
+      : {}),
+  };
+  if (kind === "answer") return shapeAnswer(args, forAnyKind);
   if (saysSomething(args.answer)) {
     return refuseArguments("invalid_argument", "`answer` is only supported for kind:'answer'.", [
       "answer",
@@ -815,23 +832,21 @@ export function shapeStartRun(
   const contextFiles = contextFilesArg.uris;
   const shared = {
     ...model,
-    ...(inputArg.input ? { input: inputArg.input } : {}),
-    ...(overrides ? { connectionOverrides: overrides } : {}),
+    ...forAnyKind,
+    ...(inputArg.value ? { input: inputArg.value } : {}),
     ...(previousResponseId ? { previousResponseId } : {}),
   };
   if (kind === "agent") {
-    // `context_files` works by synthesizing an input field on the manifest,
-    // which only an inline run owns. A published agent's `input.schema` is a
-    // versioned contract the platform must not rewrite — reject explicitly
-    // rather than dropping the argument, which would mount nothing and leave
-    // the model believing the files were delivered.
+    // A published agent says itself where it takes files. Refused rather than
+    // dropped, which would mount nothing and leave the model believing the
+    // files were delivered.
     if (contextFiles) {
       return refuseArguments(
         "invalid_argument",
         "`context_files` is only supported for kind:'inline'. To give a published " +
-          "agent a file, pass its appfile:// URI through one of the file fields " +
-          'declared in the agent\'s own input schema (`format:"uri"` + `contentMediaType`), ' +
-          "via the `input` argument.",
+          "agent a file, pass its appfile:// URI in `message.files` when it takes attachments, " +
+          "or through one of the file fields declared in the agent's own input schema " +
+          '(`format:"uri"` + `contentMediaType`), via the `input` argument.',
         ["context_files"],
       );
     }
@@ -842,9 +857,10 @@ export function shapeStartRun(
       return refuseArguments(
         "invalid_argument",
         `${inlineOnly.map((key) => `\`${key}\``).join(" and ")} ${inlineOnly.length > 1 ? "are" : "is"} ` +
-          "only supported for kind:'inline': a saved agent runs its own. Pass what this run must " +
-          "work on in `input`, in a field the agent's input schema declares. An agent whose schema " +
-          "declares none receives nothing: add the field to its manifest first.",
+          "only supported for kind:'inline': a saved agent runs its own. Say what this run must do " +
+          "in `message` when the agent takes one, else in `input`, in a field the agent's input " +
+          "schema declares. An agent that takes neither receives nothing: declare one in its " +
+          "manifest first.",
         inlineOnly,
       );
     }
@@ -918,7 +934,7 @@ export function shapeStartRun(
 
 function shapeAnswer(
   args: Record<string, unknown>,
-  connectionOverrides: Record<string, unknown> | undefined,
+  forAnyKind: Pick<NewRunRequest, "message" | "connectionOverrides">,
 ): { ok: true; request: StartRunRequest } | StartRunFailureResult {
   const others = START_RUN_ARGUMENTS.filter(
     (name) => !ANSWER_ARGUMENTS.includes(name) && saysSomething(args[name]),
@@ -950,12 +966,7 @@ function shapeAnswer(
   }
   return {
     ok: true,
-    request: {
-      kind: "answer",
-      previousResponseId,
-      answer,
-      ...(connectionOverrides ? { connectionOverrides } : {}),
-    },
+    request: { kind: "answer", previousResponseId, answer, ...forAnyKind },
   };
 }
 
@@ -983,22 +994,23 @@ function launchCall(
   request: StartRunRequest,
   inlineRunModel: InlineRunModel | undefined,
 ): { path: string; body: Record<string, unknown> } {
-  const { connectionOverrides, previousResponseId } = request;
+  const { message, connectionOverrides, previousResponseId } = request;
+  const forAnyKind = {
+    ...(message ? { message } : {}),
+    ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
+  };
   if (request.kind === "answer") {
     return {
       path: `/api/runs/${encodeURIComponent(request.previousResponseId)}/answer`,
-      body: {
-        ...request.answer,
-        ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
-      },
+      body: { ...request.answer, ...forAnyKind },
     };
   }
   const { input } = request;
   const modelId = inlineRunModel?.modelId ?? request.modelId;
   const generation = { ...request.generation, ...inlineRunModel?.generation };
   const shared = {
+    ...forAnyKind,
     ...(input ? { input } : {}),
-    ...(connectionOverrides ? { connection_overrides: connectionOverrides } : {}),
     ...(modelId ? { modelId } : {}),
     ...(Object.keys(generation).length > 0 ? { generation } : {}),
     ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),

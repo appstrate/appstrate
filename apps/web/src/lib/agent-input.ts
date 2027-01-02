@@ -9,7 +9,9 @@
  */
 
 import { jsonText } from "@appstrate/afps-shared/json-text";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import {
+  fileFieldLimits,
   getOrderedKeys,
   isFileField,
   isMultipleFileField,
@@ -23,6 +25,8 @@ import {
   type AgentInputSettings,
   type AgentLaunchInput,
 } from "@appstrate/core/input-resolution";
+import type { AgentDetail } from "@appstrate/shared-types";
+import type { FilePlace } from "@appstrate/ui/composer/files";
 
 /** Narrows a wrapper to `keys` with its per-field metadata; a `required` naming an absent property would make the subset unsatisfiable, so it is dropped. `null` when empty. */
 export function subsetWrapper(
@@ -51,13 +55,11 @@ export function subsetWrapper(
   const fileConstraints = pickKeys(wrapper.file_constraints, kept);
   const uiHints = pickKeys(wrapper.ui_hints, kept);
   const order = (wrapper.property_order ?? []).filter((key) => key in properties);
-  const messageField = wrapper.message_field;
   return {
     schema,
     ...(fileConstraints ? { file_constraints: fileConstraints } : {}),
     ...(uiHints ? { ui_hints: uiHints } : {}),
     ...(order.length > 0 ? { property_order: order } : {}),
-    ...(messageField && messageField in properties ? { message_field: messageField } : {}),
   };
 }
 
@@ -90,7 +92,7 @@ export function hasInputFields(wrapper: SchemaWrapper | undefined): boolean {
   return !!wrapper?.schema?.properties && Object.keys(wrapper.schema.properties).length > 0;
 }
 
-/** Seed for a launch form: author `default` overlaid by the stored value, then `seed` (a re-run's input or a schedule's frozen values). Locked keys are dropped (the run route refuses them). */
+/** What a launch form shows: author `default` overlaid by the stored value, then `seed` (a re-run's input, a schedule's frozen values, what was set in the form). Locked keys are dropped (the run route refuses them). */
 export function initialInputValues(
   wrapper: SchemaWrapper | undefined,
   settings: AgentInputSettings,
@@ -103,13 +105,18 @@ export function initialInputValues(
 }
 
 /**
- * Seed for a form whose SCHEMA can change under it (the run-with-options version selector). Stored
- * `values` are version-independent but an author `default` belongs to the launched version;
- * seeding it would freeze the version selected at open time, so the wrapper supplies defaults itself.
+ * What a launch form shows, less the values `set` for a field its version of the agent lacks. A
+ * schedule keeps those: its form may not read the version it fires.
  */
-export function storedInputValues(settings: AgentInputSettings): Record<string, unknown> {
-  return withoutLockedFields(settings.values, settings.locked_fields);
-}
+export const launchInputValues = (
+  input: MessageInput,
+  set: Record<string, unknown>,
+): Record<string, unknown> =>
+  initialInputValues(input, input, pickKeys(set, new Set(Object.keys(input.schema.properties))));
+
+/** `set` less its emptied fields, which take back the value behind them: it is what a launch would use. */
+export const withoutEmptied = (set: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(set).filter(([, value]) => value !== undefined));
 
 /** An input field's name for a person. */
 export function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): string {
@@ -119,121 +126,126 @@ export function fieldTitle(wrapper: SchemaWrapper | undefined, key: string): str
 /** The input an agent's detail serves, as {@link launchInput} reads it. */
 export type MessageInput = AgentLaunchInput & AgentInputSettings;
 
-/** What a message to an agent holds, as the agent's `input` declares it, each list in presentation order. */
-export interface MessageFields {
+/** The parameters that go with a message to an agent, each list in presentation order. */
+export interface MessageParameters {
   input: MessageInput;
-  /** Its text's. */
-  text: string;
   files: string[];
-  /** Those of `files` that must hold one. */
-  requiredFiles: string[];
   /** Asked at each message: required, and given by no level. */
   asked: string[];
   /** The others, which have a value or can go without. */
   settings: string[];
-  /**
-   * What draws `asked` and `settings`: a field whose value the reader is not shown has one, so it is
-   * not required there.
-   */
+  /** What draws `asked` and `settings`. */
   form: MessageInput;
 }
 
 /**
- * The fields of a message whose text goes to `text`. No file is required: the agent still has those
- * of the messages before it.
+ * The input a form draws, whose `required` are the fields a launch that sends none is refused for:
+ * neither one whose value the reader is not shown, nor a file when the launch continues a run.
  */
-export function messageFields(input: MessageInput, text: string): MessageFields {
+function formInput(input: MessageInput, continuesRun: boolean): MessageInput {
+  const values = Object.fromEntries(
+    Object.keys(input.schema.properties).map((key) => [key, undefined]),
+  );
+  const { open } = missingRequiredFields(input, { continuesRun, values });
+  return { ...input, schema: { ...input.schema, required: open } };
+}
+
+export function messageParameters(input: MessageInput, continuesRun: boolean): MessageParameters {
   const keys = getOrderedKeys(input.schema, input.property_order);
   const open = keys.filter((key) => !input.locked_fields.includes(key));
   const files = open.filter((key) => isFileField(input.schema.properties[key]));
-  const missing = missingRequiredFields(input).open;
-  const empty = Object.fromEntries(keys.map((key) => [key, undefined]));
-  const form = {
-    ...input,
-    schema: { ...input.schema, required: missingRequiredFields(input, empty).open },
-  };
-  const others = open.filter((key) => key !== text && !files.includes(key));
+  const others = open.filter((key) => !files.includes(key));
+  const missing = missingRequiredFields(input, { continuesRun }).open;
   return {
     input,
-    text,
-    form,
+    form: formInput(input, continuesRun),
     files,
-    requiredFiles: [],
     asked: others.filter((key) => missing.includes(key)),
     settings: others.filter((key) => !missing.includes(key)),
   };
 }
 
-/** {@link messageFields} of a first message, which no other gave its required files before. */
-export function firstMessageFields(input: MessageInput, text: string): MessageFields {
-  const fields = messageFields(input, text);
-  const given = resolvedInputDefaults(input, {
-    values: input.in_force.values,
-    locked_fields: input.locked_fields,
-  });
-  const requiredFiles = fields.files.filter(
-    (key) =>
-      input.schema.required?.includes(key) &&
-      !(key in input.in_force.sources) &&
-      [given[key] ?? ""].flat().every((uri) => uri === ""),
+export interface MessageTakes {
+  /** `null`: the agent takes no message, which the launch says. */
+  message: AgentMessageDeclaration | null;
+  /** `null`: it answers a question, and an answer takes none. */
+  parameters: MessageParameters | null;
+}
+
+/** What a launch of the agent takes, as its detail says. */
+export const launchTakes = (
+  { message, input }: Pick<AgentDetail, "message" | "input">,
+  continuesRun: boolean,
+) => ({ message, parameters: messageParameters(launchInput(input), continuesRun) });
+
+/** `values` stand over the settings', as those of a run launched again do. */
+export function filePlaces(takes: MessageTakes, values?: Record<string, unknown>): FilePlace[] {
+  const { message, parameters } = takes;
+  const places: FilePlace[] = message?.attachments
+    ? [{ id: null, limits: { multiple: true } }]
+    : [];
+  if (!parameters) return places;
+  const { input, files, form } = parameters;
+  const { open: notGiven } = missingRequiredFields(
+    { ...input, schema: { ...input.schema, required: files } },
+    { continuesRun: false, values },
   );
-  return { ...fields, requiredFiles };
+  return [
+    ...places,
+    ...files.map((id) => {
+      const field = input.schema.properties[id]!;
+      return {
+        id,
+        label: fieldTitle(input, id),
+        description: field.description,
+        limits: fileFieldLimits(field, input.file_constraints?.[id]),
+        required: notGiven.includes(id) && form.schema.required!.includes(id),
+        inSettings: !notGiven.includes(id),
+      };
+    }),
+  ];
 }
+
+/** The addresses each of the `fields` holds, as the input has them: one, or the list of a field of several. */
+export const fileValues = (
+  { schema }: SchemaWrapper,
+  fields: Readonly<Record<string, string[]>>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(fields).map(([key, uris]) => [
+      key,
+      isMultipleFileField(schema.properties[key]!) ? uris : uris[0],
+    ]),
+  );
 
 /**
- * What was prepared of a message that the agent's input still takes, `fields` (all of it while they
- * are not known): the agent may have changed since. A file for no field is not, nor an emptied setting.
+ * Those of the `settings` prepared that still go with a message, all while `takes` is not known: the
+ * agent may have changed since, or asked a question. An emptied one does not.
  */
-export function takenByInput<F extends { field: string | null }>(
-  fields: Pick<MessageFields, "files" | "asked" | "settings"> | undefined,
-  { files, settings }: { files: readonly F[]; settings: Record<string, unknown> },
-): { files: readonly (F & { field: string })[]; settings: Record<string, unknown> } {
-  const open = fields && [...fields.asked, ...fields.settings];
-  const goes = (file: F): file is F & { field: string } =>
-    file.field !== null && (!fields || fields.files.includes(file.field));
-  return {
-    files: files.filter(goes),
-    settings: Object.fromEntries(
-      Object.entries(settings).filter(
-        ([key, value]) => value !== undefined && (!open || open.includes(key)),
-      ),
-    ),
-  };
-}
-
-/** What a message holds: `filled` is what the forms fill in by themselves, `settings` what the person set. */
-interface MessageContent {
-  message: string;
-  files: readonly { field: string; uri?: string | undefined }[];
-  filled: Record<string, unknown>;
-  settings: Record<string, unknown>;
-}
-
-/**
- * The launch input of a message whose text goes to the field `text`: the fields `asked` with what
- * fills them, the settings that differ from their value, the files that are up, and the text if any.
- */
-export function messageValues(
-  input: MessageInput,
-  { text, asked }: Pick<MessageFields, "text" | "asked">,
-  { message, files, filled, settings }: MessageContent,
+export function takenSettings(
+  takes: MessageTakes | undefined,
+  settings: Record<string, unknown>,
 ): Record<string, unknown> {
-  const values: Record<string, unknown> = {
-    ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
-    ...changedInputValues(input, input, settings),
-  };
-  for (const { field, uri } of files) {
-    if (!uri) continue;
-    const property = input.schema.properties[field];
-    values[field] =
-      property && isMultipleFileField(property)
-        ? [...((values[field] as string[] | undefined) ?? []), uri]
-        : uri;
-  }
-  const said = message.trim();
-  if (said) values[text] = said;
-  return values;
+  const open = takes && [...(takes.parameters?.asked ?? []), ...(takes.parameters?.settings ?? [])];
+  return Object.fromEntries(
+    Object.entries(settings).filter(
+      ([key, value]) => value !== undefined && (!open || open.includes(key)),
+    ),
+  );
 }
+
+/**
+ * The launch input that goes with a message, less its files: the fields `asked` with what fills them,
+ * the settings that differ from their value. `filled` is what the forms fill in by themselves,
+ * `settings` what the person set.
+ */
+export const messageInputValues = (
+  { input, asked }: Pick<MessageParameters, "input" | "asked">,
+  { filled, settings }: { filled: Record<string, unknown>; settings: Record<string, unknown> },
+): Record<string, unknown> => ({
+  ...Object.fromEntries(asked.map((key) => [key, filled[key]])),
+  ...changedInputValues(input, input, settings),
+});
 
 /** Compact rendering of a resolved value for read-only display; `undefined` = no layer supplies one. */
 export function formatInputValue(value: unknown): string {
@@ -265,6 +277,16 @@ export function sameInputValue(a: unknown, b: unknown): boolean {
   return leftKeys.every((key) => key in right && sameInputValue(left[key], right[key]));
 }
 
+/** The fields whose value differs, each with the one it has in `to`: `undefined` once emptied. */
+export function inputChanges(
+  from: Record<string, unknown>,
+  to: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = [...new Set([...Object.keys(from), ...Object.keys(to)])];
+  const changed = keys.filter((key) => !sameInputValue(from[key], to[key]));
+  return Object.fromEntries(changed.map((key) => [key, to[key]]));
+}
+
 /**
  * The organization's input values as a merge patch (RFC 7396, `PATCH …/settings`) from `saved` to
  * `draft`: a changed field carries its value, a removed one `null`, an unchanged one nothing.
@@ -273,12 +295,8 @@ export function inputValuesPatch(
   saved: Record<string, unknown>,
   draft: Record<string, unknown>,
 ): Record<string, unknown> {
-  const keys = new Set([...Object.keys(saved), ...Object.keys(draft)]);
-  return Object.fromEntries(
-    [...keys]
-      .filter((key) => !sameInputValue(saved[key], draft[key]))
-      .map((key) => [key, draft[key] === undefined ? null : draft[key]]),
-  );
+  const changes = Object.entries(inputChanges(saved, draft));
+  return Object.fromEntries(changes.map(([key, value]) => [key, value ?? null]));
 }
 
 /**

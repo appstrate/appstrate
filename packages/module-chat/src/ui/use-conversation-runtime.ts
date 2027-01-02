@@ -6,20 +6,19 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  useExternalStoreRuntime,
-  type AppendMessage,
-  type AssistantRuntime,
-} from "@assistant-ui/react";
+import { useExternalStoreRuntime, type AppendMessage } from "@assistant-ui/react";
 import type { MessageVersions } from "@appstrate/core/chat-contract";
+import { asRecordOrNull } from "@appstrate/core/safe-json";
+import { isWritten, moveAbove, type Draft } from "@appstrate/ui/composer/drafts";
+import { renewed } from "@appstrate/ui/files/uploads";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
 import type { TranscriptReading } from "@appstrate/ui/transcript/use-transcript";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLatest } from "./use-latest.ts";
 import { recordUploadResolutions } from "./upload.ts";
-import { createMessageQueue, queuedAgain, textOfMessage } from "./message-queue.ts";
+import { createMessageQueue, draftOf, queuedAgain } from "./message-queue.ts";
 import { useChatHost } from "./runtime-context.ts";
-import type { ChatTransport, SelectConversation, UploadFile } from "./runtime-context.ts";
+import type { ChatTransport, SelectConversation } from "./runtime-context.ts";
 import {
   assistantOnly,
   patchSessionsCache,
@@ -49,21 +48,24 @@ import {
   createChatThread,
   headTurnOf,
   isStored,
+  placeLeft,
   questionsWaiting,
   settledBy,
   type PendingTurn,
 } from "./chat-thread.ts";
-import { didSomethingSince, ownWords, type ConversationPathActions } from "./conversation-path.ts";
-import { LOST_ANSWER, answerWasLost, storedEntryOfTurn } from "./turn-retry.ts";
+import { didSomethingSince, type ConversationPathActions } from "./conversation-path.ts";
+import { offersRetry } from "./turn-error-state.ts";
+import { LOST_ANSWER, answerWasLost, saidIn, storedEntryOf, wordsOf } from "./turn-retry.ts";
+import { editDraftKey } from "./use-message-edit.ts";
 import { conversationRunning, useServerSaysIdle } from "./conversation-running.ts";
 import { refusalCode, turnRefusalOf } from "@appstrate/shared-types/chat/turn-error";
 import { useConversationScope, useConversationTurnCan } from "./conversation-scope.ts";
 import { NO_MODEL_CHOICE } from "./model-choice.ts";
+import { modelsQueryKey } from "./models-data.ts";
 import type { ConversationModel } from "./use-conversation-model.ts";
 import { getContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useOffersContextAllSpaces } from "./composer-panel.ts";
 import { getInlineRunModelEnabled } from "./inline-run-model-store.ts";
-import { createChatAttachmentAdapter } from "./attachment-adapter.ts";
 import { publishLiveConversation, withdrawLiveConversation } from "./live-conversation.ts";
 import type { ConversationSkillsState } from "./use-conversation-skills.ts";
 
@@ -89,9 +91,17 @@ const IN_FLIGHT_WAIT_MS = 1_000;
 /** What was sent from this page, with what sends it again. */
 interface SentTurn extends PendingTurn {
   content: TurnContent;
+  /** The message as the thread was given it; an answer and a message said again have none. */
+  append?: AppendMessage;
   /** The transcript held it: gone from another path since, it is not shown for want of its entry. */
   seen?: true;
+  /** Its question was answered already: it shows until the transcript brings the kept answer. */
+  overtaken?: true;
 }
+
+/** A message that follows the others: neither another version of one nor the answer to a question. */
+const isPlain = ({ replaces, content }: SentTurn) =>
+  replaces === undefined && content.answer === undefined;
 
 /** Sends once the message the conversation runs has ended: its `turn_end` shows just before it has. */
 async function afterTurnInFlight<T>(send: () => Promise<T>): Promise<T> {
@@ -105,16 +115,28 @@ async function afterTurnInFlight<T>(send: () => Promise<T>): Promise<T> {
   }
 }
 
-const namesOf = (parts: readonly UserPart[]) =>
-  JSON.stringify(parts.flatMap((part) => (part.type === "file" ? [part.name] : [])));
+/** What `draft` says, to be looked for among the stored entries. */
+const writtenOf = ({ text, files }: Draft) => ({ text, files: files.map(({ source }) => source) });
+
+/** What a box gets back of a message: a connect card's was written by nobody. */
+const writtenIn = (parts: readonly UserPart[]) =>
+  parts.some(({ type }) => type === "integration_resumed") ? { text: "" } : saidIn(parts);
+
+/** The page's draft of a sent message, until the server holds it. */
+const sentDraftKey = (localId: string) => `sent:${localId}`;
+
+/** The page's draft of a conversation that holds nothing yet. */
+export const NEW_DRAFT_KEY = "new";
+
+/** The page's draft a send goes back to: an edit's own, or `otherwise`; an answer has none. */
+const boxOf = ({ append, replaces }: SentTurn, otherwise: string) =>
+  append && replaces !== undefined ? editDraftKey(replaces) : otherwise;
 
 export interface ConversationRuntimeProps {
   id: string;
   transport?: ChatTransport;
   isPersisted: boolean;
   onConversationChange?: SelectConversation;
-  /** The host's uploader, which the conversation's attachment adapter stages files through. */
-  uploadFile: UploadFile;
   /** The messages on screen that have several versions. */
   versions: readonly MessageVersions[];
   /** Server session row `generating`, from the list or the conversation; `undefined` = no row. */
@@ -138,7 +160,6 @@ export function useConversationRuntime({
   onCreated,
   isPersisted,
   onConversationChange,
-  uploadFile,
   serverGenerating,
   versions,
   turnSkills,
@@ -146,21 +167,9 @@ export function useConversationRuntime({
   getCreation,
 }: ConversationRuntimeProps) {
   const queryClient = useQueryClient();
-  const { t, attachTarget } = useChatHost();
+  const { drafts, uploads } = useChatHost();
   const scope = useConversationScope();
   const { takeForTurn } = turnSkills;
-  // Picked files are staged through the HOST uploader, into the caller's personal space, as
-  // `upload://` parts the server materializes into files of the conversation.
-  const getAttachTarget = useLatest(attachTarget);
-  const attachments = useMemo(
-    () =>
-      createChatAttachmentAdapter({
-        upload: uploadFile,
-        t,
-        attachTarget: getAttachTarget,
-      }),
-    [uploadFile, t, getAttachTarget],
-  );
   const listOrgId = transport?.orgId;
   const filterSpaceId = transport?.spaceId ?? null;
   // Read when the turn starts (the row it creates), not a reason to re-run the effect below.
@@ -187,7 +196,10 @@ export function useConversationRuntime({
   // The messages sent from this page, shown until their stored entries arrive.
   const [pending, setPending] = useState<readonly SentTurn[]>([]);
   // A send is on its way to the server.
-  const [sending, setSending] = useState(false);
+  const sending = pending.some(
+    ({ userEntryId, refusal, overtaken }) =>
+      userEntryId === null && refusal === undefined && !overtaken,
+  );
   // The entry a turn runs since, until a `turn_end` follows it: the message of the last send the
   // server accepted, or the last entry held when a send found a turn running or one opened by itself.
   const [awaitedSinceId, setAwaitedSinceId] = useState<string | null>(null);
@@ -226,29 +238,15 @@ export function useConversationRuntime({
     [buildThread, entries, live, pending, running],
   );
 
-  // A new version the server refused, of a message the thread shows no more: nothing to try again.
-  const obsolete = pending.filter(
-    ({ replaces, refusal }) =>
-      replaces !== undefined &&
-      refusal !== undefined &&
-      !entries.some((entry) => entry.turn_id === replaces),
-  );
-  if (obsolete.length > 0) setPending(pending.filter((turn) => !obsolete.includes(turn)));
-
-  // On the first message of a brand-new conversation, adopt its id into the URL (the server
-  // creates the session on that same POST). `id` is stable across this navigation (ChatPage's
-  // `??` keeps it once the URL holds it), so the thread never remounts under the send.
-  const announced = useRef(isPersisted);
   // The server accepted a turn of this conversation: it exists, and its readers may read it.
   const confirmed = useRef(isPersisted);
   useEffect(() => () => setSessionAwaitingCreation(id, false), [id]);
 
   const [messageQueue] = useState(createMessageQueue);
-  // An edited message's draft was handed to the composer: said there until the next send.
+  // What was written in a place the thread left was handed to the composer: said there until the next send.
   const [draftKept, setDraftKept] = useState(false);
-  // Read by callbacks the runtime itself is given.
-  const runtimeRef = useRef<AssistantRuntime | null>(null);
-  const getRuntime = useCallback(() => runtimeRef.current, []);
+  const [draftKey, setDraftKey] = useState(isPersisted ? id : NEW_DRAFT_KEY);
+  const getDraftKey = useLatest(draftKey);
   // The turns on their way to the server: one send each at a time.
   const delivering = useRef(new Set<string>());
   const getPending = useLatest(pending);
@@ -273,48 +271,58 @@ export function useConversationRuntime({
     readVersions();
   }, [reload, readVersions]);
 
-  const keepDraft = useCallback<ConversationPathActions["keepDraft"]>(
-    ({ text, attachments }) => {
-      const composer = getRuntime()?.thread.composer;
-      const files = attachments.map(({ id: uri, name }) => ({
-        type: "file" as const,
-        uri,
-        mime_type: "",
-        name,
-      }));
-      const parts = [{ type: "text" as const, content: text }, ...files];
-      // The thread left the message because this very text took its place, with these very files.
-      const names = namesOf(parts);
-      const same = getEntries().filter(
-        (entry) =>
-          entry.kind === "message" && entry.role === "user" && namesOf(entry.parts) === names,
-      );
-      if (!composer || storedEntryOfTurn(same, parts, new Set()) !== null) return;
-      // Beside what the composer already holds.
-      composer.setText([composer.getState().text, text].filter((part) => part.trim()).join("\n\n"));
-      for (const attachment of attachments) void composer.addAttachment(attachment).catch(() => {});
-      setDraftKept(true);
-    },
-    [getRuntime, getEntries],
-  );
-
-  const dismiss = useCallback(
-    (localId: string) =>
-      setPending((previous) => previous.filter((turn) => turn.localId !== localId)),
+  const patchTurn = useCallback(
+    (localId: string, changes: Partial<SentTurn>) =>
+      setPending((previous) =>
+        previous.map((held) => (held.localId === localId ? { ...held, ...changes } : held)),
+      ),
     [],
   );
+  const dismiss = useCallback(
+    (localId: string) => {
+      drafts.end(sentDraftKey(localId));
+      setPending((previous) => previous.filter((turn) => turn.localId !== localId));
+    },
+    [drafts],
+  );
+
+  const keepDraft = useCallback<ConversationPathActions["keepDraft"]>(
+    (kept) => {
+      const from = "from" in kept ? kept.from : `kept:${id}`;
+      if ("text" in kept) {
+        drafts.put(from, kept);
+        for (const { localId, refusal, parts, after } of getPending()) {
+          if (refusal === undefined || answerIn(parts)?.runId !== kept.runId) continue;
+          drafts.follow(from, after);
+          dismiss(localId);
+        }
+      }
+      const draft = drafts.get(from);
+      // Said already, since it was sent, or in the message that took the place of the one edited.
+      const after = draft.after ?? ("from" in kept ? "0" : null);
+      if (!isWritten(draft) || (after && storedEntryOf(getEntries(), writtenOf(draft), after)))
+        return drafts.end(from);
+      drafts.move(from, getDraftKey());
+      setDraftKept(true);
+    },
+    [id, drafts, getDraftKey, getEntries, getPending, dismiss],
+  );
+
+  // Given back for want of an answer, it was stored all the same.
+  useEffect(() => {
+    const draft = drafts.get(draftKey);
+    if (draft.after === null) return;
+    if (storedEntryOf(entries, writtenOf(draft), draft.after) !== null) drafts.end(draftKey);
+  }, [drafts, draftKey, entries]);
 
   // The server accepted the turn `localId` as the stored entry `userEntryId`.
   const accept = useCallback(
-    (localId: string, userEntryId: string, creating: boolean) => {
+    (localId: string, userEntryId: string) => {
       const current = getTransport();
-      setPending((previous) =>
-        previous.map((held) =>
-          held.localId === localId ? { ...held, userEntryId, refusal: undefined } : held,
-        ),
-      );
+      drafts.end(sentDraftKey(localId));
+      patchTurn(localId, { userEntryId, refusal: undefined });
       setAwaitedSinceId(userEntryId);
-      if (creating && current) {
+      if (current && !confirmed.current) {
         confirmed.current = true;
         // A reader enabled after an earlier refusal cached "no such conversation".
         void queryClient.invalidateQueries({ queryKey: sessionQueryKey(current.orgId, id) });
@@ -324,24 +332,104 @@ export function useConversationRuntime({
         onCreated();
       }
     },
-    [getTransport, queryClient, id, onCreated],
+    [getTransport, queryClient, id, onCreated, drafts, patchTurn],
   );
 
-  // The answer `turn` gives will not be the one kept: the person's own words go to the composer.
-  const giveBack = useCallback(
-    ({ content }: SentTurn) => {
-      const words =
-        content.answer && "answers" in content.answer && ownWords(content.answer.answers);
-      if (words) keepDraft(words);
+  // Which of `held` is what `turn` sent, not one that another send was accepted as.
+  const entryOf = useCallback(
+    (turn: SentTurn, held: readonly unknown[]) => {
+      const others = new Set<unknown>(getPending().map(({ userEntryId }) => userEntryId));
+      const own = held.filter((entry) => !others.has(asRecordOrNull(entry)?.id));
+      return storedEntryOf(own, saidIn(turn.parts), turn.after);
     },
-    [keepDraft],
+    [getPending],
+  );
+  // The stored entry of a send whose answer was lost; `null` too when it cannot be read.
+  const findStored = useCallback(
+    async (turn: SentTurn) => {
+      const current = getTransport();
+      if (!current) return null;
+      const known = getEntries();
+      // A new version cut there the path the server reads.
+      const cut = known.findIndex((entry) => entry.turn_id === turn.replaces);
+      const lastKnownId = known[(cut === -1 ? known.length : cut) - 1]?.id ?? null;
+      const unseen = await readEntriesAfter(current, id, lastKnownId).catch(() => []);
+      return entryOf(turn, [...known, ...unseen]);
+    },
+    [getTransport, getEntries, entryOf, id],
+  );
+  // What was refused, as the transcript moves. In a microtask: the thread draws it one commit later,
+  // and a place it left hands over first what it holds.
+  useEffect(
+    () =>
+      queueMicrotask(() => {
+        for (const turn of pending) {
+          const { localId, refusal } = turn;
+          if (refusal === undefined) continue;
+          const storedId = answerWasLost(refusal) ? entryOf(turn, entries) : null;
+          if (storedId !== null) accept(localId, storedId);
+          else if (placeLeft(turn, entries)) {
+            keepDraft({ from: boxOf(turn, sentDraftKey(localId)) });
+            dismiss(localId);
+          }
+        }
+      }),
+    [pending, entries, entryOf, accept, keepDraft, dismiss],
   );
 
-  // Sends `turn` (already pending), as a fresh send would be computed now. With `reconcile`, the
-  // stored transcript is read first: a send whose answer was lost may be stored.
+  // Its reader left: a send refused from then on has no thread to stay in.
+  const left = useRef(false);
+  // What the send `turn` said goes back to its box, above what is written there.
+  const giveBack = useCallback(
+    (turn: SentTurn) => moveAbove(drafts, sentDraftKey(turn.localId), boxOf(turn, id)),
+    [id, drafts],
+  );
+  // What becomes of the sends that `ended` once its reader left; an accepted one has no copy to move.
+  const settle = useCallback(
+    async (ended: readonly SentTurn[]) => {
+      for (const turn of ended) {
+        const storedId = answerWasLost(turn.refusal) ? await findStored(turn) : null;
+        if (storedId === null) giveBack(turn);
+        else accept(turn.localId, storedId);
+        delivering.current.delete(turn.localId);
+      }
+      // A conversation the server never held is not opened again: its box is that of a new one,
+      // where nothing is followed.
+      if (!confirmed.current && delivering.current.size === 0) {
+        moveAbove(drafts, id, NEW_DRAFT_KEY);
+        drafts.follow(NEW_DRAFT_KEY, null);
+      }
+    },
+    [id, drafts, findStored, giveBack, accept],
+  );
+  // In a layout effect: the next page opens with what goes back to its box.
+  useLayoutEffect(() => {
+    left.current = false;
+    const underWay = delivering.current;
+    // What waits in the queue, kept with the drafts: it ends with them.
+    const queued = `queue:${id}`;
+    const stopKeeping = messageQueue.subscribe(() => {
+      drafts.end(queued);
+      for (const { text, append } of messageQueue.getSnapshot().items)
+        drafts.put(queued, append ? writtenIn(submittedTurnOf(append, "").parts) : { text });
+    });
+    return () => {
+      stopKeeping();
+      left.current = true;
+      // Below what was given back, which alone has a date there, and above the rest.
+      if (drafts.get(id).after === null) moveAbove(drafts, queued, id);
+      else drafts.move(queued, id);
+      // Not by their refusal: it may not be drawn yet.
+      void settle(getPending().filter(({ localId }) => !underWay.has(localId)));
+    };
+  }, [id, drafts, messageQueue, getPending, settle]);
+
+  // Sends `turn` (already pending), as a fresh send would be computed now.
   const deliver = useCallback(
-    async (turn: SentTurn, reconcile: boolean) => {
-      const { localId } = turn;
+    async (given: SentTurn) => {
+      const { localId } = given;
+      const sent = sentDraftKey(localId);
+      let turn = given;
       const current = getTransport();
       // A turn needs the organization's route: without the host's transport there is nowhere to send it.
       if (!current) throw new Error("module-chat: a turn was sent before the host's transport");
@@ -350,35 +438,25 @@ export function useConversationRuntime({
       const held = getEntries();
       const lastHeldId = held[held.length - 1]?.id ?? "0";
       // Every send until one is accepted may be the one that creates the conversation, so the
-      // readers wait for its answer each time; the URL adopts the id once.
+      // readers wait for its answer each time.
       const creating = !confirmed.current;
       if (creating) setSessionAwaitingCreation(id, true);
-      if (!announced.current) {
-        announced.current = true;
+      // The first of them: the URL adopts the id, which the page already draws, so the thread never
+      // remounts under the send. The draft and its key move in one draw: between the two the field
+      // would show another draft, and lose its caret.
+      if (getDraftKey() === NEW_DRAFT_KEY) {
+        drafts.move(NEW_DRAFT_KEY, id);
+        setDraftKey(id);
         onConversationChange?.(id);
       }
-      setSending(true);
-      // A plain message found a turn running: it waits for its end in the queue.
-      const queues = turn.replaces === undefined && turn.content.answer === undefined;
+      const lost = answerWasLost(turn.refusal);
       try {
-        if (reconcile && queues) {
-          const sentAfter = Number(turn.after);
-          const known = getEntries();
-          // Neither an entry held before the send, nor one another send was accepted as.
-          const excluded = new Set([
-            ...known.filter((entry) => Number(entry.id) <= sentAfter).map((entry) => entry.id),
-            ...getPending().flatMap((other) => other.userEntryId ?? []),
-          ]);
-          const unseen = await readEntriesAfter(
-            current,
-            id,
-            known.length > 0 ? known[known.length - 1]!.id : null,
-          ).catch(() => []);
-          const storedId = storedEntryOfTurn([...known, ...unseen], turn.parts, excluded);
-          if (storedId !== null) {
-            accept(localId, storedId, creating);
-            return;
-          }
+        const storedId = lost ? await findStored(turn) : null;
+        if (storedId !== null) return accept(localId, storedId);
+        if (turn.append?.attachments?.length) {
+          const said = await renewed({ parts: turn.parts, content: turn.content }, uploads.live);
+          turn = { ...turn, ...said };
+          patchTurn(localId, said);
         }
         const send = () =>
           sendTurn(
@@ -397,18 +475,19 @@ export function useConversationRuntime({
               creation: getCreation(),
             }),
           );
-        const answered = queues ? await send() : await afterTurnInFlight(send);
+        const answered = isPlain(turn) ? await send() : await afterTurnInFlight(send);
         if ("answered" in answered) {
-          // Answered already: this one shows until the transcript brings the one that was kept.
-          const kept = answered.answered;
-          if (JSON.stringify(kept) !== JSON.stringify(answerIn(turn.parts)?.reply)) giveBack(turn);
+          const kept = JSON.stringify(answered.answered);
+          if (kept === JSON.stringify(answerIn(turn.parts)?.reply)) drafts.end(sent);
+          else keepDraft({ from: sent });
+          patchTurn(localId, { overtaken: true });
           setAwaitedSinceId(lastHeldId);
           void readUpTo(answered.turn_id).then(() => dismiss(localId));
           return;
         }
         // The stored file each attachment became, so its chip opens before its entry arrives.
         recordUploadResolutions(answered.uploads);
-        accept(localId, answered.user_entry_id, creating);
+        accept(localId, answered.user_entry_id);
         if (turn.replaces !== undefined) {
           void readUpTo(answered.turn_id);
           readVersions();
@@ -416,24 +495,35 @@ export function useConversationRuntime({
       } catch (error) {
         const refusal = turnRefusalOf(error) ?? LOST_ANSWER;
         const code = refusalCode(refusal);
+        const inFlight = code === "chat_turn_in_flight";
+        // Its answer was lost: that turn may be its own.
+        const storedId = lost && inFlight ? await findStored(turn) : null;
+        if (storedId !== null) return accept(localId, storedId);
         // Another turn took the conversation first (ended runs start one): the message waits for
-        // its end in the queue. Not one whose answer was lost: that turn may be its own.
-        if (!reconcile && queues && turn.append && code === "chat_turn_in_flight") {
-          setPending((previous) => previous.filter((held) => held.localId !== localId));
+        // its end in the queue.
+        if (inFlight && !lost && !left.current && isPlain(turn) && turn.append) {
+          dismiss(localId);
           messageQueue.putBack(queuedAgain(turn.append));
           setAwaitedSinceId(lastHeldId);
           return;
         }
-        setPending((previous) =>
-          previous.map((held) => (held.localId === localId ? { ...held, refusal } : held)),
-        );
-        if (settledBy(refusal)) giveBack(turn);
+        patchTurn(localId, { refusal });
+        // What waits follows it: its person says when.
+        messageQueue.hold();
+        const box = drafts.get(boxOf(turn, id));
+        if (left.current) await settle([{ ...turn, refusal }]);
+        // Its question takes no answer any more: the person's own words go to the composer.
+        else if (settledBy(refusal)) keepDraft({ from: sent });
+        // An answer stays on its card, and a box that holds something as it is.
+        else if (turn.append && !isWritten(box) && (turn.replaces || !offersRetry(refusal)))
+          giveBack(turn);
         if (code === "chat_head_moved") readPath();
         // The row still says what this send marked it (the effect below).
         void queryClient.invalidateQueries({ queryKey: orgSessionsQueryKey(listOrgId) });
+        // The model it named may be served no more.
+        void queryClient.invalidateQueries({ queryKey: modelsQueryKey(listOrgId) });
       } finally {
         delivering.current.delete(localId);
-        setSending(false);
         if (creating) setSessionAwaitingCreation(id, false);
       }
     },
@@ -443,8 +533,9 @@ export function useConversationRuntime({
       listOrgId,
       getTransport,
       getEntries,
-      getPending,
+      getDraftKey,
       accept,
+      findStored,
       onConversationChange,
       getOffersContextAllSpaces,
       takeForTurn,
@@ -452,11 +543,16 @@ export function useConversationRuntime({
       getCreation,
       messageQueue,
       headTurnId,
-      giveBack,
+      keepDraft,
+      patchTurn,
       dismiss,
       readUpTo,
       readVersions,
       readPath,
+      uploads,
+      drafts,
+      giveBack,
+      settle,
     ],
   );
 
@@ -468,15 +564,27 @@ export function useConversationRuntime({
         userEntryId: null,
         after: entries[entries.length - 1]?.id ?? "0",
       };
-      // A refused send is replaced by the next one.
+      if (!turn.again) {
+        const sent = sentDraftKey(turn.localId);
+        drafts.put(sent, writtenIn(turn.parts));
+        drafts.follow(sent, turn.after);
+      }
+      const words = wordsOf(draftOf(turn.parts));
+      // A refused send leaves the thread for its box as the next one comes, unless that one says
+      // the same; an answer is still on its card.
+      for (const held of getPending()) {
+        if (held.refusal === undefined) continue;
+        if (held.append && wordsOf(draftOf(held.parts)) !== words) giveBack(held);
+        else drafts.end(sentDraftKey(held.localId));
+      }
       setPending((previous) => [
         ...previous.filter((held) => held.refusal === undefined && !held.seen),
         turn,
       ]);
       setDraftKept(false);
-      await deliver(turn, false);
+      await deliver(turn);
     },
-    [getEntries, deliver],
+    [getEntries, getPending, deliver, giveBack, drafts],
   );
 
   const onNew = useCallback(
@@ -492,16 +600,12 @@ export function useConversationRuntime({
   const onEdit = useCallback(
     async (append: AppendMessage) => {
       const edited = getMessages().find((message) => message.id === append.sourceId);
-      if (edited?.role !== "user" || edited.turnId === null) {
-        // Its files were on their way when the thread left it.
-        keepDraft({ text: textOfMessage(append), attachments: append.attachments ?? [] });
-        return;
-      }
+      if (edited?.role !== "user" || edited.turnId === null) return;
       const localId = crypto.randomUUID();
       const { message, parts } = submittedTurnOf(append, localId);
       await send({ localId, parts, replaces: edited.turnId, content: { message }, append });
     },
-    [getMessages, send, keepDraft],
+    [getMessages, send],
   );
 
   const tryAgain = useCallback(
@@ -571,12 +675,10 @@ export function useConversationRuntime({
     (localId: string) => {
       const refused = getPending().find((turn) => turn.localId === localId);
       if (refused?.refusal === undefined) return;
-      setPending((previous) =>
-        previous.map((turn) => (turn.localId === localId ? { ...turn, refusal: undefined } : turn)),
-      );
-      void deliver(refused, answerWasLost(refused.refusal));
+      patchTurn(localId, { refusal: undefined });
+      void deliver(refused);
     },
-    [getPending, deliver],
+    [getPending, patchTurn, deliver],
   );
 
   const whole = transcript.status === "ready";
@@ -617,7 +719,7 @@ export function useConversationRuntime({
   // stop path (button, Escape) lands here, so this is also where the message queue learns the
   // user stopped: its messages are then held, not sent.
   const onCancel = useCallback(async () => {
-    messageQueue.markStopped();
+    messageQueue.hold();
     const current = getTransport();
     if (current) await stopSession(current, id).catch(() => {});
   }, [messageQueue, getTransport, id]);
@@ -629,11 +731,7 @@ export function useConversationRuntime({
     onNew,
     onEdit,
     onCancel,
-    adapters: { attachments },
   });
-  useLayoutEffect(() => {
-    runtimeRef.current = runtime;
-  }, [runtime]);
   const asked = questionsWaiting(messages);
   const path = useMemo(
     (): ConversationPathActions => ({
@@ -668,5 +766,5 @@ export function useConversationRuntime({
       didSince,
     ],
   );
-  return { runtime, messageQueue, path };
+  return { runtime, messageQueue, path, draftKey };
 }

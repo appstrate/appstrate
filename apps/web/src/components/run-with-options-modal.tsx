@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defaultRunVersion, VERSION_DRAFT, VERSION_PUBLISHED } from "../lib/version-selector";
-import { useRef, useState, type FormEvent } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FormModal } from "./form-modal";
-import type { SchemaWrapper } from "@appstrate/core/form";
-import { AgentInputForm, type AgentInputFormHandle } from "./agent-input-form";
-import { launchInput, storedInputValues } from "../lib/agent-input";
+import { LaunchForm } from "./launch-form";
+import { changedInputValues, launchTakes } from "../lib/agent-input";
+import { launchContent, launchDraftKey, type LaunchContent } from "../lib/run-launch";
 import { RunOverridesPanel } from "./run-overrides-panel";
 import { withConnectionOverride } from "../lib/connection-set";
 import type { RunOverridesValue } from "../lib/schedule-payload";
 import { AgentVersionField } from "./package-version-select";
 import { DependencyOverridesSection } from "./dependency-overrides-section";
+import { usePackageDetail } from "../hooks/use-packages";
 import { useScheduleFormDeps } from "../hooks/use-schedules";
 import type { AgentDetail } from "@appstrate/shared-types";
 
@@ -22,8 +22,7 @@ import type { AgentDetail } from "@appstrate/shared-types";
  * `RunOverridesPanel`); `dependencyOverrides` the per-skill
  * `dependency_overrides` map. Defaults across the board mirror plain "Lancer".
  */
-export interface RunWithOptionsSubmit {
-  input: Record<string, unknown>;
+export interface RunWithOptionsSubmit extends LaunchContent {
   version: string;
   overrides: RunOverridesValue;
   /**
@@ -39,40 +38,38 @@ interface RunWithOptionsModalProps {
   open: boolean;
   onClose: () => void;
   agent: AgentDetail;
+  /** Where it launches. */
+  spaceId: string;
   onSubmit: (payload: RunWithOptionsSubmit) => void;
-  isPending?: boolean;
 }
 
 /**
  * "Run with options" — the advanced run launcher. Surfaces every per-run
- * override the run API accepts (input, version, model, connection
+ * override the run API accepts (message, input, version, model, connection
  * overrides, and per-skill dependency overrides), so the dashboard reaches
- * parity with a hand-built run POST. Composed from existing pieces:
- * `AgentInputForm` (as in `RunModal`), `RunOverridesPanel` (the schedule
- * editor's override surface), and the per-skill `DependencyOverridesSection`.
+ * parity with a hand-built run POST. Composed from existing pieces: `LaunchForm` (as in
+ * `RunModal`), `RunOverridesPanel` (the schedule editor's override surface), and the per-skill
+ * `DependencyOverridesSection`.
  */
 export function RunWithOptionsModal({ open, ...props }: RunWithOptionsModalProps) {
-  return open ? <RunWithOptionsForm {...props} /> : null;
+  if (!open) return null;
+  return (
+    // The words of the box load with it: the page stays drawn meanwhile.
+    <Suspense fallback={null}>
+      <RunWithOptionsForm {...props} />
+    </Suspense>
+  );
 }
 
-/** Mounted afresh at each opening, so the fields seed from the agent again. */
+/** Mounted afresh at each opening: it holds nothing set in the last one. */
 function RunWithOptionsForm({
   onClose,
   agent,
+  spaceId,
   onSubmit,
-  isPending,
 }: Omit<RunWithOptionsModalProps, "open">) {
   const { t } = useTranslation(["agents"]);
-  const inputRef = useRef<AgentInputFormHandle>(null);
-  // Seeded from the STORED values only (the space's, else the organization's) — they do not
-  // move with the version pick. Author `default`s deliberately stay out: they
-  // belong to the selected version's schema, and seeding the draft's here would
-  // send them as caller input (the top precedence layer) for whatever version
-  // the user later selects. The version-pinned wrapper supplies its own.
-  const stored = launchInput(agent.input);
-  const [inputData, setInputData] = useState<Record<string, unknown>>(() =>
-    storedInputValues(stored),
-  );
+  const name = agent.display_name ?? agent.id;
   // Draft is the author's working copy and the server refuses it to anyone who
   // cannot WRITE the package in its home (403 `draft_not_writable`), so the
   // modal neither defaults to it nor offers it outside that circle. Everyone
@@ -82,56 +79,45 @@ function RunWithOptionsForm({
   const version = picked ?? defaultRunVersion(agent.home_writable) ?? VERSION_PUBLISHED;
   const [overrides, setOverrides] = useState<RunOverridesValue>({});
   const [dependencyOverrides, setDependencyOverrides] = useState<Record<string, string>>({});
-  // Deps follow the selected version: the input / integrations / skills
-  // the modal renders match what the run will execute, not the draft.
-  const { deps } = useScheduleFormDeps(agent.id, version);
-
-  // Version-pinned input wrapper / skills (fall back to the draft the parent
-  // passed while the version-aware detail is still loading).
-  const inputWrapper: SchemaWrapper = deps?.inputWrapper ?? stored;
-  // The fallback is the WIRE shape, so `home_writable` is renamed here rather
-  // than left absent — an absent one silently hides the draft option for the
-  // one render before the version-aware detail lands.
-  const skills =
-    deps?.skills ??
-    (agent.dependencies.skills ?? []).map((s) => ({
-      id: s.id,
-      homeWritable: s.home_writable,
-      ...(s.version ? { version: s.version } : {}),
-      ...(s.name ? { name: s.name } : {}),
-    }));
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!(inputRef.current?.validate() ?? true)) return;
-    onSubmit({
-      input: inputData,
-      version,
-      overrides,
-      declaredIntegrations: deps?.agentIntegrations.map((i) => i.id),
-      dependencyOverrides,
-    });
-  };
+  // Deps follow the selected version: the integrations the modal renders match
+  // what the run will execute, not the draft.
+  const { deps, error } = useScheduleFormDeps(agent.id, version);
+  // While the version picked is read, the box, the form and the skills stay as they were: at first,
+  // the agent as entering this space read it (`agent` is the page's, read in its own space).
+  const { data } = usePackageDetail("agent", agent.id, { version });
+  const { data: entered = agent } = usePackageDetail("agent", agent.id, { enabled: false });
+  const [read, setRead] = useState(entered);
+  if (data && data !== read) setRead(data);
+  const takes = useMemo(() => launchTakes(read, false), [read]);
+  const { input } = takes.parameters;
 
   return (
-    <FormModal
-      inSpace
+    <LaunchForm
+      title={t("run.options.title", { name })}
       onClose={onClose}
-      title={t("run.options.title", { name: agent.display_name })}
-      onSubmit={submit}
-      isPending={isPending}
-      submitLabel={t("input.run")}
+      agentName={name}
+      packageId={agent.id}
+      spaceId={spaceId}
+      draftKey={launchDraftKey(agent.id, spaceId)}
+      takes={takes}
+      isRead={!!deps || !!error}
+      // What a version just picked asks for leaves the focus on its select.
+      autoFocus={!picked}
+      onLaunch={(said, values) =>
+        onSubmit({
+          ...launchContent(said, changedInputValues(input, input, values)),
+          version,
+          overrides,
+          declaredIntegrations: deps?.agentIntegrations.map((i) => i.id),
+          // One chosen under another version may be for a skill this one lacks.
+          dependencyOverrides: Object.fromEntries(
+            Object.entries(dependencyOverrides).filter(([id]) =>
+              read.dependencies.skills?.some((skill) => skill.id === id),
+            ),
+          ),
+        })
+      }
     >
-      <AgentInputForm
-        ref={inputRef}
-        wrapper={inputWrapper}
-        settings={stored}
-        value={inputData}
-        onChange={setInputData}
-        // The fields of a version just picked leave the focus on its select.
-        autoFocus={!picked}
-      />
-
       {/* Run version — a run has no schedule-style "inherit" to defer to, so
           the single leading option is whatever this caller's default is:
           the working copy for an author, the latest published version for
@@ -165,10 +151,11 @@ function RunWithOptionsForm({
       )}
 
       <DependencyOverridesSection
-        skills={skills}
+        // Not told to a caller with `agents:run` alone.
+        skills={read.dependencies.skills ?? []}
         value={dependencyOverrides}
         onChange={setDependencyOverrides}
       />
-    </FormModal>
+    </LaunchForm>
   );
 }

@@ -36,12 +36,12 @@ const DEPS = {
     values: {},
     locked_fields: [],
   } as unknown as AgentDetail["input"],
+  message: null,
   persistedModelId: null,
   persistedGenerationConfig: null,
   homeWritable: true,
   hasFileInputs: false,
   agentIntegrations: [],
-  skills: [],
 };
 
 function renderForm(qc = new QueryClient()): string {
@@ -54,6 +54,9 @@ function renderForm(qc = new QueryClient()): string {
       <ScheduleFieldsReady
         deps={DEPS}
         agentId="@acme/mailer"
+        agentName="Mailer"
+        message=""
+        onMessageChange={() => {}}
         onCreated={() => {}}
         onCancel={() => {}}
       />,

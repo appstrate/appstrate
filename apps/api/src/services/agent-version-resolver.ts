@@ -251,8 +251,10 @@ export async function recordedAgentManifest(
   orgId: string,
   packageId: string,
   versionRef: string,
-): Promise<Pick<AgentManifest, "input"> | null> {
-  if (versionRef === VERSION_SELECTOR_DRAFT) return getDraftManifest(packageId, orgId);
+): Promise<AgentManifest | null> {
+  if (versionRef === VERSION_SELECTOR_DRAFT) {
+    return (await getDraftManifest(packageId, orgId)) as AgentManifest | null;
+  }
   const manifest = await getExactVersionManifest(packageId, versionRef);
   return manifest && readVersionAgentManifest(packageId, versionRef, manifest);
 }

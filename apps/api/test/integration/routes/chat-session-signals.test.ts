@@ -177,7 +177,9 @@ describe("chat_session_update SSE fan-out", () => {
   it("signals a conversation with an agent at each change of its row, to its person alone", async () => {
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     script(() => "Done.");
-    const agent = await seedServedAgent(ctx, "agent");
+    const agent = await seedServedAgent(ctx, "agent", {
+      message: {},
+    });
     const reader = await memberContext(ctx, "admin");
     const recipient = (runId: string, who: TestContext) => ({
       runId,
@@ -186,10 +188,9 @@ describe("chat_session_update SSE fan-out", () => {
       recipientType: "user" as const,
       recipientId: who.user.id,
     });
-    const messageField = "message";
     const talk = async (who = ctx) => {
-      const opener = await seedTurn(ctx, agent, { messageField });
-      const last = await seedTurn(ctx, agent, { messageField, previous: opener });
+      const opener = await seedTurn(ctx, agent);
+      const last = await seedTurn(ctx, agent, { previous: opener });
       const [row] = await db
         .insert(chatSessions)
         .values({
@@ -257,7 +258,7 @@ describe("chat_session_update SSE fan-out", () => {
     expect(await told(rename)).toEqual([one.id]);
     // A reply, then the end of its run.
     const replied = await told(async () => {
-      const body = { input: { message: "Go on" }, previous_response_id: one.last.id };
+      const body = { message: { text: "Go on" }, previous_response_id: one.last.id };
       await call("POST", `/api/agents/${agent}/run`, body);
       await waitForRunPipelineSettled();
     });
@@ -265,7 +266,7 @@ describe("chat_session_update SSE fan-out", () => {
     // Opened by its first message, then taken out of the chat.
     const four = mintSessionId();
     const opened = await told(async () => {
-      const body = { input: { message: "Hello" }, previous_response_id: one.last.id };
+      const body = { message: { text: "Hello" }, previous_response_id: one.last.id };
       await call("POST", `/api/agents/${agent}/run`, { ...body, agent_conversation_id: four });
       await waitForRunPipelineSettled();
     });

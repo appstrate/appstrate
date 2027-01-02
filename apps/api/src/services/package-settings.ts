@@ -40,7 +40,7 @@ export interface OrgPackageSettings {
   runSize: RunSize | null;
   blockUserConnections: boolean;
   refuseBroaderConnections: boolean;
-  /** Default input values: layer 2 of `services/input-resolution.ts`. */
+  /** Default input values: the editor layer of `@appstrate/core/input-resolution`. */
   values: Record<string, unknown>;
 }
 

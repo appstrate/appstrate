@@ -27,7 +27,9 @@ Terminal runs carry `completed_at`, `duration` (milliseconds), `cost` (US dollar
 
 ### From the web app
 
-Open an agent and click **Run**. If the agent declares an input schema, a form generated from it appears, and **Cmd+Enter** or **Ctrl+Enter** submits it from any field (Preview). The run page streams logs and status as the run progresses (see [The run page](#the-run-page)).
+Open an agent and click **Run**. If the agent takes a [message](/features/agents#message) (Preview) or declares an input schema, a form appears: the message first, then the fields of the schema. With a message, **+** is where every file goes, [those of the file fields included](/features/continuing-runs#read-a-conversation), and you can launch once the required ones are there (Preview). **Cmd+Enter** or **Ctrl+Enter** submits it from any field, **Enter** alone from the message (Preview). If you close the form, [what you wrote in the message](/using-appstrate/chat#the-message-box) is there when you open it again (Preview). The run page streams logs and status as the run progresses (see [The run page](#the-run-page)).
+
+The fields show the values the run will get. A field you empty takes back the agent's own value, if it has one, once you leave it; a list stays empty (Preview).
 
 ### From the API
 
@@ -43,16 +45,17 @@ The call is fire-and-forget: it answers `201` with the created run resource (the
 
 The body is closed (an unknown field is a `400`) and every field is optional. There is no proxy field: a run's `api_call` calls and its sandbox's traffic go through the instance's [outbound proxy](/self-hosting/isolation-and-security#outbound-proxy), if the operator set one.
 
-| Field                   | Meaning                                                                                                                                                                           |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `input`                 | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)).                                               |
-| `rerun_from`            | A previous run id to replay, under its stored input or under the `input` sent beside it (Preview). The run must belong to the same agent (`409 rerun_agent_mismatch`).            |
-| `previous_response_id`  | A finished run of the same agent to [continue](/features/continuing-runs) (Preview). `input` is then the new message. Mutually exclusive with `rerun_from`.                       |
-| `agent_conversation_id` | Alone, or beside one of the two above, while signed in: the new run is a message of [a conversation of your chat](/features/continuing-runs#discuss-a-run-in-the-chat) (Preview). |
-| `modelId`               | Model for this run only (system model key or organization model id).                                                                                                              |
-| `generation`            | Per-run `temperature` and `reasoning_level`.                                                                                                                                      |
-| `connection_overrides`  | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it.              |
-| `dependency_overrides`  | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                                           |
+| Field                   | Meaning                                                                                                                                                                                                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `message`               | What you say to an agent that [takes a message](/features/agents#message) (Preview): `{ "text": "...", "files": ["upload://upl_..."] }`, a text, files or both. Its files are uploads or stored files (see [Files](/features/files#files-sent-with-a-message)). |
+| `input`                 | Values for the agent's input schema. File fields take `upload://`, `appfile://` or inline data URIs (see [Files](/features/files)). A required one [needs a file](/features/files#giving-a-run-an-input-file) (Preview).                                        |
+| `rerun_from`            | A previous run id to replay, under its recorded message and input. A `message` or an `input` sent beside it takes the place of its own (Preview). The run must belong to the same agent (`409 rerun_agent_mismatch`).                                           |
+| `previous_response_id`  | A finished run of the same agent to [continue](/features/continuing-runs) (Preview), with the `message` and the `input` of the new turn, or the answer to its question. Mutually exclusive with `rerun_from`.                                                   |
+| `agent_conversation_id` | Alone, or beside one of the two above, while signed in: the new run is a message of [a conversation of your chat](/features/continuing-runs#discuss-a-run-in-the-chat) (Preview).                                                                               |
+| `modelId`               | Model for this run only (system model key or organization model id).                                                                                                                                                                                            |
+| `generation`            | Per-run `temperature` and `reasoning_level`.                                                                                                                                                                                                                    |
+| `connection_overrides`  | Per-integration connection picks, as arrays of connection ids. A set imposed by an admin pin or an enforced default is always bound: an override can only add to it.                                                                                            |
+| `dependency_overrides`  | Per-run version overrides for skills and integrations. `"draft"` requires write access to that package.                                                                                                                                                         |
 
 Query parameter `version` chooses the agent definition: `published` (default, the latest published version), a version, dist-tag or semver range, or `draft` for callers who can write the agent. The run records the definition it used in `version_ref`.
 
@@ -60,16 +63,21 @@ Headers worth knowing: `X-Space-Id` (browser sessions), `Appstrate-User` ([imper
 
 A refused launch creates **no run**. The common refusals:
 
-| Refusal                                                    | Cause                                                                   |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `400 model_not_configured`, `400 model_credential_missing` | No usable model is configured.                                          |
-| `402`                                                      | The optional billing module refuses usage.                              |
-| `404 agent_not_active_in_space`                            | The agent is switched off in the space.                                 |
-| `404 no_published_version`                                 | The agent has no published version.                                     |
-| `409 missing_integration_connection`                       | A required integration has no connection.                               |
-| `409 model_credential_required`                            | The model is left to each member's own credential, and you have none.   |
-| `413`                                                      | Input files exceed their caps.                                          |
-| `422 dependency_unresolved`, `422 bundle_invalid`          | A dependency has no matching version, or the stored package is invalid. |
+| Refusal                                                       | Cause                                                                                                                                                                     |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400 message_required`                                        | The agent needs a message and the launch brings none (Preview).                                                                                                           |
+| `400 agent_takes_no_message`, `400 agent_takes_no_attachment` | The agent takes no message, or a text without files (Preview).                                                                                                            |
+| `400 agent_requires_parameters`                               | The launch sends a message, and the space locks a required field with no value (Preview).                                                                                 |
+| `400 validation_failed`                                       | The input does not match the agent's input schema, or leaves a required file field without a file (Preview). `errors[].field` names each field, as `input.<field>`.       |
+| `400 answer_required`, `400 answer_takes_no_parameters`       | The run it continues [asked a question](/features/continuing-runs#answer-a-run-that-asked): the launch does not answer it, or sends an `input` with the answer (Preview). |
+| `400 model_not_configured`, `400 model_credential_missing`    | No usable model is configured.                                                                                                                                            |
+| `402`                                                         | The optional billing module refuses usage.                                                                                                                                |
+| `404 agent_not_active_in_space`                               | The agent is switched off in the space.                                                                                                                                   |
+| `404 no_published_version`                                    | The agent has no published version.                                                                                                                                       |
+| `409 missing_integration_connection`                          | A required integration has no connection.                                                                                                                                 |
+| `409 model_credential_required`                               | The model is left to each member's own credential, and you have none.                                                                                                     |
+| `413`                                                         | Input files exceed their caps.                                                                                                                                            |
+| `422 dependency_unresolved`, `422 bundle_invalid`             | A dependency has no matching version, or the stored package is invalid.                                                                                                   |
 
 ### Waiting for the result
 
@@ -88,7 +96,7 @@ The `start_run` (Preview) tool of the [MCP server](/using-appstrate/mcp-clients)
 
 A run starts from nothing. Two fields start one from an earlier run of the same agent:
 
-- `rerun_from` replays its input, or a corrected one, for a second attempt;
+- `rerun_from` replays its message (Preview) and its input, or corrected ones, for a second attempt;
 - `previous_response_id` (Preview) gives the new run the whole exchange, to ask a follow-up question or have a result corrected.
 
 See [Continue or repeat a run](/features/continuing-runs) for who may do it, what is refused and what the new run knows.
@@ -114,15 +122,19 @@ curl -X POST https://your-instance/api/runs/inline \
   }'
 ```
 
-The body takes `manifest` and `prompt` (required), `input`, `context_files` (existing `appfile://` files mounted read-only), `connection_overrides`, `modelId`, `generation` and `previous_response_id`, the finished inline run to [continue](/features/continuing-runs#continue-an-inline-run) (Preview). The platform stores a temporary **shadow package** (`package_ephemeral: true` on the run), runs it through the normal pipeline, and keeps the manifest and prompt snapshot for the retention window (default 30 days) before compacting them.
+The body takes `manifest` and `prompt` (required), `message` when the manifest declares one (Preview), `input`, `context_files` (existing `appfile://` files mounted read-only, which count in the [limits](/features/files#limits-and-retention) of the run and which it returns in its own `context_files` (Preview)), `connection_overrides`, `modelId`, `generation` and `previous_response_id`, the finished inline run to [continue](/features/continuing-runs#continue-an-inline-run) (Preview). The platform stores a temporary **shadow package** (`package_ephemeral: true` on the run), runs it through the normal pipeline, and keeps the manifest, the prompt and the message (Preview) for the retention window (default 30 days) before compacting them.
 
 An inline run can select the `note` and `pin` tools of the `@appstrate/platform` integration, and what they write is readable on the run page by whoever can read the run. Referenced skills and integrations must already exist in the organization or system catalog. Composing a manifest is authoring and launching it is running, so the caller needs both `agents:write` and `agents:run`.
 
-`POST /api/runs/inline/validate` runs the same preflight (manifest, input, integration readiness, the run to continue) without creating anything. Called by a run or a conversation, it also refuses an integration that its launcher does not hold; the launch alone judges the tools, the `api_call` limit and the connection. It has the same per-minute cap as inline runs, counted separately.
+`POST /api/runs/inline/validate` runs the same preflight (manifest, message, input, integration readiness, the run to continue) without creating anything. Called by a run or a conversation, it also refuses an integration that its launcher does not hold; the launch alone judges the tools, the `api_call` limit and the connection. It has the same per-minute cap as inline runs, counted separately.
 
 ### Remote runs
 
-A **remote run** (`runOrigin: "remote"`) executes the agent on the caller's host, for example `appstrate run --local` or a GitHub Action, and streams signed events back to the platform. The platform still tracks its status, logs, files, cost and liveness. In the web app it carries a **Remote** badge and has no **Cancel** button, because the platform cannot signal the caller's host. A silent runner is finished by the [watchdog](/features/run-liveness). How to start one, the scopes its key needs, and how it reaches the organization's models and the space's connections through the LLM proxy and the credential proxy are in [Headless and CI runs](/using-appstrate/headless-runs).
+A **remote run** (`runOrigin: "remote"`) executes the agent on the caller's host, for example `appstrate run --local` or a GitHub Action, and streams signed events back to the platform. The platform still tracks its status, logs, files, cost and liveness. In the web app it carries a **Remote** badge and has no **Cancel** button, because the platform cannot signal the caller's host. A silent runner is finished by the [watchdog](/features/run-liveness).
+
+Its [message](/features/agents#message) is a text alone, without files (Preview): the platform places nothing on the caller's host. Its input is judged like any other, so a required file field needs a file, as a `data:` URI (Preview).
+
+How to start one, the scopes its key needs, and how it reaches the organization's models and the space's connections through the LLM proxy and the credential proxy are in [Headless and CI runs](/using-appstrate/headless-runs).
 
 ## Results
 
@@ -136,7 +148,7 @@ A finished run exposes:
 - `client_tools` (Preview): the [tools of the application](/api/responses-api#your-own-tools) that launched the run, which executes them itself. It is `[]` for a run that only brought results of such tools, and `null` for any other run.
 - `sub_runs` (Preview): what the runs below this one in its [tree](/features/child-runs) add up to, at every depth, without the run itself: `total`, `active` (still in progress), `failed` (failed or timed out), `cost`, `cost_pricing_status` and `tool_call_count`. It is `null` when there is none. Runs launched through the MCP server are not counted.
 - `exchange_id` (Preview): the first run of the [conversation](/features/continuing-runs#following-the-conversation) this run continues. It is `null` for a run that continues none.
-- **Files**: deliverables the agent wrote under `./outputs/` or published with `publish_file` (see [Files](/features/files)). `file_counts` gives the number of input and output files. `artifacts` summarises the end-of-run sweep (`complete` or `partial`, with the names of any files that could not be stored).
+- **Files**: deliverables the agent wrote under `./outputs/` or published with `publish_file` (see [Files](/features/files)). `file_counts` gives the number of input files, those sent with the message included (Preview), and of output files. `artifacts` summarises the end-of-run sweep (`complete` or `partial`, with the names of any files that could not be stored).
 - `checkpoint`: the carry-over snapshot of the run (see [Memory](/features/memory)).
 - `connections_used`: the connections bound to the run, for display.
 
@@ -150,7 +162,7 @@ curl "https://your-instance/api/runs/run_0194.../transcript?limit=200" \
 A run's **transcript** is what happened, in order:
 
 - the system instructions its model was given (one `system` message, first);
-- the message that launched it: the run's input, files and memory, then the agent's prompt;
+- what the model was given to do (one `user` message): the run's input, files, memory and [message](/features/agents#message), then the agent's prompt;
 - each assistant message, with its text, reasoning and tool calls, and each tool response;
 - the steps the run recorded: warnings, errors, the output, published files.
 
@@ -207,7 +219,7 @@ The page is the run's **Journal**: what the person asked, what the agent did and
 
 Beside the Journal, a panel holds the rest in three tabs (Preview). You can resize it, enlarge it over the whole page or close it, and the page remembers whether you left it open. On a phone it starts closed and opens over the page: the button beside the title opens it. The URL hash (`#results`, `#trace`) opens the panel on a tab:
 
-- **Overview** (the default): why the run failed or was cancelled and what it lost on the way, then its execution (agent, with a **Remote** badge for a remote run, version, trigger, the run that launched it, start, end, duration), activity, results, usage, input, connections used and metadata. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). Without `agents:read`, a saved agent's input shows only [the fields you gave yourself](/features/roles-and-permissions#rules-that-sit-on-top), and says so (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
+- **Overview** (the default): why the run failed or was cancelled and what it lost on the way, then its execution (agent, with a **Remote** badge for a remote run, version, trigger, the run that launched it, start, end, duration), activity, results, usage, message and input, connections used and metadata. It also breaks the run down per turn (context, output, wait for the first token, latency). The input shows the results of [external tools](/api/responses-api#your-own-tools) the run was launched with, beside its values (Preview). Without `agents:read`, a saved agent's run shows only [the message you wrote and the fields you gave yourself](/features/roles-and-permissions#rules-that-sit-on-top), and says so (Preview). A run that launched runs shows its [execution tree](#the-execution-tree).
 - **Results**: the files, the structured output, the memory the run produced, and the last message of a run that returned no structured output (Preview).
 - **Trace**: everything the run did, line by line, described [below](#the-trace) (Preview).
 
@@ -329,7 +341,7 @@ Three other lists exist:
 
 A schedule's runs (`GET /api/schedules/{id}/runs`) take `status`, `q`, `exchange_id` and `awaiting_answer` (Preview for the last two).
 
-Every run list, a schedule's included, accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result` and `input` to skip the unbounded payloads (`input` is still read when `file_counts` is selected, to count its files). Without `fields`, each row is the full run.
+Every run list, a schedule's included, accepts `fields`, a comma-separated list of the fields to return per run, as in `fields=id,status,started_at,duration`. `id` is always included and an unknown field is a `400`. Leave out `result`, `input` and `message` (Preview) to skip the unbounded payloads (`input` and `message` are still read when `file_counts` is selected, to count their files). Without `fields`, each row is the full run.
 
 Visibility follows [roles and permissions](/features/roles-and-permissions): `runs:read` shows the runs you launched, `runs:read-all` shows every run of the space. An API key acting for an end-user (`Appstrate-User`) shows that end-user's runs, with either permission. `DELETE /api/agents/{scope}/{name}/runs` deletes every run of an agent in the space and needs `runs:delete` plus `runs:read-all`. While one of them is still `pending` or `running`, it is refused (`409 run_in_progress`). Chat messages the agent answered are kept, and counted in `messages_kept`.
 

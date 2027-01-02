@@ -119,7 +119,7 @@ export const parameters = {
     in: "query" as const,
     required: false,
     description:
-      "Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`.",
+      "Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so the unbounded payloads (`result`, `input`, `message`, `reported_history`) are not read from the database unless listed (`input` and `message` are also read for `file_counts`). An unknown field is rejected with `400`.",
     schema: { type: "string", example: "id,status,started_at,duration" },
   },
   IfMatch: {

@@ -14,35 +14,18 @@ import { I18nextProvider } from "react-i18next";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { elementsOf, propsOf, type Drawn } from "../../../../packages/ui/test/plain-document.ts";
+import {
+  elementsOf,
+  givenTo,
+  propsOf,
+  type Drawn,
+} from "../../../../packages/ui/test/plain-document.ts";
 import { client } from "../api/client.ts";
 import i18n from "../i18n.ts";
 import { orgSlugStore } from "../lib/request-scope.ts";
 import { memberSpaceClient } from "./space-context.ts";
 
 export const nameOf = (node: Drawn) => node.attributes.get("aria-label") ?? node.textContent ?? "";
-
-interface Fiber {
-  type: unknown;
-  memoizedProps: unknown;
-  child: Fiber | null;
-  sibling: Fiber | null;
-}
-
-/** What every `Component` under `at` was last given, a closed menu's or dialog's included. */
-function givenTo<P>(at: HTMLElement, component: (props: P) => ReactNode): P[] {
-  const given: P[] = [];
-  const visit = (fiber: Fiber | null) => {
-    for (let now = fiber; now; now = now.sibling) {
-      if (now.type === component) given.push(now.memoizedProps as P);
-      visit(now.child);
-    }
-  };
-  const key = Object.keys(at).find((name) => name.startsWith("__reactContainer$"))!;
-  const root = (at as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]!;
-  visit(root.stateNode.current);
-  return given;
-}
 
 /** What an open dialog asks of the plain document besides: nothing to find in it, nothing to focus. */
 function admitDialogs(at: HTMLElement) {
@@ -91,16 +74,19 @@ export function within(root: () => HTMLElement) {
   };
 }
 
-/** Mounts `node` in `at`, at `address`, for a member of `spaces`: what it draws, and what its reader does. */
+/**
+ * Mounts `node` in `at`, at `address`, for a member of `spaces`: what it draws, and what its reader
+ * does. `queryClient`: one that holds answers already, or that outlives the page.
+ */
 export async function mountNode(
   at: HTMLElement,
   node: ReactNode,
   spaces: readonly unknown[],
   address = "/o/acme/s/spc_a/chat/chs_1",
+  queryClient = memberSpaceClient(spaces),
 ) {
   admitDialogs(at);
   const root = createRoot(at);
-  const queryClient = memberSpaceClient(spaces);
   queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
   const router = createMemoryRouter([{ path: "*", element: node }], {
     initialEntries: [address],
@@ -145,13 +131,7 @@ export async function openedFilters(
   const slugs = orgSlugStore.getState();
   orgSlugStore.setState({ ids: { acme: "org_1" } });
   const get = spyOn(client, "GET").mockReturnValue(new Promise(() => {}));
-  queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
-  const list = await mountNode(
-    at,
-    <QueryClientProvider client={queryClient}>{node}</QueryClientProvider>,
-    [],
-    address,
-  );
+  const list = await mountNode(at, node, [], address, queryClient);
   try {
     const shut = new Set(list.buttons());
     await list.press("Filtres");
@@ -182,8 +162,13 @@ export function inAcme(container: () => HTMLElement) {
     unmount();
     for (const spy of spies.splice(0)) spy.mockRestore();
   });
-  const mount = async (node: ReactNode, spaces: readonly unknown[], address?: string) => {
-    const drawn = await mountNode(container(), node, spaces, address);
+  const mount = async (
+    node: ReactNode,
+    spaces: readonly unknown[],
+    address?: string,
+    queryClient?: QueryClient,
+  ) => {
+    const drawn = await mountNode(container(), node, spaces, address, queryClient);
     mounted.push(drawn.unmount);
     await drawn.settle();
     const press = async (label: string) => {

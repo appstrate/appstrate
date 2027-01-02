@@ -4,7 +4,7 @@
 /**
  * 0078 — a chat message is a run (#2863): every stored turn of every conversation becomes one
  * finished run of its author's personal assistant, which is created when they have none. Run after
- * drizzle `0155` and scripts `0074` and `0076`, the platform STOPPED, `pg_dump` first: the former
+ * drizzle `0156` and scripts `0074` and `0076`, the platform STOPPED, `pg_dump` first: the former
  * release does not read a converted conversation, so going back means restoring that dump.
  *
  *   set -a && . ./.env && set +a && \
@@ -26,7 +26,7 @@
  */
 
 import { parseArgs } from "node:util";
-import { and, DrizzleQueryError, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@appstrate/db/client";
 import { prefixedId } from "@appstrate/db/ids";
 import {
@@ -41,6 +41,7 @@ import { parseScopedName } from "@appstrate/core/naming";
 import type { RunStatus } from "@appstrate/core/run-status";
 import { TRANSCRIPT_STEP_TYPES } from "@appstrate/core/transcript";
 import { describeDatabaseTarget, exitUnlessDatabaseNamed } from "./lib/database-target.ts";
+import { reasonOf } from "./lib/failure-reason.ts";
 import { table } from "./lib/report-table.ts";
 
 /** What has to have run before: `0074` stored the turns this one reads, `0076` the spaces. */
@@ -344,10 +345,6 @@ function readers(toRows: ToRows, turnsNotRuns: SQL, conversionAwaited: SQL) {
   return { conversations, plansOf };
 }
 
-/** What went wrong: of a refused query the database's own words, not its thousands of values. */
-const reasonOf = (error: unknown): string =>
-  getErrorMessage(error instanceof DrizzleQueryError ? (error.cause ?? error) : error);
-
 /** Ids by kind of anomaly, the first {@link LISTED} of each. */
 function anomalies() {
   const kinds = new Map<string, { count: number; listed: string[] }>();
@@ -398,11 +395,12 @@ export async function runConversationsToRuns(options: {
     toRows<T>(await db.execute(query))[0]!;
 
   out(await describeDatabaseTarget());
+  // The insert below names every column of `runs`, and `0156` adds the last ones.
   const { migrated } = await one<{ migrated: boolean }>(
     sql`SELECT EXISTS (SELECT 1 FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'runs' AND column_name = 'exchange_id') AS migrated`,
+      WHERE table_schema = 'public' AND table_name = 'runs' AND column_name = 'message') AS migrated`,
   );
-  if (!migrated) throw new Error("migration 0155 is not applied: run the migrations first");
+  if (!migrated) throw new Error("migration 0156 is not applied: run the migrations first");
   for (const entry of PENDING_DATA_SCRIPTS.filter((entry) => EARLIER.includes(entry.script))) {
     const pending = await entry.pending(db);
     if (pending > 0) throw new Error(`run ${entry.script} first: it has ${pending} rows to fix`);

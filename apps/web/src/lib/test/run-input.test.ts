@@ -4,7 +4,7 @@
  * A requested run opens the input form only where a click on the agent's Run
  * button would have: never past a
  * disabled button, a caller without `agents:run`, a never-published agent, or
- * an agent that declares no input (a click launches those directly).
+ * an agent that takes neither message nor input (a click launches those directly).
  *
  * The form is a `<Modal>`, which renders nothing without a DOM, so the verdict
  * is pinned on the predicate the button reads.
@@ -60,7 +60,7 @@ describe("the run input form", () => {
     expect(runInputOpens({ ...open, detail: agent({ definition: "draft" }) })).toBe(false);
   });
 
-  it("stays closed on an agent that declares no input", () => {
+  it("stays closed on an agent that declares no input, unless it takes a message", () => {
     const noInput = agent({
       input: {
         schema: { type: "object", properties: {} },
@@ -71,5 +71,7 @@ describe("the run input form", () => {
       },
     });
     expect(runInputOpens({ ...open, detail: noInput })).toBe(false);
+    const message = { required: false, attachments: false };
+    expect(runInputOpens({ ...open, detail: { ...noInput, message } })).toBe(true);
   });
 });

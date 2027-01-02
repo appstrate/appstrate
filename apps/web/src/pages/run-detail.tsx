@@ -80,7 +80,7 @@ function RunRead({ runId, panel }: { runId: string; panel: RunPanel }) {
   // A run on screen outlives a read that failed for another reason: what is being written stays.
   if (!run || isUnreadable(error)) return <UnreadableDetail kind="run" id={runId} error={error} />;
   return (
-    <ExchangeScope key={exchangeKey(run)}>
+    <ExchangeScope key={exchangeKey(run)} draftKey={`exchange:${exchangeKey(run)}`}>
       <RunDetailBody run={run} standIn={!held && isPlaceholderData} panel={panel} />
     </ExchangeScope>
   );

@@ -79,6 +79,11 @@ export interface OrgModelOption {
   maxTokens?: number | null;
 }
 
+/** The shell's typed key of `GET /api/models`: what refreshes its catalog refreshes the chat's. */
+export function modelsQueryKey(orgId: string | undefined) {
+  return ["get", "/api/models", { params: { header: { "X-Org-Id": orgId } } }] as const;
+}
+
 /** `GET /api/models`, whole: the cache entry the shell's `$api` models queries share. */
 export async function fetchModelsEnvelope(request: ChatRequest): Promise<unknown> {
   return (await request("/api/models")).json();

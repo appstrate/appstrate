@@ -5,6 +5,7 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { toPgSafe } from "@appstrate/db/pg-safe";
+import { isBlankMessage } from "@appstrate/core/agent-message";
 import { asJSONSchemaObject, schemaHasFileFields } from "@appstrate/core/form";
 import {
   modelGenerationSettingsSchema,
@@ -14,13 +15,7 @@ import type { ScheduleWireDto } from "@appstrate/shared-types";
 import type { AppEnv, LoadedPackage } from "../types/index.ts";
 import { getActor, actorFromIds, type Actor } from "../lib/actor.ts";
 import { computeNextRun, isValidCron } from "../lib/cron.ts";
-import {
-  ApiError,
-  invalidRequest,
-  notFound,
-  validationFailed,
-  type ResolutionFieldError,
-} from "../lib/errors.ts";
+import { ApiError, invalidRequest, notFound, type ResolutionFieldError } from "../lib/errors.ts";
 import {
   assertConnectionOverridesAllowed,
   assertDependencyOverrideKeysDeclared,
@@ -37,9 +32,9 @@ import { isUserPrincipal } from "../lib/principal.ts";
 import { getSpaceScope, type SpaceScope } from "../lib/scope.ts";
 import { callerOrgRole } from "../lib/view-as.ts";
 import { resolveAgentRunVersion } from "./agent-version-resolver.ts";
+import { assertAssistantActor } from "./assistant/launch.ts";
 import { auditDiff, type ContextAuditInput } from "./audit.ts";
 import { getEndUser } from "./end-users.ts";
-import { resolveAndValidateScheduleInput } from "./input-resolution.ts";
 import {
   assertExplicitModelExists,
   requireBoundModel,
@@ -57,19 +52,12 @@ import {
   sameRecord,
   sameSet,
 } from "./schedule-connections.ts";
-import { assertScheduleActorValid, type NewSchedule, type SchedulePatch } from "./scheduler.ts";
-
-/** The one 400 of a stored input that does not satisfy the agent's schema, on create and update. */
-function scheduleInputInvalid(errors: { field: string; message: string }[]): ApiError {
-  return validationFailed(
-    errors.map((e) => ({
-      field: e.field ? `input.${e.field}` : "input",
-      code: "invalid_input",
-      title: "Invalid Input",
-      message: e.message,
-    })),
-  );
-}
+import {
+  assertScheduleActorValid,
+  resolveScheduledRequest,
+  type NewSchedule,
+  type SchedulePatch,
+} from "./scheduler.ts";
 
 /**
  * Refuses a cron/timezone pair no fire can come of. An unknown zone is silent all the way down:
@@ -124,32 +112,12 @@ function movedDependencyOverrides(
   return moved;
 }
 
-/**
- * Validates a schedule's stored input against the manifest its fires replay, never the editor's
- * working copy: a disagreement accepted here fails at every tick. Who may choose the draft is
- * judged by the caller, at the write: a fire has no request to judge it from.
- */
-function assertScheduleTargetValid(args: {
-  /** The agent at the version every fire replays ({@link scheduledDefinition}). */
-  definition: LoadedPackage;
-  packageSettings: PackageSettingsInForce;
-  input: Record<string, unknown> | undefined;
-}): void {
-  const inputSchema = args.definition.manifest.input?.schema;
-
+/** A schedule sends no file. Only its writer is told so: a run does without an optional one. */
+function assertNoFileField({ manifest }: LoadedPackage): void {
+  const inputSchema = manifest.input?.schema;
   if (schemaHasFileFields(inputSchema ? asJSONSchemaObject(inputSchema) : undefined)) {
     throw invalidRequest("Cannot schedule agents with file inputs");
   }
-
-  // The editor's stored values sit under the schedule's own, so a required field they answer is not
-  // demanded again; a schedule value naming a locked field is refused (400 `locked_input_field`).
-  const resolution = resolveAndValidateScheduleInput({
-    inputSchema,
-    editorDefaults: args.packageSettings.values,
-    lockedFields: args.packageSettings.locked,
-    input: args.input,
-  });
-  if (resolution.errors) throw scheduleInputInvalid(resolution.errors);
 }
 
 /** The agent definition a schedule on `packageId` fires: `versionOverride` resolved as each tick does. */
@@ -257,12 +225,21 @@ async function resolveScheduleActor(
   return { type: "end_user", id: selected.endUserId! };
 }
 
+const messageSchema = z
+  .strictObject({
+    text: z.string().overwrite(toPgSafe),
+    files: z.never("A schedule sends no file: its message is a `text` alone.").optional(),
+  })
+  .transform(({ text }) => (isBlankMessage({ text }) ? null : { text }))
+  .nullable();
+
 /** `.strict()`: a field stripped in silence would be a wrong run at every fire. */
 export const createScheduleSchema = z
   .object({
     name: z.string().overwrite(toPgSafe).optional(),
     cron_expression: z.string().min(1, "cron_expression is required"),
     timezone: z.string().default("UTC"),
+    message: messageSchema.optional(),
     input: inputValuesSchema.default({}),
     model_id_override: z.string().optional(),
     generation_config_override: modelGenerationSettingsSchema.optional(),
@@ -281,7 +258,8 @@ export const updateScheduleSchema = z
     timezone: z.string().optional(),
     input: inputValuesSchema.optional(),
     enabled: z.boolean().optional(),
-    // `null` clears the override; omitted leaves it untouched.
+    // `null` clears the value; omitted leaves it untouched.
+    message: messageSchema.optional(),
     model_id_override: z.string().nullable().optional(),
     generation_config_override: modelGenerationSettingsSchema.nullable().optional(),
     version_override: z.string().nullable().optional(),
@@ -325,12 +303,19 @@ export async function prepareScheduleCreate(
   // Request-local refusals first — no lookup needed to answer them.
   assertFirable(data.cron_expression, data.timezone);
 
+  // Who it acts for, then what it asks. Before resolving the actor, so a refused caller cannot
+  // probe who is a member.
+  assertMayGovern(c, selectedActor(data.actor), "name");
+  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : getActor(c);
+  await assertScheduleActorValid(actor, scope.orgId, scope.spaceId);
+
   const packageSettings =
     firing?.packageSettings ?? (await getPackageSettingsInForce(scope, agent.id));
   // A creation chooses every selector it carries, so each is judged.
   await assertDraftSelectorAllowed(c, agent.id, data.version_override);
   const effectiveAgent = (await resolveAgentRunVersion(agent, data.version_override)).agent;
-  assertScheduleTargetValid({ definition: effectiveAgent, packageSettings, input: data.input });
+  assertNoFileField(effectiveAgent);
+  resolveScheduledRequest(effectiveAgent, packageSettings, data);
   // Refused here, not at every tick: a key the effective manifest does not declare.
   assertConnectionOverridesAllowed(
     effectiveAgent.manifest as unknown as Record<string, unknown>,
@@ -341,10 +326,6 @@ export async function prepareScheduleCreate(
     data.dependency_overrides,
     effectiveAgent.manifest as unknown as Record<string, unknown>,
   );
-
-  // Before resolving the actor, so a refused caller cannot probe who is a member.
-  assertMayGovern(c, selectedActor(data.actor), "name");
-  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : getActor(c);
 
   // For its 404: the cascade below falls through silently on an unknown id.
   await assertExplicitModelExists(scope.orgId, data.model_id_override);
@@ -366,9 +347,8 @@ export async function prepareScheduleCreate(
     );
   }
 
-  // Armed: its actor must be able to fire it, and its connection choice is made now — under
-  // the governance read here, which the insert re-checks.
-  await assertScheduleActorValid(actor, scope.orgId, scope.spaceId);
+  // Armed: its connection choice is made now — under the governance read here, which the insert
+  // re-checks.
   const judgedGovernance = await readScheduleGovernance(
     scope.spaceId,
     agent.id,
@@ -409,6 +389,7 @@ export async function prepareScheduleCreate(
       name: data.name,
       cronExpression: data.cron_expression,
       timezone: data.timezone,
+      message: data.message,
       input: data.input,
       modelIdOverride: data.model_id_override ?? null,
       generationConfigOverride: generationConfigOverride ?? null,
@@ -434,6 +415,7 @@ export function scheduleCreatedAudit(
       name: schedule.name,
       cronExpression: schedule.cron_expression,
       timezone: schedule.timezone,
+      message: schedule.message,
       input: schedule.input,
       modelIdOverride: schedule.model_id_override,
       generationConfigOverride: schedule.generation_config_override,
@@ -467,6 +449,17 @@ export async function prepareScheduleUpdate(
     );
   }
 
+  assertMayGovern(c, selectedActor(data.actor), "name");
+  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : undefined;
+  // `package_schedules_exactly_one_actor` guarantees exactly one of the two ids.
+  const existingActor = actorFromIds(existing.userId, existing.endUserId)!;
+  const actorChanged =
+    !!actor && (actor.type !== existingActor.type || actor.id !== existingActor.id);
+  const nextActor = actor ?? existingActor;
+  const armed = data.enabled ?? existing.enabled;
+  if (armed) await assertScheduleActorValid(nextActor, scope.orgId, scope.spaceId);
+  if (actor) await assertAssistantActor(existing.packageId, actor);
+
   const packageSettings =
     firing?.packageSettings ?? (await getPackageSettingsInForce(scope, existing.packageId));
 
@@ -485,13 +478,17 @@ export async function prepareScheduleUpdate(
     await assertDraftSelectorAllowed(c, existing.packageId, data.version_override);
   }
 
-  // Only when the patch moves the input or the manifest, as a pair: a patch that reduces what the row
-  // does (`enabled: false`) must apply even to an agent whose version no longer resolves.
-  if (data.input !== undefined || data.version_override !== undefined) {
-    assertScheduleTargetValid({
-      definition: await firedDefinition(),
-      packageSettings,
-      input: data.input ?? existing.input ?? undefined,
+  // Only when the patch moves the message, the input or the manifest, judged together, or turns the
+  // row back on: a patch that reduces what the row does (`enabled: false`) must apply even to an
+  // agent whose version no longer resolves.
+  const rewritten =
+    data.message !== undefined || data.input !== undefined || data.version_override !== undefined;
+  const turnedOn = data.enabled === true && !existing.enabled;
+  if (rewritten) assertNoFileField(await firedDefinition());
+  if (rewritten || turnedOn) {
+    resolveScheduledRequest(await firedDefinition(), packageSettings, {
+      message: data.message === undefined ? existing.message : data.message,
+      input: data.input ?? existing.input,
     });
   }
 
@@ -560,19 +557,10 @@ export async function prepareScheduleUpdate(
     }
   }
 
-  assertMayGovern(c, selectedActor(data.actor), "name");
-  const actor = data.actor ? await resolveScheduleActor(scope, data.actor) : undefined;
-
-  // `package_schedules_exactly_one_actor` guarantees exactly one of the two ids.
-  const existingActor = actorFromIds(existing.userId, existing.endUserId)!;
-  const actorChanged =
-    !!actor && (actor.type !== existingActor.type || actor.id !== existingActor.id);
-
   // The stored picks are the previous identity's connections: dropped unless the patch brings its own.
   let connectionOverrides =
     actorChanged && data.connection_overrides === undefined ? null : data.connection_overrides;
 
-  const nextActor = actor ?? existingActor;
   let nextOverrides =
     connectionOverrides !== undefined ? connectionOverrides : existing.connection_overrides;
   // Form, on the same trigger as the dependency map above.
@@ -605,13 +593,12 @@ export async function prepareScheduleUpdate(
   // schedule fires nothing, and an unrelated edit has no news to report.
   const resolutionMoved =
     actorChanged ||
-    (data.enabled === true && !existing.enabled) ||
+    turnedOn ||
     draftSelectorMoved(data.version_override, existing.version_override) ||
     !sameRecord(nextOverrides, existing.connection_overrides, sameSet) ||
     !sameRecord(effectiveDependencyOverrides, existing.dependency_overrides, (x, y) => x === y);
   let warnings: ResolutionFieldError[] | null = null;
-  if (data.enabled ?? existing.enabled) {
-    await assertScheduleActorValid(nextActor, scope.orgId, scope.spaceId);
+  if (armed) {
     // A version that cannot resolve already fails every tick; it must not block a rename.
     const definition = await firedDefinition().catch((err: unknown) => {
       if (err instanceof ApiError) return null;
@@ -650,6 +637,7 @@ export async function prepareScheduleUpdate(
     name: [existing.name, data.name],
     cronExpression: [existing.cron_expression, data.cron_expression],
     timezone: [existing.timezone, data.timezone],
+    message: [existing.message, data.message],
     input: [existing.input, data.input],
     enabled: [existing.enabled, data.enabled],
     modelIdOverride: [existing.model_id_override, data.model_id_override],
@@ -665,6 +653,7 @@ export async function prepareScheduleUpdate(
       name: data.name,
       cronExpression: data.cron_expression,
       timezone: data.timezone,
+      message: data.message,
       input: data.input,
       enabled: data.enabled,
       modelIdOverride: data.model_id_override,

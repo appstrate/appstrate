@@ -24,7 +24,7 @@ import { packagePermission } from "@appstrate/core/permissions";
 import { packageAccessSpaces, type PackageReach } from "../lib/package-access.ts";
 import { requirePackageContentRead } from "../middleware/guards.ts";
 import { getPackage } from "../services/package-catalog.ts";
-import { storedInputValues } from "../services/input-resolution.ts";
+import { storedInputValues } from "../services/input-settings.ts";
 import { generationForModelPatch } from "../services/org-models.ts";
 import { runSizeSchema } from "../services/run-limits.ts";
 import {

@@ -11,12 +11,11 @@ import { describe, it, expect } from "bun:test";
 import type { JSONSchema7, JSONSchemaObject, SchemaWrapper } from "../src/form.ts";
 import {
   assertFieldsUnlocked,
+  missingFileFields,
   missingRequiredFields,
   partitionInputFields,
-  rawTextField,
   resolveEffectiveInput,
   resolvedInputDefaults,
-  textField,
   withoutLockedFields,
   type AgentInputSettings,
   type AgentLaunchInput,
@@ -287,42 +286,6 @@ describe("a message to an agent", () => {
     };
   }
 
-  describe("textField and rawTextField", () => {
-    it.each<[string, JSONSchema7, { text: boolean; raw: boolean }]>([
-      ["a string", TEXT, { text: true, raw: true }],
-      ["a number", { type: "number" }, { text: true, raw: true }],
-      ["of any type", {}, { text: true, raw: true }],
-      ["a string or null", { type: ["string", "null"] }, { text: true, raw: true }],
-      ["an object or a string", { type: ["object", "string"] }, { text: true, raw: true }],
-      ["an object", { type: "object" }, { text: true, raw: false }],
-      ["a list", { type: "array" }, { text: true, raw: false }],
-      ["null", { type: "null" }, { text: true, raw: false }],
-      [
-        "an object, a list or null",
-        { type: ["object", "array", "null"] },
-        { text: true, raw: false },
-      ],
-      ["a file", FILE, { text: false, raw: false }],
-      ["a list of files", FILES, { text: false, raw: false }],
-    ])("a message field that is %s", (_, property, { text, raw }) => {
-      const input = served({ request: property }, { message_field: "request" });
-      expect(textField(input)).toBe(text ? "request" : undefined);
-      expect(rawTextField(input)).toBe(raw ? "request" : undefined);
-    });
-
-    it.each<[string, Partial<SchemaWrapper> & { locked_fields: string[] }]>([
-      ["names no field, whatever its fields are called", served({ message: TEXT })],
-      ["names a field it does not declare", served({ other: TEXT }, { message_field: "message" })],
-      [
-        "has its field locked",
-        served({ message: TEXT }, { message_field: "message", locked: ["message"] }),
-      ],
-      ["has no schema", { message_field: "message", locked_fields: [] }],
-    ])("none for an input that %s", (_, input) => {
-      expect([textField(input), rawTextField(input)]).toEqual([undefined, undefined]);
-    });
-  });
-
   describe("missingRequiredFields", () => {
     const required = ["topic"];
     const withDefault = { topic: { ...TEXT, default: "news" } };
@@ -393,25 +356,76 @@ describe("a message to an agent", () => {
       ["cleared over a default", served(withDefault, { required }), { topic: undefined }, OPEN],
       ["typed false", served({ topic: { type: "boolean" } }, { required }), { topic: false }, NONE],
       ["typed 0", served({ topic: { type: "number" } }, { required }), { topic: 0 }, NONE],
-      ["that is a file", served({ topic: FILE }, { required }), undefined, NONE],
-      ["that is a list of files", served({ topic: FILES }, { required }), undefined, NONE],
-    ])("a required field %s", (_, input, typed, missing) => {
-      expect(missingRequiredFields(input, typed)).toEqual(missing as never);
+    ])("a required field %s", (_, input, values, missing) => {
+      for (const continuesRun of [false, true]) {
+        expect(missingRequiredFields(input, { continuesRun, values })).toEqual(missing as never);
+      }
     });
 
-    it("counts the message field like any other, and names each field that lacks a value", () => {
+    it.each<[string, JSONSchema7, unknown, boolean]>([
+      ["a file with none", FILE, undefined, true],
+      ["a file set to null", FILE, null, true],
+      ["a file with a blank address", FILE, "", true],
+      ["a file given", FILE, "upload://upl_1", false],
+      ["a list of files with none", FILES, undefined, true],
+      ["an empty list of files", FILES, [], true],
+      ["a list of blank addresses", FILES, ["", null], true],
+      ["a list of one file", FILES, ["upload://upl_1"], false],
+    ])(
+      "%s: missing from a launch, never from one that goes on with a run",
+      (_, field, topic, is) => {
+        const input = served({ topic: field }, { required });
+        const values = { topic };
+        expect(missingRequiredFields(input, { continuesRun: false, values })).toEqual(
+          is ? OPEN : NONE,
+        );
+        expect(missingRequiredFields(input, { continuesRun: true, values })).toEqual(NONE);
+      },
+    );
+
+    it.each<[string, Parameters<typeof served>[1], object]>([
+      ["given by a level", { values: { topic: "appfile://file_1" } }, NONE],
+      ["locked with no value", { locked: ["topic"] }, LOCKED],
+      ["locked, its value not shown", { hidden: ["topic"] }, NONE],
+    ])("a required file %s", (_, how, missing) => {
+      const input = served({ topic: FILE }, { required, ...how });
+      expect(missingRequiredFields(input, { continuesRun: false })).toEqual(missing as never);
+    });
+
+    it("asks for no optional file", () => {
+      const input = served({ topic: FILE, others: FILES });
+      expect(missingRequiredFields(input, { continuesRun: false })).toEqual(NONE);
+    });
+
+    it("names each field that lacks a value, whatever it is called", () => {
       const input = served(
         { message: TEXT, topic: TEXT, tone: TEXT, note: TEXT },
-        { message_field: "message", required: ["message", "topic", "tone"], locked: ["tone"] },
+        { required: ["message", "topic", "tone"], locked: ["tone"] },
       );
-      expect(missingRequiredFields(input)).toEqual({
+      expect(missingRequiredFields(input, { continuesRun: false })).toEqual({
         open: ["message", "topic"],
         locked: ["tone"],
       });
-      expect(missingRequiredFields(input, { message: "Hi" })).toEqual({
+      const values = { message: "Hi" };
+      expect(missingRequiredFields(input, { continuesRun: false, values })).toEqual({
         open: ["topic"],
         locked: ["tone"],
       });
+    });
+  });
+
+  describe("missingFileFields", () => {
+    const { schema } = served(
+      { contract: FILE, annexes: FILES, topic: TEXT, notes: FILES },
+      { required: ["contract", "annexes", "topic"] },
+    );
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ["no value", {}, ["contract", "annexes"]],
+      ["an empty list", { contract: "data:,a", annexes: [] }, ["annexes"]],
+      ["every file", { contract: "data:,a", annexes: ["data:,b"] }, []],
+    ])("names the required file fields a run is given no file for: %s", (_, input, missing) => {
+      expect(missingFileFields(schema, input)).toEqual(missing);
     });
   });
 });

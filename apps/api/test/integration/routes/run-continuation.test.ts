@@ -30,7 +30,7 @@ import {
   seedSpace,
   seedUpload,
 } from "../../helpers/seed.ts";
-import { seedTurn } from "../../helpers/conversation-fixtures.ts";
+import { seedAskingTurn, seedTurn } from "../../helpers/conversation-fixtures.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import {
   inlineAgentManifest,
@@ -92,6 +92,7 @@ describe("previous_response_id", () => {
               },
             },
           },
+          _meta: { "dev.appstrate/interaction": { message: {} } },
         },
       });
       await seedPublishedVersion(id, "1.0.0");
@@ -217,8 +218,10 @@ describe("previous_response_id", () => {
 
     for (const status of terminalRunStatusValues) {
       it(`continues a run that ended \`${status}\``, async () => {
-        const opening = await seedTurn(ctx, agentId, { status });
-        await launched(await launch({ previous_response_id: opening.id }));
+        const seed = status === "input_required" ? seedAskingTurn : seedTurn;
+        const opening = await seed(ctx, agentId, { status });
+        const message = { text: "Go on." };
+        await launched(await launch({ previous_response_id: opening.id, message }));
       });
     }
 

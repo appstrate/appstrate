@@ -159,52 +159,44 @@ test("schema rows survive menu editing, rename, keyboard/pointer reorder, discar
   await page.screenshot({ path: testInfo.outputPath("schema-editor-verified.png") });
 });
 
-test("the message field follows its input field once renamed", async ({
+test("an agent takes a message while its switch is on, with the options ticked under it", async ({
   authedPage: page,
   apiClient,
   browserCtx,
 }) => {
-  const id = `@${browserCtx.org.orgSlug}/message-field`;
+  const id = `@${browserCtx.org.orgSlug}/takes-a-message`;
   const created = await apiClient.post("/packages/agents", {
     manifest: {
       schema_version: "0.1",
       name: id,
-      display_name: "Message field",
+      display_name: "Takes a message",
       version: "0.1.0",
       type: "agent",
-      description: "Message field",
-      input: {
-        schema: {
-          type: "object",
-          properties: { request: { type: "string", title: "Demande" } },
-        },
-      },
+      description: "Takes a message",
     },
     content: "Answer.",
   });
   expect(created.status(), await created.text()).toBe(201);
   const saved = async () =>
-    (await (await apiClient.get(`/packages/agents/${id}`)).json()).message_field as unknown;
+    (await (await apiClient.get(`/packages/agents/${id}`)).json()).message as unknown;
   const save = async () => {
     await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
     await expect(page.getByRole("button", { name: "Enregistrer", exact: true })).toHaveCount(0);
   };
-  const section = (name: string) => page.getByRole("link", { name, exact: true }).click();
-  const field = page.getByRole("combobox", { name: "Champ du message", exact: true });
+  const takes = page.getByRole("switch", { name: "Reçoit un message", exact: true });
+  const attachments = page.getByRole("checkbox", { name: "Pièces jointes", exact: true });
 
   await page.goto(addressesOf(browserCtx.org).packageSheet(id, "definition", "general"));
-  await field.click();
-  await page.getByRole("option", { name: "Demande (request)", exact: true }).click();
+  await expect(takes).not.toBeChecked();
+  await expect(attachments).toHaveCount(0);
+  await takes.click();
+  await attachments.click();
   await save();
-  expect(await saved()).toBe("request");
+  expect(await saved()).toEqual({ required: false, attachments: true });
 
-  await section("Schémas");
-  await page.getByRole("button", { name: "Actions pour request", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Modifier", exact: true }).click();
-  await page.getByRole("dialog").getByRole("textbox").first().fill("question");
-  await page.getByRole("button", { name: "Appliquer", exact: true }).click();
-  await section("Général");
-  await expect(field).toHaveText("Demande (question)");
+  await page.reload();
+  await expect(attachments).toBeChecked();
+  await takes.click();
   await save();
-  expect(await saved()).toBe("question");
+  expect(await saved()).toBeNull();
 });

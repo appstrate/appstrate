@@ -6,11 +6,11 @@
 // ---------------------------------------------------------------------------
 // AFPS agent manifests carry a wrapper around a pure JSON Schema 2020-12
 // document plus three pieces of UI metadata (file constraints, UI hints,
-// property order); the platform adds a fourth, the message field. This
-// module owns the wrapper types, a handful of narrow detection helpers,
-// the author-default reader every input resolver builds on, and the
-// single transformation that bridges the AFPS wrapper to a React JSON
-// Schema Form `<Form>` input shape (`schema` + `uiSchema`).
+// property order). This module owns the wrapper types, a handful of
+// narrow detection helpers, the author-default reader every input
+// resolver builds on, and the single transformation that bridges the
+// AFPS wrapper to a React JSON Schema Form `<Form>` input shape
+// (`schema` + `uiSchema`).
 //
 // Client-side form rendering is fully delegated to RJSF — this file no
 // longer contains field descriptors, form value initializers, or
@@ -57,7 +57,7 @@ export interface UIHint {
   placeholder?: string;
 }
 
-/** A JSON Schema object with its form metadata: AFPS's (file constraints, UI hints, ordering) and the platform's. */
+/** Wrapper combining a JSON Schema object with AFPS-specific metadata (file constraints, UI hints, ordering). */
 export interface SchemaWrapper {
   /** The JSON Schema object defining the form structure. */
   schema: JSONSchemaObject;
@@ -67,8 +67,6 @@ export interface SchemaWrapper {
   ui_hints?: Record<string, UIHint>;
   /** Ordered list of property names controlling form field display order. */
   property_order?: string[];
-  /** The platform's own: the property that holds what a person says to the agent. */
-  message_field?: string;
 }
 
 // ─── File Field Detection ────────────────────────────────────────────────────
@@ -94,6 +92,8 @@ export interface FileFieldLimits {
   accept?: string;
   /** Maximum size of each file, in bytes. */
   maxSize?: number;
+  /** Minimum number of files of a list, once it holds any. */
+  minFiles?: number;
   /** Maximum number of files of a list. */
   maxFiles?: number;
 }
@@ -119,45 +119,9 @@ export function fileFieldLimits(prop: JSONSchema7, constraint?: FileConstraint):
     ...(multiple ? { multiple } : {}),
     ...(accept ? { accept } : {}),
     ...(constraint?.max_size != null ? { maxSize: constraint.max_size } : {}), // canonical-casing-exempt: the file widget's own option name, never written to a manifest
+    ...(prop.minItems != null ? { minFiles: prop.minItems } : {}),
     ...(prop.maxItems != null ? { maxFiles: prop.maxItems } : {}),
   };
-}
-
-/**
- * Tests whether a file matches an HTML `accept` attribute. Mirrors the
- * MDN-documented matching rules:
- *   - `*\/*`               → any file (HTML standard accept-any wildcard)
- *   - `.ext`              → extension match (case-insensitive)
- *   - `type/*`             → MIME family match (e.g. `image/*`)
- *   - `type/subtype`       → exact MIME match
- *
- * `accept` may be a comma-separated list; the file matches if **any** entry
- * matches. Empty / whitespace-only entries are ignored.
- */
-export function fileMatchesAccept(file: { name: string; type: string }, accept: string): boolean {
-  const allowed = accept
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  if (allowed.length === 0) return true;
-  const ext = file.name.includes(".") ? `.${file.name.split(".").pop()!.toLowerCase()}` : "";
-  const type = file.type.toLowerCase();
-  return allowed.some((a) => {
-    if (a === "*/*") return true;
-    if (a.startsWith(".")) return a === ext;
-    if (a.endsWith("/*")) return type.startsWith(a.slice(0, -1));
-    return type === a;
-  });
-}
-
-/** Why a field with these limits does not take a file, by itself: `undefined` when it does. */
-export function fileRefusal(
-  file: { name: string; type: string; size: number },
-  { accept, maxSize }: Pick<FileFieldLimits, "accept" | "maxSize">,
-): "type" | "size" | undefined {
-  if (accept && !fileMatchesAccept(file, accept)) return "type";
-  if (maxSize && file.size > maxSize) return "size";
-  return undefined;
 }
 
 // ─── Ordered Keys ────────────────────────────────────────────────────────────
@@ -217,20 +181,11 @@ export interface RjsfUiSchemaField {
   [key: string]: unknown;
 }
 
-/** A string whose schema asks for no input of its own (a date, an email, a list of choices). */
-function isPlainString(prop: JSONSchema7): boolean {
-  return (
-    prop.type === "string" &&
-    !["format", "enum", "const", "oneOf", "anyOf"].some((keyword) => keyword in prop)
-  );
-}
-
 /**
  * Map an AFPS `SchemaWrapper` to the two inputs RJSF needs:
  *   - `schema`: pure JSON Schema 2020-12 (passed through as-is).
  *   - `uiSchema`: derived from `file_constraints`, `ui_hints`, `property_order`,
- *     `message_field` (a plain string is written on several lines) and
- *     file-field detection.
+ *     and file-field detection.
  *
  * File fields are marked `ui:widget = "file"`. The widget implementation on
  * the frontend is responsible for uploading the binary via `POST /api/uploads`
@@ -294,10 +249,7 @@ export function mapAfpsToRjsf(rawWrapper: SchemaWrapper): {
         properties[key] = { ...prop, uniqueItems: true };
       }
       field["ui:widget"] = "multiselect";
-    } else if (
-      (typeof prop.maxLength === "number" && prop.maxLength > 500) ||
-      (key === wrapper.message_field && isPlainString(prop))
-    ) {
+    } else if (typeof prop.maxLength === "number" && prop.maxLength > 500) {
       field["ui:widget"] = "textarea";
     }
 

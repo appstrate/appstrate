@@ -58,7 +58,7 @@ describe("createRun — per-org concurrency reservation", () => {
       id,
       packageId: PACKAGE_ID,
       actor: null,
-      input: null,
+      input: {},
       modelId: null,
       inferenceRoute: null,
     });

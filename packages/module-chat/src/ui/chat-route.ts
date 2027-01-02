@@ -95,7 +95,10 @@ export function resumeOf(append: Pick<AppendMessage, "metadata">) {
  * The turn an appended message sends. Its text and its attachments, the agent a directive in the
  * text names (`sendWithDirectives`), and the resume a connect card's message carries.
  */
-export function submittedTurnOf(append: AppendMessage, id: string): SubmittedTurn {
+export function submittedTurnOf(
+  append: Pick<AppendMessage, "content" | "attachments" | "metadata">,
+  id: string,
+): SubmittedTurn {
   const parts: SubmittedMessage["parts"] = [];
   for (const part of append.content) {
     if (part.type === "text") parts.push({ type: "text", text: part.text });

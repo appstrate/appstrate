@@ -19,7 +19,7 @@ export function isValidDistTag(tag: string): boolean {
  *     looks a dist-tag up, so a tag so named could never be reached.
  *
  * The one consumer is dependency-override validation
- * (`services/input-parser.ts`): a caller may pin a dependency to a version
+ * (`lib/launch-schemas.ts`): a caller may pin a dependency to a version
  * spec, and these three words are not specs a pin may carry.
  */
 const PROTECTED_TAGS = new Set(["latest", "draft", "published"]);

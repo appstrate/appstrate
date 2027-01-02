@@ -104,7 +104,7 @@ function render(
         <ChatTransportProvider value={transportOf(() => ({ "X-Org-Id": "org_1" }))}>
           <ConversationPathProvider value={path({ locked: input.running ?? false, ...actions })}>
             <ThreadRuntime messages={threadOf(entries, input)} isRunning={input.running}>
-              <Thread messageQueue={createMessageQueue()} />
+              <Thread draftKey="new" messageQueue={createMessageQueue()} />
             </ThreadRuntime>
           </ConversationPathProvider>
         </ChatTransportProvider>

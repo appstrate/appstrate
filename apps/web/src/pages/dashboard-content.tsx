@@ -46,7 +46,6 @@ const CODING_AGENT_SETUP_URL = "https://raw.githubusercontent.com/appstrate/skil
 const CODING_AGENT_SETUP_PROMPT = `Fetch and follow the Appstrate coding-agent setup instructions from ${CODING_AGENT_SETUP_URL}. Install the relevant Appstrate skills, then ask me what I want to create, run, or monitor in this workspace.`;
 
 export interface DashboardData {
-  firstName: string;
   /** « Tous les espaces »: the rows are every space's, each naming its space. */
   spanning: boolean;
   /** The agents listed and counted. */
@@ -57,7 +56,6 @@ export interface DashboardData {
   runs: EnrichedRun[];
   /** Every run `runs` are the latest of. */
   runsTotal: number;
-  runningTotal: number | null | undefined;
   /** Every schedule: the active ones are counted, the soonest listed. */
   schedules: EnrichedSchedule[];
   agentName: (run: EnrichedRun) => string;
@@ -393,6 +391,7 @@ function dashboardMetrics(
   };
 }
 
+/** The dashboard under its greeting, once read. */
 export function DashboardContent(data: DashboardData) {
   const { t } = useTranslation("agents");
   const studio = useStudioPath();
@@ -415,82 +414,76 @@ export function DashboardContent(data: DashboardData) {
 
   if (!shown.recentAgents && !shown.recentRuns && !shown.schedules) {
     return (
-      <div>
-        <DashboardHeader firstName={data.firstName} runningCount={data.runningTotal} />
-        <EmptyState
-          message={t("dashboard.empty")}
-          hint={t("dashboard.emptyHint")}
-          icon={LayoutDashboard}
-        />
-      </div>
+      <EmptyState
+        message={t("dashboard.empty")}
+        hint={t("dashboard.emptyHint")}
+        icon={LayoutDashboard}
+      />
     );
   }
 
   return (
-    <>
-      <DashboardHeader firstName={data.firstName} runningCount={data.runningTotal} />
-      <div className="flex flex-col gap-8">
-        {metrics.cards.length > 0 && (
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {metrics.cards.map((metric) => (
-              <MetricCard key={metric.label} {...metric} />
-            ))}
-          </div>
-        )}
+    <div className="flex flex-col gap-8">
+      {metrics.cards.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {metrics.cards.map((metric) => (
+            <MetricCard key={metric.label} {...metric} />
+          ))}
+        </div>
+      )}
 
-        {shown.recentAgents && (
-          <section>
+      {shown.recentAgents && (
+        <section>
+          <SectionHeading
+            title={t("dashboard.recentAgents")}
+            href={studio("agents")}
+            action={t("dashboard.allAgents")}
+          />
+          <RecentAgents agents={data.agents} spanning={data.spanning} />
+        </section>
+      )}
+
+      {/* The schedules column follows the same permission as its nav entry, so
+        its link never 403s. When one column is absent the other takes the
+        full width rather than leaving a hole. */}
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-6",
+          shown.schedules &&
+            shown.recentRuns &&
+            "lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,0.8fr)]",
+        )}
+      >
+        {shown.recentRuns && (
+          <section className="min-w-0">
             <SectionHeading
-              title={t("dashboard.recentAgents")}
-              href={studio("agents")}
-              action={t("dashboard.allAgents")}
+              title={t("dashboard.recentRuns")}
+              href={studio("runs")}
+              action={t("dashboard.seeAll")}
             />
-            <RecentAgents agents={data.agents} spanning={data.spanning} />
+            <RecentRuns
+              runs={data.runs}
+              agentName={data.agentName}
+              agentById={data.agentById}
+              spanning={data.spanning}
+            />
           </section>
         )}
-
-        {/* The schedules column follows the same permission as its nav entry, so
-          its link never 403s. When one column is absent the other takes the
-          full width rather than leaving a hole. */}
-        <div
-          className={cn(
-            "grid grid-cols-1 gap-6",
-            shown.schedules &&
-              shown.recentRuns &&
-              "lg:grid-cols-[minmax(0,1.45fr)_minmax(20rem,0.8fr)]",
-          )}
-        >
-          {shown.recentRuns && (
-            <section className="min-w-0">
-              <SectionHeading
-                title={t("dashboard.recentRuns")}
-                href={studio("runs")}
-                action={t("dashboard.seeAll")}
-              />
-              <RecentRuns
-                runs={data.runs}
-                agentName={data.agentName}
-                agentById={data.agentById}
-                spanning={data.spanning}
-              />
-            </section>
-          )}
-          {shown.schedules && (
-            <section className="min-w-0">
-              <SectionHeading
-                title={t("dashboard.upcomingSchedules")}
-                href={studio("schedules")}
-                action={t("common:nav.schedules")}
-              />
-              <UpcomingSchedules
-                schedules={metrics.upcomingSchedules}
-                agentById={data.agentById}
-                spanning={data.spanning}
-              />
-            </section>
-          )}
-        </div>
+        {shown.schedules && (
+          <section className="min-w-0">
+            <SectionHeading
+              title={t("dashboard.upcomingSchedules")}
+              href={studio("schedules")}
+              action={t("common:nav.schedules")}
+            />
+            <UpcomingSchedules
+              schedules={metrics.upcomingSchedules}
+              agentById={data.agentById}
+              spanning={data.spanning}
+            />
+          </section>
+        )}
       </div>
-    </>
+    </div>
   );
 }

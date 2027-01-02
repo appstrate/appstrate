@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { REQUEST_ID_ONLY_HEADERS, STD_RESPONSE_HEADERS } from "../headers.ts";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { MAX_CONNECTIONS_PER_INTEGRATION } from "@appstrate/core/integration";
 import { connectionIdSetJsonSchema } from "./integrations.ts";
 import {
@@ -42,6 +43,31 @@ Or \`schedule_governance_changed\`: a pin or org default the connections were ju
   headers: REQUEST_ID_ONLY_HEADERS,
   content: connectionConflictContent,
 };
+
+/** What each run says to the agent, of both schedule writes. */
+const scheduleMessage = {
+  type: ["object", "null"],
+  description:
+    "What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when the version the schedule runs (`version_override`, else the latest published) declares it: the `message` of its manifest. It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing.",
+  required: ["text"],
+  properties: {
+    text: {
+      type: "string",
+      description: `At most ${AGENT_MESSAGE_MAX_BYTES / 1024} KiB in UTF-8.`,
+    },
+  },
+  additionalProperties: false,
+} as const;
+
+/** Why both schedule writes refuse what the runs would be launched with. */
+const REQUEST_REFUSALS =
+  "\n\nThe message and the input are refused as a launch refuses them:\n\n" +
+  "- `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;\n" +
+  "- `message_required`: it needs a message to start;\n" +
+  "- `message_too_large`: see `message.text`;\n" +
+  "- `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;\n" +
+  "- `validation_failed`: the input does not match its schema, or `message` holds `files`;\n" +
+  "- `locked_input_field`: the input sets a locked field.";
 
 /** The `packageId` filter of both schedule lists. */
 const schedulePackageFilter = packageIdFilterParameter("schedules", "list");
@@ -119,6 +145,7 @@ const scheduleReadResponses = {
           disabled_reason: null,
           cron_expression: "0 9 * * 1-5",
           timezone: "Europe/Paris",
+          message: { text: "Sort the emails received since yesterday" },
           input: { folder: "inbox", maxEmails: 50 },
           generation_config_override: null,
           model_id_override: null,
@@ -246,7 +273,7 @@ Each row carries its \`spaceId\` (names: \`GET /api/spaces\`). Its run counters 
       summary: "Create a schedule",
       description: `Creates a cron schedule for an agent. Requires \`schedules:write\`; 10 per minute. The agent must be active in the space, and an agent with file inputs cannot be scheduled.
 
-The write checks what a fire would: the version to run, the input, the actor, the connections (\`409\`) and the model. A fire that cannot start records a failed run.`,
+The write checks what a fire would: the version to run, the message with the input, the actor, the connections (\`409\`) and the model. A fire that cannot start records a failed run.`,
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },
@@ -268,6 +295,7 @@ The write checks what a fire would: the version to run, the input, the actor, th
                   description: "Cron expression (e.g. '0 9 * * 1-5')",
                 },
                 timezone: { type: "string", default: "UTC" },
+                message: scheduleMessage,
                 input: { type: "object", additionalProperties: true },
                 generation_config_override: {
                   $ref: "#/components/schemas/ModelGenerationSettings",
@@ -360,6 +388,7 @@ Naming another member takes the org role owner or admin on the user's own creden
                 disabled_reason: null,
                 cron_expression: "0 9 * * 1-5",
                 timezone: "Europe/Paris",
+                message: { text: "Sort the emails received since yesterday" },
                 input: { folder: "inbox", maxEmails: 50 },
                 generation_config_override: null,
                 model_id_override: null,
@@ -382,8 +411,7 @@ Naming another member takes the org role owner or admin on the user's own creden
           },
         },
         "400": {
-          description:
-            "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), an input that does not match the agent's schema (`validation_failed`) or sets a locked field (`locked_input_field`), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).",
+          description: `Validation error. Possible causes: missing/invalid cron expression (\`code: invalid_cron_expression\`), a timezone \`cron-parser\` cannot schedule against (\`code: invalid_timezone\`, \`param: timezone\`), a message or an input that cannot launch a run (below), an agent with file inputs, or an actor that cannot run agents in this space (\`code: schedule_actor_invalid\`, \`param: actor\`).${REQUEST_REFUSALS}`,
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -405,7 +433,7 @@ Naming another member takes the org role owner or admin on the user's own creden
         "404": {
           $ref: "#/components/responses/NoPublishedVersion",
           description:
-            "`no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override`.",
+            "`no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override` or a `version_override` that names no version.",
         },
         "409": scheduleConnectionNotChosen,
         "422": { $ref: "#/components/responses/VersionArtifactUnavailable" },
@@ -431,7 +459,9 @@ Naming another member takes the org role owner or admin on the user's own creden
       operationId: "updateSchedule",
       tags: ["Schedules"],
       summary: "Update a schedule",
-      description: `Updates a schedule: name, expression, timezone, enabled state, input, overrides or actor. Requires \`schedules:write\`. Merge semantics (RFC 7396): an absent field is unchanged, \`null\` clears a nullable one.
+      description: `Updates a schedule: name, expression, timezone, enabled state, message, input, overrides or actor. Requires \`schedules:write\`. Merge semantics (RFC 7396): an absent field is unchanged, \`null\` clears a nullable one.
+
+The message and the input are judged together when the patch sends either of them or \`version_override\`, or turns the schedule back on. Turning it off is accepted whatever they hold.
 
 A schedule running as another member lends that member's connections to its runs. Any patch of it, enabling and disabling included, takes the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (\`403 forbidden\`). A schedule running as an end-user takes an API key or \`api-keys:create\`.`,
       parameters: [
@@ -451,6 +481,7 @@ A schedule running as another member lends that member's connections to its runs
                 cron_expression: { type: "string" },
                 timezone: { type: "string" },
                 enabled: { type: "boolean" },
+                message: scheduleMessage,
                 input: { type: "object", additionalProperties: true },
                 generation_config_override: {
                   ...NULLABLE_GENERATION,
@@ -522,8 +553,7 @@ The authority rules are those of create. A schedule already running as another m
           },
         },
         "400": {
-          description:
-            "Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), invalid input, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).",
+          description: `Validation error. Possible causes: missing/invalid cron expression (\`code: invalid_cron_expression\`), a timezone \`cron-parser\` cannot schedule against (\`code: invalid_timezone\`, \`param: timezone\`), a message or an input that cannot launch a run (below), \`message\`, \`input\` or \`version_override\` sent for an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (\`code: schedule_actor_invalid\`, \`param: actor\`).${REQUEST_REFUSALS}`,
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -537,16 +567,15 @@ The authority rules are those of create. A schedule already running as another m
             "Insufficient permissions — including `forbidden` when a caller who is not an org owner or admin on the user's own credential (an API key or a third-party OAuth client never is) patches a schedule running as another member (any field), or (with `param: actor`) changes `actor` to another member; a schedule running as an end user, and `actor` naming one, take an API key or `api-keys:create` instead; and `draft_not_writable` when the patch CHANGES `version_override` to `draft` and the caller cannot WRITE the agent, or changes a `dependency_overrides` entry to `draft` on a dependency they cannot WRITE. A value identical to the one already stored is an echo, not a decision, and is not judged.\n\n" +
             ASSISTANT_DASHBOARD_ONLY,
         },
-        // Two causes, both on this one response: `loadScheduleOr404` runs
-        // first (unknown schedule id — the dominant 404 here), and a patch
-        // carrying `input` or `version_override` additionally runs the same
-        // `assertScheduleTargetValid` the create route does, so repointing or
-        // revalidating onto a never-published agent gets `no_published_version`
-        // here too. The description names both.
+        // `loadScheduleOr404` runs first (unknown schedule id — the dominant
+        // 404 here). A patch judged against the manifest its fires replay
+        // resolves it as create does (`resolveAgentRunVersion`), so a
+        // never-published agent gets `no_published_version` here too. The
+        // description lists when, and every other cause.
         "404": {
           $ref: "#/components/responses/NoPublishedVersion",
           description:
-            "The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `input`, `version_override`, `connection_overrides` or `dependency_overrides` and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`.",
+            "The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override` or a `version_override` that names no version.",
         },
         // `must_choose_connection` / `override_outranked` / `auth_serves_no_selected_tool` need the
         // schedule to stay enabled; `override_connection_unavailable` on another member's schedule (an owner/admin

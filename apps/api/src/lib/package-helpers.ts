@@ -4,7 +4,6 @@ import { eq, or, isNull, ne } from "drizzle-orm";
 import { packages } from "@appstrate/db/schema";
 import { parseScopedName } from "@appstrate/core/naming";
 import { asRecord } from "@appstrate/core/safe-json";
-import { readAgentMessageField } from "@appstrate/core/validation";
 
 /** Drizzle filter: packages owned by org OR system packages (orgId: null). */
 export function orgOrSystemFilter(orgId: string) {
@@ -42,8 +41,7 @@ export function getPackageIcon(pkg: { draftManifest: unknown }): string | null {
 /**
  * What a run records of the manifest it executes, so that it survives rename,
  * delete, and inline-run compaction (after which the manifest is NULLed): its
- * @scope and display name (`runs.agent_scope` / `runs.agent_name`), and the
- * input field that holds what the person says (`runs.message_field`).
+ * @scope and display name (`runs.agent_scope` / `runs.agent_name`).
  */
 export function extractRunAgentDenorm(pkg: {
   id: string;
@@ -51,7 +49,6 @@ export function extractRunAgentDenorm(pkg: {
 }): {
   scope: string | null;
   name: string | null;
-  messageField: string | null;
 } {
   const parsed = parseScopedName(pkg.id);
   const manifestName =
@@ -63,6 +60,5 @@ export function extractRunAgentDenorm(pkg: {
   return {
     scope: parsed?.scope ?? null,
     name: manifestName,
-    messageField: readAgentMessageField(pkg.manifest),
   };
 }

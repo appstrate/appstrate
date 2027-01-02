@@ -51,8 +51,9 @@ interface ModeResolutionOpts {
   report?: string;
   reportFallback?: string;
   sinkTtl?: number;
-  // Remote-only flag — flagged at validation time when in local mode.
+  // Remote-only flags — flagged at validation time when in local mode.
   cancelOnExit?: boolean | undefined;
+  attach?: string[];
 }
 
 export class ExecutionModeError extends Error {
@@ -105,19 +106,31 @@ export function resolveExecutionMode(target: RunTarget, opts: ModeResolutionOpts
  * on mode FIRST.
  */
 export function validateOptsForMode(mode: ExecutionMode, opts: ModeResolutionOpts): void {
+  const offenders: { flag: string; reason: string }[] = [];
+
   if (mode === "local") {
     // `--cancel-on-exit` decides what a signal does to a PLATFORM-side
     // run. A local run executes in this very process — it dies with the
     // CLI no matter what — so the flag has nothing to act on. Reject
     // rather than accept-and-ignore, same contract as the remote branch.
     if (opts.cancelOnExit !== undefined) {
-      const flag = opts.cancelOnExit ? "--cancel-on-exit" : "--no-cancel-on-exit";
-      throw new ExecutionModeError(
-        `The following flags are not supported in local execution mode:\n` +
-          `  ${flag} — the in-process runner dies with the CLI; there is no platform-side run to keep alive`,
-        "Drop the flag, or pass --remote to run the agent on the pinned instance.",
-      );
+      offenders.push({
+        flag: opts.cancelOnExit ? "--cancel-on-exit" : "--no-cancel-on-exit",
+        reason:
+          "the in-process runner dies with the CLI; there is no platform-side run to keep alive",
+      });
     }
+    if (opts.attach?.length) {
+      offenders.push({
+        flag: "--attach",
+        reason: "a file the platform stores cannot reach a run executed on this machine",
+      });
+    }
+    refuseFlags(
+      mode,
+      offenders,
+      "Drop these flags, or pass --remote with the agent's `@scope/agent` id to run it on the pinned instance.",
+    );
     return;
   }
 
@@ -126,8 +139,6 @@ export function validateOptsForMode(mode: ExecutionMode, opts: ModeResolutionOpt
   // observability path (HMAC sink → `/api/runs/remote`); a server-
   // executed run reports natively, so these flags are silently ignored
   // by the trigger. Reject so the user understands they have no effect.
-  const offenders: { flag: string; reason: string }[] = [];
-
   if (opts.snapshot !== undefined) {
     offenders.push({
       flag: "--snapshot",
@@ -183,11 +194,23 @@ export function validateOptsForMode(mode: ExecutionMode, opts: ModeResolutionOpt
     });
   }
 
-  if (offenders.length === 0) return;
+  refuseFlags(
+    mode,
+    offenders,
+    "Pass --local to opt into in-process execution, or drop these flags.",
+  );
+}
 
+/** One refusal for every flag the mode does not take, so the user fixes them in one pass. */
+function refuseFlags(
+  mode: ExecutionMode,
+  offenders: readonly { flag: string; reason: string }[],
+  hint: string,
+): void {
+  if (offenders.length === 0) return;
   const list = offenders.map((o) => `  ${o.flag} — ${o.reason}`).join("\n");
   throw new ExecutionModeError(
-    `The following flags are not supported in remote execution mode:\n${list}`,
-    "Pass --local to opt into in-process execution, or drop these flags.",
+    `The following flags are not supported in ${mode} execution mode:\n${list}`,
+    hint,
   );
 }

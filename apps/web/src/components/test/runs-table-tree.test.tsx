@@ -208,7 +208,6 @@ describe("a run that continues another", () => {
     runNumber: 53,
     agent_name: "Assistant",
     exchange_id: "m1",
-    message_field: "message",
     cost: 0.5,
     cost_pricing_status: "priced",
     unread: true,

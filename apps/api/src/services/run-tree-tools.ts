@@ -160,7 +160,8 @@ export async function readChildFile(
     throw new Error(
       `'${file.name}' ${why}. Only a run with a sandbox can open it: an inline child that holds ` +
         "your sandbox, given this URI in `context_files`, or an agent of this space that has one " +
-        "and takes a file in its `input`. With neither, go on without its content and say so.",
+        "and takes files, in its `message` or its `input`. With neither, go on without its " +
+        "content and say so.",
     );
   }
   return readFileText(file, () => readStoredFileBytes(file, signal), signal);

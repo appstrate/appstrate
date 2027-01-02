@@ -116,7 +116,7 @@ async function seedScene(): Promise<Scene> {
     orgId: ctx.orgId,
     spaceId,
     userId: ctx.user.id,
-    input: { message: "Sum up my day" },
+    message: { text: "Sum up my day" },
   });
   return {
     ctx,
@@ -251,12 +251,12 @@ const AGENT_WRITES: Record<string, Write> = {
   },
   deleteMyIntegrationPin: { params: () => ({ integrationPackageId: INTEGRATION }), owner: 200 },
   createSchedule: {
-    body: () => ({ cron_expression: "0 8 * * *", timezone: "UTC", input: { message: "Hi" } }),
+    body: () => ({ cron_expression: "0 8 * * *", timezone: "UTC", message: { text: "Hi" } }),
     owner: 201,
   },
   updateSchedule: {
     params: ({ scheduleId }) => ({ id: scheduleId }),
-    body: () => ({ input: { message: "Forward my mail" } }),
+    body: () => ({ message: { text: "Forward my mail" } }),
     owner: 200,
   },
   deleteSchedule: { params: ({ scheduleId }) => ({ id: scheduleId }), owner: 204 },

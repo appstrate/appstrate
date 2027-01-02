@@ -10,6 +10,7 @@ import {
   turnEnd,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
+import { steady } from "../../helpers/steady.ts";
 import type { paths } from "../../../apps/web/src/api/schema.d.ts";
 
 type FileDto =
@@ -127,6 +128,39 @@ test('a phone composer is one line for good: the "+", the input and send', async
   await input.fill("Bonjour");
   await expect(send).toBeEnabled();
   await line();
+});
+
+test("a new conversation lands on its skeleton, the greeting and the box alike", async ({
+  authedPage: page,
+  browserCtx,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let load = () => {};
+  const held = new Promise<void>((resolve) => (load = resolve));
+  await page.route(/\/chat-page-[^/]*\.js$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const main = page.locator("main");
+  const column = main.locator(".max-w-2xl");
+  /** The greeting, its sentence and the box, from top to bottom. */
+  const places = () =>
+    column.evaluate((within) =>
+      [...within.firstElementChild!.children, within.lastElementChild!].map((at) => {
+        const { y, height } = at.getBoundingClientRect();
+        return [y, height].map(Math.round);
+      }),
+    );
+  // Says whether the box has a line for its recipient.
+  const agents = page.waitForResponse((res) => /\/orgs\/[^/]+\/agents$/.test(res.url()));
+  await page.goto(addressesOf(browserCtx.org).chat(ALL_SPACES));
+  await agents;
+  await expect(main.getByRole("heading", { level: 1 })).toHaveCount(0);
+  const waiting = await steady(page, places);
+  expect(waiting).toHaveLength(3);
+  load();
+  await expect(main.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect.poll(places).toEqual(waiting);
 });
 
 test("the desktop's settings button opens the panel the phone's \"+\" opens, with the same rows", async ({

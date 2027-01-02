@@ -296,11 +296,22 @@ export const APPEARANCE_PROPERTIES = {
   },
 } as const;
 
-/** The field a person's message goes to, on the surfaces that describe the agent itself. */
-const AGENT_MESSAGE_FIELD = {
-  type: ["string", "null"],
+/** The message an agent's manifest declares, on every surface that describes the agent. */
+export const AGENT_MESSAGE = {
+  type: ["object", "null"],
+  required: ["required", "attachments"],
+  properties: {
+    required: {
+      type: "boolean",
+      description: "Whether a launch without a message is refused.",
+    },
+    attachments: {
+      type: "boolean",
+      description: "Whether the message may carry files, with or without a text.",
+    },
+  },
   description:
-    'The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version.',
+    'The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta["dev.appstrate/interaction"].message`.',
 };
 
 export const ORG_SETTINGS_PROPERTIES = {
@@ -444,7 +455,7 @@ export const AGENT_INPUT_SETTINGS_PROPERTIES = {
     type: "array",
     items: { type: "string", minLength: 1 },
     description:
-      "Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`.",
+      'Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`; `""`, `null` and a file list without a file are none) — otherwise the write is refused with 400 `locked_required_field_empty`.',
   },
 };
 
@@ -492,7 +503,7 @@ const MESSAGE_SPACE_IDS = {
   type: "array",
   items: { type: "string", pattern: SPACE_ID_RE.source },
   description:
-    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
+    "The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.\n\nA space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.\n\nPresent for a dashboard session only.",
 };
 
 /** An agent's required integrations not active in the space (`AgentListItem`, `GET /api/me/context`). */
@@ -1474,7 +1485,7 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "message_field",
+      "message",
       "source",
       "type",
       "running_runs",
@@ -1495,7 +1506,7 @@ export const schemas = {
       space_ids: INDEX_SPACE_IDS,
       message_space_ids: MESSAGE_SPACE_IDS,
       ...APPEARANCE_PROPERTIES,
-      message_field: AGENT_MESSAGE_FIELD,
+      message: AGENT_MESSAGE,
       display_name: { type: "string" },
       description: { type: "string" },
       schema_version: { type: "string" },
@@ -1609,12 +1620,12 @@ export const schemas = {
       "id",
       "icon",
       "color",
-      "message_field",
       "source",
       "scope",
       "version",
       "definition",
       "dependencies",
+      "message",
       "input",
       "running_runs",
       "last_run",
@@ -1630,7 +1641,6 @@ export const schemas = {
     properties: {
       id: { type: "string" },
       ...APPEARANCE_PROPERTIES,
-      message_field: AGENT_MESSAGE_FIELD,
       display_name: {
         type: "string",
         description:
@@ -1662,6 +1672,7 @@ export const schemas = {
         format: "date-time",
         description: "Last updated timestamp (user agents only)",
       },
+      message: AGENT_MESSAGE,
       input: {
         // Stated explicitly alongside `allOf`: the branches below are a
         // conjunction on an object, and a reader that stops at the top level
@@ -1682,11 +1693,6 @@ export const schemas = {
             required: ["schema", "organization", "in_force"],
             properties: {
               schema: { type: "object", description: "Pure JSON Schema 2020-12 object" },
-              message_field: {
-                type: "string",
-                description:
-                  "The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's.",
-              },
               in_force: {
                 type: "object",
                 required: ["values", "sources"],
@@ -2023,6 +2029,10 @@ export const schemas = {
       "spaceId",
       "scheduleId",
       "status",
+      "message",
+      "message_withheld",
+      "reported_history",
+      "context_files",
       "input",
       "client_tools",
       "result",
@@ -2060,7 +2070,6 @@ export const schemas = {
       "previous_response_id",
       "exchange_id",
       "message_session_id",
-      "message_field",
       "of_assistant",
       "tool_call_count",
       "user_name",
@@ -2099,6 +2108,59 @@ export const schemas = {
         enum: [...runStatusValues],
         description:
           "`pending`, then `running`, then one of `success`, `input_required` (it ended on a question to the person: neither a success nor a failure), `failed`, `timeout`, `cancelled`. A run that launched child runs stays `running` until they have all ended.",
+      },
+      message: {
+        type: ["object", "null"],
+        required: ["text", "files"],
+        description:
+          "What was said to the agent for this run, apart from its parameters (`input`). Null when nothing was, and when the caller may not read it (`message_withheld`). A message of a conversation with the assistant (`message_session_id`) is here too; its files are the conversation's, and `file_counts` leaves them out.",
+        properties: {
+          text: { type: "string", description: "As it was sent. Empty when files came alone." },
+          files: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["uri", "name", "mime_type", "size"],
+              properties: {
+                uri: { type: "string", description: "Its `appfile://` address." },
+                name: {
+                  type: "string",
+                  description:
+                    "`file` on a run the caller did not launch: `GET /api/files/{id}` gives the name of those whose name they may know.",
+                },
+                mime_type: {
+                  type: "string",
+                  description: "`application/octet-stream` where the name is generic.",
+                },
+                size: { type: "integer", minimum: 0, description: "Bytes." },
+              },
+            },
+          },
+        },
+      },
+      message_withheld: {
+        type: "boolean",
+        description:
+          "Whether part of what was said to the agent is withheld from the caller: the message, with the names of its files, or the history reported before it (`reported_history`). On a registered agent's run, a caller without `agents:read` reads the message they wrote themselves, from the dashboard, and is only told of one that a schedule, an application or another agent wrote. They are only told of the history too, even beside a message they read. Always false on an inline run.",
+      },
+      reported_history: {
+        type: ["array", "null"],
+        description:
+          "The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`.",
+        items: {
+          type: "object",
+          required: ["role", "content"],
+          properties: {
+            role: { type: "string", enum: ["user", "assistant"] },
+            content: { type: "string" },
+          },
+        },
+      },
+      context_files: {
+        type: ["array", "null"],
+        items: { type: "string" },
+        description:
+          "The `appfile://` addresses of the files an inline run was given for context (`context_files` of `POST /api/runs/inline`), once each. Null when it was given none, and on a registered agent's run, which takes none.",
       },
       input: {
         type: ["object", "null"],
@@ -2307,13 +2369,13 @@ export const schemas = {
       file_counts: {
         type: "object",
         description:
-          "Files of the run: `input`, the distinct `appfile://` files its input names; `output`, the files it produced.",
+          "Files of the run: `input`, the distinct stored files it was given, those its `input` names, those of its message unless it is withheld and its `context_files`; `output`, the files it produced.",
         required: ["input", "output"],
         properties: {
           input: {
             type: "integer",
             minimum: 0,
-            description: "Distinct files referenced as input by the run.",
+            description: "Distinct stored files the run was given.",
           },
           output: {
             type: "integer",
@@ -2346,7 +2408,7 @@ export const schemas = {
       can_message: {
         type: "boolean",
         description:
-          "Only where `can_reply` is. Whether the caller may go on with this run's exchange by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and the text in `message_field`. The agent may require other fields that have no value yet, which that launch gives too: they are read from its `input`, as for any launch. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.",
+          "Only where `can_reply` is. Whether the caller may go on with this run by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and `message`. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.\n\nIt tells their rights, what the run waits for and what its agent declares. It promises neither that the run has ended nor that a given message will pass: a new request may still have to bring parameters the agent requires. A run that asked a question takes a message even where a new request is impossible, so the value can turn false once the question is answered. A question is answered once: the next message then continues `answered_by_run_id`.\n\nFalse for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here or that declares no message at that version, a new request to an agent that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.",
       },
       agent_conversation_id: {
         type: ["string", "null"],
@@ -2489,11 +2551,6 @@ export const schemas = {
         description:
           "Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`).",
       },
-      message_field: {
-        type: ["string", "null"],
-        description:
-          'The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded.',
-      },
       of_assistant: {
         type: "boolean",
         description:
@@ -2607,6 +2664,7 @@ export const schemas = {
       "disabled_reason",
       "cron_expression",
       "timezone",
+      "message",
       "input",
       "generation_config_override",
       "model_id_override",
@@ -2645,6 +2703,13 @@ export const schemas = {
       },
       cron_expression: { type: "string" },
       timezone: { type: "string" },
+      message: {
+        type: ["object", "null"],
+        required: ["text"],
+        description:
+          "What each run it fires says to the agent, apart from its parameters (`input`). Null: nothing.",
+        properties: { text: { type: "string" } },
+      },
       input: { type: ["object", "null"], additionalProperties: true },
       generation_config_override: NULLABLE_GENERATION,
       model_id_override: { type: ["string", "null"] },
@@ -4027,6 +4092,7 @@ export const schemas = {
         "description",
         "icon",
         "source_kind",
+        "message",
         "home_space_id",
         "home_writable",
         "home_deletable",
@@ -4066,6 +4132,11 @@ export const schemas = {
           enum: ["local", "remote", "none", null],
           description:
             "An integration's draft manifest `source.kind`, as its index row carries it (`IntegrationIndexItem.source_kind`): `local`, `remote`, or `none`. Always `null` for an agent or a skill.",
+        },
+        message: {
+          ...AGENT_MESSAGE,
+          description:
+            "The message an agent takes, as its index row carries it (`AgentListItem.message`): `null` when it takes none. Always `null` for a skill or an integration.",
         },
         ...LIBRARY_HOME_PROPERTIES,
         access: {

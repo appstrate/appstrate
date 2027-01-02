@@ -103,7 +103,7 @@ test("sends image pixels and the PDF to the configured provider and reloads the 
   );
 });
 
-test.describe("staged attachment touch targets", () => {
+test.describe("touch targets of a file in the box", () => {
   test.use({ hasTouch: true });
   for (const viewport of [
     { width: 375, height: 812 },
@@ -132,7 +132,7 @@ test.describe("staged attachment touch targets", () => {
       ]);
       const preview = page.getByRole("button", { name: "Aperçu de compte-rendu.txt" });
       const chip = preview.locator("..");
-      const remove = chip.getByRole("button", { name: "Retirer la pièce jointe" });
+      const remove = chip.getByRole("button", { name: "Retirer compte-rendu.txt" });
       const office = page.getByText("présentation.pptx", { exact: true });
       await expect(office.locator("..").locator("svg.lucide-presentation")).toBeVisible();
       await office.tap();

@@ -54,6 +54,7 @@ import {
   seedSchedule,
   seedSpace,
   seedSpacePackage,
+  seedUpload,
 } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -74,6 +75,17 @@ interface Listed {
 }
 
 const LONG_AGO = new Date(Date.UTC(2026, 0, 1));
+const interaction = (declared: object) => ({
+  _meta: { "dev.appstrate/interaction": declared },
+});
+/** An agent people talk to, which has no parameter. */
+const TALKS = { fields: {}, ...interaction({ message: {} }) };
+/** Its `topic`, which every new request has to give. */
+const TOPICAL = {
+  input: {
+    schema: { type: "object", properties: { topic: { type: "string" } }, required: ["topic"] },
+  },
+};
 
 describe("agent conversations", () => {
   let ctx: TestContext;
@@ -91,15 +103,15 @@ describe("agent conversations", () => {
     ctx = await createTestContext({ orgSlug: "talks" });
     await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
     scriptModel(async () => "Done.");
-    agent = await seedServedAgent(ctx, "agent");
+    agent = await seedServedAgent(ctx, "agent", TALKS);
     minute = 0;
   });
 
   /** A finished run of the agent, a minute after the one before. */
-  const ran = (message = "Hello", overrides: Turn = {}) =>
+  const ran = (text = "Hello", overrides: Turn = {}) =>
     seedTurn(ctx, agent, {
-      messageField: "message",
-      input: { message },
+      message: { text, files: [] },
+      messageAuthored: true,
       startedAt: new Date(Date.now() - 3_600_000 + 60_000 * minute++),
       ...overrides,
     });
@@ -122,13 +134,13 @@ describe("agent conversations", () => {
   const answer = (id: string, body: object, headers?: Headers) =>
     call("POST", `/api/runs/${id}/answer`, body, headers);
   /** A first message, in the conversation `chat`. */
-  const opening = (chat: string, message = "Hello") => ({
-    input: { message },
+  const opening = (chat: string, text = "Hello") => ({
+    message: { text },
     agent_conversation_id: chat,
   });
-  /** The launch that goes on from `to` by `message`, in the conversation `chat` if given. */
-  const saying = (to: Run, message: string, chat?: string) => ({
-    input: { message },
+  /** The launch that goes on from `to` by a message, in the conversation `chat` if given. */
+  const saying = (to: Run, text: string, chat?: string) => ({
+    message: { text },
     previous_response_id: to.id,
     ...(chat && { agent_conversation_id: chat }),
   });
@@ -139,17 +151,17 @@ describe("agent conversations", () => {
     await waitForRunPipelineSettled();
     return run;
   };
-  const say = (to: Run, message = "Go on", chat?: string, headers?: Headers) =>
-    ended(launch(saying(to, message, chat), headers));
+  const say = (to: Run, text = "Go on", chat?: string, headers?: Headers) =>
+    ended(launch(saying(to, text, chat), headers));
   /** A conversation opened from `from`: its id, and its first message. */
-  const discuss = async (from: Run, message = "And then?", headers?: Headers) => {
+  const discuss = async (from: Run, text = "And then?", headers?: Headers) => {
     const chat = mintSessionId();
-    return { chat, first: await say(from, message, chat, headers) };
+    return { chat, first: await say(from, text, chat, headers) };
   };
   /** A conversation opened by a first message, its only one. */
-  const begin = async (message = "Hello", headers?: Headers) => {
+  const begin = async (text = "Hello", headers?: Headers) => {
     const chat = mintSessionId();
-    return { chat, only: await ended(launch(opening(chat, message), headers)) };
+    return { chat, only: await ended(launch(opening(chat, text), headers)) };
   };
   /** A conversation of the person whose only message is `run`. */
   const conversationOn = async (run: Run & { startedAt: Date }) => {
@@ -182,8 +194,9 @@ describe("agent conversations", () => {
     const draftManifest = { ...(row!.draftManifest as Record<string, unknown>), ...change };
     await db.update(packages).set({ draftManifest }).where(eq(packages.id, id));
   };
-  const settings = (values: Record<string, unknown>, locked: string[]) =>
-    seedSpacePackage(ctx.defaultSpaceId, agent, { inputSettings: { values, locked } });
+  /** Lock `topic`, which nobody can then give. */
+  const lockTopic = (id = agent) =>
+    seedSpacePackage(ctx.defaultSpaceId, id, { inputSettings: { values: {}, locked: ["topic"] } });
 
   const stored = () =>
     db
@@ -259,10 +272,10 @@ describe("agent conversations", () => {
 
   describe("nothing opens one but a message sent in it", () => {
     it("not a launch, a reply, a relaunch nor an answer from the dashboard", async () => {
-      const first = await ended(launch({ input: { message: "Hello" } }));
+      const first = await ended(launch({ message: { text: "Hello" } }));
       await say(first);
       await ended(launch({ rerun_from: first.id }));
-      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const asking = await seedAskingTurn(ctx, agent);
       await ended(answer(asking.id, { skipped: true }));
       expect(await stored()).toEqual([]);
       expect(await listed()).toEqual([]);
@@ -286,7 +299,7 @@ describe("agent conversations", () => {
       // Nor is it told of it.
       expect(await messageOf(first, headers)).toBeNull();
 
-      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const asking = await seedAskingTurn(ctx, agent);
       const count = await db.$count(runs);
       for (const id of [chat, mintSessionId()]) {
         for (const body of [
@@ -339,7 +352,6 @@ describe("agent conversations", () => {
       const second = await say(first, "And next?", chat);
       expect(await heads()).toEqual({ [chat]: second.id });
       const asking = await seedAskingTurn(ctx, agent, {
-        messageField: "message",
         previous: { id: second.id, exchangeId: (await stored())[0]!.exchangeId },
       });
       await db.update(chatSessions).set({ headRunId: asking.id });
@@ -349,7 +361,7 @@ describe("agent conversations", () => {
     });
 
     it("opens one by an answer too", async () => {
-      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const asking = await seedAskingTurn(ctx, agent);
       const chat = mintSessionId();
       const run = await ended(answer(asking.id, { skipped: true, agent_conversation_id: chat }));
       expect(await heads()).toEqual({ [chat]: run.id });
@@ -418,7 +430,6 @@ describe("agent conversations", () => {
       await refused(() => launch(malformed), "400 agent_conversation_id", refusedField);
       for (const body of [
         saying(colleagues, "Go on", chat),
-        saying(await ran("Hello", { messageField: null }), "Go on", chat),
         saying(await ran("Hello", { clientTools: [] }), "Go on", chat),
         saying(await ran("Hello", { originChatSessionId: await seedConversation(ctx) }), "a", chat),
         saying(await ran("Hello", { originRunId: from.id, rootRunId: from.id }), "Go on", chat),
@@ -545,31 +556,23 @@ describe("agent conversations", () => {
     });
 
     it.each([
-      ["no message field", () => redraft({ _meta: {} })],
-      ["its message locked by the space", () => settings({ message: "Hello" }, ["message"])],
       [
-        "a required field the space locks empty",
-        async () => {
-          await redraft({
-            input: {
-              schema: {
-                type: "object",
-                properties: { message: { type: "string" }, topic: { type: "string" } },
-                required: ["topic"],
-              },
-            },
-          });
-          await settings({}, ["topic"]);
-        },
+        "that takes none",
+        () => redraft({ _meta: {} }),
+        "agent_takes_no_message agent_conversation_id",
       ],
-    ])("is refused by an agent with %s, at the version launched", async (_, arrange) => {
+      [
+        "whose required parameter the space locks empty",
+        async () => {
+          await redraft(TOPICAL);
+          await lockTopic();
+        },
+        "agent_requires_parameters input",
+      ],
+    ])("is refused by an agent %s, at the version launched", async (_, arrange, why) => {
       await arrange();
       const path = `/api/agents/${agent}/run?version=draft`;
-      await refused(
-        () => call("POST", path, opening(mintSessionId())),
-        "400 agent_takes_no_message agent_conversation_id",
-        refusalOn,
-      );
+      await refused(() => call("POST", path, opening(mintSessionId())), `400 ${why}`, refusalOn);
     });
 
     it("is judged on the version launched, not on the draft", async () => {
@@ -581,15 +584,12 @@ describe("agent conversations", () => {
     it("is refused by a personal assistant", async () => {
       restoreSystemPackages = await installRuntimeBoundSystemPackages();
       const { packageId, scope } = await assistantOf(ctx);
-      await redraft(
-        { _meta: { "dev.appstrate/interaction": { message_field: "message" } } },
-        packageId,
-      );
+      await redraft(interaction({ message: {} }), packageId);
       const headers = { ...authHeaders(ctx), "X-Space-Id": scope.spaceId };
       const path = `/api/agents/${packageId}/run?version=draft`;
       await refused(
         () => call("POST", path, opening(mintSessionId()), headers),
-        "400 agent_takes_no_message agent_conversation_id",
+        "400 invalid_request agent_conversation_id",
         refusalOn,
       );
     });
@@ -601,18 +601,13 @@ describe("agent conversations", () => {
       await seedSpacePackage(ctx.defaultSpaceId, unpublished);
       await refused(() => send(unpublished), "404 no_published_version");
 
-      const fields = { message: { type: "string" }, topic: { type: "string" } };
-      const schema = { type: "object", properties: fields, required: ["topic"] };
       // Said before the message it does not take either.
       const broken = await seedServedAgent(ctx, "broken", {
         _meta: {},
         dependencies: { skills: { "@talks/none": "^1.0.0" } },
       });
       await refused(() => send(broken), "400 missing_skill");
-      const topical = await seedServedAgent(ctx, "topical", {
-        input: { schema },
-        _meta: { "dev.appstrate/interaction": { message_field: "message" } },
-      });
+      const topical = await seedServedAgent(ctx, "topical", { ...TALKS, ...TOPICAL });
       await refused(() => send(topical), "400 validation_failed");
 
       await seedSpacePackage(ctx.defaultSpaceId, agent, { enabled: false });
@@ -628,38 +623,50 @@ describe("agent conversations", () => {
     const sendDraft = (body: object) =>
       call("POST", `/api/agents/${agent}/run?version=draft`, body);
 
-    it.each([
-      ["whose message field was removed", () => redraft({ _meta: {} }), { message: "Go on" }],
-      ["whose message the space locks", () => settings({ message: "Hi" }, ["message"]), {}],
-    ])("%s, leaves the conversation, or is refused with one", async (_, arrange, input) => {
+    const TAKES_NONE = "400 agent_takes_no_message agent_conversation_id";
+
+    it("leaves the conversation, or is refused with one", async () => {
       const chat = mintSessionId();
       const only = await ended(sendDraft(opening(chat)));
-      await arrange();
-      const next = { previous_response_id: only.id, input };
+      await redraft({ _meta: {}, input: TOPICAL.input });
+      const next = { previous_response_id: only.id, input: { topic: "News" } };
       for (const id of [chat, mintSessionId()]) {
-        await refused(
-          () => sendDraft({ ...next, agent_conversation_id: id }),
-          "400 agent_takes_no_message agent_conversation_id",
-          refusalOn,
-        );
+        const named = { ...next, agent_conversation_id: id };
+        await refused(() => sendDraft(named), TAKES_NONE, refusalOn);
       }
       await ended(sendDraft(next));
       expect(await heads()).toEqual({ [chat]: only.id });
     });
 
     it("an answer too", async () => {
-      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const asking = await seedAskingTurn(ctx, agent, { versionRef: "draft" });
       const chat = await conversationOn(asking);
-      await settings({ message: "Hi" }, ["message"]);
+      await redraft({ _meta: {} });
       for (const id of [chat, mintSessionId()]) {
-        await refused(
-          () => answer(asking.id, { skipped: true, agent_conversation_id: id }),
-          "400 agent_takes_no_message agent_conversation_id",
-          refusalOn,
-        );
+        const named = { skipped: true, agent_conversation_id: id };
+        await refused(() => answer(asking.id, named), TAKES_NONE, refusalOn);
       }
       await ended(answer(asking.id, { skipped: true }));
       expect(await heads()).toEqual({ [chat]: asking.id });
+    });
+
+    it("but an answer goes on with one that only takes no new request", async () => {
+      const topical = await seedServedAgent(ctx, "topical", { ...TALKS, ...TOPICAL });
+      await lockTopic(topical);
+      const send = (body: object) => call("POST", `/api/agents/${topical}/run`, body);
+      const why = "400 agent_requires_parameters input";
+      await refused(() => send(opening(mintSessionId())), why, refusalOn);
+      const [first, second] = [
+        await seedAskingTurn(ctx, topical),
+        await seedAskingTurn(ctx, topical),
+      ];
+      const [said, replied] = [mintSessionId(), mintSessionId()];
+      const byMessage = await ended(send(saying(first, "Monthly", said)));
+      const byReply = await ended(
+        answer(second.id, { skipped: true, agent_conversation_id: replied }),
+      );
+      expect(await heads()).toEqual({ [said]: byMessage.id, [replied]: byReply.id });
+      await refused(() => send(saying(byMessage, "And then?", said)), why, refusalOn);
     });
   });
 
@@ -689,7 +696,7 @@ describe("agent conversations", () => {
         expect(await place()).toEqual(at(again));
         expect(await messageOf(again)).toBe(chat);
         expect(await messageOf(only)).toBeNull();
-        const reworded = await ended(relaunch(again, { input: { message: "Otherwise" } }));
+        const reworded = await ended(relaunch(again, { message: { text: "Otherwise" } }));
         expect(await place()).toEqual(at(reworded));
 
         const next = await say(reworded, "And next?", chat);
@@ -730,35 +737,30 @@ describe("agent conversations", () => {
       await refused(() => relaunch(from, naming(mintSessionId())), "404 not_found");
     });
 
-    it.each([
-      ["whose message field was removed", () => redraft({ _meta: {} })],
-      ["whose message the space locks", () => settings({ message: "Hello" }, ["message"])],
-    ])(
-      "on an agent %s leaves the conversation, and is refused when it names it",
-      async (_, arrange) => {
-        const { chat, only } = await begin();
-        await arrange();
-        await refused(
-          () => relaunchDraft(only, naming(chat)),
-          "400 agent_takes_no_message agent_conversation_id",
-          refusalOn,
-        );
-        await ended(relaunchDraft(only));
-        expect(await heads()).toEqual({ [chat]: only.id });
-      },
-    );
-
-    it("of a later message, on a draft that takes none any more, leaves it too", async () => {
+    it("of a message, on a draft that takes none any more, is refused", async () => {
       const { chat, only } = await begin();
-      const next = await say(only, "And next?", chat);
+      await redraft({ _meta: {} });
+      for (const [body, param] of [
+        [naming(chat), "agent_conversation_id"],
+        [{}, "message"],
+      ] as const) {
+        const why = `400 agent_takes_no_message ${param}`;
+        await refused(() => relaunchDraft(only, body), why, refusalOn);
+      }
+    });
+
+    it("of a reply, on a draft that takes no message any more, leaves the conversation", async () => {
+      const asking = await seedAskingTurn(ctx, agent, { versionRef: "draft" });
+      const chat = mintSessionId();
+      const only = await ended(answer(asking.id, { skipped: true, agent_conversation_id: chat }));
       await redraft({ _meta: {} });
       await refused(
-        () => relaunchDraft(next, naming(chat)),
+        () => relaunchDraft(only, naming(chat)),
         "400 agent_takes_no_message agent_conversation_id",
         refusalOn,
       );
-      await ended(relaunchDraft(next));
-      expect(await heads()).toEqual({ [chat]: next.id });
+      await ended(relaunchDraft(only));
+      expect(await heads()).toEqual({ [chat]: only.id });
     });
 
     it("by a colleague moves none", async () => {
@@ -785,12 +787,11 @@ describe("agent conversations", () => {
       const relaunched = await ended(launch({ rerun_from: replied.id }));
       expect(await heads()).toEqual({ [chat]: relaunched.id });
       const reworded = await ended(
-        launch({ rerun_from: relaunched.id, input: { message: "Otherwise" } }),
+        launch({ rerun_from: relaunched.id, message: { text: "Otherwise" } }),
       );
       expect(await heads()).toEqual({ [chat]: reworded.id });
 
       const asking = await seedAskingTurn(ctx, agent, {
-        messageField: "message",
         previous: { id: reworded.id, exchangeId: (await stored())[0]!.exchangeId },
       });
       await db.update(chatSessions).set({ headRunId: asking.id });
@@ -916,28 +917,32 @@ describe("agent conversations", () => {
         { answers: [{ choices: ["Monthly"], text: "From January" }] },
         "From January",
       ],
+      [
+        "their message before what they wrote on its card",
+        { answers: [{ text: "From January" }], message: { text: "And close it" } },
+        "And close it",
+      ],
       ["nothing, by a choice the agent offered", { answers: [{ choices: ["Monthly"] }] }, null],
       ["nothing, by a question skipped", { skipped: true }, null],
     ])("is, of an answer, %s", async (_, body, title) => {
-      const asking = await seedAskingTurn(ctx, agent, { messageField: "message" });
+      const asking = await seedAskingTurn(ctx, agent);
       const chat = mintSessionId();
       await ended(answer(asking.id, { ...body, agent_conversation_id: chat }));
       expect(await titleOf(chat)).toBe(title);
     });
 
-    it("is none for a message left at the agent's default, or of another type than a text", async () => {
-      const text = { type: "string", default: "Sum up the day" };
-      const open = { type: ["string", "object"] };
-      for (const [name, message, value] of [
-        ["ready", text, "Sum up the day"],
-        ["typed", open, { text: "Hello" }],
+    it("is the text of its first message, none when that is files alone", async () => {
+      const declared = interaction({ message: { attachments: true } });
+      const id = await seedServedAgent(ctx, "messaged", { fields: {}, ...declared });
+      const attached = await seedUpload(ctx, { name: "notes.txt", text: "My notes" });
+      for (const [message, title] of [
+        [{ text: "sum up the week\n", files: [attached] }, "Sum up the week"],
+        [{ files: [attached] }, null],
       ] as const) {
-        const id = await seedServedAgent(ctx, name, { fields: { message } });
-        const from = await seedTurn(ctx, id, { messageField: "message" });
         const chat = mintSessionId();
-        const body = { ...saying(from, "", chat), input: { message: value } };
+        const body = { message, agent_conversation_id: chat };
         await ended(call("POST", `/api/agents/${id}/run`, body));
-        expect(await titleOf(chat)).toBeNull();
+        expect(await titleOf(chat)).toBe(title);
       }
     });
 
@@ -1043,7 +1048,7 @@ describe("agent conversations", () => {
     const read = async (run: Run) =>
       expect((await call("PUT", `/api/runs/${run.id}/read`)).status).toBe(204);
     const scene = async () => {
-      const report = await ended(launch({ input: { message: "The report" } }));
+      const report = await ended(launch({ message: { text: "The report" } }));
       const one = await discuss(report, "One");
       const two = await discuss(report, "Two");
       return { report, one, two };
@@ -1100,8 +1105,8 @@ describe("agent conversations", () => {
 
     it("with the runs of its agent, and no other", async () => {
       await discuss(await ran());
-      const other = await seedServedAgent(ctx, "other");
-      const from = await seedTurn(ctx, other, { messageField: "message" });
+      const other = await seedServedAgent(ctx, "other", TALKS);
+      const from = await seedTurn(ctx, other);
       const kept = mintSessionId();
       await ended(call("POST", `/api/agents/${other}/run`, saying(from, "Go on", kept)));
       await remove(`/api/agents/${agent}/runs`);
@@ -1149,8 +1154,8 @@ describe("agent conversations", () => {
     it("whose runs open none", async () => {
       const { packageId, scope } = await assistantOf(ctx);
       const from = await seedTurn(ctx, packageId, {
-        messageField: "message",
-        input: { message: "Hello" },
+        message: { text: "Hello", files: [] },
+        messageAuthored: true,
         ofAssistant: true,
         spaceId: scope.spaceId,
         versionRef: "draft",

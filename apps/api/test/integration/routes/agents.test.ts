@@ -41,10 +41,9 @@ import { installRuntimeBoundSystemPackages } from "../../helpers/runtime-bound-s
 import { assertDbCount, expectDbViolation } from "../../helpers/assertions.ts";
 import { packages, packageVersions, runs, schedules, spacePackages } from "@appstrate/db/schema";
 import { addMemory, upsertPinned } from "../../../src/services/state/package-persistence.ts";
-import { resolveEffectiveInput } from "../../../src/services/input-resolution.ts";
+import { resolveParameters } from "../../../src/services/request-resolution.ts";
 import { type ScheduleWriteSnapshot } from "../../../src/services/scheduler.ts";
 import { updateJudgedSchedule } from "../../helpers/schedule-fixtures.ts";
-import { asJSONSchemaObject } from "@appstrate/core/form";
 import {
   httpHeaderDelivery,
   localIntegrationManifest,
@@ -508,23 +507,6 @@ describe("Agents API", () => {
         expect(body).toHaveProperty("color", null);
       }
     });
-
-    it("carries message_field: the input field the agent names, null for one that names none", async () => {
-      const naming = (message_field?: string) => ({
-        input: { schema: { type: "object", properties: { message: { type: "string" } } } },
-        _meta: { "dev.appstrate/interaction": { message_field } },
-      });
-      for (const [name, extra, expected] of [
-        ["talked-to-agent", naming("message"), "message"],
-        // Declaring `message` is not naming it.
-        ["task-agent", naming(), null],
-        ["undeclared-field-agent", naming("topic"), null],
-      ] as const) {
-        for (const body of await readIdentity(name, extra)) {
-          expect(body).toHaveProperty("message_field", expected);
-        }
-      }
-    });
   });
 
   describe("GET /api/packages/agents/:scope/:name (agent detail)", () => {
@@ -926,6 +908,10 @@ describe("Agents API", () => {
       });
 
       expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({
+        code: "validation_failed",
+        errors: [{ field: "values.count", code: "invalid_input" }],
+      });
     });
 
     // ── Pruning undeclared keys (regression of `mergeWithDefaults`) ────────
@@ -1129,22 +1115,22 @@ describe("Agents API", () => {
       expect(res.status).toBe(200);
 
       // Replay the exact predicate the BullMQ worker evaluates at fire time
-      // (`triggerScheduledRun` → `resolveEffectiveInput`): stored settings
+      // (`triggerScheduledRun` → `resolveParameters`): stored settings
       // plus the schedule's frozen values. Before the fix this threw
       // `locked_input_field` on every tick, forever.
       const stored = await getPackageSettingsInForce(spaceScope(), agentId);
       const row = await readScheduleRow(schedule.id);
-      const effective = resolveEffectiveInput({
-        schema: asJSONSchemaObject({
+      const effective = resolveParameters({
+        inputSchema: {
           type: "object",
           properties: { folder: { type: "string" }, label: { type: "string" } },
-        }),
-        editorDefaults: stored.values,
-        lockedFields: stored.locked,
+        },
+        settings: stored,
         overlay: { origin: "schedule input", values: row.input as Record<string, unknown> },
+        continuesRun: false,
       });
       // The locked field resolves from the CURRENT editor value.
-      expect(effective).toEqual({ folder: "archive" });
+      expect(effective).toEqual({ input: { folder: "archive" }, authoredFields: [] });
 
       // The schedule is also still enabled and still frozen-input-free, so the
       // next tick has nothing left to trip over.

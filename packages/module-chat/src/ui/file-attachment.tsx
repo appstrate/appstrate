@@ -2,80 +2,21 @@
 
 /**
  * A file in the chat, on the shared chip (`FileChip`): a stored one, a sent attachment (`thread.tsx`)
- * or a run's output (`chat-run.tsx`), and the composer's staged uploads. The preview action and its
- * label come from `fileActivation`, so every surface behaves identically.
+ * or a run's output (`chat-run.tsx`). The preview action and its label come from `fileActivation`,
+ * so every surface behaves identically.
  *
  * What a stored file needs (the preview opener, the authenticated image hook, the translator) is
  * read from the host injection seam, so callers pass a file and nothing else.
  */
 
-import * as React from "react";
-import type { ReactNode } from "react";
+import { parseFileUri } from "@appstrate/core/file-uri";
 import { isImageMime } from "@appstrate/core/mime";
-import { FileChip, FileThumbnail, StoredFileThumbnail } from "@appstrate/ui/components/file-chip";
+import { FileChip, StoredFileThumbnail } from "@appstrate/ui/components/file-chip";
+import { LocalThumbnail } from "@appstrate/ui/files/chosen-file";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
 import { fileActivation } from "./file-activation.ts";
 import { UNNAMED_FILE } from "./run-events.ts";
 import { useCanIn, useChatHost } from "./runtime-context.ts";
-
-/**
- * A staged image's thumbnail, in the chip's media square. The object URL lives
- * exactly as long as the element (React 19 ref cleanup), with no state
- * round-trip. Not the staged cache of `upload.ts`: that one is filled at send
- * time, after the chip is gone.
- */
-function LocalImageMedia({ file }: { file: File }) {
-  const attach = React.useCallback(
-    (img: HTMLImageElement | null) => {
-      if (!img) return;
-      const url = URL.createObjectURL(file);
-      img.src = url;
-      return () => URL.revokeObjectURL(url);
-    },
-    [file],
-  );
-  return <FileThumbnail ref={attach} />;
-}
-
-/**
- * A pending composer file: the chip, its media an image's own thumbnail (from
- * the picked File) or the mime's icon. `preview` (the host's panel on the
- * picked file) makes the media, name and size its button.
- */
-export function PendingAttachmentChip({
-  name,
-  file,
-  mime = file?.type,
-  stored,
-  preview,
-  sizeLabel,
-  remove,
-}: {
-  name: string;
-  mime?: string;
-  /** The picked file; without one, the attachment is a file the server holds. */
-  file: File | undefined;
-  stored?: { id: string; spaceId?: string };
-  preview: { label: string; onActivate: () => void } | null;
-  sizeLabel?: string;
-  remove: ReactNode;
-}) {
-  return (
-    <FileChip
-      name={name || UNNAMED_FILE}
-      mime={mime}
-      media={
-        !mime || !isImageMime(mime) ? undefined : file ? (
-          <LocalImageMedia file={file} />
-        ) : stored ? (
-          <StoredImageMedia {...stored} mime={mime} />
-        ) : undefined
-      }
-      action={preview}
-      sizeLabel={sizeLabel}
-      remove={remove}
-    />
-  );
-}
 
 /**
  * A stored image's thumbnail, through the host's authenticated preview. Its own component so the
@@ -86,6 +27,21 @@ function StoredImageMedia({ id, mime, spaceId }: { id: string; mime: string; spa
   // — a stable, unconditional hook call position.
   const { useFileImageSrc } = useChatHost();
   return <StoredFileThumbnail src={useFileImageSrc(id, spaceId)} mime={mime} />;
+}
+
+/** The picture of an image a draft or a message on its way holds: this computer's copy, else the platform's. */
+export function DraftFileMedia({
+  file: { uri, type },
+}: {
+  file: Pick<StoredFile, "uri" | "type">;
+}) {
+  const { uploads, attachTarget } = useChatHost();
+  const local = uploads.fileOf(uri)?.file;
+  if (local) return <LocalThumbnail file={local} />;
+  const id = parseFileUri(uri);
+  // Where every file of the composer goes.
+  const spaceId = "spaceId" in attachTarget ? attachTarget.spaceId : undefined;
+  return id && <StoredImageMedia id={id} mime={type} spaceId={spaceId} />;
 }
 
 /**

@@ -30,6 +30,8 @@ const { client } = await import("../../api/client.ts");
 const { ApiError } = await import("../../api/errors.ts");
 const { default: i18n, i18nReady } = await import("../../i18n.ts");
 const { RunDetailSkeleton } = await import("../../components/loading-skeletons.tsx");
+const { ErrorState } = await import("../../components/page-states.tsx");
+const { Modal } = await import("../../components/modal.tsx");
 const { ScopedRunList } = await import("../../components/scoped-run-list.tsx");
 const { useUnreadRunCount } = await import("../../hooks/use-run-reads.ts");
 const { TooltipProvider } = await import("@appstrate/ui/components/tooltip");
@@ -63,6 +65,8 @@ let agents: AgentListItem[] = [];
 let asked: Query[] = [];
 /** What becomes of the read that orders the agents of the dashboard. */
 let ordering: "answered" | "failed" | "held" = "answered";
+/** What the list of agents waits for. */
+let agentsRead: Promise<void> | undefined;
 
 const run = (id: string, over: Partial<EnrichedRun> = {}) =>
   makeRun({
@@ -105,6 +109,7 @@ beforeEach(() => {
   asked = [];
   agents = [];
   ordering = "answered";
+  agentsRead = undefined;
   const answer = async (
     path: string,
     { params }: { params: { path?: { id: string }; query?: Query } },
@@ -119,7 +124,8 @@ beforeEach(() => {
       return runsOf(query, (run) => run.scheduleId === params.path!.id);
     }
     if (path === "/api/runs/{id}") return new Promise(() => {});
-    if (path === "/api/agents") return listed(agents);
+    if (path === "/api/agents")
+      return agentsRead ? agentsRead.then(() => listed(agents)) : listed(agents);
     if (path === "/api/library") return { packages: {} };
     return listed([]);
   };
@@ -247,7 +253,7 @@ describe("the runs list", () => {
   });
 
   it("leads each message to the assistant to its conversation", async () => {
-    const said = { message_session_id: "chs_1", message_field: "message" };
+    const said = { message_session_id: "chs_1" };
     held = [run("second", { ...continuing({ id: "opener" }), ...said }), run("opener", said)];
     const page = await mount(<RunsPage />, SPACES, `${at("runs")}?messages=shown`);
     expect(asked).toContainEqual(expect.objectContaining({ include_messages: true }));
@@ -376,6 +382,25 @@ describe("the dashboard", () => {
     expect(page.text()).toContain("Bonjour");
     expect(runRows(page)).toEqual([]);
   });
+
+  it.each([
+    ["answered", 7],
+    ["failed", 0],
+  ])("keeps its header, and the dialog open there, once its reads are %s", async (end, rows) => {
+    busy();
+    const read = Promise.withResolvers<void>();
+    agentsRead = read.promise;
+    const page = await mount(<DashboardPage />, SPACES, at("dashboard"));
+    await page.press("Demander à l’IA");
+    expect(page.propsOf(Modal)).toHaveLength(1);
+    if (end === "failed") read.reject(new ApiError("internal", "boom", 500));
+    else read.resolve();
+    await page.settle();
+    expect(runRows(page)).toHaveLength(rows);
+    expect(page.propsOf(ErrorState)).toHaveLength(end === "failed" ? 1 : 0);
+    expect(page.text()).toContain("Bonjour");
+    expect(page.propsOf(Modal)).toHaveLength(1);
+  });
 });
 
 describe("a schedule's history", () => {
@@ -491,7 +516,7 @@ describe("the mark of a run that continues another", () => {
   });
 
   it("is absent from a message to the assistant", async () => {
-    held = [run("second", { ...previous, message_session_id: "chs_1", message_field: "message" })];
+    held = [run("second", { ...previous, message_session_id: "chs_1" })];
     const drawn = await mount(<RunsPage />, SPACES, `${at("runs")}?messages=shown`);
     expect(rowsOf(drawn)).toHaveLength(1);
     expect(marksOf(drawn)).toEqual([]);

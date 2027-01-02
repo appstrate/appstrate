@@ -9,7 +9,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import type { ReactElement } from "react";
 import { QueryClient } from "@tanstack/react-query";
-import type { ScheduleWireDto } from "@appstrate/shared-types";
+import type { EnrichedSchedule } from "@appstrate/shared-types";
 import { installFakeStorage } from "../../test/fake-storage.ts";
 
 installFakeStorage({
@@ -32,7 +32,7 @@ await i18nModule.default.changeLanguage("fr");
 
 const VERSION = "1.0.0";
 
-const SCHEDULE: ScheduleWireDto = {
+const SCHEDULE: EnrichedSchedule = {
   id: "sch_1",
   packageId: "@acme/mailer",
   userId: "usr_bob",
@@ -44,6 +44,7 @@ const SCHEDULE: ScheduleWireDto = {
   disabled_reason: null,
   cron_expression: "0 9 * * *",
   timezone: "UTC",
+  message: null,
   input: null,
   generation_config_override: null,
   model_id_override: null,
@@ -54,6 +55,12 @@ const SCHEDULE: ScheduleWireDto = {
   next_run_at: null,
   createdAt: "2026-10-01T00:00:00.000Z",
   updatedAt: "2026-10-01T00:00:00.000Z",
+  actor_name: "Bob",
+  actor_type: "user",
+  agent_name: "Mailer",
+  unread_count: 0,
+  running_runs: 0,
+  last_run_number: 0,
 };
 
 /** Whether the page mounted the agent's readiness query for the fired version. */

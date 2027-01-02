@@ -2,7 +2,7 @@
 
 /**
  * Regression: a file attached in the chat and handed to an INLINE run must be
- * an input OF THAT RUN — present in `runs.input`, counted in
+ * an input OF THAT RUN — present in `runs.context_files`, counted in
  * `file_counts.input`, and protected by a `file_links` consumption row.
  *
  * Reproduces the chat's exact sequence:
@@ -20,7 +20,7 @@
  * and every layer reports success.
  *
  * The second case is the floor — no file argument at all still launches, with
- * `runs.input` left null — so the allowlist cannot be read as gating the plain
+ * nothing recorded — so the allowlist cannot be read as gating the plain
  * prompt path.
  */
 
@@ -33,7 +33,6 @@ import { chatSessions, fileLinks, runs, uploads } from "@appstrate/db/schema";
 import { uploadStream } from "@appstrate/db/storage";
 import { createUpload } from "../../../src/services/uploads.ts";
 import { resolveChatAttachment } from "../../../src/services/files.ts";
-import { CONTEXT_FILES_FIELD } from "../../../src/services/inline-run.ts";
 import { ensurePersonalSpaceFor } from "../../helpers/personal-space.ts";
 import { launchStartRun } from "@appstrate/core/start-run-client";
 import { parseFileUri } from "@appstrate/core/file-uri";
@@ -120,7 +119,7 @@ describe("inline run launched from the chat with an attached file", () => {
   async function expectFileIsRunInput(runId: string, uri: string, fileId: string): Promise<void> {
     const [row] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(row).toBeDefined();
-    expect(row!.input).toMatchObject({ [CONTEXT_FILES_FIELD]: [uri] });
+    expect(row).toMatchObject({ contextFiles: [uri], input: null });
 
     const res = await app.request(`/api/runs/${runId}`, { headers: authHeaders(ctx) });
     expect(res.status).toBe(200);
@@ -156,6 +155,6 @@ describe("inline run launched from the chat with an attached file", () => {
     expect(launched.ok).toBe(true);
     if (!launched.ok) return;
     const [row] = await db.select().from(runs).where(eq(runs.id, launched.launch.runId));
-    expect(row!.input).toBeNull();
+    expect(row).toMatchObject({ contextFiles: null, input: null });
   });
 });

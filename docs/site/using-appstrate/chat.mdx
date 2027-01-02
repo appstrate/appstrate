@@ -43,14 +43,14 @@ You can talk to one of your agents directly, without the assistant in between (P
 
 **Write to an agent.** Click **New conversation**. The first line of the message box, **To: My assistant**, says who you write to. Click it, search for the agent by name and pick it. The page shows the agent's icon, name and description. Write your message and send it: the agent starts, and the conversation joins your list, named by that message. **Discuss in the chat**, in the **Actions** menu of an agent's page, opens a new conversation with the agent already picked.
 
-- Until you send, you can pick another agent, or your assistant again. Your text and your files stay in the box; what you filled in the agent's other fields does not. Once your message is accepted, the conversation keeps its agent: to talk to another one, start another conversation.
+- Until you send, you can pick another agent, or your assistant again. Your text and your files stay in the box; what you filled in the agent's other fields does not. If the agent works in another space, click **Add to X** under your files, X being that space, to put them there. Once your message is accepted, the conversation keeps its agent: to talk to another one, start another conversation.
 - The box asks for the fields the agent requires, a file included. **Settings** holds its other fields. The `/` menu, the model and the tools are the assistant's: the box of an agent has none of them.
-- If the agent does not take a file you attached, or if you still have to choose its field, the box says that the file will not be sent.
+- If the agent does not take a file you attached, or if you still have to say which field it goes to, nothing is sent until you remove the file or choose its field.
 - Nothing is saved before your message is accepted. If it is refused, everything stays in the box. If an account is missing, a window lets you connect it: click **Re-run** there, and your message is sent as you wrote it.
 
-**Which agents are listed.** Those you can run and that take a text as their [message](/features/agents#an-agent-people-talk-to), in the version **Run** would launch: your draft if you can edit the agent, else its latest published version. When you can write to none, the **To:** line is not shown. The usual reasons why an agent is not in the list:
+**Which agents are listed.** Those you can run and that take a [message](/features/agents#message), in the version **Run** would launch: your draft if you can edit the agent, else its latest published version. When you can write to none, the **To:** line is not shown. The usual reasons why an agent is not in the list:
 
-- it names no message field, its message field is not a text, or the space locks that field;
+- it takes no message, or a field the space locks has no value although the agent requires one, or a value the agent no longer accepts;
 - it is switched off in the space, or you cannot edit it and it has no published version;
 - something it needs is not there: its instructions, one of its skills, or an integration it requires that is switched off in the space. Its author or an administrator can repair it.
 
@@ -58,7 +58,7 @@ An agent whose account you have not connected yet is listed. So is one that has 
 
 **In which space.** Under a space, the list holds the agents active in that space, and the conversation belongs to it. Under **All spaces**, when you can write to the agent in several spaces, you choose one first. The **To:** line names the space beside the agent. The agent works with the accounts, the settings and the memory it has in that space. A conversation never changes space.
 
-**Start from a run** (Preview). On the page of a run, a scheduled report for instance, click **Discuss in the chat**: you see the whole thread it ends, and a box to write. The conversation is saved with your first message, which names it. If you leave before, nothing is kept. Click **Discuss in the chat** again to open another one from the same run: each keeps its own thread.
+**Start from a run** (Preview). On the page of a run, a scheduled report for instance, click **Discuss in the chat**: you see the whole thread it ends, and a box to write. The conversation is saved with your first message, which names it. If you leave before, there is no conversation. Click **Discuss in the chat** again to open another one from the same run: each keeps its own thread.
 
 However it started, a conversation with an agent works the same way. Each of your messages is a run, with its status and its cost in **Runs**.
 
@@ -115,7 +115,7 @@ The assistant never changes its own settings: it proposes a change on a card. Th
 
 Once you select **Apply** or **Decline**, the card stays as it was, its buttons out of use, and the assistant goes on by itself with what you asked. It waits for your next message instead when you stop the message it was writing as you answered. If it cannot go on, a notice in the conversation says that your answer is taken into account and, when known, what prevented it: send a message to continue.
 
-**After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked and what it did, after the earlier runs it continued, and the assistant goes on from there.
+**After a run it made without you.** Open the page of a finished run your assistant made on a schedule, or that you launched yourself, and select **Reply**. A new conversation opens on what was asked, files included (Preview), and what it did, after the earlier runs it continued, and the assistant goes on from there.
 
 While you preview a role, your assistant's settings and the cards are hidden, and the assistant has none of your integrations.
 
@@ -138,11 +138,11 @@ While you preview a role, your assistant's settings and the cards are hidden, an
 - **Connect accounts.** When an integration is not connected, the chat shows a connect card. Once you have signed in, the conversation resumes by itself. If your browser blocks the window, use the link to open it in a new tab.
 - **Create agents and schedules**, where your role allows it. See [Assistant access](#assistant-access).
 
-You can leave while the assistant is answering and read the saved answer when you return. While it writes, you can queue your next message: it is sent when the reply ends. If you stop the reply, the queued message waits until you send it.
+You can leave while the assistant is answering and read the saved answer when you return. While it writes, you can queue your next message: it is sent when the reply ends. A message with a file, or one that names an agent, can only be sent once the reply has ended. If you stop the reply, or if the message before it could not be sent (Preview), the queued message waits: **Send queue** sends it, and so does the end of the next reply. It goes back to the message box when you leave the conversation (Preview).
 
 The assistant shows its reasoning in a collapsible row, and names the model that answered. One turn (your message and everything done to answer it) lasts 10 minutes at most and makes at most 30 model calls. Runs keep going past that limit.
 
-When a turn fails, the message says why and offers **Retry**: a refused key, a rate limit, no credit left, a connection to renew, or a chat already answering as many messages as it can. If the server returned a request ID, an administrator can look it up in the logs.
+When a turn fails, the message says why and offers **Retry**: a refused key, a rate limit, no credit left, a connection to renew, or a chat already answering as many messages as it can. If the server returned a request ID, an administrator can look it up in the logs. A message that could not be sent is not lost: it stays in the conversation with the reason, and goes back to the box you wrote it in when a retry cannot help, when you send another one or when you leave (Preview).
 
 ### Answer the assistant's questions
 
@@ -176,12 +176,22 @@ The conversation shows each run on one line with its status, then the files it p
 - While agents run, a band above the message box says how many and since when, even after the answer is finished. **Details** lists them. The conversation list shows the same number (Preview).
 - Ask to correct or complete what an agent just did, and the assistant [continues its run](/features/continuing-runs) instead of starting over. The agent then knows what it did and read (Preview).
 
+## The message box
+
+You write in the same box to your assistant, to an agent, in the form that launches one, and when you edit a message (Preview).
+
+- **Enter** sends, **Shift+Enter** starts a new line.
+- A file is uploaded as soon as you choose it. You can go on writing meanwhile. The box says that a file is still uploading, and you can send once it is there.
+- A file that cannot be sent, too large or empty for instance, stays in the box with the reason under it. Nothing leaves until you remove it or do what the box asks.
+- What you write is kept while the page stays open, even if you go to another page of the app or close the form that launches an agent. It is lost when you reload the page, change organization or sign out.
+
 ## Files
 
-**Attaching.** Attach files with the button or by dropping them. They are stored in your personal space (**My space**), private to you, whatever space the conversation works in. The assistant reads them and can give one to a run in any space where you can launch it. The run's outputs are then visible to that space's readers. Attaching a file does not lift the limit of a limited conversation.
+**Attaching.** Attach files with the **Attach files** button (under **+** on a phone), by dropping them or by pasting them. They are stored in your personal space (**My space**), private to you, whatever space the conversation works in. The assistant reads them and can give one to a run in any space where you can launch it. The run's outputs are then visible to that space's readers. Attaching a file does not lift the limit of a limited conversation.
 
 **What the model receives.** Text files and images go to the model. A model declared without vision gets no image and no PDF. PDFs are read natively by the OpenAI, Anthropic, Google Gemini (Preview) and OpenAI-compatible Chat Completions APIs. The Mistral Conversations adapter cannot send PDFs.
 
+- One message holds at most 256 KiB of text and fewer than 200 files. Past that it is refused, never cut (Preview).
 - One message sends at most 4 images and 4 PDFs, and one turn at most 700 KiB of PDFs.
 - Images are sent again for your three most recent messages. After that, the assistant opens an image of up to 700 KiB again when it needs to (Preview). A PDF is sent only on the turn it is attached or read.
 - The text of a text file is part of the conversation until a summary replaces it.
@@ -273,7 +283,7 @@ A skill the assistant loads by itself serves that message and shows as a chip wi
 Type `/` in the composer to list the skills the conversation can read and the agents you can launch. The list covers the spaces the conversation acts in, and shows skills even when automatic discovery is off.
 
 - **A skill** is added to your message as a chip. It is loaded in full with that message, and stays loaded while the message is in the history. It is not pinned.
-- **An agent** asks the assistant to run it. Type what you want after the command. The assistant builds the input, asks for what is missing, then launches the run. One message takes one agent. This needs the `start_run` tool of Appstrate on your assistant, which a new assistant has (Preview).
+- **An agent** asks the assistant to run it. Type what you want after the command: an agent that takes a [message](/features/agents#message) gets it in your own words (Preview). The assistant fills in the inputs, asks for what is missing, then launches the run. One message takes one agent. This needs the `start_run` tool of Appstrate on your assistant, which a new assistant has (Preview).
 
 If the list of launch instructions cannot be fetched, the launch fails with a gateway error (502) and nothing is sent. Later turns replay recent launch instructions within 64,000 characters. Older ones become a short note: launch the agent again.
 

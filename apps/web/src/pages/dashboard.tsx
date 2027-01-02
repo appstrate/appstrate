@@ -65,29 +65,30 @@ export function DashboardPage() {
     !ready || runsLoading || agentsLoading || schedulesLoading || orderingRuns.isLoading;
   const error = runsError || agentsError;
 
-  // The greeting is known before any read: only the body waits.
-  if (isLoading)
-    return (
-      <div>
-        <DashboardHeader firstName={firstName} />
-        <DashboardBodySkeleton />
-      </div>
-    );
-  if (error) return <ErrorState error={error} />;
-
+  // The greeting is known before any read, and holds a dialog: one element, whatever the body is.
   return (
-    <DashboardContent
-      {...{
-        firstName,
-        spanning,
-        agents: byLastRun(listedAgents(agents ?? []), orderingRuns.data?.data ?? []),
-        agentById: new Map((agents ?? []).map((agent) => [agent.id, agent])),
-        runs: runsData?.data ?? [],
-        runsTotal: runsData?.total ?? 0,
-        runningTotal: running.data?.total ?? (running.isLoading ? undefined : null),
-        schedules: schedules ?? [],
-        agentName,
-      }}
-    />
+    <div>
+      <DashboardHeader
+        firstName={firstName}
+        runningCount={running.data?.total ?? (!ready || running.isLoading ? undefined : null)}
+      />
+      {isLoading ? (
+        <DashboardBodySkeleton />
+      ) : error ? (
+        <ErrorState error={error} />
+      ) : (
+        <DashboardContent
+          {...{
+            spanning,
+            agents: byLastRun(listedAgents(agents ?? []), orderingRuns.data?.data ?? []),
+            agentById: new Map((agents ?? []).map((agent) => [agent.id, agent])),
+            runs: runsData?.data ?? [],
+            runsTotal: runsData?.total ?? 0,
+            schedules: schedules ?? [],
+            agentName,
+          }}
+        />
+      )}
+    </div>
   );
 }

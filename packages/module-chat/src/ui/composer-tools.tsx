@@ -11,14 +11,7 @@
  */
 
 import { useId, useRef, type ReactNode, type Ref } from "react";
-import {
-  CpuIcon,
-  LayersIcon,
-  MapPinIcon,
-  PaperclipIcon,
-  PlusIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { CpuIcon, LayersIcon, MapPinIcon, PlusIcon, SettingsIcon } from "lucide-react";
 import { Button } from "@appstrate/ui/components/button";
 import {
   Popover,
@@ -26,11 +19,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@appstrate/ui/components/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@appstrate/ui/components/tooltip";
 import { MENU_TITLE_CLASS, MenuHeading } from "@appstrate/ui/components/sheet-menu";
 import { sentenceWithNode } from "@appstrate/ui/transcript/sentence-with-name";
 import { cn } from "@appstrate/ui/cn";
-import { useComposerAttach } from "./composer-attach.ts";
+import { AttachButton } from "@appstrate/ui/composer/attach-button";
 import {
   DEPARTURE_LEVEL,
   useComposerDepartures,
@@ -46,12 +38,14 @@ import { setContextAllSpacesEnabled } from "./context-all-spaces-store.ts";
 import { useChatHost } from "./runtime-context.ts";
 import { RemovableChip } from "./removable-chip.tsx";
 import { SkillChips } from "./skill-chips.tsx";
+import { useThreadDraft } from "./thread-draft.ts";
 import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 
 const COMPOSER_TOOL_CLASS = cn(COMPOSER_BUTTON_CLASS, "text-muted-foreground");
 
 export function ComposerTools() {
   const { t } = useChatHost();
+  const { composer } = useThreadDraft();
   const panel = useComposerPanel();
   const heading = useComposerPanelHeading();
   const departures = useComposerDepartures();
@@ -78,7 +72,7 @@ export function ComposerTools() {
           <div className="flex min-w-0 items-center gap-1.5 max-md:hidden" data-chip-row="" />
         }
       >
-        <AttachButton />
+        <AttachButton composer={composer} />
         <PopoverTrigger
           render={
             <Button
@@ -196,46 +190,6 @@ function DepartureChip({
   if (!conversation) return null;
   return (
     <SkillChips skills={conversation.skills} onOpenPicker={onOpen} onReset={conversation.reset} />
-  );
-}
-
-/** The attach button opens the native picker: files always go to the caller's personal space. */
-function AttachButton() {
-  const { t } = useChatHost();
-  const { pick, unavailable } = useComposerAttach();
-  const button = (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      disabled={!pick}
-      className={COMPOSER_TOOL_CLASS}
-      aria-label={t("composer.attach")}
-      onClick={pick ?? undefined}
-    >
-      <PaperclipIcon />
-    </Button>
-  );
-  if (!unavailable) {
-    return (
-      <Tooltip>
-        <TooltipTrigger render={button} />
-        <TooltipContent side="top" className="max-w-64 text-xs">
-          {t("composer.attachHint")}
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span tabIndex={0} className="inline-flex shrink-0" />}>
-        {button}
-        <span className="sr-only">{unavailable}</span>
-      </TooltipTrigger>
-      <TooltipContent side="top" className="max-w-64 text-xs">
-        {unavailable}
-      </TooltipContent>
-    </Tooltip>
   );
 }
 

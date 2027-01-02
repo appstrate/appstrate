@@ -813,13 +813,13 @@ describe("Packages API", () => {
 
       expect(res.status).toBe(201);
       // Bare created resource (issue #657): `id` is resource state, the draft
-      // version its ETag; no `packageId`/`message` envelope.
+      // version its ETag; no `packageId` envelope, and `message` is the one the agent takes.
       const body = (await res.json()) as any;
       expect(body.id).toBe("@pkgorg/new-agent");
       expect(body.lock_version).toBeUndefined();
       expect(etagVersion(res)).toBeNumber();
       expect(body.packageId).toBeUndefined();
-      expect(body.message).toBeUndefined();
+      expect(body.message).toBeNull();
 
       await assertDbHas(packages, eq(packages.id, "@pkgorg/new-agent"));
 
@@ -3355,9 +3355,9 @@ describe("Packages API", () => {
       // The draft version rides in the ETag, never in the body.
       expect(body.lock_version).toBeUndefined();
       expect(etagVersion(res)).toBeNumber();
-      // No operation envelope.
+      // No operation envelope: `message` is the one the agent takes.
       expect(body.packageId).toBeUndefined();
-      expect(body.message).toBeUndefined();
+      expect(body.message).toBeNull();
       expect(body.warnings).toBeUndefined();
     });
 
@@ -3516,8 +3516,8 @@ describe("Packages API", () => {
       expect(body.version).toBe("0.1.0");
       expect(body.manifest).toBeDefined();
       expect(etagVersion(res)).toBeGreaterThan(etagVersion(create));
-      // No operation envelope.
-      expect(body.message).toBeUndefined();
+      // No operation envelope: `message` is the one the agent takes.
+      expect(body.message).toBeNull();
       expect(body.restored_version).toBeUndefined();
     });
 

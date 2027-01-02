@@ -15,5 +15,6 @@ export function runInputWithheld(run: EnrichedRun, canReadAgent: boolean): boole
  * read all of its input: it may have been given one.
  */
 export function launchedOnResultsAlone(run: EnrichedRun, canReadAgent: boolean): boolean {
-  return run.client_tools !== null && !run.input && !runInputWithheld(run, canReadAgent);
+  if (run.client_tools === null || run.input || run.message) return false;
+  return !runInputWithheld(run, canReadAgent);
 }

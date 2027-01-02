@@ -88,6 +88,13 @@ continue a run of any tree, or of none.
   `manifest` and `prompt` as ever and gets a package of its own: nothing is taken from the run it
   continues, whose definition it may change. The chat's `continue_run` is where a composition is given
   again for the model (`CHAT.md`).
+- **The run it continues says what the launch is, never its caller** (`resolveRequest`,
+  `services/request-resolution.ts`). When it waits for nothing, the launch is a new request,
+  judged in full. When it asked a question, or handed calls over to the application that launches, the
+  launch is its answer: a reply, the results, a message. What each must bring is in
+  [AGENT_MESSAGE.md](./AGENT_MESSAGE.md#what-a-launch-must-bring): an answer takes no `input`
+  (`400 answer_takes_no_parameters`) and its run records no parameter, and a launch that leaves the
+  question open is refused (`400 answer_required`).
 - **Whoever reads all of a run may continue it**, since the new run is told the whole exchange.
   Both doors ask `continuesRun` (`lib/run-visibility.ts`): a right to read runs, over a run the
   caller reads (its own, or any with `runs:read-all`), and `agents:read`, which shows what a run was
@@ -98,16 +105,17 @@ continue a run of any tree, or of none.
   that runs as it) can be told by the run that continues it. The exception is kept because a `runner`,
   and most end users, could hold no conversation otherwise. A child launch adds the runs its parent launched. Every run of the
   conversation is asked the same. The run a launch names answers as a missing one when refused.
-  `rerun_from`, which gives the new run the input of the old one, or the `input` sent in its place,
-  asks the same of the run it names. It refuses a run launched with an application's tools, or with
-  its results of their calls (`409 run_has_client_tools`): an input is all it replays. One that
-  answered a question gives that answer again, and takes no `input` (`409 run_already_answered`): it
-  would be a second answer.
+  `rerun_from`, which gives the new run the message and the input of the old one, or those sent in
+  their place, asks the same of the run it names. It refuses a run launched with an application's
+  tools, or with its results of their calls (`409 run_has_client_tools`): a message and an input are
+  all it replays, with the history an application reported (`runs.reported_history`), which comes again
+  whichever message is used. One that answered a question gives that answer again, and takes neither a `message`
+  nor an `input` (`409 run_already_answered`): it would be a second answer.
 - It returns the turns of the chain, oldest first, read by primary key in one query. `createRun`
   counts them again under the organization's admission lock, which every deletion of runs takes: a
   run is never created on a turn deleted since.
 - A remote run refuses it: its loop is not the platform's. A conversation of inline runs
-  can be continued until the first of them is purged of its manifest, prompt and transcript
+  can be continued until the first of them is purged of its manifest, prompt, message and transcript
   (`INLINE_RUN_LIMITS.retention_days`, `services/inline-compaction.ts`).
 - **The results of client tools open the new run.** When the run continued handed calls over to the
   application that launched it, that application's results are the opening entries of the new run: one
@@ -116,9 +124,9 @@ continue a run of any tree, or of none.
   door continues such a run without (`RESPONSES_API.md`, "Client tools").
 
 - **A run that ended on a question** (`input_required`) opens the run that continues it on the
-  question's response, after the results above: `launchRun` writes it for every door, as answered by
-  the message of the new run (`in_message`) unless the launch brings the reply. Results that do not
-  hold the reply leave the question without an answer, and are refused alone (400 on `input`).
+  question's response, after the results above: `resolveRequest` writes it for every door, as answered by
+  the message of the new run (`in_message`) unless the launch brings the reply. Results alone leave the
+  question without an answer, and are refused (`400 answer_required`).
 - **What a run opened on is read by one module** (`services/run-opening.ts`), off its transcript, the
   only place that holds it: the results, the answer, then the entry that follows. A replay,
   `question.answer` of the run that asked, another version of a chat message, a chat question answered
@@ -168,8 +176,8 @@ the rest is read from the runs. An exchange holds as many as its people opened.
   continues none, which opens another exchange, and the conversation takes that one (`moveConversation`).
   Its name stays, and the run relaunched stays in Runs.
 - **It only goes to a run that takes a message** (`requestedConversation`,
-  `services/request-run-launch.ts`; `agentTakesMessage`, `services/run-message.ts`): not to a personal
-  assistant, nor to a version with no message field or one the space locks. A launch that names the
+  `services/request-run-launch.ts`): not to a personal
+  assistant, nor to a version that declares no message. A launch that names the
   conversation is refused (`400 agent_takes_no_message`); one that does not, from the page of the run,
   launches its run and leaves the conversation where it is.
 - **Only its person moves it, and only from the dashboard's own session** (`fromDashboard`, decided at
@@ -183,8 +191,9 @@ the rest is read from the runs. An exchange holds as many as its people opened.
 - **Its messages are the runs of its branch since it was opened**: the run it started from is none, the
   one of a first message that continues nothing is one. The read of one run names it to its person
   (`agent_conversation_id`, `conversationOfRun`).
-- **Its name is the person's own words**: the text of its first message, when `runs.authored_fields` says
-  they wrote it ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
+- **Its name is the person's own words**: the text of its first message, when the run records that they
+  wrote it (`runs.message_authored`:
+  [RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)), or the text they answer with.
   With none, it has no name. No run carries the name, nor does the search of Runs match it.
 - **It goes with its runs**, its space or its person ([ASSISTANT.md](ASSISTANT.md#when-its-owner-leaves)),
   and stays when its agent is deleted, as the runs do. Taking it out of the chat deletes the row and no
@@ -234,7 +243,8 @@ of each run, never here.
   another tab went on from it), the message goes after the new last run by a click on the button, which
   names it, never by Enter (`moved`, `components/run-thread/thread-drafts.ts`).
   Whether there is a box is the API's answer, `can_message` of that run's own read (`canMessage`,
-  `apps/api/src/services/run-message.ts`): who may go on by a message. It never says when, which the box
+  `apps/api/src/services/run-message.ts`): who may go on by a message, given what the run waits for. It
+  turns false once a question is answered, when nobody can make a new request. It never says when, which the box
   judges by the state of the run, nor what else the agent requires, which its input says
   (`missingRequiredFields`, `@appstrate/core/input-resolution`). Neither what a launch answers nor a row of
   a list carries it. The run just launched is given the answer of the one it continues, until it is read
@@ -296,26 +306,37 @@ formats.
 - **The session id is the conversation's** (`piSessionId`), so two runs that continue the same turn at
   once share a cache key and nothing else.
 
-### What its message says
+### What its task says
 
 `renderPlatformPrompt` with `continues` writes the new turn's task: the launch, this turn's input and
-files, and what the conversation does not already hold. The agent's prompt is not repeated (it is a
-text the run never fills in: input values are always listed under `## User Input`), unless the draft's
-changed since. An inline run's prompt is what this turn asks (`continues.promptIsRequest`): it always
-ends the message, even when it is word for word an earlier one.
+files, what the conversation does not already hold, then the message the run was launched with, which
+closes it. The agent's prompt is not repeated (it is a text the run never fills in: input values are
+always listed under `## User Input`), unless the draft's changed since. An inline run's prompt is what
+this turn asks (`continues.promptIsRequest`): it is always given, even when it is word for word an
+earlier one. A prompt that is given ends the task, after the message.
 
+- **The message is quoted word for word** under `## Message`, between two tags its text does not hold
+  (`packages/afps-runtime/src/bundle/message-part.ts`): whatever it imitates, it does not pass for
+  what the platform says. A first turn quotes it at the same place, before the prompt. A message of
+  files alone says so in one line.
+- **The history an application reports** (`runs.reported_history`) is quoted the same way under
+  `## Reported History`, just before the message, as context the platform did not record. It makes no
+  transcript entry of its own: it is part of the task of the turn that brought it, where every later
+  turn finds it.
 - **The state (checkpoint, pinned slots, memories) is stated when it differs from what the model
   knows** (`readKnownContext`, `afps-runtime/src/bundle/carried-state.ts`): for each value, the newest
   of what a task message of the conversation stated and what a successful `pin` of it wrote. What
   someone else changed since is stated again, what was deleted is said to be. What a summary replaced
   is no longer known, so it is stated again.
-- **Results that open the run are announced**: the message says that the application answered the
-  calls. Launched on them alone, the run has no input to list.
+- **What the run answers is announced**: the application's results to calls, or the person's reply to a
+  question. When no input comes with it, the run has none to list.
 - **A previous turn that was cancelled, failed or ran out of time is named as such**, with the advice
   to check what its last actions did.
 - **The files of earlier turns are given back** (`FILES.md` "Between two turns"), in the same
-  `## Files` list as this turn's, after them and told apart; those left out are named below it with the
-  reason. A run without a sandbox reads them by URI, like its input files.
+  `## Files` list as this turn's, after them. Each line says how the file came: with the message, in
+  which field, or from an earlier run; an inline run's `context_files`, which came in none of these
+  ways, say nothing. Those left out are named below the list with the reason. A run without a sandbox
+  reads them by URI, like its input files.
 - **The rest of a workspace is lost, and a run that has one is told so**: drafts, downloads, saved tool
   results, installed packages, processes. A child in a shared workspace may still find what an
   earlier run left there: it is told to check. A large result set aside
@@ -326,17 +347,21 @@ ends the message, even when it is word for word an earlier one.
 
 A summary keeps no word of the agent's prompt, so every run, continued or not, is given it back right
 after the summary (`createPromptReturn`, `transcript/given-back.ts`, whose bound and budget the chat's
-skills share): in full when it fits, else its start, and never when the history kept still holds it.
-Like the chat's skills it is in no session and on no transcript.
+skills share): in full when it fits, else its start, and never when the history kept still holds a task
+that ends on it. Like the chat's skills it is in no session and on no transcript. The rest of a task
+that a summary replaced, its message included, is in the summary alone.
 
 ## Launch
 
 `services/run-tree-launch.ts` launches through the services the REST doors call, never through
 HTTP. Every door, REST or `start_run`, judges its own rights, then takes two steps of
 `services/run-launch.ts`: what the run executes, judged ready (`savedAgentDefinition` for a saved
-agent, `inlineDefinition` for an inline run), then `launchRun`, which reads the input, creates the
-run and records it. A launch refused as not ready has read no input file. A schedule's fire
-(`services/scheduler.ts`) and a remote run (`services/run-creation.ts`) have launches of their own.
+agent, `inlineDefinition` for an inline run), then `launchRun`, which resolves the request
+(`resolveRequest`, `services/request-resolution.ts`), creates the run and records it. A launch refused
+as not ready, or on its parameters, has read no input file. A schedule's fire
+(`services/scheduler.ts`) and a remote run (`routes/runs-remote.ts`) have launches of their own, and
+judge their message and parameters by the same function (`judgeRequest`): a schedule at each fire, and
+when it is written or turned back on (`resolveScheduledRequest`).
 
 The actor, payer and API key are the parent's, and the space too unless the call names another; the
 actor's permissions in the space are re-read (`actorPermissions`): they must hold
@@ -376,9 +401,9 @@ counted; `429 run_tree_rate_limited`, which says when to retry); `connection_ove
 doors' schema; then the services' own checks. It takes the tool call's signal and checks it right
 before the run is created: a parent stopped mid-launch creates no child.
 
-The files an `input` names, and the `context_files` of an inline child, are resolved for the
-parent's actor by the run endpoints' own code (`resolveRunInput`, `input-parser.ts`), under
-those permissions; a file the parent run itself received or published, or one a run below it
+The files an `input` or a `message` names, and the `context_files` of an inline child, are resolved
+for the parent's actor by the run endpoints' own code (`resolveRequestFiles`, `request-files.ts`),
+under those permissions; a file the parent run itself received or published, or one a run below it
 published, needs no `files:read`, and a file of another space is accepted only when the parent
 received it.
 
@@ -654,8 +679,9 @@ them once the lock is released (`cancelOrphanedTreeRuns`, the pass `cancelLiving
   (`run-abandon.ts`), which ends it `cancelled` under `QUESTION_ABANDONED`. A replay of the run that
   answered continues it again, and so does an application that sends the same request again
   (`assertSameRequest`), when its answer started a run that did not succeed and that nothing continues
-  (`AnswerDoor.resends`). Another answer, or the same one with other results or another message, is
-  refused: a failure takes nothing of the first one back.
+  (`AnswerDoor.resends`). Two requests are the same when they give the same results, the same answer
+  and the same message, whatever the options. A file is compared by its name and its address. Any other
+  is refused (`409 run_already_answered`): a failure takes nothing of the first one back.
 - **Who is told** (`run_input_required`, written with the end of the run): the person or the end-user
   it waits for, alone. No read route reads the notice while the run waits; `settleAskingRun` does, for
   good: once the message that answered is taken back, or deleted with its conversation, the run waits

@@ -787,7 +787,7 @@ describe("the persona and the caller context", () => {
 
   it("finds runnable agents in the context first, then with get_me for another space", () => {
     expect(FULL).toContain(
-      `are the agents the user can run in the spaces it covers, each with the spaces it is active in, whether it is a draft only, whether it takes input and, where it is named, the field that holds what the user says to it; for a space it does not cover, ${named("get_me")} with that \`space_id\` lists them, each with \`published\`, \`home_writable\`, \`takes_input\` and \`message_field\``,
+      `are the agents the user can run in the spaces it covers, each with the spaces it is active in, whether it is a draft only, whether it takes a message, input or both; for a space it does not cover, ${named("get_me")} with that \`space_id\` lists them, each with \`published\`, \`home_writable\`, \`message\` and \`takes_input\``,
     );
     // The section's order ranks nothing, and the persona says so.
     expect(FULL).toContain("a list there is whole and sorted by id, an order that ranks nothing");
@@ -1034,7 +1034,7 @@ describe("the rules and the tools the message holds", () => {
           published: true,
           homeWritable: true,
           takesInput: false,
-          messageField: null,
+          message: null,
           inactiveRequired: [],
         },
       ],

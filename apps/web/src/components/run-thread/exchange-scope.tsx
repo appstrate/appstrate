@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState, type ReactNode } from "react";
-import type { NewMessage } from "@appstrate/module-chat/ui";
+import { useState, type ReactNode } from "react";
 import {
   createTranscriptHolder,
   TranscriptHolderContext,
@@ -9,23 +8,15 @@ import {
 import { useReadShownRun } from "../../hooks/use-run-reads";
 import { useRefreshOnPublishedFiles, useRunTranscriptIn } from "../../hooks/use-run-transcript";
 import { useRun } from "../../hooks/use-runs";
-import { abandonUploads, createThreadDrafts, ThreadDraftsContext } from "./thread-drafts";
+import { createThreadDrafts, ThreadDraftsContext } from "./thread-drafts";
 
 /**
  * One exchange: moving along it changes the run shown, and keeps the page, the transcripts it read
- * and what is being written in it.
+ * and what is being written in it, whose message starts under `draftKey`.
  */
-export function ExchangeScope({
-  draft,
-  children,
-}: {
-  /** What its first message begins with. */
-  draft?: NewMessage | null;
-  children: ReactNode;
-}) {
+export function ExchangeScope({ draftKey, children }: { draftKey: string; children: ReactNode }) {
   const [transcripts] = useState(createTranscriptHolder);
-  const [drafts] = useState(() => createThreadDrafts(draft));
-  useEffect(() => () => abandonUploads(drafts), [drafts]);
+  const [drafts] = useState(() => createThreadDrafts(draftKey));
   return (
     <TranscriptHolderContext value={transcripts}>
       <ThreadDraftsContext value={drafts}>{children}</ThreadDraftsContext>

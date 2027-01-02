@@ -24,13 +24,14 @@ import {
   readSettingLevels,
 } from "../services/package-settings.ts";
 import { resolveRunTimeout } from "../services/run-limits.ts";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import { isToolsWildcard, parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { withoutLockedFields } from "@appstrate/core/input-resolution";
 import { parseScopedName } from "@appstrate/core/naming";
 import { getItemId, sendPackageDetail, type PackageDetail } from "./packages.ts";
 import { notFound } from "../lib/errors.ts";
 import { getSpaceScope } from "../lib/scope.ts";
-import { readAgentAppearance, readAgentMessageField } from "@appstrate/core/validation";
+import { readAgentAppearance } from "@appstrate/core/validation";
 import {
   agentReadIsSummary,
   draftNotWritable,
@@ -243,8 +244,7 @@ export async function buildAgentDetailDto(
     : null;
 
   const parsed = parseScopedName(m.name);
-  const launchMessageField = readAgentMessageField(m);
-  // The agent's identity and message field are its draft's for every reader, as the index names it (`getPackageIcon`);
+  // The agent's identity is its draft's for every reader, as the index names it (`getPackageIcon`);
   // everything else below is projected from `m`, the definition this page renders.
   const appearance = readAgentAppearance(agent.manifest as Record<string, unknown>);
 
@@ -259,7 +259,6 @@ export async function buildAgentDetailDto(
   const body = {
     id: agent.id,
     ...appearance,
-    message_field: readAgentMessageField(agent.manifest),
     display_name: agent.manifest.display_name,
     description: m.description,
     source: agent.source,
@@ -276,6 +275,7 @@ export async function buildAgentDetailDto(
     // Launch disabled.
     definition,
     dependencies,
+    message: readAgentMessage(m),
     // The agent's ONE parameter schema, plus the per-space layers the
     // launch form needs: `values` are the editor's stored defaults and
     // `locked_fields` the fields it froze (not asked at launch, not
@@ -290,7 +290,6 @@ export async function buildAgentDetailDto(
     // instead of asking for it.
     input: {
       ...(m.input ?? { schema: { type: "object", properties: {} } }),
-      ...(launchMessageField !== null ? { message_field: launchMessageField } : {}),
       values: lockedValuesHidden ? withoutLockedFields(storedValues, lockedFields) : storedValues,
       locked_fields: lockedFields,
       // The organization's values, which a field the space leaves unset inherits at launch.

@@ -71,7 +71,8 @@ interface NamedAgent {
 const REQUEST_ARGUMENT = {
   name: "request",
   description:
-    "What to run the agent on, in your own words. The model builds the run's input from it.",
+    "What to tell the agent, in your own words: its message when it takes one, and what the model " +
+    "builds the run's parameters from.",
   required: false,
 };
 
@@ -169,6 +170,7 @@ async function resolveAgent(
     description?: unknown;
     version?: unknown;
     definition?: unknown;
+    message?: AgentLaunchView["message"];
     input?: AgentLaunchView["input"];
   };
   const input = body.input;
@@ -185,6 +187,7 @@ async function resolveAgent(
         ? body.display_name
         : agent.packageId,
     description: typeof body.description === "string" ? body.description : "",
+    message: body.message ?? null,
     input,
   };
 }

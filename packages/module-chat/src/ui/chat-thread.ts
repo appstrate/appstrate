@@ -19,11 +19,7 @@
  * assistant-ui content holds its texts alone, for what copies them.
  */
 
-import {
-  getExternalStoreMessages,
-  type AppendMessage,
-  type ThreadMessageLike,
-} from "@assistant-ui/react";
+import { getExternalStoreMessages, type ThreadMessageLike } from "@assistant-ui/react";
 import {
   PROPOSAL_ANSWERED_REASON,
   questionAsked,
@@ -49,9 +45,10 @@ import {
   type QuestionReply,
 } from "@appstrate/core/question";
 import { refusalCode } from "@appstrate/shared-types/chat/turn-error";
+import { draftOf } from "./message-queue.ts";
 import { shownRunOf } from "./run-events.ts";
 import { isNoticeTurn, parseTurnEnd, turnFailed, type ChatTurnEnd } from "./turn-end.ts";
-import { storedEntryOfTurn } from "./turn-retry.ts";
+import { storedEntryOf } from "./turn-retry.ts";
 
 /** How far a question to the person is: the assistant's, or one of an agent it launched. */
 export interface QuestionState {
@@ -112,8 +109,6 @@ export interface PendingTurn {
   replaces?: string;
   /** The message said again as it was: refused, there is nothing of it to take up. */
   again?: true;
-  /** The message as the composer sent it: an edit the server refused is taken up from it. */
-  append?: AppendMessage;
   /** The last entry held when it first went out, "0" for none: a stored copy of it comes after. */
   after: string;
   /** The stored user entry, once the send was accepted. */
@@ -156,13 +151,7 @@ export function isStored(turn: PendingTurn, entries: readonly PublicTranscriptEn
 const cameFirst = (
   { after, userEntryId, parts }: PendingTurn,
   entries: readonly PublicTranscriptEntry[],
-) =>
-  userEntryId === null &&
-  storedEntryOfTurn(
-    entries.filter(({ id }) => Number(id) > Number(after)),
-    parts,
-    new Set(),
-  ) !== null;
+) => userEntryId === null && storedEntryOf(entries, draftOf(parts), after) !== null;
 
 /** The message whose question the assistant waits on. */
 const openQuestion = (messages: readonly ChatThreadMessage[]) =>
@@ -335,6 +324,16 @@ function storedMessages(entries: readonly PublicTranscriptEntry[]): {
   return { messages, previous };
 }
 
+/** Whether the thread left what `turn` was said in: the message it changes, or the question it answers. */
+export function placeLeft(
+  { replaces, parts }: PendingTurn,
+  entries: readonly PublicTranscriptEntry[],
+): boolean {
+  if (replaces) return !entries.some((entry) => entry.turn_id === replaces);
+  const given = answerIn(parts);
+  return given !== undefined && !setOpen(storedMessages(entries).messages, given.runId, {});
+}
+
 /** What a question became, for its answer to be refused so: it takes none any more. */
 const SETTLED: Partial<Record<string, "closed" | "elsewhere">> = {
   chat_question_closed: "closed",
@@ -368,15 +367,15 @@ function groupEntries(input: ChatThreadInput): ChatThreadMessage[] {
 
   for (const turn of pending) {
     const refused = turn.refusal !== undefined;
-    if (refused && (answerIn(turn.parts) || turn.replaces)) {
+    const given = answerIn(turn.parts);
+    if (refused && (given || turn.replaces)) {
       withRefused(messages, turn);
       continue;
     }
     // The path already moved: the transcript brings what this one sent.
     if (turn.replaces && cut === -1) continue;
-    if (!refused && cameFirst(turn, entries)) continue;
+    if (!refused && !given && cameFirst(turn, entries)) continue;
     // What is sent answers: a card's question, or a plain message the one the assistant waits on.
-    const given = answerIn(turn.parts);
     const answers = given?.runId ?? (refused ? undefined : openQuestion(messages)?.turnId);
     const open = answers && setOpen(messages, answers, { phase: "answered", reply: given?.reply });
     // The transcript brought the answer first: this one, or that of another tab.

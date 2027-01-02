@@ -5,6 +5,7 @@ import type { ResourceEntry as ToolMeta } from "@appstrate/shared-types";
 import type { Bundle, LeftOutFile, RunLauncher } from "@appstrate/afps-runtime/bundle";
 import type { ResolvedModel } from "../org-models.ts";
 import type { ResolvedAgentResources } from "../run-limits.ts";
+import type { RecordedMessage, ReportedMessage } from "@appstrate/core/agent-message";
 import type { ClientTool } from "@appstrate/core/client-tools";
 import type { ModelGenerationSettings } from "@appstrate/core/model-generation";
 import type { DroppedIntegration } from "../integration-spawn-resolver.ts";
@@ -14,8 +15,12 @@ import type { SandboxEgress } from "@appstrate/core/sandbox-egress";
 
 export type { ToolMeta, TokenUsage };
 
+/** How a run is given a file: with its message, in a field of its input, or as an inline run's context. */
+export type FileOrigin =
+  { kind: "message" } | { kind: "field"; name: string } | { kind: "context" };
+
 /**
- * Reference to an input file surfaced to a run — field, filename, MIME, and
+ * Reference to an input file surfaced to a run — origin, filename, MIME, and
  * size. File bytes are streamed into the run workspace during upload-consume,
  * so this carries metadata only (no content).
  *
@@ -25,8 +30,8 @@ export type { ToolMeta, TokenUsage };
  * and the files manifest are both keyed on it (see run-file-naming.ts).
  */
 export interface FileReference {
-  /** The input field that names it; absent for a file given back. */
-  fieldName?: string;
+  /** Absent for a file given back. */
+  origin?: FileOrigin;
   name: string;
   workspaceName: string;
   type: string;
@@ -82,6 +87,10 @@ export interface AppstrateRunPlan {
   clientTools?: readonly ClientTool[];
   /** Canonical requested/effective allocation resolved before launch. */
   resources: ResolvedAgentResources;
+
+  // --- What is said to the agent, as its run records it ---
+  message?: RecordedMessage;
+  reportedHistory?: readonly ReportedMessage[];
 
   // --- Files ---
   /**

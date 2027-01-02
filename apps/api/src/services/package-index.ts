@@ -11,13 +11,10 @@ import { inArray } from "drizzle-orm";
 import type { Actor } from "@appstrate/connect";
 import { db } from "@appstrate/db/client";
 import { profiles } from "@appstrate/db/schema";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import { asRecord } from "@appstrate/core/safe-json";
 import { parseScopedName } from "@appstrate/core/naming";
-import {
-  readAgentAppearance,
-  readAgentMessageField,
-  type PackageType,
-} from "@appstrate/core/validation";
+import { readAgentAppearance, type PackageType } from "@appstrate/core/validation";
 import { isUnauthenticatedIntegration } from "@appstrate/core/integration";
 import type { AgentManifest } from "../types/index.ts";
 import { readsAgentContent, type SpaceGrant } from "../lib/permissions.ts";
@@ -97,7 +94,7 @@ export async function listAgentIndex(
       ...(messageSpaces ? { message_space_ids: messageSpaces.get(row.id) ?? [] } : {}),
       home_space_id: visibleHomeSpaceId(row, accessible),
       ...appearance,
-      message_field: readAgentMessageField(manifest),
+      message: readAgentMessage(manifest),
       display_name: manifest.display_name,
       description: manifest.description,
       schema_version: manifest.schema_version,

@@ -29,6 +29,7 @@ compose `appstrate-data-scripts` service apply the pending ones before the platf
 | [`0078`](#0078-chat-messages-as-runs)                                | Every chat message becomes a run             | Release after `beta.77`, after `0076`     | Yes               |
 | [`0079`](#0079-the-direct-call-out-of-agent-drafts)                  | Drafts lose `call_integration_tool`          | Release after `beta.77`, after `0078`     | Yes               |
 | [`0080`](#0080-the-retired-api-integrations)                         | Retired integrations to their organizations  | Release after `beta.77`, after `0079`     | Yes               |
+| [`0081`](#0081-the-message-of-an-assistant)                          | An assistant's text becomes its message      | Release after `beta.77`, after `0080`     | Yes               |
 
 ## The upgrade floor
 
@@ -121,7 +122,9 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
 [the section above](#upgrading-to-v100-beta77) run in the same window: `0073` before step 2, then
 `0071`, `0074` and `0075` before `0076`.
 
-1. Stop the app and `pg_dump` the database: drizzle `0140` is one-way.
+1. While the app still serves, list
+   [what a required file will refuse](#before-the-upgrade-what-a-required-file-will-refuse). Then stop
+   the app and `pg_dump` the database: drizzle `0140` is one-way.
 2. Migrate. `0140` refuses, changing nothing and saying what to do, while the database holds a
    `package_shares` row (script `0048`, at tag `v1.0.0-beta.75`), a model connection or organization
    model without `config_id` (script `0062`, same tag), a yanked package version, or a webhook delivery
@@ -130,7 +133,9 @@ of what the upgrade asks. From `v1.0.0-beta.75` or `v1.0.0-beta.76` directly, th
    [`0078`](#0078-chat-messages-as-runs), each dry run then `--apply`. The release refuses to boot,
    naming the script, while either has work left. An instance that ran a build of `main` since
    `v1.0.0-beta.77` runs [`0079`](#0079-the-direct-call-out-of-agent-drafts) next; elsewhere it has
-   nothing to do. Last, [`0080`](#0080-the-retired-api-integrations), on every instance.
+   nothing to do. Then [`0080`](#0080-the-retired-api-integrations), on every instance. Last,
+   [`0081`](#0081-the-message-of-an-assistant), on an instance that ran a build of `main` as well;
+   elsewhere it has nothing to do.
 4. Start the release. From here on, going back to `v1.0.0-beta.77` means restoring the dump of step 1:
    no older release reads a conversation `0078` converted, or that a new message was added to.
 5. With the app serving, run [`0077`](#0077-run_and_wait-calls-renamed-start_run).
@@ -807,7 +812,7 @@ Rollback: restore the `pg_dump`; the previous release reads only `run_and_wait`.
 ## `0078`: chat messages as runs
 
 **Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after its migrations (drizzle
-`0155`) and after `0076`: the release refuses to boot while a conversation is left to convert (the
+`0156`) and after `0076`: the release refuses to boot while a conversation is left to convert (the
 `0078` entry of `PENDING_DATA_SCRIPTS`). An instance with no conversation boots without it.** Staging
 applies it unattended.
 
@@ -972,6 +977,112 @@ SELECT integration_package_id, count(*) FROM integration_connections GROUP BY 1 
 Rollback: restore the `pg_dump`. The former archives stay in the storage, which
 `scripts/storage-orphans.ts` lists.
 
+## `0081`: the message of an assistant
+
+**Ships in the release after `v1.0.0-beta.77`. Run with the app STOPPED, after `0080` and drizzle
+`0156`: the release refuses to boot while an assistant is as a build of `main` created it (the `0081`
+entry of `PENDING_DATA_SCRIPTS`). An instance that goes from one release to the next has nothing
+pending: no release created an assistant in the former form, and `0078` creates them in this one.**
+Staging applies it unattended.
+
+Outside the chat, a build of `main` gave a personal assistant what it was told as two parameters,
+`message` and `history`. An agent now takes a message beside its parameters. The script moves:
+
+| What           | From                                | To                                                               |
+| -------------- | ----------------------------------- | ---------------------------------------------------------------- |
+| Its definition | The two fields of `input`           | A required message, with attachments (`_meta`)                   |
+| Its settings   | Values and locks stored for the two | Removed. A stored text goes to the schedules that relied on it   |
+| Its schedules  | `input.message`                     | `package_schedules.message`; whatever else the input holds stays |
+| Its runs       | `input.message`, `input.history`    | `runs.message`, `runs.message_authored`, `runs.reported_history` |
+
+Each of the two fields is told by the form the platform gave it, and converted on its own. A parameter
+of either name in another form is its owner's: it stays, with its values, its lock and what schedules
+and runs hold under that name. An assistant whose owner removed or changed both fields takes no message:
+it is left, with its schedules and runs, and counted. No other agent is touched, nor its versions,
+schedules or runs.
+
+The runs of a deleted assistant are converted too. A blank text is no message. A history that holds a
+line other than `{ role: user or assistant, text }` stays whole in the input, and the report counts
+these runs. A run whose text and history exceed together the 256 KiB they now share is converted, and
+can no longer be run again as it is.
+
+`set -a && . ./.env && set +a && bun scripts/migration/0081-assistant-message.ts [--apply]`; under
+PGlite, the database named (`lib/database-target.ts`). `--apply` runs in one transaction and prints
+`0081: APPLIED — committed.`; it exits 1, nothing written, if a row would be left. Run again, it changes
+nothing. 200,000 runs to convert took 13 s on an embedded database.
+
+Where every assistant was saved by its owner since, the release serves and no deploy runs the script:
+they answer in the chat as before, and refuse a message from every other door
+(`400 agent_takes_no_message`) until it is run by hand. Read its dry run first: it lists the assistants
+and counts the rest. What members wrote meanwhile in exactly the former form is converted too, for
+nothing tells it apart: an assistant that declares no message and has one of the two parameters, and a
+text `message` or a run's list `history` sent without a message to an assistant that requires one
+since, or is deleted. A schedule or a run that has a message is never changed.
+
+**To do by hand.** The report lists the assistants' schedules that have no text, by id. Each run of one
+that is on fails with `message_required`: its owner writes the message, or turns it off. A run of another
+agent that answered a question with words in a parameter, as a build of `main` took them, starts without
+them when it is run again, and nothing says so: its person gives them again in a run that continues it.
+An inline run that waits for an answer, and whose manifest names `message_field`, can no longer be
+answered (`400 invalid_inline_manifest`): its person cancels it, and launches it again without that
+member.
+
+Rollback: restore the `pg_dump`. An older build reads none of the columns the script writes.
+
+## Before the upgrade: what a required file will refuse
+
+The release refuses a launch that leaves a required file field without a file, where
+`v1.0.0-beta.77` started the agent without it (#2964). This query is for PostgreSQL and only reads: run
+it on the database of `v1.0.0-beta.77`, before any migration, while the app serves. An instance on an
+embedded database skips it: a refused launch names the file it lacks.
+
+```sql
+WITH definition AS (
+  SELECT id, org_id, ephemeral, 'draft' AS version, draft_manifest #> '{input,schema}' AS schema
+  FROM packages WHERE type = 'agent'
+  UNION ALL
+  SELECT p.id, p.org_id, false, v.version, v.manifest #> '{input,schema}'
+  FROM packages p JOIN package_versions v ON v.package_id = p.id WHERE p.type = 'agent'
+), required AS (
+  SELECT d.*, name, schema -> 'properties' -> name AS field
+  FROM definition d, jsonb_array_elements_text(
+    CASE jsonb_typeof(schema -> 'required') WHEN 'array' THEN schema -> 'required' END) name
+), file_field AS ( -- a `uri` that has a media type, alone or as the items of a list
+  SELECT id, org_id, ephemeral, version, name
+  FROM required, LATERAL (VALUES (field), (CASE
+    WHEN 'array' IN (field ->> 'type', field -> 'type' ->> 0)
+    THEN COALESCE(field -> 'items' -> 0, field -> 'items') END)) form(node)
+  WHERE node ->> 'format' = 'uri'
+    AND COALESCE(node -> 'contentMediaType', 'null') NOT IN ('null', 'false')
+)
+SELECT f.org_id, CASE WHEN f.ephemeral THEN 'inline runs' ELSE f.id END AS agent, f.version,
+  array_agg(DISTINCT f.name) AS required_files,
+  array_agg(DISTINCT concat_ws(' ', s.id, COALESCE(NULLIF(s.version_override, ''), 'latest'),
+    CASE WHEN s.enabled THEN 'on' ELSE 'off' END)) FILTER (WHERE s.id IS NOT NULL) AS schedules,
+  count(DISTINCT r.id) AS runs_without_a_file
+FROM file_field f
+LEFT JOIN package_schedules s ON s.package_id = f.id
+LEFT JOIN runs r ON r.package_id = f.id AND r.version_ref = f.version
+  AND r.started_at >= now() - interval '90 days'
+  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(CASE jsonb_typeof(r.input -> f.name)
+    WHEN 'array' THEN r.input -> f.name ELSE jsonb_build_array(r.input -> f.name) END) file
+    WHERE file NOT IN ('null', '""'))
+GROUP BY 1, 2, 3 ORDER BY runs_without_a_file DESC, agent, version;
+```
+
+One row per draft or published version that requires a file, one per organization for its inline runs:
+
+- `runs_without_a_file` counts its runs of the last 90 days that began without one: launches the
+  release would refuse. A run of a draft is judged on the draft as it is today, even if the draft it
+  ran required no file; a run whose definition is gone (a deleted agent or version, an inline run past its
+  retention) is not counted.
+- `schedules` are the agent's, each with the version it names, or `latest`, the last published, if none.
+  They cannot give a file: those that run the row's version will fail with the reason, and stay on,
+  unless the space or the organization stores a value for the field, which the query does not read.
+
+Tell the owner of each agent listed. They publish a version where the field is optional when the agent
+can work without it, or their callers send the file.
+
 ## Drizzle `0132` to `0134` (no data script)
 
 None of the three needs a script: boot applies them. Take the `pg_dump` before the deploy all the
@@ -1113,3 +1224,4 @@ rows.
 | 0078 | not yet             | chat messages converted to runs of their author's assistant; boot guard ([section](#0078-chat-messages-as-runs))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0079 | not yet             | `call_integration_tool` taken out of agent drafts; boot guard ([section](#0079-the-direct-call-out-of-agent-drafts))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | UNMEASURED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 0080 | not yet             | `@appstrate/airtable`, `@appstrate/calendly`, `@appstrate/canva`, `@appstrate/dropbox`, `@appstrate/fathom`, `@appstrate/firecrawl`, `@appstrate/github`, `@appstrate/google-calendar`, `@appstrate/google-sheets`, `@appstrate/intercom`, `@appstrate/jira`, `@appstrate/mailchimp`, `@appstrate/notion` and `@appstrate/stripe` handed to the organizations that use them; boot guard ([section](#0080-the-retired-api-integrations))                                                                                                                                                                                                                                                                    |
+| 0081 | not yet             | what personal assistants are told moved from their parameters to their message; boot guard ([section](#0081-the-message-of-an-assistant))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |

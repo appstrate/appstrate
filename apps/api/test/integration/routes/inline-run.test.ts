@@ -123,11 +123,11 @@ describe("POST /api/runs/inline — validation", () => {
   });
 });
 
-describe("POST /api/runs/inline — input file fields (resolveRunInput wiring)", () => {
-  // Inline runs share the agent-route input parser: file fields resolve
+describe("POST /api/runs/inline — input file fields (resolveRequest wiring)", () => {
+  // Inline runs share the agent route's `resolveRequest`: file fields resolve
   // `upload://` / `appfile://` / `data:` URIs before the pipeline fires.
   // Success would launch the pipeline (out of scope, see the dependency-
-  // resolution suite note), so the wiring is proven through the parser's
+  // resolution suite note), so the wiring is proven through its
   // pre-pipeline rejections — which the old path (preflight-only, input
   // silently unresolved) never produced.
   let ctx: TestContext;
@@ -170,7 +170,7 @@ describe("POST /api/runs/inline — input file fields (resolveRunInput wiring)",
     const body = (await res.json()) as { detail?: string };
     // Pin the actual cause: "file" alone is a substring of half this API's 404
     // details, so it would still match if the request failed for an unrelated
-    // reason. `notFound("File '<id>' not found")` — input-parser.ts.
+    // reason. `notFound("File '<id>' not found")` — request-files.ts.
     expect(body.detail ?? "").toMatch(
       /^File 'file_00000000-0000-0000-0000-000000000000' not found$/,
     );

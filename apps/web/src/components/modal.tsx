@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@appstrate/ui/components/dialog";
+import { shouldAutofocus } from "@appstrate/ui/keyboard";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { INTEGRATED_TABLE_SURFACE } from "../lib/table-surface";
 import { WorkingSpaceName } from "./space-name";
@@ -39,6 +40,17 @@ interface ModalProps {
   className?: string;
 }
 
+const CONTROL = "a[href], button:not(:disabled), input, select, textarea, [tabindex='0']";
+
+/**
+ * What has the focus as a dialog opens: its first control. The dialog itself where a keyboard would
+ * rise with a field, and while there is nothing in it but the button that closes it.
+ */
+function firstFocus(dialog: HTMLElement | null) {
+  const first = dialog?.querySelector(CONTROL);
+  return shouldAutofocus() && !first?.matches("[data-slot='dialog-close']") ? true : dialog;
+}
+
 export function Modal({
   open = true,
   onClose,
@@ -52,6 +64,7 @@ export function Modal({
   className,
 }: ModalProps) {
   const focus = useDialogFocus(open);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const shownStep = useRef(stepKey);
   useEffect(() => {
@@ -61,7 +74,13 @@ export function Modal({
   }, [stepKey]);
   return (
     <Dialog open={open} onOpenChange={(v) => !v && !preventClose && onClose()}>
-      <DialogContent {...focus} {...INTEGRATED_TABLE_SURFACE} className={className}>
+      <DialogContent
+        ref={dialogRef}
+        initialFocus={() => firstFocus(dialogRef.current)}
+        {...focus}
+        {...INTEGRATED_TABLE_SURFACE}
+        className={className}
+      >
         <DialogHeader>
           <DialogTitle
             ref={titleRef}

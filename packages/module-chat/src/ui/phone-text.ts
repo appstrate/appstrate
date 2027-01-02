@@ -6,13 +6,12 @@
 
 import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 
-/** The composer's Lexical editor, styled through the library's `aui-lexical-*` classes. */
+/**
+ * The composer's Lexical editor, styled through the library's `aui-lexical-*` classes: the text of
+ * every message's box (`COMPOSER_TEXT_CLASS`), on the element that holds it.
+ */
 export const COMPOSER_INPUT_CLASS =
-  "relative max-h-40 w-full overflow-y-auto px-0 text-base desktop-pointer:text-sm [&_.aui-lexical-input]:min-h-11 desktop-pointer:[&_.aui-lexical-input]:min-h-9 [&_.aui-lexical-input]:py-2.5 md:[&_.aui-lexical-input]:py-1 [&_.aui-lexical-input]:break-words [&_.aui-lexical-input]:whitespace-pre-wrap [&_.aui-lexical-input]:outline-none";
-
-/** The field's placeholder, laid over the editor's first line (`ComposerPlaceholder`). */
-export const COMPOSER_PLACEHOLDER_CLASS =
-  "text-muted-foreground pointer-events-none absolute inset-x-0 top-2.5 truncate text-base desktop-pointer:text-sm md:top-1";
+  "relative max-h-40 w-full overflow-y-auto [&_.aui-lexical-input]:min-h-11 [&_.aui-lexical-input]:py-2.5 [&_.aui-lexical-input]:text-base desktop-pointer:[&_.aui-lexical-input]:min-h-8 desktop-pointer:[&_.aui-lexical-input]:py-1.5 desktop-pointer:[&_.aui-lexical-input]:text-sm @md/composer:[&_.aui-lexical-input]:py-1 @md/composer:desktop-pointer:[&_.aui-lexical-input]:min-h-9 @md/composer:desktop-pointer:[&_.aui-lexical-input]:py-1 [&_.aui-lexical-input]:break-words [&_.aui-lexical-input]:whitespace-pre-wrap [&_.aui-lexical-input]:outline-none";
 
 /** Running text a phone reads (a hint, a state, a message): 16 px, the dense size from `md`. */
 export const READING_TEXT_CLASS = "text-base md:text-sm";
@@ -22,33 +21,6 @@ export const READING_TEXT_DENSE_CLASS = "text-base md:text-xs";
 
 /** Secondary text (a chip, a meta line, a status): 14 px on a phone, never smaller. */
 export const NOTE_TEXT_CLASS = "text-sm md:text-xs";
-
-/**
- * What a host draws at the composer's head (`RecipientSlot`): a control that pads its text by 2, which
- * the field does not. Hidden while it draws nothing, for the frame's gap.
- */
-export const COMPOSER_HEAD_CLASS = "-ml-2 flex flex-col empty:hidden";
-
-/**
- * The composer's row, below the field's own text. From `md` up the field takes a line to itself
- * with the tools and send on the line under it. On a phone it is ONE line, always: the "+" (all
- * the tools), the field, send. The row keeps its bottom edge when the field grows to several lines.
- */
-export const COMPOSER_ROW_CLASS = "flex items-center gap-x-2 gap-y-1 md:flex-wrap max-md:items-end";
-
-/** The field: a line of its own from `md`, the stretchy cell of the phone's line. */
-export const COMPOSER_FIELD_CLASS =
-  "min-w-0 md:order-first md:basis-full max-md:flex-1 md-short:basis-0 md-short:grow";
-
-/** Send's cell: on the field's line on a wide but short screen (the keyboard leaves a sliver). */
-export const COMPOSER_SEND_CLASS = "flex shrink-0 items-center gap-2 md-short:order-first";
-
-/**
- * The tools' cell: the desktop's settings and chips (`flex-1`), on a phone just the "+". On a wide
- * but short screen it keeps the line under the field and Send: `flex-1` alone starts it at zero
- * width, so it would squeeze in after Send.
- */
-export const COMPOSER_TOOLS_CLASS = "min-w-0 flex-1 max-md:flex-none md-short:basis-full";
 
 /** "New conversation" in the sidebar: a row aligned left like the conversations below it on a phone. */
 export const NEW_CONVERSATION_CLASS =

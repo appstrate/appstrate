@@ -1616,7 +1616,7 @@ describe("Schedules API", () => {
       // the implementation knows about is a client that cannot handle it.
       //
       // Iterated, not hard-coded to the create path. The gate applies to both
-      // writes (`assertScheduleTargetValid` runs on POST and PUT alike), and the
+      // writes (`resolveAgentRunVersion` runs on POST and PATCH alike), and the
       // first version of this test read `.post` alone — so `PUT` kept declaring
       // the generic `NotFound` while answering `no_published_version`, and this
       // test reported green over exactly the gap it was written to close.
@@ -1749,6 +1749,15 @@ describe("Schedules API", () => {
 
         expect(res.status).toBe(404);
         expect(((await res.json()) as any).code).toBe("no_published_version");
+      });
+
+      it("404s when it is turned back on", async () => {
+        const scheduleId = await seedLegacy("legacy-enable");
+        await put(scheduleId, { enabled: false });
+
+        const res = await put(scheduleId, { enabled: true });
+
+        expect(await res.json()).toMatchObject({ status: 404, code: "no_published_version" });
       });
     });
   });

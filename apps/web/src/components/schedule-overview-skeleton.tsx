@@ -51,7 +51,11 @@ export function ScheduleOverviewSkeleton() {
         className="lg:col-span-2"
       >
         <p className="text-muted-foreground mb-4 text-sm">{t("schedule.inputHint")}</p>
-        <SkeletonLine className="w-48 text-sm" />
+        <FactGrid columns={1}>
+          <Fact label={<SkeletonLine className="w-16" />}>
+            <SkeletonLine className="w-48" />
+          </Fact>
+        </FactGrid>
       </DetailSectionCard>
     </div>
   );

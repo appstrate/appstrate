@@ -60,8 +60,11 @@ interface Offer {
 }
 
 const TEXT = { type: "string" };
-const INTERACTION = "dev.appstrate/interaction";
-const takes = (message_field: string) => ({ _meta: { [INTERACTION]: { message_field } } });
+const FILE = { type: "string", format: "uri", contentMediaType: "application/pdf" };
+const MESSAGE = { _meta: { "dev.appstrate/interaction": { message: {} } } };
+const TOPICAL = {
+  input: { schema: { type: "object", properties: { topic: TEXT }, required: ["topic"] } },
+};
 const READS = ["agents:read", "agents:run", "runs:read"];
 const CHATS = ["chat:read", "chat:write", "mcp:read"];
 
@@ -78,7 +81,7 @@ describe("message_space_ids", () => {
     await truncateAll();
     await flushRedis();
     ctx = await createTestContext({ orgSlug: "talks" });
-    agent = await seedServedAgent(ctx, "agent");
+    agent = await seedServedAgent(ctx, "agent", { fields: {}, ...MESSAGE });
   });
 
   const read = async <T>(path: string, headers: Headers): Promise<T> => {
@@ -116,17 +119,14 @@ describe("message_space_ids", () => {
     const draftManifest = { ...(row!.draftManifest as Record<string, unknown>), ...manifest };
     await change({ draftManifest }, id);
   };
-  const MESSAGE = {
-    input: { schema: { type: "object", properties: { message: TEXT } } },
-    ...takes("message"),
-  };
-  const send = (id = agent) =>
+  const send = (input?: Record<string, unknown>) =>
     Promise.resolve(
-      app.request(`/api/agents/${id}/run?version=draft`, {
+      app.request(`/api/agents/${agent}/run?version=draft`, {
         method: "POST",
         headers: { ...authHeaders(ctx), "Content-Type": "application/json" },
         body: JSON.stringify({
-          input: { message: "Hello" },
+          message: { text: "Hello" },
+          input,
           agent_conversation_id: mintSessionId(),
         }),
       }),
@@ -144,17 +144,17 @@ describe("message_space_ids", () => {
     `${res.status} ${((await res.json()) as { code: string }).code}`;
 
   describe("offers an agent", () => {
-    it("whose message field is open, with no model to run it", async () => {
+    it("that takes a message, with no model to run it", async () => {
       expect(await offered()).toEqual([ctx.defaultSpaceId]);
     });
 
     it("that still asks for what its person can give", async () => {
-      const file = { type: "string", format: "uri", contentMediaType: "application/pdf" };
-      const properties = { message: TEXT, topic: TEXT, file };
-      await redraft({
-        input: { schema: { type: "object", properties, required: ["message", "topic", "file"] } },
-      });
+      const properties = { topic: TEXT, file: FILE };
+      const schema = { type: "object", properties, required: ["topic", "file"] };
+      await redraft({ input: { schema } });
       expect(await offered()).toEqual([ctx.defaultSpaceId]);
+      // A file nobody has to give may be locked empty.
+      await redraft({ input: { schema: { ...schema, required: ["topic"] } } });
       await settings({}, ["file"]);
       expect(await offered()).toEqual([ctx.defaultSpaceId]);
     });
@@ -175,25 +175,25 @@ describe("message_space_ids", () => {
 
     const tone = { $ref: "#/$defs/tone" };
     const $defs = { tone: { type: "string", enum: ["warm"] } };
-    /** Each holds once the message is there; the last one declares the field the space locks. */
+    /** Each holds once the person gives `topic`; the last one declares the field the space locks. */
     const rules: [string, Record<string, unknown>][] = [
-      ["`anyOf`", { anyOf: [{ required: ["message"] }] }],
+      ["`anyOf`", { anyOf: [{ required: ["topic"] }] }],
       ["`minProperties`", { minProperties: 2 }],
-      ["`dependentRequired`", { dependentRequired: { tone: ["message"] } }],
+      ["`dependentRequired`", { dependentRequired: { tone: ["topic"] } }],
       [
         "`patternProperties`",
-        { properties: { message: TEXT }, patternProperties: { "^tone$": tone } },
+        { properties: { topic: TEXT }, patternProperties: { "^tone$": tone } },
       ],
     ];
-    it.each(rules)("whose first message satisfies its %s", async (_, rule) => {
+    it.each(rules)("whose person can satisfy its %s", async (_, rule) => {
       await setDefaultModel(ctx.orgId, await seedScriptedModel(ctx.orgId));
       scriptModel(async () => "Done.");
-      const properties = { message: TEXT, tone };
+      const properties = { topic: TEXT, tone };
       const schema = { type: "object", properties, additionalProperties: false, $defs, ...rule };
       await redraft({ input: { schema } });
       await settings({ tone: "warm" }, ["tone"]);
       expect(await offered()).toEqual([ctx.defaultSpaceId]);
-      await runEnded((await created(await send())).id);
+      await runEnded((await created(await send({ topic: "News" }))).id);
       await waitForRunPipelineSettled();
     });
 
@@ -209,32 +209,30 @@ describe("message_space_ids", () => {
   describe("does not offer", () => {
     /** Each with what the launch answers to a first message there. */
     const refusals: [string, string, () => Promise<unknown>][] = [
-      ["one with no message field", "400 agent_takes_no_message", () => redraft({ _meta: {} })],
-      [
-        "one whose message field is no text",
-        "400 agent_takes_no_message",
-        () => redraft(takes("elsewhere")),
-      ],
-      [
-        "one whose message field is locked",
-        "400 agent_takes_no_message",
-        () => settings({ message: "Hi" }, ["message"]),
-      ],
+      ["one that takes no message", "400 agent_takes_no_message", () => redraft({ _meta: {} })],
       ["one with no instructions", "400 empty_prompt", () => change({ draftContent: " \n\t" })],
       [
         "one whose required field is locked empty",
-        "400 agent_takes_no_message",
+        "400 agent_requires_parameters",
         async () => {
-          const properties = { message: TEXT, topic: TEXT };
-          await redraft({ input: { schema: { type: "object", properties, required: ["topic"] } } });
+          await redraft(TOPICAL);
           await settings({}, ["topic"]);
+        },
+      ],
+      [
+        "one whose required file is locked empty",
+        "400 agent_requires_parameters",
+        async () => {
+          const schema = { type: "object", properties: { file: FILE }, required: ["file"] };
+          await redraft({ input: { schema } });
+          await settings({}, ["file"]);
         },
       ],
       [
         "one whose locked value its definition no longer takes",
         "400 validation_failed",
         async () => {
-          const properties = { message: TEXT, tone: { type: "string", enum: ["warm"] } };
+          const properties = { tone: { type: "string", enum: ["warm"] } };
           await redraft({ input: { schema: { type: "object", properties } } });
           await settings({ tone: "cold" }, ["tone"]);
         },
@@ -243,7 +241,7 @@ describe("message_space_ids", () => {
         "one whose locked value a definition it refers to no longer takes",
         "400 validation_failed",
         async () => {
-          const properties = { message: TEXT, tone: { $ref: "#/$defs/tone" } };
+          const properties = { tone: { $ref: "#/$defs/tone" } };
           const $defs = { tone: { type: "string", enum: ["warm"] } };
           await redraft({ input: { schema: { type: "object", properties, $defs } } });
           await settings({ tone: "cold" }, ["tone"]);
@@ -253,10 +251,8 @@ describe("message_space_ids", () => {
         "one that takes no other field, when a stored value is of none it declares",
         "400 validation_failed",
         async () => {
-          const properties = { message: TEXT };
-          await redraft({
-            input: { schema: { type: "object", properties, additionalProperties: false } },
-          });
+          const schema = { type: "object", properties: {}, additionalProperties: false };
+          await redraft({ input: { schema } });
           await settings({ gone: "x" }, []);
         },
       ],
@@ -397,7 +393,7 @@ describe("message_space_ids", () => {
       expect(await offered()).toEqual([]);
       expect(await offered(agent, reader)).toEqual([ctx.defaultSpaceId]);
 
-      const silent = await seedServedAgent(ctx, "silent", { _meta: {} });
+      const silent = await seedServedAgent(ctx, "silent", { message: null });
       await redraft(MESSAGE, silent);
       expect(await offered(silent)).toEqual([ctx.defaultSpaceId]);
       expect(await offered(silent, reader)).toEqual([]);
@@ -432,7 +428,8 @@ describe("message_space_ids", () => {
       expect(await offered(agent, reader)).toEqual([ctx.defaultSpaceId]);
     });
 
-    it("leaving out the space that locks its message field, in the order of `space_ids`", async () => {
+    it("leaving out the space that locks its required field empty, in the order of `space_ids`", async () => {
+      await redraft(TOPICAL);
       const others: string[] = [];
       for (const name of ["Second", "Third"]) {
         const space = await seedSpace({ orgId: ctx.orgId, name });
@@ -442,7 +439,7 @@ describe("message_space_ids", () => {
       const [row] = await everywhere();
       expect(await offered()).toEqual(row!.space_ids);
       expect(row!.space_ids).toHaveLength(3);
-      await settings({ message: "Hi" }, ["message"], others[0]);
+      await settings({}, ["topic"], others[0]);
       expect(await offered()).toEqual(row!.space_ids.filter((id) => id !== others[0]));
     });
 
@@ -479,7 +476,8 @@ describe("message_space_ids", () => {
     await waitForRunPipelineSettled();
     expect(await offered()).toEqual([ctx.defaultSpaceId]);
 
-    await settings({ message: "Hi" }, ["message"]);
+    await redraft(TOPICAL);
+    await settings({}, ["topic"]);
     expect(await offered()).toEqual([]);
     expect(await refusal(await send())).toStartWith("400 ");
   });
@@ -494,7 +492,7 @@ describe("message_space_ids", () => {
     "costs the index one query when no agent takes a message, none for who may not write one",
     async () => {
       await redraft({ _meta: {} });
-      await seedServedAgent(ctx, "silent", { _meta: {} });
+      await seedServedAgent(ctx, "silent", { message: null });
       const costFor = async (permissions: string[]) => {
         const reader = await memberHolding(ctx, permissions);
         const index = () => read(`/api/orgs/${ctx.orgId}/agents`, orgOnlyHeaders(reader));
@@ -518,6 +516,7 @@ describe("message_space_ids", () => {
         await seedPublishedVersion(skill, "1.0.0");
         await seedConnectionTestIntegration(ctx, `@talks/mail-${n}`);
         return seedServedAgent(ctx, `full-${n}`, {
+          ...MESSAGE,
           dependencies: {
             skills: { [skill]: "^1.0.0" },
             integrations: { [`@talks/mail-${n}`]: "^1.0.0" },

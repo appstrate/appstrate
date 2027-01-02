@@ -1,13 +1,14 @@
 // Copyright 2025-2026 Appstrate
 // SPDX-License-Identifier: Apache-2.0
 
-/** Which control of a form takes the focus as it arrives, on what React really mounts. */
+/** On what React really mounts: which control of a form takes the focus as it arrives. */
 
 import { afterEach, beforeAll, expect, it } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { SchemaForm, type SchemaFormProps } from "../src/schema-form/index.tsx";
-import { elementsOf, installPlainDocument, propsOf, type Drawn } from "./plain-document.ts";
+import { formFiles } from "./form-files.ts";
+import { elementsOf, installPlainDocument, type Drawn } from "./plain-document.ts";
 
 const container = installPlainDocument();
 
@@ -55,6 +56,7 @@ function open(properties: object, props: Partial<SchemaFormProps> = {}) {
       root.render(
         <SchemaForm
           wrapper={{ schema: { type: "object", properties } } as SchemaFormProps["wrapper"]}
+          files={formFiles()}
           autoFocus
           {...props}
           {...over}
@@ -80,7 +82,7 @@ it.each([
     "root_first-0",
   ],
   ["a list", { type: "array", items: { type: "string" } }, "BUTTON", undefined],
-  ["a file", file, "DIV", undefined],
+  ["a file", file, "BUTTON", "root_first"],
   ["a group", { type: "object", properties: { in: second } }, "INPUT", "root_first_in"],
 ])("gives the focus to its first field when it is %s", (_, first, tagName, id) => {
   open({ first, second });
@@ -96,32 +98,23 @@ it("follows the order drawn, and passes over a field that only shows its value",
           type: "object",
           properties: {
             subject: { type: "string" },
-            request: { type: "string" },
+            request: { type: "string", maxLength: 4000 },
             shown: { type: "string", readOnly: true },
           },
         },
         property_order: ["shown", "request", "subject"],
-        message_field: "request",
       },
     },
   );
   expect(focused.map((node) => node.attributes.get("id"))).toEqual(["root_request"]);
 });
 
-it("passes over the button that takes away the file a field already holds", () => {
-  const formData = { first: "upload://upl_1" };
-  open({ first: file, second }, { formData });
+it.each([
+  ["the button that takes away the file a field already holds", file, "upload://upl_1"],
+  ["the zone of a field that takes none", { ...file, readOnly: true }, undefined],
+])("passes over %s", (_, first, value) => {
+  open({ first, second }, { formData: { first: value } });
   expect(focused.map((node) => node.attributes.get("id"))).toEqual(["root_second"]);
-});
-
-it("leaves Enter with Cmd or Ctrl to the form in an empty file's zone", () => {
-  open({ first: file });
-  const pressed = (keys: object) => {
-    let taken = false;
-    propsOf(focused[0]!).onKeyDown({ key: "Enter", preventDefault: () => (taken = true), ...keys });
-    return taken;
-  };
-  expect([{}, { metaKey: true }, { ctrlKey: true }].map(pressed)).toEqual([true, false, false]);
 });
 
 it("takes the focus once, as it arrives, and only when asked", () => {

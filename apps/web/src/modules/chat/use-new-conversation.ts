@@ -2,7 +2,6 @@
 
 import { useCallback, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import type { NewMessage } from "@appstrate/module-chat/ui";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import { mintSessionId } from "@appstrate/shared-types/chat/session-id";
 import type { FirstMessage } from "./agent-conversation";
@@ -26,17 +25,17 @@ interface NewConversation {
   assistantId: string;
   /** Those it is with an agent, by the start their address names: gone back to, one is the same. */
   started: StartedByKey;
-  /** What was written for the recipient before this one; `null` when none was changed. */
-  carried: NewMessage | null;
-  /** The recipient chosen, until its address is reached. */
-  next: { address: string; message: NewMessage } | null;
+  /** Its recipient was just chosen. */
+  arrived: boolean;
+  /** The address of the recipient chosen, until it is reached. */
+  next: string | null;
 }
 
 const opened = (entry: string): NewConversation => ({
   entry,
   assistantId: mintSessionId(),
   started: {},
-  carried: null,
+  arrived: false,
   next: null,
 });
 
@@ -50,15 +49,15 @@ function reached(
   address: string,
   startsWithOther: boolean,
 ): NewConversation {
-  const chosen = held.next?.address === address ? held.next.message : null;
-  if (!chosen && !startsWithOther) return opened(entry);
-  return { ...held, entry, started: withoutStored(held.started), carried: chosen, next: null };
+  const arrived = held.next === address;
+  if (!arrived && !startsWithOther) return opened(entry);
+  return { ...held, entry, started: withoutStored(held.started), arrived, next: null };
 }
 
 /**
- * The new conversation on screen, whoever it is for: one id per recipient, and what is written
- * passed from one's box to the next's. Leaving it for a stored conversation or for « Nouvelle
- * conversation » ends it. `startKey`: the agent or the run its address names.
+ * The new conversation on screen, whoever it is for: one id per recipient. Leaving it for a stored
+ * conversation or for « Nouvelle conversation » ends it. `startKey`: the agent or the run its
+ * address names.
  */
 export function useNewConversation(startKey: string | null) {
   const location = useLocation();
@@ -103,10 +102,10 @@ export function useNewConversation(startKey: string | null) {
         })),
       onFailed: () => became(id, ({ conversation }) => ({ first: "failed", conversation })),
     }),
-    carried: held.carried,
-    /** Addresses it to the recipient at `to`, with what is written so far. */
-    writeTo: (to: string, message: NewMessage) => {
-      setHeld((now) => ({ ...now, next: { address: to, message } }));
+    arrived: held.arrived,
+    /** Addresses it to the recipient at `to`. */
+    writeTo: (to: string) => {
+      setHeld((now) => ({ ...now, next: to }));
       navigate(to, { replace: true });
     },
   };

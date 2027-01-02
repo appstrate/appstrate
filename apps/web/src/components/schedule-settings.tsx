@@ -14,7 +14,8 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowRight, Lock, Pause, Play, Trash2, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ScheduleWireDto } from "@appstrate/shared-types";
+import { isBlankMessage } from "@appstrate/core/agent-message";
+import type { EnrichedSchedule } from "@appstrate/shared-types";
 import { ApiError } from "../api/errors";
 import { Button } from "@appstrate/ui/components/button";
 import { Input } from "@appstrate/ui/components/input";
@@ -32,6 +33,7 @@ import { AgentIntegrationsBlock } from "./package-detail/agent-integrations-bloc
 import { InputFieldRow } from "./settings/input-field-row";
 import { ScheduleActorConnectionChoice } from "./schedule-actor-connection-choice";
 import { ScheduleConnectionAnswer } from "./schedule-connection-answer";
+import { ScheduleMessageControl } from "./schedule-message-control";
 import { useAgentConnectionReadiness } from "../hooks/use-integrations";
 import { useActorName } from "../hooks/use-actor-name";
 import { useStudioPath } from "../hooks/use-scope";
@@ -56,8 +58,6 @@ import {
   initialInputValues,
 } from "../lib/agent-input";
 import { authorDefaults, getOrderedKeys } from "@appstrate/core/form";
-import { useSchemaFormLabels } from "../hooks/use-schema-form-labels";
-import { useUploadClient } from "../hooks/use-upload";
 import { type ConnectionChoice, scheduleConnectionChoices } from "../lib/connection-choice";
 import { withConnectionOverride } from "../lib/connection-set";
 import {
@@ -81,7 +81,7 @@ const SECTION_IDS: readonly string[] = SECTIONS.map((section) => section.id);
 /** What changing a schedule asks of the role. */
 const SCHEDULES_WRITE = ["schedules:write"];
 
-type Schedule = ScheduleWireDto & { etag?: string | null };
+type Schedule = EnrichedSchedule & { etag?: string | null };
 type Deps = NonNullable<ReturnType<typeof useScheduleFormDeps>["deps"]>;
 
 /** Who the schedule runs as, as stored. */
@@ -99,10 +99,17 @@ function useIsViewer(actor: ActorValue): boolean {
   return !!user && sameActor(actor, { userId: user.id });
 }
 
-/** What the fires run at `version`: the integrations it declares, with their `required` flag. */
+/**
+ * What the fires run at `version`: the integrations it declares, with their `required` flag, and the
+ * message it takes (`null` for none, `undefined` for a version that could not be read).
+ */
 function useFiredFacts(packageId: string, version: string) {
   const detail = usePackageDetail("agent", packageId, { version });
-  return { integrations: detail.data?.dependencies.integrations, ready: !detail.isLoading };
+  return {
+    integrations: detail.data?.dependencies.integrations,
+    message: detail.data?.message,
+    ready: !detail.isLoading,
+  };
 }
 
 /**
@@ -264,6 +271,8 @@ function ScheduleSettingsPanel({
       ) {
         delete merged.versionOverride;
       }
+      if (next.message !== undefined && next.message === (schedule.message?.text ?? ""))
+        delete merged.message;
       if (next.actor !== undefined) {
         delete merged.picks;
         if (sameActor(next.actor, stored)) delete merged.actor;
@@ -504,10 +513,8 @@ function AgentBoundSection({
 
 // ─── Entrées ─────────────────────────────────────────────
 
-function InputsSection({ schedule, draft, edit, deps }: BodyProps & { deps: Deps }) {
+function InputsSection({ schedule, draft, edit, deps, facts }: BodyProps & { deps: Deps }) {
   const { t } = useTranslation(["agents"]);
-  const labels = useSchemaFormLabels();
-  const upload = useUploadClient();
   const wrapper = deps.inputWrapper;
   // The schedule's frozen values over the agent's resolved ones, minus every locked field; only
   // what differs from the agent is sent back, so a later change of the agent's stored value
@@ -517,12 +524,23 @@ function InputsSection({ schedule, draft, edit, deps }: BodyProps & { deps: Deps
   if (deps.hasFileInputs) {
     return <p className="text-muted-foreground text-sm">{t("schedule.fileInputBlocked")}</p>;
   }
-  if (!hasInputFields(wrapper)) {
+  const takes = facts.message === undefined ? deps.message : facts.message;
+  const message = draft.message ?? schedule.message?.text ?? "";
+  const messageShown = takes !== null || !isBlankMessage({ text: message });
+  if (!messageShown && !hasInputFields(wrapper)) {
     return <p className="text-muted-foreground text-sm">{t("detail.emptyConfig")}</p>;
   }
   const defaults = authorDefaults(wrapper.schema);
   return (
     <div className="flex flex-col gap-4">
+      {messageShown && (
+        <ScheduleMessageControl
+          takes={takes}
+          agentName={schedule.agent_name}
+          text={message}
+          onChange={(next) => edit({ message: next })}
+        />
+      )}
       {getOrderedKeys(wrapper.schema, wrapper.property_order).map((key) => {
         // A field the agent locks is the agent's value at every fire.
         const locked = wrapper.locked_fields.includes(key);
@@ -534,8 +552,6 @@ function InputsSection({ schedule, draft, edit, deps }: BodyProps & { deps: Deps
             wrapper={wrapper}
             value={locked ? agentValue : values[key]}
             disabled={locked}
-            labels={labels}
-            upload={upload}
             onValueChange={(next) => {
               const out = { ...values };
               if (next === undefined) delete out[key];

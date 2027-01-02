@@ -90,10 +90,11 @@ export function renderInOrganization(
  * handful of fields their case turns on.
  */
 export function fileFixture(overrides: Partial<FileDto> & { name: string }): FileDto {
+  const id = overrides.id ?? `file_${overrides.name}`;
   return {
     object: "file",
-    id: `file_${overrides.name}`,
-    uri: `appfile://file_${overrides.name}`,
+    id,
+    uri: `appfile://${id}`,
     purpose: "agent_output",
     spaceId: "spc_1",
     runId: null,

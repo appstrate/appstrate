@@ -22,7 +22,7 @@ Key facts:
 
 ## URI scheme
 
-`appfile://file_<uuid>` — opaque, **stable for the file's lifetime, never re-minted** (D6). This is the claim-check the whole platform passes around: the input-parser resolves it, chat messages store only it (never the ephemeral `upload://`), and MCP exposes it as a `resource_link`. `parseFileUri` validates the `file_` + ≥8-char id shape (`FILE_ID_RE`) before any DB hit.
+`appfile://file_<uuid>` — opaque, **stable for the file's lifetime, never re-minted** (D6). This is the claim-check the whole platform passes around: a launch resolves it (`request-files.ts`), chat messages store only it (never the ephemeral `upload://`), and MCP exposes it as a `resource_link`. `parseFileUri` validates the `file_` + ≥8-char id shape (`FILE_ID_RE`) before any DB hit.
 
 **Why `appfile://` and not `file://`.** `file://` is already taken: it means the local filesystem, and MCP uses it for local resources. An opaque platform id under that scheme is ambiguous to the model and to every MCP client — one handed `file://file_x` has every reason to try opening it on disk. The platform claims its own scheme instead.
 
@@ -62,7 +62,7 @@ No per-file grants. `resolveFileAcrossSpaces` derives access at check time:
 
 **Cross-actor references honour `capabilities.download` (a `user_upload` is creator-only content).** Because a run is org-wide-visible to members, container resolution alone would let member B reference member A's private upload. So both surfaces that hand a file to a _different_ actor's context gate on it, not just container ACL:
 
-- **`appfile://` run input** (`input-parser`): resolved in the file's own space by `resolveFilesAcrossSpaces` (one batch for every ref), under `requestFileAccess`: the request's own set when the file lives in the run's space, else the set its credential reaches there. `files:read` is required in both cases.
+- **`appfile://` run input** (`request-files.ts`): resolved in the file's own space by `resolveFilesAcrossSpaces` (one batch for every ref), under `requestFileAccess`: the request's own set when the file lives in the run's space, else the set its credential reaches there. `files:read` is required in both cases.
 
   A credential bound to one space — an API key, an end-user, a token whose audience is a space, a request on the space-pinned MCP endpoint (which pins its credential, dispatches included) — reaches no other, with no branch of its own; a session, an MCP instance token and a dashboard OAuth delegate with an organization audience reach every space they hold a role in, and a credential bound to a set of spaces (a message's bearer) reaches the one space the request entered, so its `start_run` launched in B refuses a team file of A as missing, and `POST /api/runs/inline` and `invoke_operation runInline` answer alike.
 
@@ -76,13 +76,13 @@ No per-file grants. `resolveFileAcrossSpaces` derives access at check time:
 
   All three are gated on `capabilities.download`, so a member never receives a working preview link (nor a non-null `preview_kind`) for another member's `user_upload`. The preview token additionally binds the minting actor, and the preview route re-checks it against a `user_upload`'s creator — a hand-crafted token that verifies is still refused (401).
 
-`listFilesForActor` (the gallery) applies the same visibility: a member sees the run-contained files of the runs it may read (every run with `runs:read-all`, its own otherwise) plus chat-contained files only from their own sessions; an end-user sees only their own rows (`actorScopeFilter`). The files of a chat message are listed, read, kept and deleted by [its reader](CHAT.md#a-message-is-a-run) alone (`ofHiddenMessage`).
+`listFilesForActor` (the gallery) applies the same visibility: a member sees the run-contained files of the runs it may read (every run with `runs:read-all`, its own otherwise) plus chat-contained files only from their own sessions; an end-user sees only their own rows (`actorScopeFilter`). The files of a chat message are listed, read, kept and deleted by [its reader](CHAT.md#a-message-is-a-run) alone (`ofHiddenMessage`). Those sent with a message that a reader of its run may not read ([RBAC, §3.3](RBAC_PERMISSIONS_SPEC.md#33-space-roles)) are left out of their lists (`sentWithWithheldMessage`), with a `runId` too.
 
 Keyset pagination on `(createdAt, id)` DESC, each page with the `total` of its filters. It takes one grant per space (`SpaceGrant`: the space and the caller's effective set there) and decides each row by its own space's: `GET /api/files` passes the request's space, `GET /api/orgs/{orgId}/files` one per space where the caller holds `files:read` (`docs/architecture/SPACES.md`, "Reading across spaces").
 
 With a `runId` (one run, or up to 100, comma-separated, each judged on its own), a caller who does not read that run as its files' container (`readsRun`: its launcher, or `runs:read-all`, the run branch of a read by id; `runs:read` governs the run resources, not their files) is listed nothing of it, not its inputs, its launch uploads nor its outputs.
 
-For a caller who may, the files the run consumed are read by id in their own spaces, in one batch under the request's `FileAccess`: a team run's input from its launcher's personal space is listed for the launcher, and for nobody who does not reach that space. Each row's `keep` / `delete` follow `files:delete` in the row's own space under the same `FileAccess`, as a read by id decides them.
+For a caller who may, the files the run consumed, those of its message included, are read by id in their own spaces, in one batch under the request's `FileAccess`: a team run's input from its launcher's personal space is listed for the launcher, and for nobody who does not reach that space. Each row's `keep` / `delete` follow `files:delete` in the row's own space under the same `FileAccess`, as a read by id decides them.
 
 The cookie-less preview route uses `loadFileForPreview` (org-scoped only) — its signed token IS the authorization; for a `user_upload` the token's bound creator must match the file's, so no container re-check is needed while private uploads stay creator-only.
 
@@ -106,7 +106,7 @@ The S3 write completes **before** the DB commit, so any DB failure deletes the j
 
 An `appfile://` is **durable and chainable**: an `agent_output` from run A can be fed into run B as input, and must outlive A's deletion. Two pieces of machinery deliver that promise — a consumption ledger and a detach-or-delete teardown — so the two user-driven container deletions leave **no orphan storage objects and no counter drift**.
 
-**Consumption ledger (`file_links`).** Every `appfile://` resolved as a run input writes a `(file_id, consumer_run_id)` link — the record of "which _other_ runs still need this file".
+**Consumption ledger (`file_links`).** Every `appfile://` a run is given, in a field, with its [message](./AGENT_MESSAGE.md) or for its context (`context_files` of an inline run), writes a `(file_id, consumer_run_id)` link — the record of "which _other_ runs still need this file".
 
 Run creation locks and revalidates every referenced file in the org (an input may live in another space than its run), then inserts the run and its links in **one transaction**. Either all inputs are protected or no run is created (`409 file_unavailable`); there is no resolve/create deletion window. Duplicate ids are deduplicated and link inserts remain idempotent (`onConflictDoNothing`).
 
@@ -132,14 +132,14 @@ Because the delete branch decrements the counter and durably queues the object p
 
 ### Between two turns
 
-A run that continues another (`previous_response_id`, `RUN_TREES.md` "Continuing a run") is given back the files of every turn of its conversation: those a turn was given as input and those its own run published, not what its child runs published. `giveBackFiles` (`services/conversation-files.ts`), called by `resolveRunInput` for every door, decides it at launch:
+A run that continues another (`previous_response_id`, `RUN_TREES.md` "Continuing a run") is given back the files of every turn of its conversation: those a turn was given as input and those its own run published, not what its child runs published. `giveBackFiles` (`services/conversation-files.ts`), called by `resolveRequestFiles` for every door, decides it at launch:
 
-- **What a turn had is read from rows and links, never from text.** An input counts when the turn contains it (its upload) or is linked to it; an `appfile://` a message merely writes is not a file of the turn. A link that the turn's input does not name is a file it was itself given back: its origin is an earlier turn of the same chain.
+- **What a turn had is read from rows and links, never from text.** An input counts when the turn contains it (its upload) or is linked to it; an `appfile://` a message merely writes is not a file of the turn. A link that nothing the turn was given names (`givenFileValues`: its input, its message, its `context_files`) is a file it was itself given back: its origin is an earlier turn of the same chain.
 - **Access is judged for the caller of the new turn**, by the function its own `appfile://` inputs go through (`RunInputCaller.resolveFiles`, then `capabilities.download`), so continuing a run gives access to nothing more. The whole chain is read each time: a file refused to the caller of turn 2 can be given to the caller of turn 3.
 - **Places.** An input returns to the workspace name it had; a published file goes beside the inputs, under `files/`, since `outputs/` would publish it again. Each turn's names are assigned from that turn alone (`assignWorkspaceNames`), so another turn's file moves none. For one place the most recent file wins, a publication over an input of the same turn, and this turn's own inputs over everything earlier. That is decided before access: a refused or deleted file is not replaced by an older version.
 - **Caps** (`RUN_MAX_FILES`, `WORKSPACE_MAX_FILES_BYTES`) apply to the turn as a whole: its own inputs first, then the most recent files that fit.
 - **What is left out is named in the new message, with a reason, and never fails the launch**: deleted or purged, sent inline (its bytes are not kept), refused, or over a cap. The name of a deleted upload comes from the `## Files` list of its turn's message, that of a deleted publication from its `file_published` step.
-- **A file given back is linked to the run** (`givenBackFileIds` of `createRun`), so the ledger protects it as an input's; one deleted between the copy and the insert is only left unlinked. The run does not present it as an input: its page, its `runId` file list and `file_counts` read `runs.input`, where it is not. A chat's file list (`context_chat_session_id`) reads the links, so it holds the file, as one its runs used. Its audit is `file.consumed` with `givenBack: true`.
+- **A file given back is linked to the run** (`givenBackFileIds` of `createRun`), so the ledger protects it as an input's; one deleted between the copy and the insert is only left unlinked. The run does not present it as an input: its page, its `runId` file list and `file_counts` read what the run was given (`givenFileIds`: `runs.input`, `runs.message` and `runs.context_files`), where it is not. A chat's file list (`context_chat_session_id`) reads the links, so it holds the file, as one its runs used. Its audit is `file.consumed` with `givenBack: true`.
 
 ## Native primitive vs import/export integrations (D9)
 
@@ -410,7 +410,7 @@ Without that cap a key minted with, say, `agents:run` would delete — and pin a
 
 It is `false` by default: `resolveFileAcrossSpaces` / `listFilesForActor` grant no ownership override unless the caller states one, and the read-only surfaces (MCP `resources/read`, the `appfile://` run-input resolver, the chat attachment resolver) pass `false` explicitly — they expose no lifecycle affordance. `files:delete` is not among what an end-user can hold (`END_USER_ALLOWED_SCOPES`), so neither an end-user JWT nor an API key sending `Appstrate-User` carries the creator arm; end-user cleanup runs through the key alone, with `files:delete` and `runs:read-all`.
 
-A non-creator run reader of a `user_upload` still resolves the file but gets an **opaque reference**: `projectFileMetadata` degrades the DTO/MCP read to a generic name (`file`) + mime (`application/octet-stream`) with **no sha256**, and `/content` is a 403 with **no `Repr-Digest`**. This kills the cross-member disclosure + CDN-abuse vectors. The `files:delete` management permission grants lifecycle control ONLY — never metadata or bytes of another member's upload.
+A non-creator run reader of a `user_upload` still resolves the file but gets an **opaque reference**: `projectFileMetadata` degrades the DTO/MCP read to a generic name (`file`) + mime (`application/octet-stream`) with **no sha256**, and `/content` is a 403 with **no `Repr-Digest`**. This kills the cross-member disclosure + CDN-abuse vectors. A run resource names the files of its message under the same rule, without their rows: to who did not launch the run each is `file`, a stored output among them included (`readRunMessage`). The `files:delete` management permission grants lifecycle control ONLY — never metadata or bytes of another member's upload.
 
 ### Quota resolution order
 

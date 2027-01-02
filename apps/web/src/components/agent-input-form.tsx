@@ -4,12 +4,9 @@ import { useImperativeHandle, useMemo, useRef, useState, type Ref } from "react"
 import { useTranslation } from "react-i18next";
 import type RjsfForm from "@rjsf/core";
 import { Lock } from "lucide-react";
-import type { SchemaWrapper } from "@appstrate/core/form";
-import type { SchemaFormProps } from "@appstrate/ui/schema-form";
+import { isMultipleFileField, type SchemaWrapper } from "@appstrate/core/form";
 import { AdvancedSection } from "./advanced-section";
-import { LazySchemaForm as SchemaForm } from "./lazy-schema-form";
-import { useSchemaFormLabels } from "../hooks/use-schema-form-labels";
-import { useUploadClient } from "../hooks/use-upload";
+import { LazySchemaForm as SchemaForm, type LazySchemaFormProps } from "./lazy-schema-form";
 import {
   partitionInputFields,
   resolvedInputDefaults,
@@ -19,18 +16,20 @@ import { fieldTitle, formatInputValue, hasInputFields, subsetWrapper } from "../
 
 /** For a caller whose own `<form>` submits the values: it asks first whether they are valid. */
 export interface AgentInputFormHandle {
-  /** Validates every rendered field, showing the errors, and unfolds Avancé when one is there. */
+  /** Validates every rendered field, shows the errors, unfolds Avancé when one is there, and focuses the first. */
   validate: () => boolean;
 }
 
-interface AgentInputFormProps {
+export interface AgentInputFormProps extends Pick<
+  InputFieldsProps,
+  "onChange" | "stored" | "onUploads" | "disabled"
+> {
   /** The agent's single parameter schema (AFPS wrapper). */
   wrapper: SchemaWrapper | undefined;
   /** Stored values + locks for this space — the platform layers. */
   settings: AgentInputSettings;
   /** Current caller-editable values (locked fields are never part of this). */
   value: Record<string, unknown>;
-  onChange: (next: Record<string, unknown>) => void;
   /** The first control asked for takes the focus: the form loads after the dialog has placed its own. */
   autoFocus?: boolean;
   ref?: Ref<AgentInputFormHandle>;
@@ -51,14 +50,14 @@ interface AgentInputFormProps {
 export function AgentInputForm({
   wrapper,
   settings,
-  value,
-  onChange,
   autoFocus,
   ref,
+  ...fields
 }: AgentInputFormProps) {
   const { t } = useTranslation(["agents"]);
   const promptedRef = useRef<RjsfForm>(null);
   const advancedRef = useRef<RjsfForm>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const partition = useMemo(() => partitionInputFields(wrapper, settings), [wrapper, settings]);
@@ -75,19 +74,32 @@ export function AgentInputForm({
 
   if (!hasInputFields(wrapper)) return null;
 
+  const drawn = {
+    ...fields,
+    wrapper,
+    focusOnFirstError: ({ property = "" }: { property?: string }) => {
+      const id = ["root", ...property.split(".").filter(Boolean)].join("_");
+      root.current?.querySelector<HTMLElement>(`[id="${id}"]`)?.focus();
+    },
+  };
+
   return (
-    <div className="flex flex-col gap-3" data-testid="agent-input-form">
+    <div
+      // RJSF tells what it fills in as it mounts, then only when that changes: another input is another form.
+      key={JSON.stringify([wrapper, settings])}
+      ref={root}
+      className="flex flex-col gap-3"
+      data-testid="agent-input-form"
+    >
       <LockedFields wrapper={wrapper} settings={settings} />
 
       {partition.prompted.length > 0 && (
         <div data-testid="prompted-input-fields">
           <InputFields
+            {...drawn}
             ref={promptedRef}
             autoFocus={autoFocus}
-            wrapper={wrapper}
             keys={partition.prompted}
-            value={value}
-            onChange={onChange}
           />
         </div>
       )}
@@ -102,13 +114,7 @@ export function AgentInputForm({
           contentClassName="flex flex-col gap-2"
         >
           <p className="text-muted-foreground text-xs">{t("input.advancedHint")}</p>
-          <InputFields
-            ref={advancedRef}
-            wrapper={wrapper}
-            keys={partition.prefilled}
-            value={value}
-            onChange={onChange}
-          />
+          <InputFields {...drawn} ref={advancedRef} keys={partition.prefilled} />
         </AdvancedSection>
       )}
     </div>
@@ -155,9 +161,9 @@ export function LockedFields({
   );
 }
 
-interface InputFieldsProps extends Omit<
-  SchemaFormProps,
-  "wrapper" | "formData" | "upload" | "labels" | "tagName" | "onChange"
+export interface InputFieldsProps extends Omit<
+  LazySchemaFormProps,
+  "wrapper" | "formData" | "tagName" | "onChange"
 > {
   wrapper: SchemaWrapper | undefined;
   /** The fields of `wrapper` it draws. */
@@ -171,17 +177,28 @@ interface InputFieldsProps extends Omit<
 
 /** Some fields of an agent's input, to fill in, inside a caller's own `<form>`. */
 export function InputFields({ wrapper, keys, value, onChange, ...form }: InputFieldsProps) {
-  const labels = useSchemaFormLabels();
-  const upload = useUploadClient();
+  const { t } = useTranslation("common");
   const drawn = useMemo(() => subsetWrapper(wrapper, keys), [wrapper, keys]);
   if (!drawn) return null;
+  // The form writes an empty list where none was given, which `required` takes for a value.
+  const needsFiles: LazySchemaFormProps["customValidate"] = (data, errors) => {
+    for (const key of drawn.schema.required ?? []) {
+      if (isMultipleFileField(drawn.schema.properties[key]!) && data?.[key]?.length === 0)
+        errors[key]?.addError(t("validation.schema.required"));
+    }
+    return errors;
+  };
   return (
     <SchemaForm
       {...form}
       wrapper={drawn}
       formData={pick(value, keys)}
-      upload={upload}
-      labels={labels}
+      customValidate={needsFiles}
+      experimental_defaultFormStateBehavior={{
+        // Padded up to its `minItems`, a list of files is refused on items it does not draw.
+        arrayMinItems: { computeSkipPopulate: (_, schema) => isMultipleFileField(schema) },
+        ...form.experimental_defaultFormStateBehavior,
+      }}
       tagName="div"
       // RJSF names a field, if only as `undefined`, for a person's change alone.
       onChange={(event, ...field) => {
@@ -195,6 +212,7 @@ export function InputFields({ wrapper, keys, value, onChange, ...form }: InputFi
 
 function pick(values: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const key of keys) if (values[key] !== undefined) out[key] = values[key];
+  // An emptied field, `undefined`, included: RJSF gives its `default` back to one that is missing.
+  for (const key of keys) if (key in values) out[key] = values[key];
   return out;
 }

@@ -23,17 +23,18 @@ import { test, expect, seedRolePreview } from "../../fixtures/browser.fixture.ts
 import { addressesOf, runRest } from "../../helpers/addresses.ts";
 import { createAgentWithInputSchema } from "../../helpers/seed.ts";
 
+// `0.1.0` is published with the agent: the form asks what the version it launches takes.
 for (const scenario of [
-  { role: "runner", ran: "1.2.3", sent: "1.2.3", inline: false },
+  { role: "runner", ran: "0.1.0", sent: "0.1.0", inline: false },
   // The case the rule exists for: a runner rerunning a run of somebody's draft.
   { role: "runner", ran: "draft", sent: null, inline: false },
-  { role: "runner", ran: "1.2.3", sent: null, inline: false, theirs: true },
-  { role: "editor", ran: "1.2.3", sent: "1.2.3", inline: false },
+  { role: "runner", ran: "0.1.0", sent: null, inline: false, theirs: true },
+  { role: "editor", ran: "0.1.0", sent: "0.1.0", inline: false },
   // The positive control opposite it: the author of the package does replay
   // their own draft, so the fallback is about authority and nothing else.
   { role: "editor", ran: "draft", sent: "draft", inline: false },
   { role: "editor", ran: "draft", sent: "draft", inline: true },
-  { role: "editor", ran: "1.2.3", sent: "1.2.3", inline: false, continues: "run_incident_41" },
+  { role: "editor", ran: "0.1.0", sent: "0.1.0", inline: false, continues: "run_incident_41" },
 ]) {
   const { continues = null, theirs = false } = scenario;
   test(`rerun: ${scenario.role}, ${scenario.ran}, inline=${scenario.inline}, continues=${continues}, theirs=${theirs}`, async ({
@@ -75,6 +76,10 @@ for (const scenario of [
             runNumber: 42,
             started_at: "2026-09-11T10:00:00Z",
             duration: 1000,
+            message: null,
+            message_withheld: false,
+            reported_history: null,
+            context_files: null,
             input: scenario.role === "runner" ? null : { topic: "incident-42" },
             version_ref: scenario.ran,
             file_counts: { input: 0, output: 0 },

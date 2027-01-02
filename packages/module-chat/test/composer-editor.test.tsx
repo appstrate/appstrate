@@ -15,20 +15,23 @@ import { createMessageQueue } from "../src/ui/message-queue.ts";
 import { testHost } from "./test-host.ts";
 import { ThreadRuntime } from "./thread-fixture.tsx";
 
-function Page({ modelLabel }: { modelLabel?: string }) {
-  return (
+/** The thread of a new conversation, `written` in its field. */
+function draw(written = "") {
+  const host = testHost({ modelLabel: "Claude" });
+  host.drafts.write("new", written, null);
+  return renderToString(
     <QueryClientProvider client={new QueryClient()}>
-      <ChatHostProvider value={{ ...testHost(), modelLabel }}>
+      <ChatHostProvider value={host}>
         <ThreadRuntime messages={[]}>
-          <Thread messageQueue={createMessageQueue()} />
+          <Thread draftKey="new" messageQueue={createMessageQueue()} />
         </ThreadRuntime>
       </ChatHostProvider>
-    </QueryClientProvider>
+    </QueryClientProvider>,
   );
 }
 
 describe("the composer's field", () => {
-  const html = renderToString(<Page modelLabel="Claude" />);
+  const html = draw();
 
   it("is a named textbox that is not a textarea", () => {
     expect(html).toContain('role="textbox"');
@@ -37,12 +40,17 @@ describe("the composer's field", () => {
     expect(html).not.toContain("<textarea");
   });
 
+  it("stands beside the composer's tools", () => {
+    expect(html).toContain('data-testid="composer-settings-trigger"');
+  });
+
   it("draws no menu until a / opens it", () => {
     expect(html).not.toContain("slash.loading");
     expect(html).not.toContain("slash-menu");
   });
 
-  it("shows the model in its placeholder", () => {
+  it("shows the model in its placeholder, until something is written", () => {
     expect(html).toContain("composer.placeholderModel");
+    expect([html, draw("bonjour")].map((page) => page.includes(">Claude<"))).toEqual([true, false]);
   });
 });

@@ -33,6 +33,7 @@ import {
   scriptedRuns,
   scriptModel,
   seedScriptedModel,
+  taskOf,
 } from "../../helpers/scripted-model.ts";
 import {
   seedAgent,
@@ -49,6 +50,8 @@ const app = getTestApp();
 
 const SANDBOX = "@appstrate/sandbox";
 const FROM_EARLIER = ", given back from an earlier run";
+const IN_FIELD = ", given for `attachments`";
+const WITH_MESSAGE = ", sent with the message";
 
 const SANDBOX_DEFINITIONS = Object.fromEntries(
   sandboxManifest.source.server.tools.map(({ name, description, input_schema }) => [
@@ -122,7 +125,7 @@ describe("the files of a continued run", () => {
           },
         },
         dependencies: { integrations },
-        _meta: { "dev.appstrate/interaction": { message_field: "message" } },
+        _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
       },
     });
     await seedPublishedVersion(id, "1.0.0");
@@ -137,6 +140,8 @@ describe("the files of a continued run", () => {
     previous?: string;
     agent?: string;
     files?: string[];
+    /** Files sent with a message, beside those of the input. */
+    attached?: string[];
     headers?: Record<string, string>;
   }
 
@@ -146,6 +151,7 @@ describe("the files of a continued run", () => {
       headers: { ...(options.headers ?? authHeaders(ctx)), "Content-Type": "application/json" },
       body: JSON.stringify({
         input: { message, ...(options.files ? { attachments: options.files } : {}) },
+        ...(options.attached ? { message: { files: options.attached } } : {}),
         ...(options.previous ? { previous_response_id: options.previous } : {}),
       }),
     });
@@ -162,15 +168,6 @@ describe("the files of a continued run", () => {
     expect(row.error).toBeNull();
     await hostedRunReleased(id);
     return { id, task: taskOf(bodies[first]!) };
-  }
-
-  /** The last message of the user in a request: the task of the turn that sent it. */
-  function taskOf(body: string): string {
-    const { messages } = JSON.parse(body) as {
-      messages: Array<{ role: string; content: string | Array<{ text?: string }> }>;
-    };
-    const { content } = messages.findLast(({ role }) => role === "user")!;
-    return typeof content === "string" ? content : content.map(({ text }) => text).join("");
   }
 
   /** The lines of `## Files` that name a file. */
@@ -228,7 +225,7 @@ describe("the files of a continued run", () => {
       };
       expect(placed()).toEqual(all);
       expect(listed(second.task)).toEqual([
-        "- **july.csv** (text/plain, 3 B) → `./files/july.csv`",
+        "- **july.csv** (text/plain, 3 B) → `./files/july.csv`" + IN_FIELD,
         "- **June report.md** (text/markdown, 11 B) → `./files/June_report.md`" + FROM_EARLIER,
         "- **june.csv** (text/plain, 3 B) → `./files/june.csv`" + FROM_EARLIER,
         "- **june.csv** (text/plain, 3 B) → `./files/june-2.csv`" + FROM_EARLIER,
@@ -239,6 +236,37 @@ describe("the files of a continued run", () => {
       // Under `outputs/` they would be published again.
       expect(await publishedBy(second.id)).toEqual([]);
       expect((await publishedBy(first.id)).map(({ name }) => name)).toEqual(["June report.md"]);
+    });
+
+    it("gives back the files of a message where they were, beside those of the input", async () => {
+      replies = [publish("report.md", "v1"), "Published."];
+      const [report] = await publishedBy((await turn("Write it.")).id);
+      const first = await turn("Count June.", {
+        agent: worker,
+        files: [await upload("june.csv", "a,b")],
+        attached: [await upload("june.csv", "c,d"), fileUri(report!.id)],
+      });
+      const all = { "files/june.csv": "a,b", "files/june-2.csv": "c,d", "files/report.md": "v1" };
+      expect(placed()).toEqual(all);
+      const lines = [
+        "- **june.csv** (text/plain, 3 B) → `./files/june.csv`",
+        "- **june.csv** (text/plain, 3 B) → `./files/june-2.csv`",
+        "- **report.md** (text/markdown, 2 B) → `./files/report.md`",
+      ];
+      const [filled, ...sent] = lines;
+      expect(listed(first.task)).toEqual([
+        filled + IN_FIELD,
+        ...sent.map((line) => line + WITH_MESSAGE),
+      ]);
+
+      const second = await turn("And July?", { agent: worker, previous: first.id });
+      expect(placed()).toEqual(all);
+      expect(listed(second.task).sort()).toEqual(lines.map((line) => line + FROM_EARLIER).sort());
+      expect(await linksOf(second.id)).toContain(report!.id);
+      expect(await linksOf(second.id)).toHaveLength(3);
+
+      await turn("Thanks.", { agent: worker, previous: second.id });
+      expect(placed()).toEqual(all);
     });
 
     it("keeps the most recent file of a name, this turn's own first", async () => {

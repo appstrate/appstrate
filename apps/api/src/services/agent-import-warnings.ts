@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { findUnknownInteractionMembers } from "@appstrate/core/agent-message";
 import { AGENT_READ_META_KEYS } from "@appstrate/core/validation";
 import { parseManifestIntegrations } from "@appstrate/core/dependencies";
 import { PLATFORM_INTEGRATION_ID, selectsPlatformLog } from "@appstrate/core/integration";
+import { asRecord } from "@appstrate/core/safe-json";
 import { getPlatformRunLimits, resolveRunTimeout, type RunTimeoutPolicy } from "./run-limits.ts";
 
 /**
@@ -39,16 +41,21 @@ function collectTimeoutWarnings(
 const APPSTRATE_META_PREFIX = "dev.appstrate/";
 
 /**
- * A `_meta` key of the platform's own namespace that this version does not read is accepted by the
- * manifest schema like any extension, but it changes nothing: say so rather than let it look
- * honoured. Independent of which key it is, so a future retirement is covered without a new rule.
+ * A `_meta` key of the platform's own namespace, or a member of the interaction extension, that
+ * this version does not read is kept like any extension, but it changes nothing: say so rather than
+ * let it look honoured. Independent of which key it is, so a future retirement is covered without a
+ * new rule.
  */
 function collectUnreadMetaWarnings(manifest: Record<string, unknown>): string[] {
-  const meta = manifest._meta;
-  if (typeof meta !== "object" || meta === null || Array.isArray(meta)) return [];
-  return Object.keys(meta)
-    .filter((key) => key.startsWith(APPSTRATE_META_PREFIX) && !AGENT_READ_META_KEYS.includes(key))
-    .map((key) => `_meta: '${key}' is not read by this version of Appstrate and has no effect.`);
+  const keys = Object.keys(asRecord(manifest._meta)).filter(
+    (key) => key.startsWith(APPSTRATE_META_PREFIX) && !AGENT_READ_META_KEYS.includes(key),
+  );
+  const members = findUnknownInteractionMembers(manifest).map(({ path }) =>
+    path.slice(1).join("."),
+  );
+  return [...keys, ...members].map(
+    (name) => `_meta: '${name}' is not read by this version of Appstrate and has no effect.`,
+  );
 }
 
 /**

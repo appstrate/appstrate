@@ -268,7 +268,7 @@ async function askingWithAccounts(apiClient: ApiClient, scope: string) {
     expect(connected.ok(), await connected.text()).toBe(true);
     return ((await connected.json()) as { id: string }).id;
   };
-  const agent = await createAskingAgent(apiClient, scope, "rangement", integration);
+  const agent = await createAskingAgent(apiClient, scope, "rangement", { requires: integration });
   return { integration, agent, connect };
 }
 
@@ -282,7 +282,7 @@ test("a message refused for want of a chosen connection leaves again at its read
     const { integration, agent, connect } = await askingWithAccounts(apiClient, `@${org.orgSlug}`);
     const first = await connect("k1");
     const launched = await apiClient.post(`/agents/${agent}/run`, {
-      input: { message: "Et maintenant ?" },
+      message: { text: "Et maintenant ?" },
     });
     expect(launched.status(), await launched.text()).toBe(201);
     const run = ((await launched.json()) as { id: string }).id;

@@ -5,17 +5,14 @@
  * that names no run. What differs from that page is listed in `DESIGN_SYSTEM.md`.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { canReadRuns } from "@appstrate/core/permissions";
 import { Link } from "react-router";
-import {
-  ChatConversationMenu,
-  type NewMessage,
-  type RecipientSlot,
-} from "@appstrate/module-chat/ui";
+import { plainDirectives } from "@appstrate/shared-types/chat/directives";
+import { NEW_DRAFT_KEY, ChatConversationMenu } from "@appstrate/module-chat/ui";
 import type { AgentConversationRow } from "@appstrate/module-chat/unread";
 import type { EnrichedRun } from "@appstrate/shared-types";
 import { HeaderActionButton } from "../../components/header-action-button";
@@ -32,7 +29,11 @@ import { RunTab } from "../../components/run-detail/run-tab";
 import { useRunView } from "../../components/run-detail/use-run-view";
 import { ExchangeScope } from "../../components/run-thread/exchange-scope";
 import { RunJournal } from "../../components/run-thread/run-journal";
-import { ThreadConversationContext } from "../../components/run-thread/thread-drafts";
+import {
+  moveMessage,
+  ThreadConversationContext,
+  useThreadDrafts,
+} from "../../components/run-thread/thread-drafts";
 import { useBranch } from "../../components/run-thread/use-thread";
 import { ShellHeaderActions } from "../../components/shell-header-slots";
 import { shownPage } from "../../components/side-panel/stacked-page";
@@ -48,6 +49,7 @@ import { useRun } from "../../hooks/use-runs";
 import { isQueryInFlight } from "../../lib/query-state";
 import { lineRead, NO_PAGES, type RunPanelPage } from "../../lib/run-panel";
 import { TOOLBAR_PHONE_ICON, TOOLBAR_PHONE_LABEL } from "../../lib/toolbar-button";
+import { drafts } from "../../stores/composer-drafts";
 import { renderSpaces } from "./render-spaces";
 import { AgentWelcome } from "./agent-welcome";
 import {
@@ -70,21 +72,31 @@ export interface FirstMessage {
   onFailed: () => void;
 }
 
-interface Opened {
+interface Opened extends Pick<ComponentProps<typeof AgentWelcome>, "recipient"> {
   conversation: OpenAgentConversation;
-  /** What its first message begins with. */
-  draft?: NewMessage | null;
-  /** Whom it is for, while it is new. */
-  recipient?: RecipientSlot;
   /** Set until the chat stores it: whom to tell of the message that does. */
   first?: FirstMessage;
 }
 
+/** Where its message is written until it is sent: with the new conversation, or what starts from a run. */
+const startKey = ({ runId }: OpenAgentConversation) =>
+  runId === null ? NEW_DRAFT_KEY : `from:${runId}`;
+
 /** Keyed by its conversation. Read in the space of its runs, whatever the address's scope. */
 export function AgentConversation(opened: Opened) {
+  const { conversation, first } = opened;
+  const draftKey = first ? startKey(conversation) : conversation.id;
+  // Begun for the assistant, whose `/` chose the names in it, or come back from it: an agent's box
+  // has none.
+  useLayoutEffect(() => {
+    if (draftKey !== NEW_DRAFT_KEY) return;
+    const say = () => drafts.write(draftKey, plainDirectives(drafts.get(draftKey).text), null);
+    say();
+    return drafts.subscribe(say);
+  }, [draftKey]);
   return (
-    <ReadSpaceProvider spaceId={opened.conversation.spaceId}>
-      <ExchangeScope draft={opened.draft}>
+    <ReadSpaceProvider spaceId={conversation.spaceId}>
+      <ExchangeScope draftKey={draftKey}>
         <OpenedConversation {...opened} />
       </ExchangeScope>
     </ReadSpaceProvider>
@@ -112,20 +124,33 @@ function OpenedConversation({ conversation, recipient, first }: Opened) {
   useEffect(() => {
     if (lost) refreshChatSession(qc, id);
   }, [lost, qc, id]);
+  const thread = useThreadDrafts();
+  const stored = !first;
+  // Its first message may be stored though its answer was lost.
+  useLayoutEffect(() => {
+    if (stored) moveMessage(thread, id);
+  }, [stored, thread, id]);
   // One frame, whatever is read: a dialog its header opened stays.
   return (
-    <ConversationFrame conversation={conversation} stored={!first} lastId={lastId} panel={panel}>
+    <ConversationFrame conversation={conversation} stored={stored} lastId={lastId} panel={panel}>
       <ThreadConversationContext
         value={{
           id,
-          stored: !first,
-          onSending: () => first?.onSending(),
+          stored,
+          onSending: () => {
+            if (!first) return;
+            moveMessage(thread, id);
+            first.onSending();
+          },
           onSent: (run) => {
             setSent({ after: runId, runId: run.id });
             first?.onStored(run);
           },
           onFailed: () => {
-            first?.onFailed();
+            if (first) {
+              moveMessage(thread, startKey(conversation));
+              first.onFailed();
+            }
             refreshChatSession(qc, id);
           },
         }}

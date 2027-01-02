@@ -31,8 +31,7 @@ await i18n.changeLanguage("fr");
 
 const { view, markedRead } = runPage(container);
 
-const run = (over: Partial<EnrichedRun> = {}) =>
-  message(2, null, { message_field: null, input: null, ...over });
+const run = (over: Partial<EnrichedRun> = {}) => message(2, null, { message: null, ...over });
 const TURN = continuing({ id: "run_1" });
 
 /** The page of `shown`, on its first tab, for a member who may launch its agent. */
@@ -280,7 +279,7 @@ describe("opening a run", () => {
       const failed = () => [opener(), message(2, 1), last({ status })];
       expect(await reads(failed())).toEqual(["run_3"]);
       expect(await reads(failed(), { exchange: "failed" })).toEqual(["run_3"]);
-      expect(await reads([opener({ status, message_field: null })])).toEqual(["run_1"]);
+      expect(await reads([opener({ status, message: null })])).toEqual(["run_1"]);
       expect(await reads([opener({ status, unread: true })])).toEqual(["run_1"]);
     }
     expect(await reads([opener(), message(2, 1), last({ status: "cancelled" })])).toEqual([]);

@@ -20,6 +20,7 @@ import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/pr
 import { dirname, join, resolve } from "node:path";
 import type { PackageHome, PackageVersionInfoResponse } from "@appstrate/shared-types";
 import { jsonText } from "@appstrate/afps-shared/json-text";
+import { readAgentMessage } from "@appstrate/core/agent-message";
 import { parseScopedName } from "@appstrate/core/naming";
 import {
   PACKAGE_CONTENT_ENTRY,
@@ -829,6 +830,15 @@ async function createPackage(
       io.stderr.write(`warning: ${jsonText(warning)}\n`);
     }
   }
+  warnRequiredMessage(home, state.manifest, io);
+}
+
+/** What the app says too where it publishes an agent: another platform may not read the requirement. */
+function warnRequiredMessage({ type }: PackageHome, manifest: unknown, io: CommandIO): void {
+  if (type !== "agent" || !readAgentMessage(manifest)?.required) return;
+  io.stderr.write(
+    "warning: This agent needs a message to work. A platform that does not support Appstrate messages could run it without a request.\n",
+  );
 }
 
 // ─── publish ─────────────────────────────────────────────────────────────
@@ -963,6 +973,7 @@ export async function packagesPublishCommand(
       }
     }
     io.stdout.write(`Published ${packageId}@${version}\n`);
+    warnRequiredMessage(home, before.manifest, io);
   } catch (err) {
     io.stderr.write(`${formatError(err)}\n`);
     io.exit(1);

@@ -326,7 +326,7 @@ export interface paths {
          *
          *     `values` are checked against the input schema of the definition the caller sees: the draft for a caller who may write the agent, else the latest published version. `required` is not checked, since an empty field is asked at launch. A key that matches no property of the schema is dropped.
          *
-         *     Locking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`.
+         *     Locking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`. `""`, `null` and a file list without a file are no value.
          *
          *     A locked field is also removed from the stored input of this agent's schedules in the space.
          */
@@ -458,7 +458,7 @@ export interface paths {
          * Execute an agent
          * @description Start a run of an agent. The response does not wait for the run to end: it answers `201` with the created run, in the shape of `GET /api/runs/{id}`, plus the launch's `warnings`. At most 20 launches a minute per agent and caller, counted with `POST /api/responses`.
          *
-         *     **Body.** JSON, and closed: an unknown field, a wrong type or malformed JSON is a `400`. Send no body when the whole input comes from stored values.
+         *     **Body.** JSON, and closed: an unknown field, a wrong type or malformed JSON is a `400`. `message` is what is said to the agent, `input` its parameters: the two are judged apart. Send no body when the agent needs no message and the whole input comes from stored values.
          *
          *     **Files.** A file field (`format: uri` + `contentMediaType` in the agent's input schema) takes:
          *     - an `upload://upl_xxx` reference from `createUpload` (PUT the bytes to its signed URL first);
@@ -467,7 +467,7 @@ export interface paths {
          *
          *     Inline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.
          *
-         *     **Replay or continue.** `rerun_from` replays a previous run, under its stored input unless `input` is sent. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.
+         *     **Replay or continue.** `rerun_from` replays a previous run, under its recorded message and input unless they are sent. `previous_response_id`, beside `message` and `input`, continues a finished run of this agent: the new run is the next turn of its conversation, or the answer to the question that run ended on.
          *
          *     **Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.
          *
@@ -547,7 +547,7 @@ export interface paths {
          * Create a schedule
          * @description Creates a cron schedule for an agent. Requires `schedules:write`; 10 per minute. The agent must be active in the space, and an agent with file inputs cannot be scheduled.
          *
-         *     The write checks what a fire would: the version to run, the input, the actor, the connections (`409`) and the model. A fire that cannot start records a failed run.
+         *     The write checks what a fire would: the version to run, the message with the input, the actor, the connections (`409`) and the model. A fire that cannot start records a failed run.
          */
         post: operations["createSchedule"];
         delete?: never;
@@ -1622,7 +1622,7 @@ export interface paths {
          *
          *     The caller must also see the file: the run or the chat that holds it is closed to whoever could not open it, `files:delete` or not (`404`).
          *
-         *     A file used as the input of a run of its own space is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.
+         *     A file given to a run of its own space, in its input, in its `context_files` or with its message, or given back to it from the run it continues, is a `409 file_in_use` until that run is deleted. A run of another space does not hold it.
          *
          *     **Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:
          *
@@ -5887,11 +5887,9 @@ export interface paths {
          *
          *     An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
          *
-         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { "dev.appstrate/interaction": { "message_field": "message" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).
+         *     An agent people talk to declares that it takes a message, `_meta: { "dev.appstrate/interaction": { "message": { "required": true, "attachments": true } } }`, both members optional: `required` refuses a launch without a message, `attachments` lets a message carry files, with or without a text. An agent that declares none takes no message. The message is no field of `input.schema`, which holds only the parameters the work needs. Any other member there, or another value, is refused (`400 validation_failed`).
          *
-         *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
-         *
-         *     To read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *     Such an agent answers one message per run, and declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the message nor the reply carries earlier answers or a progress state.
          *
          *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          */
@@ -5942,11 +5940,9 @@ export interface paths {
          *
          *     An agent receives no tool of the `@appstrate/platform` integration (`log`, `note`, `pin`, …) unless its manifest declares that integration. Declared with no `tools` selection, it gives the integration's `default_tools`, `log` included. A selection without `log` leaves the agent unable to write its own progress entries, whatever the prompt asks: the journal of its runs shows only its messages and tool calls. An import of such an agent answers a warning.
          *
-         *     An agent people talk to, over several messages, answers one message per run: its `input.schema` requires the field that holds what the user says, usually a string `message`, and it declares no `output`, so that the last message of the run, as text, is its reply. Name that field in `_meta: { "dev.appstrate/interaction": { "message_field": "message" } }`: the web app then presents it as an agent to talk to, and the chat and the Responses API put there what the user says. It must be a property of `input.schema` (`400 validation_failed` otherwise).
+         *     An agent people talk to declares that it takes a message, `_meta: { "dev.appstrate/interaction": { "message": { "required": true, "attachments": true } } }`, both members optional: `required` refuses a launch without a message, `attachments` lets a message carry files, with or without a text. An agent that declares none takes no message. The message is no field of `input.schema`, which holds only the parameters the work needs. Any other member there, or another value, is refused (`400 validation_failed`).
          *
-         *     Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the input nor the reply carries earlier answers or a progress state.
-         *
-         *     To read documents given during the conversation, the agent declares, besides that field, exactly one file field, optional (`format: uri` with a `contentMediaType`), or an array of them to take several at once.
+         *     Such an agent answers one message per run, and declares no `output`, so that the last message of the run, as text, is its reply. Each following message is a new run launched with `previous_response_id`, the id of the run before: it already holds the whole conversation, so neither the message nor the reply carries earlier answers or a progress state.
          *
          *     An agent that needs to know who it talks to, or the address of the chat conversation, selects `run_context` of `@appstrate/platform` in `integrations_configuration`, beside the other tools it uses: it is not one of the `default_tools`.
          *
@@ -7258,7 +7254,7 @@ export interface paths {
         put?: never;
         /**
          * Validate an inline manifest without firing a run
-         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.
+         * @description Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, message, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.
          *
          *     Returns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.
          *
@@ -7360,11 +7356,11 @@ export interface paths {
          * Answer the question a run ended on
          * @description Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.
          *
-         *     **What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. No input is taken, and none is required.
+         *     **What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. It goes on with the parameters of the request the question was asked in: none is taken here, and nothing that the agent requires of a new request is asked for.
          *
          *     **Who.** The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`. The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.
          *
-         *     **Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer in an ordinary message instead, launch the agent with `previous_response_id`.
+         *     **Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer by a message alone, launch the agent with `previous_response_id`.
          *
          *     Counted in the launch rate limit of the agent, or of inline runs.
          */
@@ -7639,7 +7635,9 @@ export interface paths {
         head?: never;
         /**
          * Update a schedule
-         * @description Updates a schedule: name, expression, timezone, enabled state, input, overrides or actor. Requires `schedules:write`. Merge semantics (RFC 7396): an absent field is unchanged, `null` clears a nullable one.
+         * @description Updates a schedule: name, expression, timezone, enabled state, message, input, overrides or actor. Requires `schedules:write`. Merge semantics (RFC 7396): an absent field is unchanged, `null` clears a nullable one.
+         *
+         *     The message and the input are judged together when the patch sends either of them or `version_override`, or turns the schedule back on. Turning it off is accepted whatever they hold.
          *
          *     A schedule running as another member lends that member's connections to its runs. Any patch of it, enabling and disabling included, takes the org role owner or admin on the user's own credential, never an API key or a third-party OAuth client (`403 forbidden`). A schedule running as an end-user takes an API key or `api-keys:create`.
          */
@@ -8095,7 +8093,7 @@ export interface paths {
          *
          *     1. Call this operation with the file's `name`, its exact `size` in bytes and its `mime`. The answer carries a `uri`, a signed `url` and the `headers` to send.
          *     2. `PUT` the raw bytes to `url` (not multipart), with exactly those `headers`. The body must be `size` bytes long.
-         *     3. Call `runAgent` with `uri` as the value of the file field.
+         *     3. Call `runAgent` with `uri` as the value of the file field, or in `message.files` for an agent whose message takes attachments.
          *
          *     A small file (up to 4 MiB decoded) can skip this: put it in the `runAgent` input as `data:<mime>;name=<filename>;base64,<payload>`.
          *
@@ -8615,8 +8613,6 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
-            /** @description The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version. */
-            message_field: string | null;
             /** @description The agent's name: its DRAFT manifest's `display_name`, like its `icon` and `color` — the identity the index shows, for every reader, whichever `definition` the rest of the response is projected from. */
             display_name?: string;
             description?: string;
@@ -8644,12 +8640,17 @@ export interface components {
              * @description Last updated timestamp (user agents only)
              */
             updatedAt?: string;
+            /** @description The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta["dev.appstrate/interaction"].message`. */
+            message: {
+                /** @description Whether a launch without a message is refused. */
+                required: boolean;
+                /** @description Whether the message may carry files, with or without a text. */
+                attachments: boolean;
+            } | null;
             /** @description AFPS schema wrapper for the agent's parameters, plus the per-space stored values and field locks. Resolution order at launch: author default (JSON Schema `default`) < stored value (`values`, else `organization.values`, per field) < schedule value < caller input. A field named in `locked_fields` is not asked at launch and a caller that sets it is refused with 400 `locked_input_field`. A summary read (`agents:run` without `agents:read`) still receives every locked field's NAME, but `values` carries no entry for one — a field the launcher cannot set is not one it reads the stored value of. Read from a space where the agent is not placed (`availability: null`), `values`, `organization.values` and `in_force` are empty and `locked_fields` is `[]`. */
             input: components["schemas"]["AgentInputSettings"] & {
                 /** @description Pure JSON Schema 2020-12 object */
                 schema: Record<string, never>;
-                /** @description The field of `schema` that holds what a person says to the agent, named by the same definition. Absent when it names none. The `message_field` of the agent itself is the draft's. */
-                message_field?: string;
                 /** @description The values a launch starts from: per field the space's value, else the organization's (`values` merged with `organization.values`), and the level each field comes from. A summary read omits the fields the space locked from `values`, as it does above. */
                 in_force: {
                     values: {
@@ -8738,7 +8739,7 @@ export interface components {
             /**
              * @description The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.
              *
-             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
+             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
              *
              *     Present for a dashboard session only.
              */
@@ -8750,7 +8751,7 @@ export interface components {
             values: {
                 [key: string]: unknown;
             };
-            /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
+            /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`; `""`, `null` and a file list without a file are none) — otherwise the write is refused with 400 `locked_required_field_empty`. */
             locked_fields: string[];
         };
         AgentListItem: {
@@ -8762,7 +8763,7 @@ export interface components {
             /**
              * @description The spaces of `space_ids`, in the same order, where the caller may open a conversation with the agent by writing it a first message (`POST /api/agents/{scope}/{name}/run` with `agent_conversation_id`). Judged on the definition a launch runs there: the draft for a caller who may write the agent, else its latest published version.
              *
-             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: no message field, a locked field, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
+             *     A space is left out when the caller's role there does not allow launching agents, reading one's runs and using the chat, or when nobody could start the run from there without changing the agent or the space: an agent that takes no message, a field the space locks without a value or with one the agent refuses, a skill it declares missing, a required integration not active. A missing connection, model or credit leaves the space in.
              *
              *     Present for a dashboard session only.
              */
@@ -8775,8 +8776,13 @@ export interface components {
             icon: string | null;
             /** @description The colour, a palette key: `neutral`, `transparent`, `blue`, `emerald`, `violet`, `amber`, `rose`, `cyan`, `pink`, `orange`. `null` means derived from the resource id (a stable hue, never `neutral` nor `transparent`); `neutral` and `transparent` (no tile colour: the icon drawn on the surface under it) are explicit choices. An agent's is `_meta["dev.appstrate/ui"].color`, `null` when that is not a palette key. */
             color: string | null;
-            /** @description The input field that holds what a person says to the agent, of any type. An agent that names one is made to be talked to: the screens present it so, and the chat and the Responses API put there what the person says. Read from its saved manifest, `_meta["dev.appstrate/interaction"].message_field`; null when the manifest names none. A launch takes the field of the version it runs, which may name another: `input.message_field` of the agent read at that version. */
-            message_field: string | null;
+            /** @description The message this agent takes: what someone says to it for one run, beside its parameters (`input`). `null` when it takes none. Its manifest declares it in `_meta["dev.appstrate/interaction"].message`. */
+            message: {
+                /** @description Whether a launch without a message is refused. */
+                required: boolean;
+                /** @description Whether the message may carry files, with or without a text. */
+                attachments: boolean;
+            } | null;
             display_name?: string;
             description?: string;
             schema_version?: string;
@@ -10253,6 +10259,13 @@ export interface components {
              * @enum {string|null}
              */
             source_kind: "local" | "remote" | "none" | null;
+            /** @description The message an agent takes, as its index row carries it (`AgentListItem.message`): `null` when it takes none. Always `null` for a skill or an integration. */
+            message: {
+                /** @description Whether a launch without a message is refused. */
+                required: boolean;
+                /** @description Whether the message may carry files, with or without a text. */
+                attachments: boolean;
+            } | null;
             /** @description Space (`spc_…`) whose `<type>:write` authorizes editing, publishing, renaming and deleting this package — emitted ONLY when the caller reaches that space. `null` means the home is not a space this caller can see: a colleague's personal space, for instance, which is readable through a placement but never nameable, or a system package, which the platform ships into every space instead of housing in one. Use `home_writable` rather than inferring authority from this field. Other spaces the package is placed in consume it and never gain write authority. */
             home_space_id: string | null;
             /** @description Whether THIS caller holds the package type's `write` in its home space — the exact predicate the write routes enforce (`PUT`, publish, restore, rename, move). `false` on a package the caller may read but not author, including one whose `home_space_id` is withheld. It does NOT answer for `DELETE`, which enforces `<type>:delete`: read `home_deletable` for that. */
@@ -11583,6 +11596,31 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
+            /** @description What was said to the agent for this run, apart from its parameters (`input`). Null when nothing was, and when the caller may not read it (`message_withheld`). A message of a conversation with the assistant (`message_session_id`) is here too; its files are the conversation's, and `file_counts` leaves them out. */
+            message: {
+                /** @description As it was sent. Empty when files came alone. */
+                text: string;
+                files: {
+                    /** @description Its `appfile://` address. */
+                    uri: string;
+                    /** @description `file` on a run the caller did not launch: `GET /api/files/{id}` gives the name of those whose name they may know. */
+                    name: string;
+                    /** @description `application/octet-stream` where the name is generic. */
+                    mime_type: string;
+                    /** @description Bytes. */
+                    size: number;
+                }[];
+            } | null;
+            /** @description Whether part of what was said to the agent is withheld from the caller: the message, with the names of its files, or the history reported before it (`reported_history`). On a registered agent's run, a caller without `agents:read` reads the message they wrote themselves, from the dashboard, and is only told of one that a schedule, an application or another agent wrote. They are only told of the history too, even beside a message they read. Always false on an inline run. */
+            message_withheld: boolean;
+            /** @description The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`. */
+            reported_history: {
+                /** @enum {string} */
+                role: "user" | "assistant";
+                content: string;
+            }[] | null;
+            /** @description The `appfile://` addresses of the files an inline run was given for context (`context_files` of `POST /api/runs/inline`), once each. Null when it was given none, and on a registered agent's run, which takes none. */
+            context_files: string[] | null;
             /** @description The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. A field they left at its default, or at the value of a run they replayed and had not given there, is not one they gave. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way. */
             input: {
                 [key: string]: unknown;
@@ -11704,9 +11742,9 @@ export interface components {
             agent_name: string | null;
             /** @description True for an inline run (`POST /api/runs/inline`), whose package is a temporary one. */
             package_ephemeral: boolean;
-            /** @description Files of the run: `input`, the distinct `appfile://` files its input names; `output`, the files it produced. */
+            /** @description Files of the run: `input`, the distinct stored files it was given, those its `input` names, those of its message unless it is withheld and its `context_files`; `output`, the files it produced. */
             file_counts: {
-                /** @description Distinct files referenced as input by the run. */
+                /** @description Distinct stored files the run was given. */
                 input: number;
                 /** @description Files produced by the run. */
                 output: number;
@@ -11722,11 +11760,11 @@ export interface components {
             /** @description Only on `GET …/runs/{id}` and on the answer of a cancellation. Whether the caller may open a conversation that replies to this run (`reply_to_run_id` of `POST /api/orgs/{orgId}/chat/sessions`): it was launched for them, by their personal assistant, has ended and kept its transcript, and is not itself a chat message; and neither it nor a run it continues acted in a space they no longer read. Always false outside a dashboard session, during a role preview, and without the chat module. */
             can_reply?: boolean;
             /**
-             * @description Only where `can_reply` is. Whether the caller may go on with this run's exchange by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and the text in `message_field`. The agent may require other fields that have no value yet, which that launch gives too: they are read from its `input`, as for any launch. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.
+             * @description Only where `can_reply` is. Whether the caller may go on with this run by a message: a launch of its agent with `previous_response_id`, `version` set to its `version_ref`, and `message`. The run must be the caller's own: launched by them, by an API key they created, by a schedule of theirs, or for the end-user the request acts as.
              *
-             *     It says who may and with what, never when: it holds while the run is in progress, and after another run continues it. A run that asked a question is answered once: the next message then continues `answered_by_run_id`. The launch is still judged when it is made.
+             *     It tells their rights, what the run waits for and what its agent declares. It promises neither that the run has ended nor that a given message will pass: a new request may still have to bring parameters the agent requires. A run that asked a question takes a message even where a new request is impossible, so the value can turn false once the question is answered. A question is answered once: the next message then continues `answered_by_run_id`.
              *
-             *     False for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here, whose message field takes no text, or that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.
+             *     False for an inline, remote, child or chat run, a run of a personal assistant, a run that waits for someone else's answer, an agent that cannot run here or that declares no message at that version, a new request to an agent that requires a field its space locks with no value, and a run whose exchange can no longer be read whole: it failed before it started, or an earlier run was deleted or is not the caller's to continue.
              */
             can_message?: boolean;
             /** @description Only where `can_reply` is. The agent conversation of the caller this run is a message of, in their chat (`GET /api/orgs/{orgId}/chat/sessions/{id}`): the run is on the branch that ends on the conversation's last message, and was sent since the conversation was opened. A first message that continues no run is one of them; a run a conversation started from is not. The filter `chat_session_id` of the run lists is another thing: the runs a chat session launched. Null when there is none, and wherever that conversation is not shown to the caller: outside a dashboard session, or without `chat:read` in the run's space. */
@@ -11796,8 +11834,6 @@ export interface components {
             exchange_id: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id: string | null;
-            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
-            message_field: string | null;
             /** @description Whether the agent was its owner's personal assistant when the run was launched. */
             of_assistant: boolean;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
@@ -11904,6 +11940,31 @@ export interface components {
              * @enum {string}
              */
             status?: "pending" | "running" | "success" | "input_required" | "failed" | "timeout" | "cancelled";
+            /** @description What was said to the agent for this run, apart from its parameters (`input`). Null when nothing was, and when the caller may not read it (`message_withheld`). A message of a conversation with the assistant (`message_session_id`) is here too; its files are the conversation's, and `file_counts` leaves them out. */
+            message?: {
+                /** @description As it was sent. Empty when files came alone. */
+                text: string;
+                files: {
+                    /** @description Its `appfile://` address. */
+                    uri: string;
+                    /** @description `file` on a run the caller did not launch: `GET /api/files/{id}` gives the name of those whose name they may know. */
+                    name: string;
+                    /** @description `application/octet-stream` where the name is generic. */
+                    mime_type: string;
+                    /** @description Bytes. */
+                    size: number;
+                }[];
+            } | null;
+            /** @description Whether part of what was said to the agent is withheld from the caller: the message, with the names of its files, or the history reported before it (`reported_history`). On a registered agent's run, a caller without `agents:read` reads the message they wrote themselves, from the dashboard, and is only told of one that a schedule, an application or another agent wrote. They are only told of the history too, even beside a message they read. Always false on an inline run. */
+            message_withheld?: boolean;
+            /** @description The exchanges the application that launched this run says came before its message, oldest first: they took place outside this platform. Null when it reported none, and on a registered agent's run for a caller without `agents:read`. */
+            reported_history?: {
+                /** @enum {string} */
+                role: "user" | "assistant";
+                content: string;
+            }[] | null;
+            /** @description The `appfile://` addresses of the files an inline run was given for context (`context_files` of `POST /api/runs/inline`), once each. Null when it was given none, and on a registered agent's run, which takes none. */
+            context_files?: string[] | null;
             /** @description The run's resolved input. On a registered agent's run, a caller without `agents:read` does not receive all of it, since it can hold values an editor set or locked: on their own run they receive the fields they gave themselves when they launched it from the dashboard, on any other run `null`. A field they left at its default, or at the value of a run they replayed and had not given there, is not one they gave. It is `null` too when they gave none, or when the run does not record which ones they gave. An inline run's input is always served. The run and a replay use the full input either way. */
             input?: {
                 [key: string]: unknown;
@@ -12025,9 +12086,9 @@ export interface components {
             agent_name?: string | null;
             /** @description True for an inline run (`POST /api/runs/inline`), whose package is a temporary one. */
             package_ephemeral?: boolean;
-            /** @description Files of the run: `input`, the distinct `appfile://` files its input names; `output`, the files it produced. */
+            /** @description Files of the run: `input`, the distinct stored files it was given, those its `input` names, those of its message unless it is withheld and its `context_files`; `output`, the files it produced. */
             file_counts?: {
-                /** @description Distinct files referenced as input by the run. */
+                /** @description Distinct stored files the run was given. */
                 input: number;
                 /** @description Files produced by the run. */
                 output: number;
@@ -12069,8 +12130,6 @@ export interface components {
             exchange_id?: string | null;
             /** @description Set when this run is a message of a chat conversation, to that conversation's id. Only its author reads such a run, signed in to the dashboard; run lists return it with `include_messages`. Null on every other run, those a conversation launched included (`origin_chat_session_id`). */
             message_session_id?: string | null;
-            /** @description The key of `input` that holds what the person said, as the version the run executes names it (`_meta["dev.appstrate/interaction"].message_field`): its agent is made to be talked to. Changing the agent does not change its past runs. A run of a personal assistant has one too (`of_assistant`); a message of a chat conversation (`message_session_id`) holds its text there, not in `input`. Null when the version names none, for a scheduled run that failed before its version was read, and for a run launched before this was recorded. */
-            message_field?: string | null;
             /** @description Whether the agent was its owner's personal assistant when the run was launched. */
             of_assistant?: boolean;
             /** @description The tool calls the run's assistant messages carry, counted as its events are recorded; those of its sub-runs are not included (see `sub_runs`). Null = not recorded: the run was launched before the count existed. Never read `null` as 0. */
@@ -12189,6 +12248,10 @@ export interface components {
             disabled_reason: "actor_invalid" | "actor_left_org" | "connection_deleted" | "connection_unshared" | "connection_set_unnamed" | "connection_choice_invalid" | "package_removed" | "connection_out_of_client_reach" | null;
             cron_expression: string;
             timezone: string;
+            /** @description What each run it fires says to the agent, apart from its parameters (`input`). Null: nothing. */
+            message: {
+                text: string;
+            } | null;
             input: {
                 [key: string]: unknown;
             } | null;
@@ -13391,7 +13454,7 @@ export interface components {
         RunExchangeId: string;
         /** @description `me`: only the runs that wait for the caller's answer (`awaiting` is `user` or `end_user` in their `question`): the caller launched them, they ended `input_required`, and no run answers them yet. A run launched by another run, by a chat conversation, or for somebody else is never among them, whatever the caller reads. Combined with every other filter. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
         RunAwaitingAnswer: "me";
-        /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+        /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so the unbounded payloads (`result`, `input`, `message`, `reported_history`) are not read from the database unless listed (`input` and `message` are also read for `file_counts`). An unknown field is rejected with `400`. */
         RunFields: string;
         /** @description Optional optimistic-concurrency precondition (RFC 9110 §13.1.1): the `ETag` of the representation the write is based on. When it no longer matches the current version the write is refused with `412 precondition_failed` and nothing changes. Omitted: last write wins. */
         IfMatch: string;
@@ -14118,7 +14181,10 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
-                     *           "message_field": null,
+                     *           "message": {
+                     *             "required": false,
+                     *             "attachments": true
+                     *           },
                      *           "display_name": "Email Sorter",
                      *           "description": "Automatically sorts and labels incoming emails",
                      *           "schema_version": "0.1",
@@ -14149,7 +14215,7 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": null,
                      *           "color": null,
-                     *           "message_field": null,
+                     *           "message": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
                      *           "schema_version": "0.1",
@@ -14355,7 +14421,7 @@ export interface operations {
                     values: {
                         [key: string]: unknown;
                     };
-                    /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`) — otherwise the write is refused with 400 `locked_required_field_empty`. */
+                    /** @description Input fields no caller may set at launch. A run or schedule that sets one is refused with 400 `locked_input_field`. A required field may not be locked unless it has a value (author `default` or an entry in `values`; `""`, `null` and a file list without a file are none) — otherwise the write is refused with 400 `locked_required_field_empty`. */
                     locked_fields: string[];
                 };
             };
@@ -14742,8 +14808,11 @@ export interface operations {
             content: {
                 /**
                  * @example {
+                 *       "message": {
+                 *         "text": "Summarize my latest emails"
+                 *       },
                  *       "input": {
-                 *         "message": "Summarize my latest emails"
+                 *         "folder": "inbox"
                  *       },
                  *       "dependency_overrides": {
                  *         "@test/test-skill": "draft"
@@ -14751,12 +14820,21 @@ export interface operations {
                  *     }
                  */
                 "application/json": {
+                    /** @description What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest, at the version launched, declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text?: string;
+                        /** @description The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run. */
+                        files?: string[];
+                    };
                     /**
                      * @description Run input values, validated against the agent's input schema. A file field takes one of:
                      *
                      *     - `upload://upl_xxx`: a file uploaded with `createUpload`.
                      *     - `appfile://file_xxx`: a file the platform already holds and the caller may read.
                      *     - `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.
+                     *
+                     *     A required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones.
                      *
                      *     **Which files.** The file is looked up in its own space, which may differ from the one in `X-Space-Id`:
                      *
@@ -14770,7 +14848,7 @@ export interface operations {
                      */
                     input?: Record<string, never>;
                     /**
-                     * @description Id of a run to replay, under its stored `input`, or under the `input` sent beside it, used whole in its place. Cannot be sent with `previous_response_id` (`400`).
+                     * @description Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, its files included, an `input` that of the whole input alone. A blank `message` is none, so the one of that run is sent again: to launch without one, leave `rerun_from` out. The history an application reported with that run (`reported_history`) comes again with either message. The input is resolved again: a field locked since takes its locked value. Cannot be sent with `previous_response_id` (`400`).
                      *
                      *     `404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.
                      *
@@ -14780,13 +14858,13 @@ export interface operations {
                      *
                      *     A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.
                      *
-                     *     Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; `input` is then refused (`409 run_already_answered`), since it would be another answer.
+                     *     Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; a `message` or an `input` is then refused (`409 run_already_answered`), since it would be another answer.
                      */
                     rerun_from?: string;
                     /**
                      * @description Id of a finished run of this agent to continue, whatever its status: the new run joins its exchange (`exchange_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.
                      *
-                     *     A run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.
+                     *     **What that run waits for decides what this launch is**, whatever its caller means. After one that waits for nothing, it is a new request, judged as any other. After one that ended on a question (`input_required`), it is its answer, given by `message` (a reply on its card is `answerRun`): without one, `400 answer_required`. An answer goes on with the parameters of the request it answers: it sends none (`400 answer_takes_no_parameters`), and is asked for no message or parameter that a new request requires. Its model, `generation`, connections and dependency versions are those of the run that asked, wherever this launch states none.
                      *
                      *     Refused in this order, before a run is created or a file consumed:
                      *     - `404`: the caller may not continue this run here (same rule as `rerun_from`);
@@ -14811,7 +14889,7 @@ export interface operations {
                      *
                      *     Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat, and `runs:read`.
                      *
-                     *     `400 agent_takes_no_message` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant; an agent that is not ready to run is refused for that first, and the input is judged after. `400 invalid_request` when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.
+                     *     `400 agent_takes_no_message` when the agent declares no message at the version launched; an agent that is not ready to run is refused for that first, and the request is judged after. `400 invalid_request` for a personal assistant, whose conversations are the chat's own, and when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.
                      */
                     agent_conversation_id?: string;
                     /** @description Model ID override for this run — a system model key or an org-model UUID. Pins THIS run to that model, taking priority over the full resolution cascade (request `modelId` > agent model setting > org default model > system default). Without it, the org default is resolved at run creation — not ahead of time — so changing the org default between triggers silently changes the model used by subsequent runs. Returns 404 when the referenced model does not exist. The response echoes the resolved `model_label` + `model_source` so callers can verify which model the run actually uses. */
@@ -14873,8 +14951,15 @@ export interface operations {
                      *       "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                      *       "scheduleId": null,
                      *       "status": "pending",
+                     *       "message": {
+                     *         "text": "Summarize my latest emails",
+                     *         "files": []
+                     *       },
+                     *       "message_withheld": false,
+                     *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
-                     *         "message": "Summarize my latest emails"
+                     *         "folder": "inbox"
                      *       },
                      *       "client_tools": null,
                      *       "result": null,
@@ -14919,7 +15004,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
@@ -14949,9 +15033,14 @@ export interface operations {
             };
             /**
              * @description The launch is refused as written:
-             *     - `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;
-             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;
-             *     - `agent_takes_no_message`: see `agent_conversation_id`;
+             *     - `validation_failed`: an unknown or mistyped body field, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match the schema, a dependency override that is neither `draft` nor a version spec, or an override naming an integration or dependency the agent does not declare;
+             *     - `invalid_request`: `rerun_from` sent with `previous_response_id`, any other malformed file reference (`param` names its place), or an `agent_conversation_id` where the run continued takes no message from the caller;
+             *     - `agent_takes_no_message`: the agent declares no message; the refusal names what it takes instead;
+             *     - `agent_takes_no_attachment`: it takes a text only, and `message.files` holds some;
+             *     - `message_required`: it needs a message to start;
+             *     - `message_too_large`: see `message.text`;
+             *     - `answer_required`, `answer_takes_no_parameters`: the run continued asked a question; see `previous_response_id`;
+             *     - `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;
              *     - `locked_input_field`: the input sets a locked field;
              *     - `empty_prompt`, `missing_skill`: the agent is not ready to run;
              *     - `model_not_configured`, `model_credential_missing`;
@@ -15022,7 +15111,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` input files (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell "one file too big" from "too many files". */
+            /** @description `payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together, those of its message included, exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` of them (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell "one file too big" from "too many files". */
             413: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -15248,7 +15337,7 @@ export interface operations {
                 exchange_id?: components["parameters"]["RunExchangeId"];
                 /** @description `me`: only the runs that wait for the caller's answer (`awaiting` is `user` or `end_user` in their `question`): the caller launched them, they ended `input_required`, and no run answers them yet. A run launched by another run, by a chat conversation, or for somebody else is never among them, whatever the caller reads. Combined with every other filter. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 awaiting_answer?: components["parameters"]["RunAwaitingAnswer"];
-                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so the unbounded payloads (`result`, `input`, `message`, `reported_history`) are not read from the database unless listed (`input` and `message` are also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];
             };
             header?: {
@@ -15418,6 +15507,11 @@ export interface operations {
                     cron_expression: string;
                     /** @default UTC */
                     timezone?: string;
+                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when the version the schedule runs (`version_override`, else the latest published) declares it: the `message` of its manifest. It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text: string;
+                    } | null;
                     input?: {
                         [key: string]: unknown;
                     };
@@ -15493,6 +15587,9 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
+                     *       "message": {
+                     *         "text": "Sort the emails received since yesterday"
+                     *       },
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -15525,7 +15622,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), an input that does not match the agent's schema (`validation_failed`) or sets a locked field (`locked_input_field`), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`). */
+            /**
+             * @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), an agent with file inputs, or an actor that cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).
+             *
+             *     The message and the input are refused as a launch refuses them:
+             *
+             *     - `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;
+             *     - `message_required`: it needs a message to start;
+             *     - `message_too_large`: see `message.text`;
+             *     - `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;
+             *     - `validation_failed`: the input does not match its schema, or `message` holds `files`;
+             *     - `locked_input_field`: the input sets a locked field.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15541,7 +15649,7 @@ export interface operations {
              *     On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).
              */
             403: components["responses"]["Forbidden"];
-            /** @description `no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override`. */
+            /** @description `no_published_version` when the agent has never been published, `agent_not_found` when this space holds no placement for it, `agent_not_active_in_space` when it holds one that is switched OFF (switch it back on with `POST /api/spaces/{id}/packages`; its `active_in_spaces` names where this version and its required integrations are active, the caller holds `schedules:write` and the schedule’s actor can run agents). `not_found` for an unknown `model_id_override` or a `version_override` that names no version. */
             404: components["responses"]["NoPublishedVersion"];
             /**
              * @description Something a fire needs is not settled; nothing was written.
@@ -19580,7 +19688,7 @@ export interface operations {
             query?: {
                 /** @description Filter by file purpose. */
                 purpose?: "user_upload" | "agent_output";
-                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it. */
+                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input, in its `context_files` or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
                 runId?: string;
                 /** @description Filter to files produced by this agent package. */
                 packageId?: string;
@@ -19623,7 +19731,7 @@ export interface operations {
                             object: "file";
                             /** @description Opaque file id (`file_…`). */
                             id: string;
-                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field. */
+                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                             uri: string;
                             /** @enum {string} */
                             purpose: "user_upload" | "agent_output";
@@ -19712,7 +19820,7 @@ export interface operations {
                         object: "file";
                         /** @description Opaque file id (`file_…`). */
                         id: string;
-                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field. */
+                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                         uri: string;
                         /** @enum {string} */
                         purpose: "user_upload" | "agent_output";
@@ -19901,7 +20009,7 @@ export interface operations {
                         object: "file";
                         /** @description Opaque file id (`file_…`). */
                         id: string;
-                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field. */
+                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                         uri: string;
                         /** @enum {string} */
                         purpose: "user_upload" | "agent_output";
@@ -24151,6 +24259,10 @@ export interface operations {
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
                      *             "icon": null,
                      *             "source_kind": null,
+                     *             "message": {
+                     *               "required": false,
+                     *               "attachments": true
+                     *             },
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -24206,6 +24318,7 @@ export interface operations {
                      *             "description": "Google Mail OAuth integration.",
                      *             "icon": "logos:google-gmail",
                      *             "source_kind": "none",
+                     *             "message": null,
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
@@ -26420,7 +26533,7 @@ export interface operations {
                      *             "display_name": "Inbox Triage",
                      *             "description": "Sorts and labels incoming email.",
                      *             "takes_input": false,
-                     *             "message_field": null,
+                     *             "message": null,
                      *             "inactive_required_integrations": [],
                      *             "published": true,
                      *             "home_writable": false,
@@ -26584,8 +26697,13 @@ export interface operations {
                                 description: string;
                                 /** @description Whether the agent, at the version a launch without `version` runs, declares an input schema with properties. */
                                 takes_input: boolean;
-                                /** @description The input field of that version that holds what a person says to the agent; null when it names none. */
-                                message_field: string | null;
+                                /** @description The message that version takes, beside its input; null when it takes none. */
+                                message: {
+                                    /** @description Whether a launch without a message is refused. */
+                                    required: boolean;
+                                    /** @description Whether the message may carry files, with or without a text. */
+                                    attachments: boolean;
+                                } | null;
                                 /** @description Ids of the integrations the agent declares `required` that are not active in this space; `[]` when none. Non-empty: a launch here is refused (`409`, `errors[].code: integration_not_active`) until each is activated in this space (`POST /api/spaces/{id}/packages`). Empty does not mean the launch will succeed: connections are judged at launch and by `GET /api/agents/{scope}/{name}/connection-readiness`. Judged on the definition a launch with `version` omitted runs: the latest published version (the rest of the entry describes the draft), or, for an agent with no published version, the draft (`version=draft` is then its only launch), or a system agent's own definition. A launch naming another version may differ. */
                                 inactive_required_integrations: string[];
                                 /** @description True when the agent has a published version (or is a system agent) — run it via `runAgent` with `version` omitted. False means draft-only: omitting `version` answers 404 `no_published_version`. */
@@ -32578,7 +32696,10 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": "lucide:mail",
                      *           "color": "blue",
-                     *           "message_field": null,
+                     *           "message": {
+                     *             "required": false,
+                     *             "attachments": true
+                     *           },
                      *           "display_name": "Email Sorter",
                      *           "description": "Automatically sorts and labels incoming emails",
                      *           "schema_version": "0.1",
@@ -32609,7 +32730,7 @@ export interface operations {
                      *           "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *           "icon": null,
                      *           "color": null,
-                     *           "message_field": null,
+                     *           "message": null,
                      *           "display_name": "Code Reviewer",
                      *           "description": "Reviews pull requests and suggests improvements",
                      *           "schema_version": "0.1",
@@ -33131,6 +33252,7 @@ export interface operations {
                         metadata?: {
                             [key: string]: unknown;
                         };
+                        /** @description At most 256 KiB of text in UTF-8, all `text` parts together. */
                         parts: (({
                             /** @constant */
                             type: "text";
@@ -33242,7 +33364,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No configured model the chat can use, a model that cannot serve, or invalid body — including a message that is not a valid user message, a message whose JSON exceeds 256 KB, a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
+            /** @description No configured model the chat can use, a model that cannot serve, or invalid body — including a message that is not a valid user message, a message whose text is too long (`message_too_large`), a message carrying nothing to send, an answer that does not fit its question, or to a run that asked nothing in this conversation (`param` is `answer`), a malformed or repeated `data-agent-prompt` part, an agent name the server does not serve, or launch instructions over 64 KB. */
             400: components["responses"]["ValidationError"];
             401: components["responses"]["Unauthorized"];
             /** @description Usage refused by the `beforeUsage` admission hook; only emitted when a module provides it. RFC 9457 problem+json; `code` is `quota_exceeded` when the org is out of credits, or `subscription_blocked` when its subscription is suspended or cancelled. */
@@ -33821,7 +33943,7 @@ export interface operations {
             query?: {
                 /** @description Filter by file purpose. */
                 purpose?: "user_upload" | "agent_output";
-                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced and the inputs it consumed, each input resolved as a file read by id. Anyone else is listed nothing of it. */
+                /** @description Filter to the files of this run, or of several, comma-separated (`runId=run_a,run_b`, at most 100, else `400`), for a caller who reads the run as its container (its launcher, or `runs:read-all`): those it produced, and those it was given, in its input, in its `context_files` or with its message (none of the latter when they may not read that message), each of these resolved as a file read by id. Anyone else is listed nothing of it. */
                 runId?: string;
                 /** @description Filter to files produced by this agent package. */
                 packageId?: string;
@@ -33862,7 +33984,7 @@ export interface operations {
                             object: "file";
                             /** @description Opaque file id (`file_…`). */
                             id: string;
-                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field. */
+                            /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                             uri: string;
                             /** @enum {string} */
                             purpose: "user_upload" | "agent_output";
@@ -33947,7 +34069,7 @@ export interface operations {
                         object: "file";
                         /** @description Opaque file id (`file_…`). */
                         id: string;
-                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field. */
+                        /** @description Stable `appfile://file_…` reference — pass in a run's file input field, in its `message.files`, or in the `context_files` of an inline run. */
                         uri: string;
                         /** @enum {string} */
                         purpose: "user_upload" | "agent_output";
@@ -35977,7 +36099,7 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
-                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so the unbounded payloads (`result`, `input`, `message`, `reported_history`) are not read from the database unless listed (`input` and `message` are also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];
             };
             header?: never;
@@ -36161,6 +36283,10 @@ export interface operations {
                      *       "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                      *       "scheduleId": "sched_cm1abc456def789",
                      *       "status": "success",
+                     *       "message": null,
+                     *       "message_withheld": false,
+                     *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -36220,7 +36346,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
@@ -36343,6 +36468,9 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
+                     *       "message": {
+                     *         "text": "Sort the emails received since yesterday"
+                     *       },
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -39540,11 +39668,13 @@ export interface operations {
                     /** @description The saved agent, `@scope/name`, and optionally the version to run: `@scope/name@<version, dist-tag, range or draft>`. Without one, its latest published version. */
                     model: string;
                     /**
-                     * @description What the user says: a text, or a list of messages. The user messages that end the list are the text given to the agent.
+                     * @description What the user says: a text, or a list of messages, whose last user messages are then the text, joined by a blank line. What the agent declares decides how it is read.
                      *
-                     *     It goes to the field the agent names as its message field. An agent that names none gets it in its only required field, or in its only field when none is required, `history` left out; one that declares no field at all is shown the text, unless its schema refuses undeclared fields. A field that takes no text is given the JSON the text holds, if it holds any. For any other agent the text must be a JSON object whose keys are the agent's fields (`400 invalid_request` otherwise, which names them).
+                     *     **The agent takes a message** (`message` of `getAgentPackage`): the text is its message, as it is. Its parameters keep their default or stored values; when a required one has none, the call is refused (`400 agent_requires_parameters`): launch the agent with `runAgent`. The messages before are given to the agent as what the application reports, and recorded as the run's `reported_history`.
                      *
-                     *     The messages before go to the `history` field, a list of `{ role, text }` objects, and are refused when the agent declares none, or names it as its message field (`400 agent_has_no_history_input`). Texts only; tool calls and reasoning items are accepted and dropped.
+                     *     **It takes none**: the text is the JSON object of its parameters, `{}` included, which its input schema judges. Any other text, or earlier messages, are refused (`400 agent_takes_no_message`, which says what to send).
+                     *
+                     *     Texts only; tool calls and reasoning items are accepted and dropped.
                      *
                      *     With `previous_response_id`, the `function_call_output` items that answer the response's calls, first; without it, one that follows the last item the model wrote is refused. An `item_reference` stands for the item of an earlier response it names, which the caller must be able to read (`404 not_found`).
                      */
@@ -39706,7 +39836,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read or that does not fill the agent's fields, a function call left without its output or an output no call waits for, no space named, earlier messages for an agent that takes no `history`, or an input its schema refuses. */
+            /** @description An unsupported parameter, a tool declaration the platform cannot give the agent, an `input` it cannot read, a function call left without its output or an output no call waits for, no space named, or a text the agent cannot be given: it takes no message (`agent_takes_no_message`), needs one that is not blank (`message_required`), at most 256 KiB with the earlier messages, each counting 64 bytes beside its text (`message_too_large`), or requires a parameter that has no value (`agent_requires_parameters`); or parameters its schema refuses (`validation_failed`). */
             400: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -40465,7 +40595,7 @@ export interface operations {
                 limit?: number;
                 /** @description Cursor: the id of the last run of the previous page. Follow the `Link; rel="next"` header instead of building it. */
                 startingAfter?: string;
-                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so the unbounded payloads (`result`, `input`, `message`, `reported_history`) are not read from the database unless listed (`input` and `message` are also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];
             };
             header?: {
@@ -40558,9 +40688,22 @@ export interface operations {
                  *         "version": "0.0.0",
                  *         "type": "agent",
                  *         "schema_version": "0.3",
-                 *         "dependencies": {}
+                 *         "dependencies": {},
+                 *         "_meta": {
+                 *           "dev.appstrate/interaction": {
+                 *             "message": {
+                 *               "attachments": true
+                 *             }
+                 *           }
+                 *         }
                  *       },
                  *       "prompt": "Summarize the attached file in three bullet points.",
+                 *       "message": {
+                 *         "text": "Keep the dates.",
+                 *         "files": [
+                 *           "upload://upl_3f9c2a7b5d14"
+                 *         ]
+                 *       },
                  *       "input": {
                  *         "audience": "engineering"
                  *       }
@@ -40571,9 +40714,16 @@ export interface operations {
                     manifest: components["schemas"]["InlineAgentManifest"];
                     /** @description Contents of prompt.md — the agent's system prompt. */
                     prompt: string;
-                    /** @description Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. */
+                    /** @description What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest, at the version launched, declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text?: string;
+                        /** @description The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run. */
+                        files?: string[];
+                    };
+                    /** @description Run input validated against manifest.input.schema (AJV). File fields take `upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs (≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. A required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones. */
                     input?: Record<string, never>;
-                    /** @description `appfile://file_xxx` URIs to mount read-only into the run's `files/` directory — fan-in by reference, without declaring a file field in the manifest. The platform declares a reserved `_context_files` input field for them, so they go through the same ACL, byte/count caps and `file_links` chaining as any other file input, and are announced to the agent in its prompt. A manifest (or `input`) that already declares `_context_files` is rejected with a `400` — the name is reserved. */
+                    /** @description `appfile://file_xxx` URIs to mount read-only into the run's `files/` directory, without a file field in the manifest. They are read under the same rights as the files of `message` and `input`, count with them towards the limits on the number and size of a run's files, and are announced to the agent in its prompt. A file named twice is given once. The run records them in its own `context_files`. */
                     context_files?: string[];
                     /**
                      * @description Connections to use for THIS run, per integration: `{ "@scope/integration": ["<connection_id>", ...] }`. Each set holds 0 to 20 connections and is always an array; `[]` runs without the integration. This is the launch layer of the cascade `IntegrationAgentResolution` describes.
@@ -40599,7 +40749,7 @@ export interface operations {
                     /**
                      * @description Id of a finished inline run to continue, whatever its status: the new run joins its exchange (`exchange_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.
                      *
-                     *     A run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.
+                     *     **What that run waits for decides what this launch is**, whatever its caller means. After one that waits for nothing, it is a new request, judged as any other. After one that ended on a question (`input_required`), it is its answer, given by `prompt`, or by `message` when the manifest declares one. An answer goes on with the parameters of the request it answers: it sends none (`400 answer_takes_no_parameters`), and is asked for no message or parameter that a new request requires. Its model, `generation`, connections and dependency versions are those of the run that asked, wherever this launch states none.
                      *
                      *     Refused in this order, before a run is created or a file consumed:
                      *     - `404`: the caller may not continue this run here (same rule as on `runAgent`);
@@ -40638,6 +40788,20 @@ export interface operations {
                      *       "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                      *       "scheduleId": null,
                      *       "status": "pending",
+                     *       "message": {
+                     *         "text": "Keep the dates.",
+                     *         "files": [
+                     *           {
+                     *             "uri": "appfile://file_8b1e6d4c2f70",
+                     *             "name": "roadmap.pdf",
+                     *             "mime_type": "application/pdf",
+                     *             "size": 48213
+                     *           }
+                     *         ]
+                     *       },
+                     *       "message_withheld": false,
+                     *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "audience": "engineering"
                      *       },
@@ -40678,7 +40842,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 0,
                      *       "user_name": null,
@@ -40692,7 +40855,7 @@ export interface operations {
                      *       "integrations_unbound": null,
                      *       "package_ephemeral": true,
                      *       "file_counts": {
-                     *         "input": 0,
+                     *         "input": 1,
                      *         "output": 0
                      *       },
                      *       "origin_run": null,
@@ -40707,7 +40870,14 @@ export interface operations {
                      *         "version": "0.0.0",
                      *         "type": "agent",
                      *         "schema_version": "0.3",
-                     *         "dependencies": {}
+                     *         "dependencies": {},
+                     *         "_meta": {
+                     *           "dev.appstrate/interaction": {
+                     *             "message": {
+                     *               "attachments": true
+                     *             }
+                     *           }
+                     *         }
                      *       },
                      *       "inline_prompt": "Summarize the attached file in three bullet points.",
                      *       "warnings": []
@@ -40716,7 +40886,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"] & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
+            /** @description `invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (any other malformed file reference, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -40738,6 +40908,7 @@ export interface operations {
             /**
              * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
              *     - `run_tree_integration_not_held`, `run_tree_tool_not_held`, `run_tree_api_access_not_held`, `run_tree_connection_not_held`: asked by a run or a conversation's message, the inline run would hold an integration, a tool, an `api_call` limit or a connection that its launcher does not.
+             *     - `run_answer_not_yours`: see `previous_response_id`.
              *
              *     Any other 403 is an insufficient permission or a draft the caller cannot write.
              */
@@ -40761,7 +40932,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
-            /** @description `payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` input files (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell "one file too big" from "too many files". */
+            /** @description `payload_too_large` — an inline `data:` input file exceeds the per-file inline cap (4 MiB decoded), or the run's input files together, those of its message included, exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more than `RUN_MAX_FILES` of them (uploads + inline + `appfile://` refs). Both are refused before the run launches, so nothing is charged and no workspace is provisioned; distinct codes so a client can tell "one file too big" from "too many files". */
             413: {
                 headers: {
                     "Request-Id": components["headers"]["RequestId"];
@@ -40816,8 +40987,15 @@ export interface operations {
                     /** @description Full AFPS manifest, with the same task-specific `display_name` and descriptive `@inline/<kebab-case-slug>` naming guidance as `POST /api/runs/inline`. */
                     manifest: components["schemas"]["InlineAgentManifest"];
                     prompt: string;
+                    /** @description Same field as `POST /api/runs/inline`, judged as the launch judges it. Its files are not read. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text?: string;
+                        /** @description The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run. */
+                        files?: string[];
+                    };
                     input?: Record<string, never>;
-                    /** @description Same field as `POST /api/runs/inline` — validated here for shape and for the reserved `_context_files` name collision, never mounted. */
+                    /** @description Same field as `POST /api/runs/inline`. Only the form of its addresses is judged: the files are not read. */
                     context_files?: string[];
                     /** @description Same field as `POST /api/runs/inline` — applied to the integration readiness check so a pick that clears `must_choose_connection` here clears it on the real launch too. Never persisted; no run is created. Same array shape and same bounds as on the launch surfaces. */
                     connection_overrides?: {
@@ -40857,7 +41035,7 @@ export interface operations {
                     } & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description Invalid manifest, schema mismatch, or missing connection readiness */
+            /** @description `validation_failed`, whose `errors[]` lists together what a launch would refuse, each under its code there: the manifest, `prompt`, the input, the message, `connection_overrides`, missing skills, and connections (a `409` of the launch). A body with an unknown or mistyped field is refused first, for that alone. Once all of it passes, `invalid_request` for an entry of `context_files` that is not an `appfile://` address. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -40870,6 +41048,7 @@ export interface operations {
             /**
              * @description - `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.
              *     - `run_tree_integration_not_held`: asked by a run or a conversation's message, the manifest names an integration that its launcher does not have.
+             *     - `run_answer_not_yours`: see `previous_response_id`.
              *
              *     Any other 403 is an insufficient permission or a draft the caller cannot write.
              */
@@ -40883,7 +41062,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`). */
+            /** @description As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -40994,7 +41173,12 @@ export interface operations {
                         integrity?: string;
                     };
                     spaceId: string;
-                    /** @description Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. */
+                    /** @description What is said to the agent for this run, recorded with it: a text alone. `files` are refused (`400 validation_failed`), because the run executes on the caller's host, whose workspace the platform never provisions. Otherwise judged and refused as on `POST /api/agents/{scope}/{name}/run`: `agent_takes_no_message`, `message_required`, `message_too_large`, `agent_requires_parameters`. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text?: string;
+                    };
+                    /** @description Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. A required one holds one file at least. */
                     input?: Record<string, never>;
                     /** @description Per-run dependency version overrides. Flat map `{ "@scope/dep": "draft" | "<semver|dist-tag>" }`; keys may name a declared skill OR integration. `"draft"` opts that dependency into its working copy and needs WRITE authority on THAT dependency — `403 draft_not_writable` naming it otherwise, since running an unpublished definition answers to its author whichever package declared it. Any other value replaces the manifest pin; an unsatisfiable pin aborts the run with `dependency_unresolved` (422). A key that names no declared skill or integration of the effective manifest is a `400 validation_failed` with an `errors[]` item `undeclared_dependency_override` on `dependency_overrides.<id>`, and it is raised BEFORE the authority gate — a typo is a malformed request, not a missing grant. */
                     dependency_overrides?: {
@@ -41146,6 +41330,10 @@ export interface operations {
                      *       "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                      *       "scheduleId": "sched_cm1abc456def789",
                      *       "status": "success",
+                     *       "message": null,
+                     *       "message_withheld": false,
+                     *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -41205,7 +41393,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
@@ -41305,7 +41492,10 @@ export interface operations {
                  *         {
                  *           "text": "Send it to finance too"
                  *         }
-                 *       ]
+                 *       ],
+                 *       "message": {
+                 *         "text": "Add last year's figures"
+                 *       }
                  *     }
                  */
                 "application/json": {
@@ -41316,7 +41506,14 @@ export interface operations {
                      * @constant
                      */
                     skipped?: true;
-                    /** @description This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent takes no message any more, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them. */
+                    /** @description What the person says beside the reply, never in its place: a text, files, or both, for an agent that declares a message. Same field and refusals as on `POST /api/agents/{scope}/{name}/run`. It is recorded on the run that answers, whose agent reads both. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text?: string;
+                        /** @description The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run. */
+                        files?: string[];
+                    };
+                    /** @description This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent declares no message, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them. */
                     agent_conversation_id?: string;
                     /** @description Connections to launch with, by integration, instead of those the run that asked was launched with: what a `missing_integration_connection` refusal asks to choose. An integration left out keeps its own. */
                     connection_overrides?: {
@@ -41340,7 +41537,7 @@ export interface operations {
                     "application/json": components["schemas"]["Run"] & components["schemas"]["LaunchWarnings"];
                 };
             };
-            /** @description `validation_failed`: both `answers` and `skipped`, neither, or an unknown field. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it. */
+            /** @description `validation_failed`: both `answers` and `skipped`, neither, a `message` alone included, or an unknown field, `input` included. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -41440,6 +41637,10 @@ export interface operations {
                      *       "spaceId": "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                      *       "scheduleId": null,
                      *       "status": "cancelled",
+                     *       "message": null,
+                     *       "message_withheld": false,
+                     *       "reported_history": null,
+                     *       "context_files": null,
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -41481,7 +41682,6 @@ export interface operations {
                      *       "previous_response_id": null,
                      *       "exchange_id": null,
                      *       "message_session_id": null,
-                     *       "message_field": null,
                      *       "of_assistant": false,
                      *       "tool_call_count": 12,
                      *       "user_name": "Pierre",
@@ -42298,6 +42498,9 @@ export interface operations {
                      *       "disabled_reason": null,
                      *       "cron_expression": "0 9 * * 1-5",
                      *       "timezone": "Europe/Paris",
+                     *       "message": {
+                     *         "text": "Sort the emails received since yesterday"
+                     *       },
                      *       "input": {
                      *         "folder": "inbox",
                      *         "maxEmails": 50
@@ -42387,6 +42590,11 @@ export interface operations {
                     cron_expression?: string;
                     timezone?: string;
                     enabled?: boolean;
+                    /** @description What each run says to the agent, apart from its parameters (`input`): a text alone, since a schedule sends no file. An agent takes one when the version the schedule runs (`version_override`, else the latest published) declares it: the `message` of its manifest. It is sent as written: no default, stored value or lock applies to it, and an input field named `message` is another thing. `null` or a blank text: nothing. */
+                    message?: {
+                        /** @description At most 256 KiB in UTF-8. */
+                        text: string;
+                    } | null;
                     input?: {
                         [key: string]: unknown;
                     };
@@ -42437,7 +42645,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), invalid input, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`). */
+            /**
+             * @description Validation error. Possible causes: missing/invalid cron expression (`code: invalid_cron_expression`), a timezone `cron-parser` cannot schedule against (`code: invalid_timezone`, `param: timezone`), a message or an input that cannot launch a run (below), `message`, `input` or `version_override` sent for an agent with file inputs, or an enabled schedule whose actor cannot run agents in this space (`code: schedule_actor_invalid`, `param: actor`).
+             *
+             *     The message and the input are refused as a launch refuses them:
+             *
+             *     - `agent_takes_no_message`: the agent declares no message; the refusal names its parameters;
+             *     - `message_required`: it needs a message to start;
+             *     - `message_too_large`: see `message.text`;
+             *     - `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;
+             *     - `validation_failed`: the input does not match its schema, or `message` holds `files`;
+             *     - `locked_input_field`: the input sets a locked field.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -42453,7 +42672,7 @@ export interface operations {
              *     On a write: it changes the caller's own assistant, or a skill that assistant always loads, from anywhere but their dashboard (`assistant_dashboard_only`).
              */
             403: components["responses"]["Forbidden"];
-            /** @description The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `input`, `version_override`, `connection_overrides` or `dependency_overrides` and the agent it would fire has no published version. `not_found` for an unknown `model_id_override`. */
+            /** @description The schedule id is unknown in this space (checked first). `no_published_version` when the patch carries `message`, `input`, `version_override`, `connection_overrides` or `dependency_overrides`, or turns the schedule back on, and the agent it would fire has no published version. `not_found` for an unknown `model_id_override` or a `version_override` that names no version. */
             404: components["responses"]["NoPublishedVersion"];
             /**
              * @description Something a fire needs is not settled; nothing was written.
@@ -42509,7 +42728,7 @@ export interface operations {
                 exchange_id?: components["parameters"]["RunExchangeId"];
                 /** @description `me`: only the runs that wait for the caller's answer (`awaiting` is `user` or `end_user` in their `question`): the caller launched them, they ended `input_required`, and no run answers them yet. A run launched by another run, by a chat conversation, or for somebody else is never among them, whatever the caller reads. Combined with every other filter. Omit (or send an empty value) for every run. Any other value is rejected with `400`. */
                 awaiting_answer?: components["parameters"]["RunAwaitingAnswer"];
-                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so `result` and `input` — the unbounded payloads — are not read from the database unless listed (`input` is also read for `file_counts`). An unknown field is rejected with `400`. */
+                /** @description Comma-separated allowlist of fields to return per run (`id` is always included); omit for the full row. A row carries only what is selected, so the unbounded payloads (`result`, `input`, `message`, `reported_history`) are not read from the database unless listed (`input` and `message` are also read for `file_counts`). An unknown field is rejected with `400`. */
                 fields?: components["parameters"]["RunFields"];
             };
             header?: {
@@ -43021,6 +43240,10 @@ export interface operations {
                      *             "description": "Sorts incoming Gmail threads into priority buckets.",
                      *             "icon": null,
                      *             "source_kind": null,
+                     *             "message": {
+                     *               "required": false,
+                     *               "attachments": true
+                     *             },
                      *             "home_space_id": "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
                      *             "home_writable": true,
                      *             "home_deletable": true,
@@ -43076,6 +43299,7 @@ export interface operations {
                      *             "description": "Google Mail OAuth integration.",
                      *             "icon": "logos:google-gmail",
                      *             "source_kind": "none",
+                     *             "message": null,
                      *             "home_space_id": null,
                      *             "home_writable": false,
                      *             "home_deletable": false,
@@ -44006,8 +44230,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "object": "upload",
-                     *       "id": "upl_abc123",
-                     *       "uri": "upload://upl_abc123",
+                     *       "id": "upl_3f9c2a7b5d14",
+                     *       "uri": "upload://upl_3f9c2a7b5d14",
                      *       "url": "https://app.example.com/api/uploads/_content?token=eyJrIjoi...",
                      *       "method": "PUT",
                      *       "headers": {
@@ -44020,7 +44244,7 @@ export interface operations {
                         /** @enum {string} */
                         object: "upload";
                         id: string;
-                        /** @description Reference to embed in the agent's file-typed input field on `runAgent` (e.g. `upload://upl_xxx`). */
+                        /** @description Reference to embed in the agent's file-typed input field on `runAgent`, or in its `message.files` (e.g. `upload://upl_xxx`). */
                         uri: string;
                         /**
                          * Format: uri

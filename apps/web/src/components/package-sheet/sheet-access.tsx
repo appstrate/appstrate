@@ -332,6 +332,9 @@ export function SheetAccess({ row }: { row: LibraryPackageItem }) {
                   {!loaded.home_writable && (
                     <p className="text-muted-foreground">{t("audience.needsVersionNoWrite")}</p>
                   )}
+                  {loaded.home_writable && loaded.message?.required && (
+                    <p>{t("version.messageRequired", { ns: "agents" })}</p>
+                  )}
                 </AlertDescription>
               </Alert>
             )}

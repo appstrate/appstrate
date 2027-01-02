@@ -15,7 +15,12 @@
 
 import type { Page, Request } from "@playwright/test";
 import { test, expect, createAuthedContext } from "../../fixtures/browser.fixture.ts";
-import { activatePackageInSpace, createAgent, createSpace } from "../../helpers/seed.ts";
+import {
+  activatePackageInSpace,
+  createAgent,
+  createAgentWithInputSchema,
+  createSpace,
+} from "../../helpers/seed.ts";
 import { addressesOf, atPath, packageRest } from "../../helpers/addresses.ts";
 import { seedModel } from "../../helpers/models.ts";
 
@@ -162,6 +167,62 @@ test("on the dashboard in « Tous les espaces », a card's « Lancer » asks whi
     await step.getByRole("button", { name: "Lancer", exact: true }).click();
     expect(spaceOf(await launched)).toBe(beta.id);
     expect(launches).toHaveLength(1);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a card's « Lancer » shows the parameters the space chosen gives, and sends none untouched", async ({
+  browser,
+  browserCtx,
+  apiClient,
+  orgOnlyClient,
+}) => {
+  const scope = `@${browserCtx.org.orgSlug}`;
+  const name = `card-form-${Date.now().toString(36)}`;
+  const alpha = await createSpace(orgOnlyClient, `Alpha ${Date.now()}`);
+  const beta = await createSpace(orgOnlyClient, `Beta ${Date.now()}`);
+  await createAgentWithInputSchema(apiClient.withSpace(alpha.id), scope, name, {
+    destinataire: { type: "string", title: "Destinataire" },
+  });
+  await activatePackageInSpace(orgOnlyClient, beta.id, `${scope}/${name}`);
+  for (const [space, destinataire] of [
+    [alpha, "compta@acme.test"],
+    [beta, "direction@acme.test"],
+  ] as const) {
+    const settings = { values: { destinataire }, locked_fields: [] };
+    const saved = await apiClient
+      .withSpace(space.id)
+      .put(`/agents/${scope}/${name}/input-settings`, settings);
+    expect(saved.status()).toBe(200);
+  }
+  await seedModel(apiClient);
+  const launchPath = `/api/agents/${scope}/${name}/run`;
+
+  const context = await createAuthedContext(browser, browserCtx.auth);
+  const page = await context.newPage();
+  try {
+    await page.goto(addressesOf(browserCtx.org).all());
+    const card = page
+      .getByRole("heading", { name: `Test Agent ${name}`, exact: true })
+      .locator("xpath=ancestor::*[.//button[@aria-label='Lancer']][1]");
+    await card.getByRole("button", { name: "Lancer", exact: true }).click();
+    const step = page.getByRole("dialog", { name: /dans quel espace/ });
+    await step.getByRole("radio", { name: beta.name }).click();
+    await step.getByRole("button", { name: "Lancer", exact: true }).click();
+
+    const form = page.getByRole("dialog", { name: `Lancer Test Agent ${name}`, exact: true });
+    await form.getByRole("button", { name: "Avancé" }).click();
+    await expect(form.getByRole("textbox", { name: /^Destinataire/ })).toHaveValue(
+      "direction@acme.test",
+    );
+    const launched = page.waitForRequest(
+      (request) => request.method() === "POST" && pathOf(request) === launchPath,
+    );
+    await form.getByRole("button", { name: "Lancer", exact: true }).click();
+    const launch = await launched;
+    expect(spaceOf(launch)).toBe(beta.id);
+    expect(launch.postDataJSON()).not.toHaveProperty("input");
   } finally {
     await context.close();
   }

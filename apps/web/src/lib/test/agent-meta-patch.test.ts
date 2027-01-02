@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { readAgentMessageField } from "@appstrate/core/validation";
-import { agentAppearancePatch, agentMessageFieldPatch } from "../agent-meta-patch.ts";
+import { readAgentMessage } from "@appstrate/core/agent-message";
+import { agentAppearancePatch, agentMessagePatch } from "../agent-meta-patch.ts";
 
 describe("agentAppearancePatch", () => {
   it("writes a picked icon and nothing else", () => {
@@ -57,39 +57,45 @@ describe("agentAppearancePatch", () => {
   });
 });
 
-describe("agentMessageFieldPatch", () => {
-  const KEY = "dev.appstrate/interaction";
-
-  it("writes the name core reads, and nothing else", () => {
-    const patch = agentMessageFieldPatch({}, "request");
-    expect(patch).toStrictEqual({ _meta: { [KEY]: { message_field: "request" } } });
-    const input = { schema: { type: "object", properties: { request: { type: "string" } } } };
-    expect(readAgentMessageField({ ...patch, input })).toBe("request");
+describe("agentMessagePatch", () => {
+  it("writes the declaration core reads, and nothing else", () => {
+    const message = { required: true, attachments: false };
+    const patch = agentMessagePatch({ name: "@acme/writer" }, message);
+    expect(patch).toEqual({
+      _meta: { "dev.appstrate/interaction": { message: { required: true } } },
+    });
+    expect(readAgentMessage(patch)).toEqual(message);
   });
 
-  it("keeps the other _meta entries and the other fields of its own", () => {
+  it("keeps the other _meta entries, the other keys of its own and what a declaration holds besides", () => {
     const manifest = {
-      _meta: { "dev.appstrate/ui": { color: "rose" }, [KEY]: { message_field: "topic", other: 1 } },
-    };
-    expect(agentMessageFieldPatch(manifest, "request")).toStrictEqual({
       _meta: {
         "dev.appstrate/ui": { color: "rose" },
-        [KEY]: { message_field: "request", other: 1 },
+        "dev.appstrate/interaction": { message: { required: true, later: 1 }, other: 1 },
+      },
+    };
+    const kept = { "dev.appstrate/ui": { color: "rose" } };
+    expect(agentMessagePatch(manifest, { required: false, attachments: true })).toEqual({
+      _meta: {
+        ...kept,
+        "dev.appstrate/interaction": { message: { later: 1, attachments: true }, other: 1 },
       },
     });
-    expect(agentMessageFieldPatch(manifest, null)).toStrictEqual({
-      _meta: { "dev.appstrate/ui": { color: "rose" }, [KEY]: { other: 1 } },
+    expect(agentMessagePatch(manifest, null)).toStrictEqual({
+      _meta: { ...kept, "dev.appstrate/interaction": { other: 1 } },
     });
   });
 
-  it("removes the name and prunes the _meta objects it leaves empty", () => {
-    const named = { _meta: { [KEY]: { message_field: "request" } } };
-    expect(agentMessageFieldPatch(named, null)).toStrictEqual({ _meta: undefined });
+  it("removes the declaration and prunes the _meta objects it leaves empty", () => {
+    const manifest = { _meta: { "dev.appstrate/interaction": { message: {} } } };
+    expect(agentMessagePatch(manifest, null)).toStrictEqual({ _meta: undefined });
   });
 
   it("does not change the manifest it reads", () => {
-    const named = { _meta: { [KEY]: { message_field: "request" } } };
-    agentMessageFieldPatch(named, null);
-    expect(named).toStrictEqual({ _meta: { [KEY]: { message_field: "request" } } });
+    const manifest = { _meta: { "dev.appstrate/interaction": { message: { required: true } } } };
+    const before = structuredClone(manifest);
+    agentMessagePatch(manifest, null);
+    agentMessagePatch(manifest, { required: false, attachments: true });
+    expect(manifest).toStrictEqual(before);
   });
 });

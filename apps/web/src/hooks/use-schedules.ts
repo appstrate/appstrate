@@ -191,6 +191,7 @@ export function useDeleteSchedule() {
 }
 
 interface ScheduleFormDeps {
+  message: AgentDetail["message"];
   /** Full input wrapper (schema + ui_hints + …) for `<SchemaForm>`; also carries the stored layers as a launch reads them (`launchInput`: `values` + `locked_fields`). */
   inputWrapper: AgentDetail["input"];
   persistedModelId: string | null;
@@ -199,9 +200,7 @@ interface ScheduleFormDeps {
   homeWritable: boolean;
   hasFileInputs: boolean;
   /** Agent's declared integration deps (connection-overrides picker). */
-  agentIntegrations: Array<{ id: string; tools?: string[] | "*"; scopes?: string[] }>;
-  /** Agent's skill deps (override picker). `homeWritable` is the dependency's OWN `home_writable`: the server gates `draft` per skill. */
-  skills: Array<{ id: string; version?: string; name?: string; homeWritable: boolean }>;
+  agentIntegrations: AgentDetail["dependencies"]["integrations"];
 }
 
 /**
@@ -228,20 +227,9 @@ export function useScheduleFormDeps(
   if (!packageId || !agentDetail) return { deps: null, error, denied };
   const model = agentModel?.in_force.value ?? { modelId: null, generation: null };
 
-  const integrationDeps = agentDetail.dependencies.integrations.map((d) => ({
-    id: d.id,
-    ...(d.tools ? { tools: d.tools } : {}),
-    ...(d.scopes ? { scopes: d.scopes } : {}),
-  }));
-  // `skills` is optional: a summary read (`agents:run` without `agents:read`) omits it.
-  const skillDeps = (agentDetail.dependencies.skills ?? []).map((s) => ({
-    id: s.id,
-    homeWritable: s.home_writable,
-    ...(s.version ? { version: s.version } : {}),
-    ...(s.name ? { name: s.name } : {}),
-  }));
   return {
     deps: {
+      message: agentDetail.message,
       // One object per detail (`launchInput`): a fresh literal would defeat the launch form's
       // memoized partition.
       inputWrapper: launchInput(agentDetail.input),
@@ -250,8 +238,7 @@ export function useScheduleFormDeps(
       persistedGenerationConfig: model.generation,
       homeWritable: agentDetail.home_writable,
       hasFileInputs: schemaHasFileFields(agentDetail.input.schema),
-      agentIntegrations: integrationDeps,
-      skills: skillDeps,
+      agentIntegrations: agentDetail.dependencies.integrations,
     },
     error,
     denied,

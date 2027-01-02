@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMemo } from "react";
-import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useRunTranscript,
@@ -26,18 +25,12 @@ import type { IntegrationCall } from "./use-integration-usage";
 import { useRunPageLink } from "./use-run-page-href";
 import { useSpaceReadScope } from "./use-org-scope";
 import { useCurrentOrgId } from "./use-scope";
+import { useWords } from "./use-words";
 
 /** The words a transcript is drawn with: the `chat` namespace its keys name, in the reader's language. */
 export function useTranscriptWords(runsAs?: TranscriptText["runsAs"]): TranscriptText {
-  const { t, i18n } = useTranslation("chat");
-  return useMemo(
-    () => ({
-      t: (key: string, params?: Record<string, string | number>) => t(key, params ?? {}),
-      locale: i18n.language,
-      runsAs,
-    }),
-    [t, i18n.language, runsAs],
-  );
+  const words = useWords("chat");
+  return useMemo(() => ({ ...words, runsAs }), [words, runsAs]);
 }
 
 /** A page of a run's transcript through the typed client; a run the reader cannot see is `null`. */

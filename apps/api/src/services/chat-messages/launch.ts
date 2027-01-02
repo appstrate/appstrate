@@ -30,7 +30,7 @@ import type { UsageRejection } from "@appstrate/core/module";
 import type { SubmittedChatMessage } from "@appstrate/core/chat-message";
 import type { ChatQuestionReply } from "@appstrate/core/question";
 import {
-  fitTranscriptEntry,
+  fitConversationEntry,
   platformPartOf,
   REPROMPT_PLATFORM_KEY,
   type AgentAnswerPart,
@@ -719,7 +719,7 @@ function withPlatformPart(entry: OpeningEntry, platform: PlatformPart): OpeningE
     entry.kind === "message"
       ? { ...entry, parts: [platform, ...entry.parts] }
       : { ...entry, data: { ...entry.data, [REPROMPT_PLATFORM_KEY]: platform } };
-  return fitTranscriptEntry(told).entry as OpeningEntry;
+  return fitConversationEntry(told).entry as OpeningEntry;
 }
 
 const typedTexts = (entries: readonly TranscriptEntryBody[]): string[] =>
@@ -729,7 +729,7 @@ const typedTexts = (entries: readonly TranscriptEntryBody[]): string[] =>
       : [],
   );
 
-const sentTexts = (message: SubmittedChatMessage | undefined): string[] =>
+export const sentTexts = (message: SubmittedChatMessage | undefined): string[] =>
   (message?.parts ?? []).flatMap((part) =>
     part.type === "text" && typeof part.text === "string" ? [part.text] : [],
   );

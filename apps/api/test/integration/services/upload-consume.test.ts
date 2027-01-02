@@ -49,19 +49,21 @@ function access(ctx: { orgId: string; defaultSpaceId: string; user: { id: string
 
 /**
  * Drain the upload stream the way the run-trigger sink does: sniff the MIME
- * from the head via `fileTypeStream`, count every byte. Reports the actual size
- * + sniffed MIME so consume can validate them against the declared upload row.
+ * from the head via `fileTypeStream`, count and hash every byte. Reports the
+ * three so consume can validate them against the declared upload row.
  */
 const drainSink: UploadStreamSink = async (stream) => {
   const detection = await fileTypeStream(stream);
   let bytes = 0;
+  const hasher = new Bun.CryptoHasher("sha256");
   const reader = detection.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     bytes += value.byteLength;
+    hasher.update(value);
   }
-  return { bytes, sniffedMime: detection.fileType?.mime };
+  return { bytes, sniffedMime: detection.fileType?.mime, sha256: hasher.digest("hex") };
 };
 
 async function seedUpload(

@@ -36,7 +36,11 @@ import {
   createUploadUrl,
 } from "@appstrate/db/storage";
 import { getErrorMessage } from "@appstrate/core/errors";
-import { StorageAlreadyExistsError, UPLOAD_MAX_BYTES } from "@appstrate/core/storage";
+import {
+  StorageAlreadyExistsError,
+  UPLOAD_LIFETIME_SECONDS,
+  UPLOAD_MAX_BYTES,
+} from "@appstrate/core/storage";
 import { UPLOAD_URI_PREFIX, UPLOAD_ID_RE } from "@appstrate/core/file-uri";
 import { MAX_FILENAME_LEN, sanitizeFilename } from "@appstrate/core/naming";
 import { getEnv } from "@appstrate/env";
@@ -58,19 +62,12 @@ import { SHA256_HEX_RE } from "../lib/digest.ts";
 import { enqueueStorageDeletion, type StorageDeletionJobInput } from "./storage-deletion.ts";
 import {
   normalizeMime,
-  isTextShapedMime,
   sniffedMimeMatchesDeclared,
   shouldEnforceSniffedMime,
 } from "./mime-policy.ts";
 
-// Re-exported so existing importers (input-parser, tests) keep a single import
-// site while the policy itself lives in `mime-policy.ts` (the one module shared
-// by uploads AND agent-output ingestion). Do not re-implement here.
-export { normalizeMime, isTextShapedMime, sniffedMimeMatchesDeclared };
-
 /** Bucket holding staged upload objects. Exported for storage reconciliation. */
 export const UPLOAD_BUCKET = "uploads";
-const DEFAULT_EXPIRY_SECONDS = 900; // 15 min
 
 /**
  * Post-consume reuse window in milliseconds. Within `consumedAt + this`, a
@@ -167,14 +164,13 @@ export interface UploadMeta {
 /**
  * Sink the upload bytes are streamed through. Receives the upload's content as
  * a stream and reports how many bytes it observed, the magic-byte sniffed MIME
- * (undefined for formats `file-type` cannot identify), and optionally the
- * SHA-256 of the streamed bytes (lowercase hex — supplied by sinks that hash;
- * consume compares it against the row's client-declared `sha256` when both are
- * present). The caller (consume) validates these against the declared upload row.
+ * (undefined for formats `file-type` cannot identify), and the SHA-256 of the
+ * streamed bytes (lowercase hex). The caller (consume) validates these against
+ * the declared upload row.
  */
 export type UploadStreamSink = (
   stream: ReadableStream<Uint8Array>,
-) => Promise<{ bytes: number; sniffedMime: string | undefined; sha256?: string }>;
+) => Promise<{ bytes: number; sniffedMime: string | undefined; sha256: string }>;
 
 // ---------------------------------------------------------------------------
 // Utilities
@@ -250,7 +246,7 @@ export async function createUpload(params: CreateUploadParams): Promise<CreateUp
     throw invalidRequest("mime is required", "mime");
   }
 
-  const expiresIn = Math.min(Math.max(params.expiresIn ?? DEFAULT_EXPIRY_SECONDS, 60), 3600);
+  const expiresIn = Math.min(Math.max(params.expiresIn ?? UPLOAD_LIFETIME_SECONDS, 60), 3600);
   const uploadId = prefixedId("upl");
   const safeName = sanitizeFilename(params.name);
   const storagePath = `${params.spaceId}/${uploadId}/${safeName}`;
@@ -419,14 +415,15 @@ function ownershipClaimFilter(actor: Actor): SQL {
  * so a declared total under the cap bounds the actual total too.
  */
 export async function peekUploads(
-  uploadIds: string[],
+  named: readonly { id: string; param?: string }[],
   ctx: UploadAccessContext,
 ): Promise<Map<string, UploadMeta>> {
-  if (uploadIds.length === 0) return new Map();
-  const rows = await db.select().from(uploads).where(inArray(uploads.id, uploadIds));
+  if (named.length === 0) return new Map();
+  const ids = named.map(({ id }) => id);
+  const rows = await db.select().from(uploads).where(inArray(uploads.id, ids));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const result = new Map<string, UploadMeta>();
-  for (const id of uploadIds) {
+  for (const { id, param } of named) {
     const row = byId.get(id);
     // Hide cross-tenant existence AND cross-actor ownership behind the same
     // not-found as a missing row — an upload is readable only by its creator, so
@@ -438,17 +435,17 @@ export async function peekUploads(
       row.spaceId !== ctx.spaceId ||
       !actorOwnsUpload(row, ctx.actor)
     ) {
-      throw notFound(`Upload '${id}' not found`);
+      throw notFound(`Upload '${id}' not found`).with({ param });
     }
     // Two validity regimes: an unconsumed upload lives until its PUT-window
     // expiry; a consumed one stays addressable for the post-consume reuse
     // window (its `expiresAt` has usually passed by re-trigger time).
     if (row.consumedAt) {
       if (!isWithinReuseWindow(row.consumedAt)) {
-        throw gone("upload_expired", `Upload '${id}' reuse window has elapsed`);
+        throw gone("upload_expired", `Upload '${id}' reuse window has elapsed`).with({ param });
       }
     } else if (row.expiresAt.getTime() < Date.now()) {
-      throw gone("upload_expired", `Upload '${id}' has expired`);
+      throw gone("upload_expired", `Upload '${id}' has expired`).with({ param });
     }
     result.set(id, { id, name: row.name, mime: row.mime, size: row.size, sha256: row.sha256 });
   }
@@ -554,17 +551,16 @@ export async function consumeUploadStream(
 
     // Stream the bytes through the caller's sink (which pipes them to their
     // destination). The sink reports the observed byte count, the MIME sniffed
-    // from the head, and (when it hashes) the SHA-256 of the streamed bytes —
-    // all only known once the stream drains.
+    // from the head, and the SHA-256 of the streamed bytes — all only known once
+    // the stream drains.
     const { bytes, sniffedMime, sha256: streamedSha } = await sink(source);
 
-    // Client-integrity check: when the row carries a client-declared sha256 AND
-    // the sink hashed the bytes, the streamed hash MUST match. Covers the
-    // S3-proxy path (S3/MinIO verify their own checksum on PUT, but a re-consume
-    // re-validates here) and the FS path. Throwing here triggers the same
-    // first-consume rollback as a size/MIME mismatch (bytes dropped, claim
-    // released) so a clean re-PUT is possible.
-    if (row.sha256 && streamedSha && row.sha256 !== streamedSha) {
+    // Client-integrity check: when the row carries a client-declared sha256, the
+    // streamed hash MUST match. Covers the S3-proxy path (S3/MinIO verify their
+    // own checksum on PUT, but a re-consume re-validates here) and the FS path.
+    // Throwing here triggers the same first-consume rollback as a size/MIME
+    // mismatch (bytes dropped, claim released) so a clean re-PUT is possible.
+    if (row.sha256 && row.sha256 !== streamedSha) {
       logger.warn("upload sha256 mismatch on consume", {
         uploadId,
         declared: row.sha256,

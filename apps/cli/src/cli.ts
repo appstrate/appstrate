@@ -1080,6 +1080,16 @@ program
   )
   .option("--creds-file <path>", "JSON credentials file for --integrations=local")
   .option("--api-key <key>", "Appstrate API key (apst_...) for --integrations=remote")
+  .option(
+    "--message <text>",
+    "What you say to the agent, sent as you write it. An agent may require a message, or take none.",
+  )
+  .option(
+    "--attach <path>",
+    "File sent with the message, or as the message (repeatable). --remote only.",
+    collect,
+    [],
+  )
   .option("--input <json>", "Input JSON object passed to the agent")
   .option("--input-file <path>", "Read input JSON from file")
   .option(
@@ -1098,7 +1108,7 @@ program
   )
   .option(
     "--run-id <id>",
-    "Explicit run id (default: generated). In remote mode this is forwarded as the trigger's Idempotency-Key — re-running with the same value replays the original response instead of creating a duplicate run.",
+    "Explicit run id (default: generated). In remote mode this is forwarded as the trigger's Idempotency-Key — re-running with the same value replays the original response instead of creating a duplicate run. With --attach it is refused instead: the files are uploaded again, so the request differs.",
   )
   .option("--output <path>", "Write the final RunResult JSON to this path.")
   .option("--json", "Emit canonical RunEvents as JSONL on stdout")
@@ -1142,6 +1152,8 @@ program
       integrations: typeof opts.integrations === "string" ? opts.integrations : undefined,
       credsFile: typeof opts.credsFile === "string" ? opts.credsFile : undefined,
       apiKey: typeof opts.apiKey === "string" ? opts.apiKey : undefined,
+      message: typeof opts.message === "string" ? opts.message : undefined,
+      attach: opts.attach as string[],
       input: typeof opts.input === "string" ? opts.input : undefined,
       inputFile: typeof opts.inputFile === "string" ? opts.inputFile : undefined,
       snapshot: typeof opts.snapshot === "string" ? opts.snapshot : undefined,

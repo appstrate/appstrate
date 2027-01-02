@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import { MODEL_ERROR_CATEGORIES } from "@appstrate/core/model-error";
 import { SESSION_ID_PATTERN } from "@appstrate/shared-types/chat/session-id";
 import {
@@ -39,11 +40,42 @@ import {
 const inlineDependencyAuthorization =
   "\n\nCaller-authored inline manifests require the read permission for each dependency type. Existing dependencies must be readable in an accessible source space (API keys remain pinned to their space), or belong to the readable system/catalog sources. Missing read permissions return `403`; inaccessible existing sources return `404`, before readiness checks or creation of a run. Nonexistent dependencies retain the normal validation errors.";
 
+const REQUIRED_FILE =
+  "A required file field needs one file at least, which a file of `message` does not stand for: without it, `validation_failed` on `input.<field>`. A run that continues another needs none, since the agent still has the files of the earlier ones.";
+
 const runConnectionOverrides = {
   type: "object",
   description: `Connections to use for THIS run, per integration: \`{ "@scope/integration": ["<connection_id>", ...] }\`. Each set holds 0 to ${MAX_CONNECTIONS_PER_INTEGRATION} connections and is always an array; \`[]\` runs without the integration. This is the launch layer of the cascade \`IntegrationAgentResolution\` describes.\n\nUnder an admin pin or an enforced organization default, the imposed connections are all bound whatever you send:\n\n- your set can only add to them;\n- naming only imposed connections, or \`[]\`, changes nothing;\n- adding one needs an admin pin that allows it (\`additional_connections_allowed\` in the readiness verdict); an enforced organization default never does. Otherwise: \`override_outranked\`.\n\nThe run binds the imposed connections, then yours; more than ${MAX_CONNECTIONS_PER_INTEGRATION} in all is \`connection_set_too_large\`. The set is stored with the run. An integration bound to several connections gives each of its tools a required \`connection\` argument listing their labels.\n\nAn id that is not a uuid, or a key naming no integration the agent declares, is \`400 validation_failed\` with an \`errors[]\` item on \`connection_overrides.<id>\` (\`undeclared_connection_override\` for the key).\n\n\`[]\` on a \`required\` integration is accepted where something is imposed, and is \`required_integration_unbound\` otherwise. A set that cannot bind answers \`409 missing_integration_connection\`; each \`errors[].code\` is \`override_connection_unavailable\` (not accessible to the actor), \`override_outranked\`, \`connection_set_too_large\` or \`required_integration_unbound\`.`,
   additionalProperties: connectionIdSetJsonSchema,
 } as const;
+
+/** What is said to the agent, of both doors that launch a run from a body. */
+const launchMessage = {
+  type: "object",
+  description:
+    "What is said to the agent for this run, apart from its parameters (`input`): a text, files, or both. An agent takes one when its manifest, at the version launched, declares it (its `message`). It is recorded as sent: no default, stored value or lock applies to it, and an input field named `message` is another thing. Blank text without a file is no message.",
+  properties: {
+    text: {
+      type: "string",
+      description: `At most ${AGENT_MESSAGE_MAX_BYTES / 1024} KiB in UTF-8.`,
+    },
+    files: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "The files that come with it, each by its address: `upload://upl_xxx`, a file uploaded with `createUpload`, or `appfile://file_xxx`, a stored file the caller may read. Never its content (`data:`). They never fill a file field of `input`, and count with its files in the limits of the run.",
+    },
+  },
+  additionalProperties: false,
+} as const;
+
+/** Why a launch refuses what is said to the agent. */
+const MESSAGE_REFUSALS =
+  "- `agent_takes_no_message`: the agent declares no message; the refusal names what it takes instead;\n" +
+  "- `agent_takes_no_attachment`: it takes a text only, and `message.files` holds some;\n" +
+  "- `message_required`: it needs a message to start;\n" +
+  "- `message_too_large`: see `message.text`;\n" +
+  "- `answer_required`, `answer_takes_no_parameters`: the run continued asked a question; see `previous_response_id`;\n";
 
 const inlineRunPermission =
   "\n\n**Permission:** `agents:write` and `agents:run` — composing a manifest is authoring, launching it is running. A caller holding `agents:run` without `agents:write` — the `operator` and `runner` presets, an API key scoped to `agents:run` — is refused.";
@@ -52,8 +84,11 @@ const inlineRunPermission =
 const ANSWERERS =
   "The one the run waits for, `question.awaiting` of the run: the person or the end-user it was launched for, whatever launched it for them (a schedule and an API key act for a person), and nobody else, whatever they may read. They answer themselves or in a message of their chat, never through another run that acts for them. A run launched by another run is answered by that run, and one launched from a chat in that chat, as long as that run or chat was not deleted. Otherwise: `403 run_answer_not_yours`.";
 
-const KEPT_FROM_ASKING =
-  "A run that ended on a question is continued under the model, the `generation`, the connections and the dependency versions it was launched with, wherever this launch states none.\n\n";
+/** What the run continued waits for decides what the launch is; `by`: what answers it from this door. */
+const continuedByAnswer = (by: string) =>
+  "**What that run waits for decides what this launch is**, whatever its caller means. After one that waits for nothing, it is a new request, judged as any other. After one that ended on a question (`input_required`), it is its answer, given by " +
+  `${by}. An answer goes on with the parameters of the request it answers: it sends none (\`400 answer_takes_no_parameters\`), and is asked for no message or parameter that a new request requires. ` +
+  "Its model, `generation`, connections and dependency versions are those of the run that asked, wherever this launch states none.\n\n";
 
 const ASKING_REFUSALS =
   "- `403 run_answer_not_yours`: it ended on a question (`input_required`) that waits for somebody else, whatever is sent;\n" +
@@ -62,7 +97,8 @@ const ASKING_REFUSALS =
 /** The 403 of an inline run; `held` names the codes of one asked by a run or a message. */
 const inlineRunForbidden = (held: string) =>
   "- `inline_run_not_allowed_in_space`: the caller's role in this space does not allow composing an inline run (`agents:write` and `agents:run` are both required); `active_in_spaces` names the caller's other spaces where it does.\n" +
-  `- ${held}\n\n` +
+  `- ${held}\n` +
+  "- `run_answer_not_yours`: see `previous_response_id`.\n\n" +
   "Any other 403 is an insufficient permission or a draft the caller cannot write.";
 
 /** Refusals of the run-sink HMAC guard (`middleware/verify-run-signature.ts`), one per route behind it. */
@@ -263,6 +299,10 @@ const runReadResponses = {
           spaceId: "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
           scheduleId: "sched_cm1abc456def789",
           status: "success",
+          message: null,
+          message_withheld: false,
+          reported_history: null,
+          context_files: null,
           input: { folder: "inbox", maxEmails: 50 },
           client_tools: null,
           result: { output: { processed: 42, labeled: 38 } },
@@ -306,7 +346,6 @@ const runReadResponses = {
           previous_response_id: null,
           exchange_id: null,
           message_session_id: null,
-          message_field: null,
           of_assistant: false,
           tool_call_count: 12,
           user_name: "Pierre",
@@ -359,13 +398,13 @@ const canonicalRunsPaths = {
       summary: "Execute an agent",
       description:
         "Start a run of an agent. The response does not wait for the run to end: it answers `201` with the created run, in the shape of `GET /api/runs/{id}`, plus the launch's `warnings`. At most 20 launches a minute per agent and caller, counted with `POST /api/responses`.\n\n" +
-        "**Body.** JSON, and closed: an unknown field, a wrong type or malformed JSON is a `400`. Send no body when the whole input comes from stored values.\n\n" +
+        "**Body.** JSON, and closed: an unknown field, a wrong type or malformed JSON is a `400`. `message` is what is said to the agent, `input` its parameters: the two are judged apart. Send no body when the agent needs no message and the whole input comes from stored values.\n\n" +
         "**Files.** A file field (`format: uri` + `contentMediaType` in the agent's input schema) takes:\n" +
         "- an `upload://upl_xxx` reference from `createUpload` (PUT the bytes to its signed URL first);\n" +
         "- an `appfile://file_xxx` reference to an existing file;\n" +
         "- a data URI `data:<mime>;name=<filename>;base64,<payload>` of at most 4 MiB decoded (`name` is optional), the single-call way for JSON-only clients such as MCP.\n\n" +
         "Inline bytes become a file in the run workspace; the stored input keeps only a `data:<mime>;name=<doc>;base64,` marker. A declared binary MIME type is checked against the bytes.\n\n" +
-        "**Replay or continue.** `rerun_from` replays a previous run, under its stored input unless `input` is sent. `previous_response_id`, beside `input`, continues a finished run of this agent: the new run is the next turn of its conversation.\n\n" +
+        "**Replay or continue.** `rerun_from` replays a previous run, under its recorded message and input unless they are sent. `previous_response_id`, beside `message` and `input`, continues a finished run of this agent: the new run is the next turn of its conversation, or the answer to the question that run ended on.\n\n" +
         "**Model.** The first that is set wins: `modelId` of the request, the agent's model setting, the organization default, the system default. It is resolved when the run is created, so a new organization default applies to the next run.\n\n" +
         "**Bad artifacts refuse the launch.** The bundle is assembled from stored artifacts first, and no run is created on `422 dependency_unresolved` (a pin with no published version), `422 bundle_invalid`, `422 bundle_signature_invalid` or `500 bundle_integrity_mismatch`.",
       parameters: [
@@ -396,6 +435,7 @@ const canonicalRunsPaths = {
             schema: {
               type: "object",
               properties: {
+                message: launchMessage,
                 input: {
                   type: "object",
                   description:
@@ -403,24 +443,27 @@ const canonicalRunsPaths = {
                     "- `upload://upl_xxx`: a file uploaded with `createUpload`.\n" +
                     "- `appfile://file_xxx`: a file the platform already holds and the caller may read.\n" +
                     "- `data:<mime>;name=<filename>;base64,<payload>`: the content itself, up to 4 MiB decoded.\n\n" +
+                    `${REQUIRED_FILE}\n\n` +
                     FILE_BY_ID_READ,
                 },
                 rerun_from: {
                   type: "string",
                   description:
-                    "Id of a run to replay, under its stored `input`, or under the `input` sent beside it, used whole in its place. Cannot be sent with `previous_response_id` (`400`).\n\n" +
+                    "Id of a run to replay, under its recorded message and `input`. A `message` sent beside it takes the place of the message alone, its files included, an `input` that of the whole input alone. A blank `message` is none, so the one of that run is sent again: to launch without one, leave `rerun_from` out. The history an application reported with that run (`reported_history`) comes again with either message. The input is resolved again: a field locked since takes its locked value. Cannot be sent with `previous_response_id` (`400`).\n\n" +
                     "`404` when the caller may not replay that run in this space: they replay their own runs with a right to read runs, any other with `runs:read-all` and `agents:read`; an end-user replays its own only. `409 rerun_agent_mismatch` when it is a run of another agent.\n\n" +
                     "Staged `upload://` inputs were stored as `appfile://` references on the original run, so a replay reuses the same files whatever the upload retention.\n\n" +
                     "Inline `data:` inputs cannot be replayed: only a marker was stored (`409 rerun_inline_input_unavailable`). Use `createUpload` for an input you will replay.\n\n" +
                     "A run an application launched with its own tools, or with its results of their calls, cannot be replayed: only that application can send them again (`409 run_has_client_tools`). The answer to a question is no such result.\n\n" +
-                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; `input` is then refused (`409 run_already_answered`), since it would be another answer.",
+                    "Replaying a run that continued another continues that same run, under the refusals of `previous_response_id`. If it answered a question, the same answer is given again; a `message` or an `input` is then refused (`409 run_already_answered`), since it would be another answer.",
                 },
                 previous_response_id: {
                   type: "string",
                   minLength: 1,
                   description:
                     "Id of a finished run of this agent to continue, whatever its status: the new run joins its exchange (`exchange_id`). Cannot be sent with `rerun_from` (`400`). A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
-                    KEPT_FROM_ASKING +
+                    continuedByAnswer(
+                      "`message` (a reply on its card is `answerRun`): without one, `400 answer_required`",
+                    ) +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as `rerun_from`);\n" +
                     ASKING_REFUSALS +
@@ -441,7 +484,7 @@ const canonicalRunsPaths = {
                     "- Any other conversation: `404`.\n\n" +
                     "Nothing is launched on a refusal, so the same request sent twice launches one run. Without the field no conversation is opened: one of the caller's that ends on the run continued or replayed moves to the new run, only when the agent still takes a message.\n\n" +
                     "Takes the dashboard's own session (`403 dashboard_session_required`), with `chat:write`, `chat:read` and `mcp:read` in the space, as any message of the chat, and `runs:read`.\n\n" +
-                    "`400 agent_takes_no_message` when the agent takes no message in this space at the version launched: no `message_field`, one the space locks, a required field it locks with no value, or a personal assistant; an agent that is not ready to run is refused for that first, and the input is judged after. `400 invalid_request` when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, one with no `message_field`, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.",
+                    "`400 agent_takes_no_message` when the agent declares no message at the version launched; an agent that is not ready to run is refused for that first, and the request is judged after. `400 invalid_request` for a personal assistant, whose conversations are the chat's own, and when the run of `previous_response_id` takes no messages from the caller: a run that is not their own, an inline, remote or child run, one the chat or an application with its own tools launched, or a run of a personal assistant.",
                 },
                 modelId: {
                   type: "string",
@@ -468,7 +511,8 @@ const canonicalRunsPaths = {
               additionalProperties: false,
             },
             example: {
-              input: { message: "Summarize my latest emails" },
+              message: { text: "Summarize my latest emails" },
+              input: { folder: "inbox" },
               dependency_overrides: { "@test/test-skill": "draft" },
             },
           },
@@ -502,7 +546,11 @@ const canonicalRunsPaths = {
                 spaceId: "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                 scheduleId: null,
                 status: "pending",
-                input: { message: "Summarize my latest emails" },
+                message: { text: "Summarize my latest emails", files: [] },
+                message_withheld: false,
+                reported_history: null,
+                context_files: null,
+                input: { folder: "inbox" },
                 client_tools: null,
                 result: null,
                 artifacts: null,
@@ -540,7 +588,6 @@ const canonicalRunsPaths = {
                 previous_response_id: null,
                 exchange_id: null,
                 message_session_id: null,
-                message_field: null,
                 of_assistant: false,
                 tool_call_count: 0,
                 user_name: null,
@@ -567,9 +614,10 @@ const canonicalRunsPaths = {
         "400": {
           description:
             "The launch is refused as written:\n" +
-            "- `validation_failed`: an unknown or mistyped body field, an input that does not match the schema, an override naming an integration or dependency the agent does not declare;\n" +
-            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, a malformed file reference, a dependency override that is neither `draft` nor a version spec, or an `agent_conversation_id` where the run continued takes no message from the caller;\n" +
-            "- `agent_takes_no_message`: see `agent_conversation_id`;\n" +
+            "- `validation_failed`: an unknown or mistyped body field, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match the schema, a dependency override that is neither `draft` nor a version spec, or an override naming an integration or dependency the agent does not declare;\n" +
+            "- `invalid_request`: `rerun_from` sent with `previous_response_id`, any other malformed file reference (`param` names its place), or an `agent_conversation_id` where the run continued takes no message from the caller;\n" +
+            MESSAGE_REFUSALS +
+            "- `agent_requires_parameters`: a message for an agent that also requires a parameter this space locks with no value; without a message, that parameter is a `validation_failed`;\n" +
             "- `locked_input_field`: the input sets a locked field;\n" +
             "- `empty_prompt`, `missing_skill`: the agent is not ready to run;\n" +
             "- `model_not_configured`, `model_credential_missing`;\n" +
@@ -629,9 +677,9 @@ const canonicalRunsPaths = {
         "413": {
           description:
             "`payload_too_large` — an inline `data:` input file exceeds the per-file inline cap " +
-            "(4 MiB decoded), or the run's input files together exceed " +
-            "`WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more " +
-            "than `RUN_MAX_FILES` input files (uploads + inline + `appfile://` refs). " +
+            "(4 MiB decoded), or the run's input files together, those of its message included, " +
+            "exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry " +
+            "more than `RUN_MAX_FILES` of them (uploads + inline + `appfile://` refs). " +
             "Both are refused before the run launches, so nothing is charged and no workspace is " +
             'provisioned; distinct codes so a client can tell "one file too big" from "too ' +
             'many files".',
@@ -817,25 +865,26 @@ const canonicalRunsPaths = {
                   type: "string",
                   description: "Contents of prompt.md — the agent's system prompt.",
                 },
+                message: launchMessage,
                 input: {
                   type: "object",
                   description:
                     "Run input validated against manifest.input.schema (AJV). File fields take " +
                     "`upload://upl_xxx` references (from `createUpload`), `appfile://file_xxx` " +
                     "references, or inline `data:<mime>;name=<filename>;base64,<payload>` URIs " +
-                    "(≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`.",
+                    "(≤4 MiB decoded) — same contract as `POST /agents/{scope}/{name}/run`. " +
+                    REQUIRED_FILE,
                 },
                 context_files: {
                   type: "array",
                   items: { type: "string" },
                   description:
                     "`appfile://file_xxx` URIs to mount read-only into the run's `files/` " +
-                    "directory — fan-in by reference, without declaring a file field in the " +
-                    "manifest. The platform declares a reserved `_context_files` input field " +
-                    "for them, so they go through the same ACL, byte/count caps and " +
-                    "`file_links` chaining as any other file input, and are announced to " +
-                    "the agent in its prompt. A manifest (or `input`) that already declares " +
-                    "`_context_files` is rejected with a `400` — the name is reserved.",
+                    "directory, without a file field in the manifest. They are read under the same " +
+                    "rights as the files of `message` and `input`, count with them towards the " +
+                    "limits on the number and size of a run's files, and are announced to the agent " +
+                    "in its prompt. A file named twice is given once. The run records them in its " +
+                    "own `context_files`.",
                 },
                 connection_overrides: runConnectionOverrides,
                 modelId: { type: ["string", "null"] },
@@ -851,7 +900,7 @@ const canonicalRunsPaths = {
                   minLength: 1,
                   description:
                     "Id of a finished inline run to continue, whatever its status: the new run joins its exchange (`exchange_id`). `manifest` and `prompt` are still required, and may differ from that run's. A run may be continued more than once, each continuation being its own branch; one that ended on a question, once.\n\n" +
-                    KEPT_FROM_ASKING +
+                    continuedByAnswer("`prompt`, or by `message` when the manifest declares one") +
                     "Refused in this order, before a run is created or a file consumed:\n" +
                     "- `404`: the caller may not continue this run here (same rule as on `runAgent`);\n" +
                     ASKING_REFUSALS +
@@ -863,12 +912,11 @@ const canonicalRunsPaths = {
               },
               additionalProperties: false,
             },
-            // `input` is caller-defined JSON — nothing parses it, so this
-            // example is pure documentation: keep it clear of the platform's id
-            // vocabulary.
+            // `input` is caller-defined JSON — nothing parses it: keep it clear
+            // of the platform's id vocabulary.
             //
-            // Editing it obliges you to run `bun run openapi:baseline` AND
-            // `bun run generate:api`: `detect:breaking` fails while the
+            // Editing this example obliges you to run `bun run openapi:baseline`
+            // AND `bun run generate:api`: `detect:breaking` fails while the
             // committed baseline differs from the spec, and `verify:api-types`
             // while the copy embedded in `apps/web/src/api/schema.d.ts` does.
             example: {
@@ -880,8 +928,10 @@ const canonicalRunsPaths = {
                 type: "agent",
                 schema_version: "0.3",
                 dependencies: {},
+                _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
               },
               prompt: "Summarize the attached file in three bullet points.",
+              message: { text: "Keep the dates.", files: ["upload://upl_3f9c2a7b5d14"] },
               input: { audience: "engineering" },
             },
           },
@@ -917,6 +967,20 @@ const canonicalRunsPaths = {
                 spaceId: "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                 scheduleId: null,
                 status: "pending",
+                message: {
+                  text: "Keep the dates.",
+                  files: [
+                    {
+                      uri: "appfile://file_8b1e6d4c2f70",
+                      name: "roadmap.pdf",
+                      mime_type: "application/pdf",
+                      size: 48213,
+                    },
+                  ],
+                },
+                message_withheld: false,
+                reported_history: null,
+                context_files: null,
                 input: { audience: "engineering" },
                 client_tools: null,
                 result: null,
@@ -955,7 +1019,6 @@ const canonicalRunsPaths = {
                 previous_response_id: null,
                 exchange_id: null,
                 message_session_id: null,
-                message_field: null,
                 of_assistant: false,
                 tool_call_count: 0,
                 user_name: null,
@@ -968,7 +1031,7 @@ const canonicalRunsPaths = {
                 connections_used: null,
                 integrations_unbound: null,
                 package_ephemeral: true,
-                file_counts: { input: 0, output: 0 },
+                file_counts: { input: 1, output: 0 },
                 origin_run: null,
                 previous_run: null,
                 answered: false,
@@ -982,6 +1045,7 @@ const canonicalRunsPaths = {
                   type: "agent",
                   schema_version: "0.3",
                   dependencies: {},
+                  _meta: { "dev.appstrate/interaction": { message: { attachments: true } } },
                 },
                 inline_prompt: "Summarize the attached file in three bullet points.",
                 warnings: [],
@@ -991,7 +1055,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (a bad `context_files` entry, or the reserved `_context_files` name); or the readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
+            "`invalid_inline_manifest` (the manifest or `prompt` is malformed, too large or declares too many skills); `validation_failed` (an unknown body field, `rerun_from` or `dependency_overrides` included, an entry of `message.files` that is neither an `upload://` nor an `appfile://` address, an input that does not match `manifest.input.schema`, a tool or scope the integration does not offer); `invalid_request` (any other malformed file reference, `param` naming its place: `message.files`, `input.<field>` or `context_files`); or the message, readiness and model refusals of `POST /api/agents/{scope}/{name}/run`.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1028,9 +1092,9 @@ const canonicalRunsPaths = {
         "413": {
           description:
             "`payload_too_large` — an inline `data:` input file exceeds the per-file inline cap " +
-            "(4 MiB decoded), or the run's input files together exceed " +
-            "`WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry more " +
-            "than `RUN_MAX_FILES` input files (uploads + inline + `appfile://` refs). " +
+            "(4 MiB decoded), or the run's input files together, those of its message included, " +
+            "exceed `WORKSPACE_MAX_FILES_BYTES`. Or `file_count_exceeded` — the run would carry " +
+            "more than `RUN_MAX_FILES` of them (uploads + inline + `appfile://` refs). " +
             "Both are refused before the run launches, so nothing is charged and no workspace is " +
             'provisioned; distinct codes so a client can tell "one file too big" from "too ' +
             'many files".',
@@ -1072,7 +1136,7 @@ const canonicalRunsPaths = {
       tags: ["Runs"],
       summary: "Validate an inline manifest without firing a run",
       description:
-        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
+        "Runs the checks of `POST /api/runs/inline` (manifest, input against its schema, message, integration readiness, the run to continue) without creating a package or a run, and without consuming credits. Asked by a run or a conversation's message, the manifest is completed with its launcher's tools, `api_call` limits and connections, and an integration the launcher does not have is refused; the launch alone judges the rest of what the manifest asks for against its launcher.\n\nReturns `200 { valid: true, warnings }`, where `warnings` lists the integrations the run would start without, or `400` with the collected validation errors.\n\n**Rate limit:** the same per-identity cap as `POST /api/runs/inline` (`INLINE_RUN_LIMITS.rate_per_min`), counted in a bucket of its own: validation calls do not consume the run quota, but tight loops can trigger `429`." +
         inlineDependencyAuthorization +
         inlineRunPermission,
       parameters: [
@@ -1097,13 +1161,18 @@ const canonicalRunsPaths = {
                     "`POST /api/runs/inline`.",
                 },
                 prompt: { type: "string" },
+                message: {
+                  ...launchMessage,
+                  description:
+                    "Same field as `POST /api/runs/inline`, judged as the launch judges it. Its files are not read.",
+                },
                 input: { type: "object" },
                 context_files: {
                   type: "array",
                   items: { type: "string" },
                   description:
-                    "Same field as `POST /api/runs/inline` — validated here for shape and for the " +
-                    "reserved `_context_files` name collision, never mounted.",
+                    "Same field as `POST /api/runs/inline`. Only the form of its addresses is judged: " +
+                    "the files are not read.",
                 },
                 connection_overrides: {
                   type: "object",
@@ -1164,7 +1233,8 @@ const canonicalRunsPaths = {
           },
         },
         "400": {
-          description: "Invalid manifest, schema mismatch, or missing connection readiness",
+          description:
+            "`validation_failed`, whose `errors[]` lists together what a launch would refuse, each under its code there: the manifest, `prompt`, the input, the message, `connection_overrides`, missing skills, and connections (a `409` of the launch). A body with an unknown or mistyped field is refused first, for that alone. Once all of it passes, `invalid_request` for an entry of `context_files` that is not an `appfile://` address.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1182,7 +1252,7 @@ const canonicalRunsPaths = {
         "404": { $ref: "#/components/responses/NotFound" },
         "409": {
           description:
-            "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
+            "As `POST /api/runs/inline` would answer: the run to continue cannot be (`previous_run_agent_mismatch`, `previous_run_not_finished`, `previous_run_context_unavailable`, `run_already_answered`), or the run or message asking is not one this platform executes at that moment (`run_tree_parent_not_hosted`).",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1622,11 +1692,11 @@ const canonicalRunsPaths = {
       summary: "Answer the question a run ended on",
       description:
         "Launches the run that answers a run which ended `input_required`: the next turn of its conversation, told the answers, or that there is none (`skipped`). Answers `201` with the created run, plus the launch's `warnings`, as `POST /api/agents/{scope}/{name}/run` does. The run that asked keeps its status; its `answered_by_run_id` names this one.\n\n" +
-        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. No input is taken, and none is required.\n\n" +
+        "**What runs.** What the run that asked ran, as it ran it: the same agent at the same version (or the same inline manifest and prompt), under its model, `generation`, dependency overrides and connections, picked or not. A model that is gone falls back as if it had not been chosen. A connection that is gone, or that an administrator no longer allows, is never replaced: the launch is refused (`override_connection_unavailable`, `override_outranked`) until `connection_overrides` names another. It goes on with the parameters of the request the question was asked in: none is taken here, and nothing that the agent requires of a new request is asked for.\n\n" +
         "**Who.** " +
         ANSWERERS +
         " The caller also needs what launching that agent asks: `agents:run`, and `agents:write` for an inline run or the draft of an agent.\n\n" +
-        "**Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer in an ordinary message instead, launch the agent with `previous_response_id`.\n\n" +
+        "**Once.** A run is answered by one run. A launch that is refused leaves the question open. To give the same answer again, replay the run that answered (`rerun_from`). To answer by a message alone, launch the agent with `previous_response_id`.\n\n" +
         "Counted in the launch rate limit of the agent, or of inline runs.",
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
@@ -1643,7 +1713,7 @@ const canonicalRunsPaths = {
           "application/json": {
             schema: {
               type: "object",
-              description: "Either `answers` or `skipped`.",
+              description: "Either `answers` or `skipped`, and what is said beside it.",
               properties: {
                 answers: {
                   type: "array",
@@ -1656,11 +1726,16 @@ const canonicalRunsPaths = {
                   const: true,
                   description: "The run goes on without an answer.",
                 },
+                message: {
+                  ...launchMessage,
+                  description:
+                    "What the person says beside the reply, never in its place: a text, files, or both, for an agent that declares a message. Same field and refusals as on `POST /api/agents/{scope}/{name}/run`. It is recorded on the run that answers, whose agent reads both.",
+                },
                 agent_conversation_id: {
                   type: "string",
                   pattern: SESSION_ID_PATTERN.source,
                   description:
-                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent takes no message any more, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them.",
+                    "This run is a message of that agent conversation, under the rules and refusals of `agent_conversation_id` on `POST /api/agents/{scope}/{name}/run`: `400 agent_takes_no_message` when the agent declares no message, `400 invalid_request` when the run that asked takes none from the caller, an inline run among them.",
                 },
                 connection_overrides: {
                   ...runConnectionOverrides,
@@ -1670,7 +1745,10 @@ const canonicalRunsPaths = {
               },
               additionalProperties: false,
             },
-            example: { answers: [{ choices: ["Monthly"] }, { text: "Send it to finance too" }] },
+            example: {
+              answers: [{ choices: ["Monthly"] }, { text: "Send it to finance too" }],
+              message: { text: "Add last year's figures" },
+            },
           },
         },
       },
@@ -1696,7 +1774,7 @@ const canonicalRunsPaths = {
         },
         "400": {
           description:
-            "`validation_failed`: both `answers` and `skipped`, neither, or an unknown field. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it.",
+            "`validation_failed`: both `answers` and `skipped`, neither, a `message` alone included, or an unknown field, `input` included. `invalid_request` on `answer`: the answers do not fit the questions (their number, a choice that is not offered, several where one is taken). Otherwise a refusal of the launch, as `POST /api/agents/{scope}/{name}/run` answers it.",
           content: {
             "application/problem+json": {
               schema: { $ref: "#/components/schemas/ProblemDetail" },
@@ -1783,6 +1861,10 @@ const canonicalRunsPaths = {
                 spaceId: "spc_1d4e7a90-3c21-4b6f-8e05-6a9c2f7b1d38",
                 scheduleId: null,
                 status: "cancelled",
+                message: null,
+                message_withheld: false,
+                reported_history: null,
+                context_files: null,
                 input: { folder: "inbox", maxEmails: 50 },
                 client_tools: null,
                 result: null,
@@ -1821,7 +1903,6 @@ const canonicalRunsPaths = {
                 previous_response_id: null,
                 exchange_id: null,
                 message_session_id: null,
-                message_field: null,
                 of_assistant: false,
                 tool_call_count: 12,
                 user_name: "Pierre",
@@ -1961,10 +2042,16 @@ const canonicalRunsPaths = {
                   ],
                 },
                 spaceId: { type: "string", minLength: 1 },
+                message: {
+                  ...launchMessage,
+                  description:
+                    "What is said to the agent for this run, recorded with it: a text alone. `files` are refused (`400 validation_failed`), because the run executes on the caller's host, whose workspace the platform never provisions. Otherwise judged and refused as on `POST /api/agents/{scope}/{name}/run`: `agent_takes_no_message`, `message_required`, `message_too_large`, `agent_requires_parameters`.",
+                  properties: { text: launchMessage.properties.text },
+                },
                 input: {
                   type: "object",
                   description:
-                    "Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions.",
+                    "Run input, validated against the agent's input schema. File fields (`format: uri` + `contentMediaType`) accept ONLY inline `data:<mime>;name=<file>;base64,<payload>` URIs on remote runs — `upload://` and `appfile://` references are rejected (400), because the run executes on the caller's host, whose workspace the platform never provisions. A required one holds one file at least.",
                 },
                 dependency_overrides: {
                   type: "object",

@@ -10,9 +10,17 @@ export function isResponsesPath(path: string): boolean {
   return path === RESPONSES_PATH || path.startsWith(`${RESPONSES_PATH}/`);
 }
 
+/** Of a launch, what `input` holds here: the message, its files, the parameters. */
+const HELD_BY_INPUT = /^(message|input)(\.|$)/;
+
+/** An integration the agent lacks: no parameter of the request is at fault. */
+const LACKED_BY_AGENT = /^integrations\./;
+
 /** The refusal as an OpenAI client reads it; its code stays the platform's. */
 export function toResponseError(err: ApiError): ResponseError {
   const fields = err.fieldErrors ?? [];
+  const field = err.param ?? fields[0]?.field ?? null;
+  const param = field && LACKED_BY_AGENT.test(field) ? null : field;
   const details = fields.map(({ field, message }) => (field ? `${field}: ${message}` : message));
   return {
     error: {
@@ -23,7 +31,7 @@ export function toResponseError(err: ApiError): ResponseError {
           : err.status >= 500
             ? "server_error"
             : "invalid_request_error",
-      param: err.param ?? fields[0]?.field ?? null,
+      param: param && HELD_BY_INPUT.test(param) ? "input" : param,
       code: err.code,
     },
   };

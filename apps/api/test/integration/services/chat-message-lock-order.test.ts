@@ -124,7 +124,7 @@ describeRequiresPostgres("a message's writers and others at once", () => {
         id: "run_launched",
         packageId: agent,
         actor: { type: "user", id: ctx.user.id },
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
         consumedFileIds: ["file_input"],

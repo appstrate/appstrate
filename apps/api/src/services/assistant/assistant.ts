@@ -13,7 +13,7 @@ import {
 } from "@appstrate/core/integration";
 import { isReservedScope } from "@appstrate/core/naming";
 import { ASK_USER_TOOL_NAME } from "@appstrate/core/question";
-import { AFPS_SCHEMA_VERSION } from "@appstrate/core/validation";
+import { AFPS_SCHEMA_VERSION, AGENT_INTERACTION_META_KEY } from "@appstrate/core/validation";
 import type { DbOrTx, Tx } from "../../lib/db-helpers.ts";
 import type { SpaceScope } from "../../lib/scope.ts";
 import { MEMORY_TOOL_NAMES } from "../agent-memory.ts";
@@ -21,7 +21,6 @@ import { recordAudit } from "../audit.ts";
 import { CONFIG_BY_TYPE } from "../package-items/config.ts";
 import { createOrgItem } from "../package-items/crud.ts";
 import { activatePackageWithin } from "../space-packages.ts";
-import { REQUEST_FIELD } from "./request-field.ts";
 
 export interface Assistant {
   packageId: string;
@@ -29,8 +28,6 @@ export interface Assistant {
   scope: SpaceScope;
   userId: string;
 }
-
-const REQUEST_MAX_CHARS = 100_000;
 
 const ASSISTANT_TOOLS = [
   "log",
@@ -55,41 +52,12 @@ const WORDING = {
   fr: {
     name: "Mon assistant",
     instructions: "Tu m'aides dans mon travail de tous les jours.",
-    message: "Demande",
-    history: "Échanges précédents",
   },
   en: {
     name: "My assistant",
     instructions: "You help me with my day-to-day work.",
-    message: "Request",
-    history: "Earlier messages",
   },
 } as const;
-
-/**
- * What it takes outside the chat: the two fields the Responses API fills, so that a client of that
- * format talks to it unmodified. A schedule and a launch give their request in the first.
- */
-const assistantInput = (wording: { message: string; history: string }) => ({
-  schema: {
-    type: "object",
-    properties: {
-      [REQUEST_FIELD]: { type: "string", title: wording.message, maxLength: REQUEST_MAX_CHARS },
-      history: {
-        type: "array",
-        title: wording.history,
-        items: {
-          type: "object",
-          properties: {
-            role: { type: "string", enum: ["user", "assistant"] },
-            text: { type: "string" },
-          },
-        },
-      },
-    },
-  },
-  property_order: [REQUEST_FIELD, "history"],
-});
 
 /** The assistant of `userId` in this organization; `null` while they have none. */
 export async function findAssistant(
@@ -191,8 +159,8 @@ async function createAssistant(tx: Tx, scope: SpaceScope, userId: string): Promi
       type: "agent",
       schema_version: AFPS_SCHEMA_VERSION,
       display_name: wording.name,
-      input: assistantInput(wording),
       ...NEW_ASSISTANT_INTEGRATIONS,
+      _meta: { [AGENT_INTERACTION_META_KEY]: { message: { required: true, attachments: true } } },
     },
     undefined,
     tx,

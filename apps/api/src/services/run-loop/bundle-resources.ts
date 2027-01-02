@@ -89,15 +89,24 @@ export function readFileText(
   );
 }
 
+/** What the prompt says of an input file wherever the run reads it: what it is, how it was given. */
+export function describeRunInputFile({ name, size, givenBack, origin }: FileReference) {
+  return {
+    name,
+    size,
+    ...(givenBack ? { givenBack } : {}),
+    // An inline run's context came neither with a message nor in a field.
+    ...(origin && origin.kind !== "context" ? { origin } : {}),
+  };
+}
+
 /** A run's input files as the prompt lists them: by URI, or as unreadable here. */
 export function listRunInputFiles(files: readonly FileReference[]): PromptViewUpload[] {
   return files.map((file) => ({
-    name: file.name,
+    ...describeRunInputFile(file),
     path: runInputUri(file),
-    size: file.size,
     type: normalizeMime(file.type),
     ...(isReadable(file) ? {} : { unreadable: true as const }),
-    ...(file.givenBack ? { givenBack: file.givenBack } : {}),
   }));
 }
 

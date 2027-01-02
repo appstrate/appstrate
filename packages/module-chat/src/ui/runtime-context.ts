@@ -8,7 +8,7 @@
  * This is the ONLY direction the dependency runs: the module never imports the
  * web shell (nor the shell's API client, router, or i18n), and the shell never
  * imports module internals. A service the shell already owns (authenticated
- * authenticated image preview, staged upload) is injected rather than
+ * image preview, the drafts and their uploads) is injected rather than
  * reimplemented here — one implementation, one set of error semantics.
  *
  * FOUR contexts, no more:
@@ -26,10 +26,6 @@
  *    call site (all props required) can never reach anyway.
  *  - `ReplyTrace` — the one service whose value moves with the host's panel (the reply its Trace
  *    is open on): in the bag, opening it would re-render every line of the thread.
- *
- * `uploadFile` is NOT in the bag: its only consumer is the composer's attachment
- * adapter, which the conversation builds from the prop `ChatPage` passes down — a
- * context hop for a value that never leaves the file would be pure ceremony.
  */
 
 import {
@@ -40,12 +36,13 @@ import {
   type ReactNode,
 } from "react";
 import type { PickerConfig, PickerCredential } from "@appstrate/ui/components/model-picker-groups";
+import type { Drafts } from "@appstrate/ui/composer/drafts";
+import type { Uploads } from "@appstrate/ui/files/uploads";
 import type { PackageType } from "@appstrate/core/validation";
 import type { OrgSettingsSection } from "@appstrate/core/dashboard-addresses";
 import type { RunUpdate } from "./run-events.ts";
 import type { ModelSizing } from "./model-fit.ts";
 import type { FileDelivery } from "@appstrate/runner-pi/file-input";
-import type { NewMessage } from "./composer-draft.ts";
 import type { AgentConversationRow } from "./sessions.ts";
 
 /**
@@ -102,12 +99,6 @@ export type RenderSpaces = (
   /** `tilesOnly`: the tiles alone, no name (three at most, then « +N »), for a line with no room for it. */
   options?: { tilesOnly?: boolean },
 ) => ReactNode;
-
-/**
- * The host's line naming whom a new conversation is for, drawn at the head of the box its first
- * message is written in. `take` reads what the box holds, for the one of another recipient.
- */
-export type RecipientSlot = (box: { take: () => NewMessage; disabled?: boolean }) => ReactNode;
 
 /** One view of the host's context panel (its tab), as a conversation's « … » names it. */
 export interface ConversationContextView {
@@ -262,14 +253,6 @@ export function useReplyTrace(): ReplyTrace | null {
 export type UseFileImageSrc = (id: string, spaceId?: string) => string | null | undefined;
 
 /**
- * The host's staged upload (`POST /api/uploads` descriptor + PUT to the sink) into `spaceId`,
- * returning the `upload://upl_x` URI the server materializes into a durable file there. The
- * module adds only its staged-image preview cache on top (`upload.ts`). Travels as a `ChatPage`
- * prop, not through context (see the file header).
- */
-export type UploadFile = (file: File, spaceId: string, signal?: AbortSignal) => Promise<string>;
-
-/**
  * The host's i18next `t`, scoped to the chat namespace. The seam exists so the
  * module never imports the shell's i18n framework: the shell resolves the key
  * and the chat renders whatever comes back, in the same language as the answers
@@ -285,6 +268,10 @@ export type ChatTranslate = (key: string, params?: Record<string, string | numbe
  * one provider, one guard — see the file header for why this is not split.
  */
 export interface ChatHost {
+  /** The messages the page is writing, whichever box shows them. */
+  drafts: Drafts;
+  /** The files it uploaded for them. */
+  uploads: Uploads;
   openFile: OpenFile;
   openThreadItem: OpenThreadItem;
   useFileImageSrc: UseFileImageSrc;
@@ -322,8 +309,6 @@ export interface ChatHost {
    * they load.
    */
   modelCredentials: readonly PickerCredential[];
-  /** A byte count in the language the host renders (`2,0 Ko` in French). */
-  formatBytes: (bytes: number) => string;
   /** The host's UI language (BCP 47), for the numbers the module formats itself (`Intl`). */
   lang: string;
   /**

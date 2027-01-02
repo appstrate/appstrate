@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
 import { cn } from "@appstrate/ui/cn";
-import { COMPOSER_FRAME_CLASS, THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
+import {
+  ComposerButtonSkeleton,
+  ComposerSkeleton as BoxSkeleton,
+} from "@appstrate/ui/composer/composer-skeleton";
+import { THREAD_WIDTH_CLASS } from "@appstrate/ui/transcript/turn";
 import { ExchangeSkeleton } from "@appstrate/ui/transcript/turn-skeleton";
 import { PlusIcon, SearchIcon } from "lucide-react";
 import {
@@ -13,22 +17,13 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@appstrate/ui/components/sidebar";
-import { COMPOSER_BUTTON_CLASS } from "./touch-targets.ts";
 import {
-  COMPOSER_FIELD_CLASS,
-  COMPOSER_HEAD_CLASS,
-  COMPOSER_ROW_CLASS,
-  COMPOSER_SEND_CLASS,
-  COMPOSER_TOOLS_CLASS,
   DISCLAIMER_CLASS,
   NEW_CONVERSATION_CLASS,
   NEW_CONVERSATION_ICON_CLASS,
   SEARCH_TOGGLE_CLASS,
   THREAD_SIDE_PADDING_CLASS,
 } from "./phone-text.ts";
-
-/** The box of the composer's `size="icon-sm"` buttons: 44 px on touch, 32 px under a mouse. */
-const COMPOSER_BUTTON_BOX_CLASS = cn("desktop-pointer:size-8 size-11", COMPOSER_BUTTON_CLASS);
 
 /**
  * A saved conversation while its history loads: the turns it will show, in
@@ -74,49 +69,26 @@ export function ConversationSkeleton({
   );
 }
 
-/**
- * The writer's `Composer` (`thread.tsx`), inert: from `md` up the `min-h-9` input line over the
- * tool row — `ComposerTools` on the left (attach, the panel's settings button), send on the right;
- * on a phone one line, the "+", the field, send. Shared by every chat wait, the conversation's and
- * the welcome screen's.
- */
+/** The box while a conversation loads: on a phone the "+" alone holds the settings and the limit. */
 export function ComposerSkeleton({
-  head,
-  placeholder,
   limited = false,
-}: {
-  /** Over the input line: whom a new conversation is for (`RecipientSlot`). */
-  head?: ReactNode;
-  placeholder: ReactNode;
+  ...box
+}: Omit<ComponentProps<typeof BoxSkeleton>, "tools"> & {
   /** The limit chip is drawn: a new conversation started in a selected space is limited to it. */
   limited?: boolean;
 }) {
   return (
-    <div className={cn(COMPOSER_FRAME_CLASS, "gap-1")}>
-      <div className={COMPOSER_HEAD_CLASS}>{head}</div>
-      <div className={COMPOSER_ROW_CLASS}>
-        <div className={COMPOSER_TOOLS_CLASS}>
-          <div className="flex items-center gap-1.5">
-            <Skeleton className={COMPOSER_BUTTON_BOX_CLASS} />
-            <Skeleton className={cn(COMPOSER_BUTTON_BOX_CLASS, "max-md:hidden")} />
-            {limited && (
-              <Skeleton className="desktop-pointer:h-7 h-10 w-44 rounded-full max-md:hidden" />
-            )}
-          </div>
-        </div>
-        <div
-          className={cn(
-            "text-muted-foreground desktop-pointer:min-h-9 flex min-w-0 items-center overflow-hidden py-1 text-base",
-            COMPOSER_FIELD_CLASS,
+    <BoxSkeleton
+      {...box}
+      tools={
+        <div className="flex items-center gap-1.5 max-md:hidden">
+          <ComposerButtonSkeleton />
+          {limited && (
+            <Skeleton className="desktop-pointer:h-7 h-10 w-44 rounded-full @max-md/composer:hidden" />
           )}
-        >
-          {placeholder}
         </div>
-        <div className={COMPOSER_SEND_CLASS}>
-          <Skeleton className={COMPOSER_BUTTON_BOX_CLASS} />
-        </div>
-      </div>
-    </div>
+      }
+    />
   );
 }
 

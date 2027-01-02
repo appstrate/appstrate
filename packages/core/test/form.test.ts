@@ -4,8 +4,6 @@ import { describe, it, expect } from "bun:test";
 import {
   asJSONSchemaObject,
   fileFieldLimits,
-  fileMatchesAccept,
-  fileRefusal,
   getOrderedKeys,
   isFileField,
   isMultipleFileField,
@@ -225,6 +223,7 @@ describe("mapAfpsToRjsf", () => {
           photos: {
             type: "array",
             items: { type: "string", format: "uri", contentMediaType: "image/*" },
+            minItems: 2,
             maxItems: 3,
           },
         },
@@ -243,7 +242,7 @@ describe("mapAfpsToRjsf", () => {
     });
     expect(uiSchema.photos).toMatchObject({
       "ui:widget": "file",
-      "ui:options": { multiple: true, accept: "image/*", maxFiles: 3 },
+      "ui:options": { multiple: true, accept: "image/*", minFiles: 2, maxFiles: 3 },
     });
   });
 
@@ -279,36 +278,6 @@ describe("mapAfpsToRjsf", () => {
     expect(uiSchema["ui:order"]).toEqual(["c", "a", "b", "*"]);
   });
 
-  it("writes the message field on several lines, and no other string", () => {
-    const { uiSchema } = mapAfpsToRjsf({
-      schema: {
-        type: "object",
-        properties: { request: { type: "string" }, subject: { type: "string" } },
-      },
-      ui_hints: { request: { placeholder: "Ask…" } },
-      message_field: "request",
-    });
-    expect(uiSchema.request).toEqual({ "ui:widget": "textarea", "ui:placeholder": "Ask…" });
-    expect(uiSchema.subject).toBeUndefined();
-  });
-
-  it("leaves a message field its own input when it is no plain string", () => {
-    const fields: JSONSchema7[] = [
-      { type: "number" },
-      { type: "string", format: "date" },
-      { type: "string", enum: ["a", "b"] },
-      { type: "string", oneOf: [{ const: "a", title: "A" }] },
-      { type: "string", format: "uri", contentMediaType: "application/pdf" },
-    ];
-    for (const request of fields) {
-      const { uiSchema } = mapAfpsToRjsf({
-        schema: { type: "object", properties: { request } },
-        message_field: "request",
-      });
-      expect(uiSchema.request ?? {}).not.toMatchObject({ "ui:widget": "textarea" });
-    }
-  });
-
   it("maps long maxLength strings to textarea", () => {
     const wrapper: SchemaWrapper = {
       schema: {
@@ -330,107 +299,5 @@ describe("asJSONSchemaObject", () => {
   it("is an unchecked cast — returns its argument", () => {
     const raw: unknown = { type: "object", properties: {} };
     expect(asJSONSchemaObject(raw)).toEqual(raw as JSONSchemaObject);
-  });
-});
-
-const file = (name: string, type: string) => ({ name, type });
-
-describe("fileMatchesAccept", () => {
-  describe('"*/*" wildcard', () => {
-    it("accepts any file regardless of MIME or extension (regression — BUGS-EVO §1.1)", () => {
-      expect(fileMatchesAccept(file("doc.pdf", "application/pdf"), "*/*")).toBe(true);
-      expect(fileMatchesAccept(file("img.png", "image/png"), "*/*")).toBe(true);
-      expect(fileMatchesAccept(file("noext", ""), "*/*")).toBe(true);
-      expect(fileMatchesAccept(file("blob", "application/octet-stream"), "*/*")).toBe(true);
-    });
-
-    it("accepts files even when MIME is empty (browser sometimes omits)", () => {
-      expect(fileMatchesAccept(file("weird.xyz", ""), "*/*")).toBe(true);
-    });
-  });
-
-  describe("extension match (.ext)", () => {
-    it("accepts a file whose extension matches", () => {
-      expect(fileMatchesAccept(file("report.pdf", "application/pdf"), ".pdf")).toBe(true);
-    });
-
-    it("is case-insensitive on both extension and accept token", () => {
-      expect(fileMatchesAccept(file("REPORT.PDF", "application/pdf"), ".pdf")).toBe(true);
-      expect(fileMatchesAccept(file("report.pdf", "application/pdf"), ".PDF")).toBe(true);
-    });
-
-    it("rejects a file whose extension differs", () => {
-      expect(fileMatchesAccept(file("report.docx", "application/vnd…"), ".pdf")).toBe(false);
-    });
-
-    it("rejects a file with no extension", () => {
-      expect(fileMatchesAccept(file("noext", "application/pdf"), ".pdf")).toBe(false);
-    });
-  });
-
-  describe("MIME family (type/*)", () => {
-    it("accepts any MIME in the family", () => {
-      expect(fileMatchesAccept(file("a.png", "image/png"), "image/*")).toBe(true);
-      expect(fileMatchesAccept(file("a.jpg", "image/jpeg"), "image/*")).toBe(true);
-    });
-
-    it("rejects MIME from a different family", () => {
-      expect(fileMatchesAccept(file("a.pdf", "application/pdf"), "image/*")).toBe(false);
-    });
-  });
-
-  describe("exact MIME (type/subtype)", () => {
-    it("accepts an exact MIME match", () => {
-      expect(fileMatchesAccept(file("a.pdf", "application/pdf"), "application/pdf")).toBe(true);
-    });
-
-    it("rejects a different subtype", () => {
-      expect(fileMatchesAccept(file("a.json", "application/json"), "application/pdf")).toBe(false);
-    });
-  });
-
-  describe("comma-separated lists", () => {
-    it("accepts when any entry matches (mixed extensions + MIMEs)", () => {
-      expect(fileMatchesAccept(file("a.pdf", "application/pdf"), ".docx, application/pdf")).toBe(
-        true,
-      );
-      expect(fileMatchesAccept(file("a.png", "image/png"), ".pdf, image/*")).toBe(true);
-    });
-
-    it('accepts everything when "*/*" is anywhere in the list', () => {
-      expect(fileMatchesAccept(file("a.exe", "application/x-msdownload"), ".pdf, */*")).toBe(true);
-    });
-
-    it("rejects when no entry matches", () => {
-      expect(fileMatchesAccept(file("a.exe", "application/x-msdownload"), ".pdf, image/*")).toBe(
-        false,
-      );
-    });
-
-    it("ignores empty entries from extra commas / whitespace", () => {
-      expect(fileMatchesAccept(file("a.pdf", "application/pdf"), " , .pdf , ")).toBe(true);
-    });
-  });
-
-  describe("edge cases", () => {
-    it("accepts everything when accept is empty / whitespace only", () => {
-      expect(fileMatchesAccept(file("a.exe", "application/x-msdownload"), "")).toBe(true);
-      expect(fileMatchesAccept(file("a.exe", "application/x-msdownload"), "   ")).toBe(true);
-      expect(fileMatchesAccept(file("a.exe", "application/x-msdownload"), ",,")).toBe(true);
-    });
-  });
-});
-
-describe("fileRefusal", () => {
-  const pdf = { name: "a.pdf", type: "application/pdf", size: 100 };
-
-  it("says which limit a file breaks, the type first", () => {
-    expect(fileRefusal(pdf, { accept: ".docx", maxSize: 10 })).toBe("type");
-    expect(fileRefusal(pdf, { accept: ".pdf", maxSize: 99 })).toBe("size");
-  });
-
-  it("takes a file at the size limit, and any file when nothing is declared", () => {
-    expect(fileRefusal(pdf, { accept: ".pdf", maxSize: 100 })).toBeUndefined();
-    expect(fileRefusal(pdf, {})).toBeUndefined();
   });
 });

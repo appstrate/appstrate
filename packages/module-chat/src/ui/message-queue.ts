@@ -11,6 +11,9 @@
  */
 
 import type { AppendMessage } from "@assistant-ui/react";
+import type { Draft } from "@appstrate/ui/composer/drafts";
+import type { StoredFile } from "@appstrate/ui/files/uploads";
+import type { UserPart } from "@appstrate/ui/transcript/rows";
 import { namesAgent } from "./directive-send.ts";
 
 export interface QueuedMessage {
@@ -19,17 +22,22 @@ export interface QueuedMessage {
   readonly append?: Pick<AppendMessage, "content" | "attachments" | "metadata">;
 }
 
-/** What a message says, its files aside: one paragraph per text. */
-export function textOfMessage({ content }: Pick<AppendMessage, "content">): string {
-  return joinQueued(content.flatMap((part) => (part.type === "text" ? [part.text] : [])));
-}
+/** What a message holds, to be written again. */
+export const draftOf = (parts: readonly UserPart[]) => ({
+  text: joinQueued(parts.flatMap((part) => (part.type === "text" ? [part.content] : []))),
+  files: parts.flatMap((part): StoredFile[] =>
+    part.type === "file"
+      ? [{ uri: part.uri, name: part.name ?? "", type: part.mime_type, size: 0 }]
+      : [],
+  ),
+});
 
 export function queuedAgain({
   content,
   attachments,
   metadata,
 }: Pick<AppendMessage, "content" | "attachments" | "metadata">): QueuedMessage {
-  const text = textOfMessage({ content });
+  const text = joinQueued(content.flatMap((part) => (part.type === "text" ? [part.text] : [])));
   const textAlone =
     (attachments ?? []).length === 0 && Object.keys(metadata?.custom ?? {}).length === 0;
   return textAlone ? { text } : { text, append: { content, attachments, metadata } };
@@ -40,8 +48,8 @@ const leavesAlone = (item: QueuedMessage) => item.append !== undefined || namesA
 
 export interface QueueSnapshot {
   readonly items: readonly QueuedMessage[];
-  /** The user pressed Stop during the current turn: its queue is held, not auto-sent. */
-  readonly stopped: boolean;
+  /** A Stop, or a send the server refused: it waits for its person, not for the turn's end. */
+  readonly held: boolean;
 }
 
 /** Queued texts become one message, one paragraph each. */
@@ -55,48 +63,25 @@ export function draftInQueue(items: readonly QueuedMessage[], draft: string): st
   return joinQueued([...joined.map((item) => item.text), draft]);
 }
 
-/** Whether the draft can join the queue: a turn runs, text alone, no agent launch (none waits in a queue). */
-export function canQueueDraft(input: {
-  running: boolean;
-  text: string;
-  hasAttachments: boolean;
-}): boolean {
-  return (
-    input.running && !input.hasAttachments && input.text.trim() !== "" && !namesAgent(input.text)
-  );
-}
-
-export type FlushDecision = "send" | "hold" | "none";
-
-/**
- * What to do when a render observes the running flag. Only the running → idle
- * edge matters; an error ending the turn still flushes (the user asked for the
- * messages), a Stop does not (they stopped for a reason).
- */
-export function flushDecision(input: {
-  wasRunning: boolean;
-  running: boolean;
-  snapshot: QueueSnapshot;
-}): FlushDecision {
-  if (!input.wasRunning || input.running || input.snapshot.items.length === 0) return "none";
-  return input.snapshot.stopped ? "hold" : "send";
-}
+/** Whether a draft written while a turn runs cannot join the queue, which takes no file and launches no agent. */
+export const waitsForReply = ({ text, files }: Pick<Draft, "text" | "files">) =>
+  files.length > 0 || namesAgent(text);
 
 export interface MessageQueue {
   getSnapshot: () => QueueSnapshot;
   subscribe: (listener: () => void) => () => void;
-  /** Appends a text; blank text is ignored. Returns whether it was queued. */
-  add: (text: string) => boolean;
+  add: (text: string) => void;
   putBack: (message: QueuedMessage) => void;
   remove: (index: number) => void;
   take: () => QueuedMessage | undefined;
-  markStopped: () => void;
-  /** The turn ended without the queue being sent: forget the Stop, keep the items. */
-  releaseStop: () => void;
+  /** The turn's end sends nothing. */
+  hold: () => void;
+  /** That turn ended: the next one's end sends the items. */
+  release: () => void;
 }
 
 export function createMessageQueue(): MessageQueue {
-  let snapshot: QueueSnapshot = { items: [], stopped: false };
+  let snapshot: QueueSnapshot = { items: [], held: false };
   const listeners = new Set<() => void>();
   const set = (next: QueueSnapshot) => {
     snapshot = next;
@@ -108,12 +93,7 @@ export function createMessageQueue(): MessageQueue {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    add: (text) => {
-      const trimmed = text.trim();
-      if (!trimmed) return false;
-      set({ ...snapshot, items: [...snapshot.items, { text: trimmed }] });
-      return true;
-    },
+    add: (text) => set({ ...snapshot, items: [...snapshot.items, { text: text.trim() }] }),
     putBack: (message) => set({ ...snapshot, items: [message, ...snapshot.items] }),
     remove: (index) => {
       if (index < 0 || index >= snapshot.items.length) return;
@@ -125,14 +105,14 @@ export function createMessageQueue(): MessageQueue {
       if (!first) return undefined;
       const next = items.findIndex(leavesAlone);
       const count = next === 0 ? 1 : next === -1 ? items.length : next;
-      set({ items: items.slice(count), stopped: false });
+      set({ items: items.slice(count), held: false });
       return count === 1 ? first : { text: joinQueued(items.slice(0, count).map((i) => i.text)) };
     },
-    markStopped: () => {
-      if (!snapshot.stopped) set({ ...snapshot, stopped: true });
+    hold: () => {
+      if (!snapshot.held) set({ ...snapshot, held: true });
     },
-    releaseStop: () => {
-      if (snapshot.stopped) set({ ...snapshot, stopped: false });
+    release: () => {
+      if (snapshot.held) set({ ...snapshot, held: false });
     },
   };
 }

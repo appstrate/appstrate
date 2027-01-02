@@ -240,7 +240,7 @@ const agentListResponses = {
               home_space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
               icon: "lucide:mail",
               color: "blue",
-              message_field: null,
+              message: { required: false, attachments: true },
               display_name: "Email Sorter",
               description: "Automatically sorts and labels incoming emails",
               schema_version: "0.1",
@@ -266,7 +266,7 @@ const agentListResponses = {
               home_space_id: "spc_3e6f8a1b-2c4d-4e70-8f92-a1b3c5d7e9f0",
               icon: null,
               color: null,
-              message_field: null,
+              message: null,
               display_name: "Code Reviewer",
               description: "Reviews pull requests and suggests improvements",
               schema_version: "0.1",
@@ -373,7 +373,7 @@ export const agentsPaths = {
       tags: ["Agents"],
       summary: "Save agent input settings",
       description:
-        "Stores the input values and field locks of the agent for this space. Requires `agents:configure`. Both members replace what was stored.\n\n`values` are checked against the input schema of the definition the caller sees: the draft for a caller who may write the agent, else the latest published version. `required` is not checked, since an empty field is asked at launch. A key that matches no property of the schema is dropped.\n\nLocking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`.\n\nA locked field is also removed from the stored input of this agent's schedules in the space.",
+        'Stores the input values and field locks of the agent for this space. Requires `agents:configure`. Both members replace what was stored.\n\n`values` are checked against the input schema of the definition the caller sees: the draft for a caller who may write the agent, else the latest published version. `required` is not checked, since an empty field is asked at launch. A key that matches no property of the schema is dropped.\n\nLocking a required field that has neither a `default` nor a value in `values` is a `400 locked_required_field_empty`. `""`, `null` and a file list without a file are no value.\n\nA locked field is also removed from the stored input of this agent\'s schedules in the space.',
       parameters: [
         { $ref: "#/components/parameters/XOrgId" },
         { $ref: "#/components/parameters/XSpaceId" },

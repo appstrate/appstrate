@@ -26,8 +26,8 @@ import { SchemaForm } from "@appstrate/ui/schema-form";
   ref={formRef}
   wrapper={manifest.input}
   formData={values}
+  files={files}
   labels={labels}
-  upload={upload}
   onChange={(e) => setValues(e.formData)}
   onSubmit={(e) => submit(e.formData)}
 />;
@@ -36,7 +36,8 @@ import { SchemaForm } from "@appstrate/ui/schema-form";
 - The form draws no submit button. Submit it from your own button through the ref.
 - Pass translated strings in `labels`. The defaults are English.
   `apps/web/src/hooks/use-schema-form-labels.ts` is the dashboard's i18next bridge.
-- Without `upload`, attaching a file shows an error.
+- `files` is what its file fields have of the page: the upload, what is known of the file at an address,
+  the words (`apps/web/src/hooks/use-file-host.ts` is the dashboard's).
 
 ## Exports
 
@@ -44,6 +45,8 @@ import { SchemaForm } from "@appstrate/ui/schema-form";
 | ----------------- | ----------------------------------------------------------------------------------- |
 | `./components/*`  | One component per file: `button`, `dialog`, `select`, `sidebar`, `sonner` and so on |
 | `./cn`            | The `cn()` class merge helper, the only one in the monorepo                         |
+| `./composer/*`    | The box a message is written in: drafts, field, files, skeleton                     |
+| `./files/*`       | Files a person chooses: uploads, what refuses one, the picker, the chip             |
 | `./schema-form`   | `SchemaForm`, `SchemaFormLabels`, the RJSF widgets and templates                    |
 | `./transcript/*`  | Reading and drawing a transcript: state, live stream, rows, components              |
 | `./sse-reconnect` | Keeps a realtime stream open, with backoff                                          |

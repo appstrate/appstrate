@@ -214,12 +214,15 @@ appstrate run @acme/triage                       # latest published version, on 
 appstrate run @acme/triage@1.2.0                 # exact version, range or tag
 appstrate run @acme/triage@draft                 # your working copy, if you can edit it
 appstrate run @acme/triage --input '{"query":"hi"}'
+appstrate run @acme/triage --message "Sort these" --attach ./may.pdf --attach ./june.pdf
 appstrate run ./triage-1.2.0.afps-bundle --integrations local --creds-file ./creds.json
 ```
 
 - A **package id** runs on the instance by default (a **platform run**), exactly like the dashboard's Run button. The CLI prints the run's transcript and final status. `--remote` asks for this explicitly.
 - With `--local`, the CLI downloads the bundle and runs it in its own process instead (a **remote run**).
 - A **`.afps` or `.afps-bundle` path** runs the same way, with your shell, filesystem and environment. A path cannot be combined with `--remote`.
+
+When the agent [takes a message](/features/agents#message), say what you want with `--message <text>` (Preview). `--attach <path>`, once for each file, sends files with the text, or files alone (Preview). Past the number of uploads the instance takes in a minute, the command waits, then goes on. A remote run refuses `--attach`: a file the instance stores cannot reach your host.
 
 Pass parameters with `--input <json>` or `--input-file <path>`. A platform run sends them as is and the instance validates them. Other useful flags:
 
@@ -256,6 +259,8 @@ appstrate packages publish my-skill         # the draft becomes a version every 
 ```
 
 `pull` accepts a version (`my-skill@1.2.0`) to fetch a published version read-only. `push` refuses to overwrite a draft that changed elsewhere since you pulled it (`--force` replaces it). `publish` cuts the draft's own version when it is ahead of the latest published one (or nothing is published yet). When the draft still carries the published version, it bumps the patch (`--bump minor` or `major`). `push --create` creates a package that does not exist yet and publishes its first version. Only someone who can write in the package's home space can push or publish.
+
+Publishing an agent whose [message](/features/agents#message) is required prints a warning: a platform that does not support Appstrate messages could run it without one (Preview).
 
 </Accordion>
 

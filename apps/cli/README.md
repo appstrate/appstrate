@@ -518,6 +518,7 @@ appstrate run @scope/triage@1.2.0          # exact version
 appstrate run @scope/triage@beta           # dist-tag
 appstrate run @scope/triage@draft          # your working copy, if you can write the package
 appstrate run @scope/triage --input '{"query":"hi"}'
+appstrate run @scope/triage --message "Sort these" --attach ./may.pdf --attach ./june.pdf
 appstrate run ./out/triage-1.2.0.afps-bundle --integrations local --creds-file ./creds.json
 ```
 
@@ -537,6 +538,15 @@ The bundle holds what a run on the instance would resolve. `@draft` takes your w
 
 A remote run works in a temporary workspace with Pi's own tools, under their unprefixed names (`bash`, `read`, `write`, `edit`, `grep`, `find`, `ls`). They serve an integration that gives a run its workspace, such as `@appstrate/sandbox`, so an agent that requires it runs locally. In a platform run the same tools carry the integration's prefix (`appstrate_sandbox__bash`) and run in the sandbox.
 
+#### Message and files
+
+Some agents [take a message](https://docs.appstrate.com/features/agents#message): what you say to the agent for one run, as a text, files or both. It comes beside the parameters. The run is refused when the agent requires a message and gets none, or takes none and gets one.
+
+- `--message <text>` is sent as you write it. A remote run registered on the instance sends it with the registration too.
+- `--attach <path>` sends a file with the message. Without `--message`, the files are the message. A remote run refuses it: a file the instance stores cannot reach your host.
+
+The CLI checks every path, uploads the files one by one, then launches the run with them, in the order given. Past the number of uploads the instance takes in a minute, it waits, then goes on. A wrong path stops the command before anything is sent, and a refused upload stops it before the launch. Repeating the command uploads the files again, so a `--run-id` already used is refused with `422 idempotency_conflict` and replays nothing.
+
 #### Input and stored configuration
 
 Pass parameters with `--input <json>` or `--input-file <path>`. A platform run sends them as they are, and the instance resolves and validates them.
@@ -549,7 +559,7 @@ The input of a remote run is built from three layers, each overriding the one ab
 2. The values stored on the space (what the dashboard's agent settings hold). Only for a package id, and not under `--no-inherit`.
 3. `--input` or `--input-file`, including an explicit `null` or `""`. Only an absent key falls through.
 
-The result is validated against the agent's `input` schema before anything executes. A missing required field or a wrong type stops the command and names the field.
+The result is validated against the agent's `input` schema before anything executes. A missing required field or a wrong type stops the command and names the field. A required list of files needs one at least.
 
 - A field the editor **locked** cannot be set at launch: naming it fails with `Field '<name>' is locked on this agent and cannot be set at launch`.
 - A remote run registered on the instance also sends your input with the registration, which resolves it as for a platform run. Under `--no-inherit` the run page shows stored values the run did not use, and naming a locked field refuses the registration.
@@ -559,6 +569,8 @@ The result is validated against the agent's `input` schema before anything execu
 | Flag                                         | Run kind | Purpose                                                                                                                              |
 | -------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `--local`, `--remote`                        |          | Force a remote run or a platform run.                                                                                                |
+| `--message <text>`                           | both     | What you say to an agent that takes a message. See [Message and files](#message-and-files).                                          |
+| `--attach <path>`                            | platform | A file sent with the message, or as the message (repeatable).                                                                        |
 | `--input <json>`, `--input-file <path>`      | both     | Agent parameters.                                                                                                                    |
 | `--connection <integration>=<connection-id>` | both     | Connection to bind to an integration (repeatable). See [Connections](#connections).                                                  |
 | `--model <id>`                               | both     | A model preset id. With `--model-source env`, a provider model id (default `claude-sonnet-4-5`).                                     |
@@ -778,6 +790,8 @@ appstrate packages publish my-skill              # the draft → a version every
 - A lock table written by an older CLI (numeric locks) is refused, with the steps to rebuild it. `status` warns first.
 
 **Publishing.** A draft still at the latest version is bumped, a draft ahead of it is published as is, and one behind it is refused. For a specific number, set it in `manifest.json` and push. Given a folder, `publish` refuses when the folder holds something the draft does not. Given an id, it publishes the draft as it is. A draft that moved in between is refused. A bump writes the new version into the `manifest.json` of each folder current with the draft. `push` never changes the version.
+
+**An agent that requires a message.** `publish`, and `push --create`, warn on stderr that a platform that does not support Appstrate messages could run it without one.
 
 **Creating a package publishes it.** `push` of an unknown id refuses without `--create`. With it, the CLI zips the folder, lists on stderr what it leaves out, and sends `POST /api/packages/import`. The package gets `--space`, or the pinned space, as its home, and its first version is published. A folder with only `SKILL.md` receives the manifest the platform derived.
 

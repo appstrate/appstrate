@@ -31,6 +31,8 @@ export interface PromptViewUpload {
   unreadable?: true;
   /** A file of an earlier run of the conversation, not one this run was itself given. */
   givenBack?: true;
+  /** How the run was given it, when that is known: with its message, or in a field of its input. */
+  origin?: { kind: "message" } | { kind: "field"; name: string };
 }
 
 export interface PromptView {

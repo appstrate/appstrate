@@ -702,7 +702,7 @@ describe("the integrations of an assistant's list in a message", () => {
     await connected(DOCS);
     await giveLocal();
     const { packageId } = await assistantOf(ctx);
-    const input = { message: "Va." };
+    const message = { text: "Va." };
     const sentBy = async (launch: () => Promise<unknown>) => {
       const { requests } = script(() => "Vu.");
       await launch();
@@ -717,7 +717,7 @@ describe("the integrations of an assistant's list in a message", () => {
       const response = await getTestApp().request(`/api/agents/${packageId}/run`, {
         method: "POST",
         headers: { ...authHeaders(home), "Content-Type": "application/json" },
-        body: JSON.stringify({ input }),
+        body: JSON.stringify({ message }),
       });
       expect(response.status, await response.clone().text()).toBe(201);
     });
@@ -727,7 +727,7 @@ describe("the integrations of an assistant's list in a message", () => {
       orgId: ctx.orgId,
       spaceId: home.defaultSpaceId,
       userId: ctx.user.id,
-      input,
+      message,
     });
     expect(await sentBy(() => triggerScheduledRun(scheduleId))).toEqual(byMessage);
   });

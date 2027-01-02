@@ -48,6 +48,7 @@ import {
   fileLinks,
   organizations,
   chatSessions,
+  packages,
   runs,
   spaces,
   uploads,
@@ -72,7 +73,7 @@ import {
   type JudgedRun,
   type ResolveMessageReader,
 } from "../lib/run-visibility.ts";
-import { CHAT_READ_PERMISSION, type SpaceGrant } from "../lib/permissions.ts";
+import { CHAT_READ_PERMISSION, readsAgentContent, type SpaceGrant } from "../lib/permissions.ts";
 import { isUniqueViolation, olderThanTimestampCursor, type DbOrTx } from "../lib/db-helpers.ts";
 import { prefixedId } from "@appstrate/db/ids";
 import { inIds } from "../lib/sql-lists.ts";
@@ -97,17 +98,13 @@ import {
   recordFileDeleted,
   recordFileStorageLimitRejection,
 } from "@appstrate/core/telemetry";
+import { GENERIC_FILE } from "../lib/generic-file.ts";
 import { toStorageName } from "../lib/storage-name.ts";
 import { recordAudit } from "./audit.ts";
 import { previewKind, type PreviewKind } from "@appstrate/core/mime";
 import { signPreviewToken, PREVIEW_TOKEN_TTL_SECONDS } from "./file-preview.ts";
-import {
-  FILE_ID_RE,
-  isFileUri,
-  parseFileUri,
-  fileUri,
-  extractFileIds,
-} from "@appstrate/core/file-uri";
+import { FILE_ID_RE, isFileUri, parseFileUri, fileUri } from "@appstrate/core/file-uri";
+import { givenFileIds, sentWithWithheldMessage } from "./state/run-messages.ts";
 
 /**
  * Durable files bucket (distinct from the ephemeral `uploads` bucket).
@@ -224,7 +221,7 @@ export async function decrementOrgFileBytes(
 type FileContainer = { runId: string } | { chatSessionId: string };
 
 /**
- * A staged upload that the input-parser has already rewritten to
+ * A staged upload that the launch (`request-files.ts`) already records as
  * `appfile://<fileId>` in the persisted run input, to be materialized into
  * a durable `files` row once the run row exists (`files.run_id` FK).
  */
@@ -290,10 +287,6 @@ export interface ResolvedFile {
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-tested)
 // ---------------------------------------------------------------------------
-
-/** Generic name/mime a file degrades to when `metadata` is not granted. */
-const GENERIC_FILE_NAME = "file";
-const GENERIC_FILE_MIME = "application/octet-stream";
 
 /**
  * Did this actor produce the file? The in-memory twin of `actorFilter` on a
@@ -368,7 +361,7 @@ export function projectFileMetadata(
   capabilities: Pick<FileCapabilities, "metadata">,
 ): { name: string; mime: string; sha256?: string } {
   if (capabilities.metadata) return { name: row.name, mime: row.mime, sha256: row.sha256 };
-  return { name: GENERIC_FILE_NAME, mime: GENERIC_FILE_MIME };
+  return GENERIC_FILE;
 }
 
 /**
@@ -539,13 +532,13 @@ interface FileDto {
    */
   agent_name: string | null;
   /**
-   * Display name. Degrades to the generic {@link GENERIC_FILE_NAME} when the
+   * Display name. Degrades to the generic one ({@link GENERIC_FILE}) when the
    * caller lacks the `metadata` capability (a non-creator run reader of a
    * `user_upload`) — the real filename is never disclosed to them.
    */
   name: string;
   /**
-   * MIME type. Degrades to {@link GENERIC_FILE_MIME} when the caller lacks
+   * MIME type. Degrades to that of {@link GENERIC_FILE} when the caller lacks
    * the `metadata` capability.
    */
   mime: string;
@@ -696,7 +689,7 @@ export async function createFileFromUpload(
   // Declared-size pre-check: reject an over-cap / over-quota upload before
   // streaming a single byte. `peekUploads` also validates tenant + ownership +
   // expiry (same not-found / gone shapes as consume).
-  const [meta] = (await peekUploads([uploadId], access)).values();
+  const [meta] = (await peekUploads([{ id: uploadId }], access)).values();
   await assertWithinFileLimits(scope.orgId, [meta!.size]);
 
   const storagePath = fileStoragePath(scope, fileId, meta!.name);
@@ -1106,7 +1099,7 @@ function assertWithinFileCap(size: number, cap: number): void {
  * Synchronous file-quota gate on DECLARED sizes — the per-file cap (413)
  * per size and the org byte quota (403) against the running
  * `files_bytes_used`. Shared by `createFileFromUpload` (single size,
- * before it streams) and the input-parser pre-flight (the run's whole upload
+ * before it streams) and `request-files.ts` (the run's whole upload
  * set, before the run launches), so the quota math lives in one place. The
  * authoritative exact-byte re-check stays inside `createFileFromUpload`'s
  * locked transaction — this is the fast, pre-write reject.
@@ -1129,13 +1122,13 @@ export async function assertWithinFileLimits(orgId: string, sizes: number[]): Pr
 }
 
 /**
- * Materialize the uploads the input-parser deferred, now that the run row
+ * Materialize the uploads `request-files.ts` deferred, now that the run row
  * exists. Runs after `createRun` inside `prepareAndExecuteRun`. Each is anchored
  * to the run with the pre-minted file id the persisted input already
  * references (`appfile://<fileId>`).
  *
- * The common rejections (over-quota, over-cap) are pre-flighted in the
- * input-parser before `createRun`, so a failure here is a rare I/O error. It
+ * The common rejections (over-quota, over-cap) are pre-flighted there
+ * before `createRun`, so a failure here is a rare I/O error. It
  * must NOT be swallowed: the persisted run input references these file ids,
  * so a half-materialized run is a broken state. On any error we roll back the
  * files already created for this run and rethrow: the caller ends the run.
@@ -1609,14 +1602,15 @@ export interface ListFilesFilters {
 
 /**
  * The rows of these runs in the file gallery. A run's files are not only the ones it PRODUCED
- * (`files.run_id = run`, under the gallery's `visible`) — it also CONSUMES files passed as input
- * (`appfile://file_xxx` references in `runs.input`), which may live in another space (a team
- * run reading its launcher's personal upload). The run is the container of its files, so the
+ * (`files.run_id = run`, under the gallery's `visible`) — it also CONSUMES those it was given
+ * (`givenFileIds`: its `input`, its `message`, its `context_files`), which may live in another space
+ * (a team run reading its launcher's personal upload). The run is the container of its files, so the
  * rule is the run-container ACL of a read by id (`readsRun`: its launcher, or `runs:read-all`);
  * `runs:read` governs the run resources, not their files. A caller who does not read the run is
- * listed nothing of it, inputs, launch uploads and outputs alike; for a reader each input resolves in its own
- * space under the rule of every read by id (`resolveFilesAcrossSpaces`), so whoever may read it
- * there sees it and nobody else does.
+ * listed nothing of it, inputs, launch uploads and outputs alike; for a reader each input resolves
+ * in its own space under the rule of every read by id (`resolveFilesAcrossSpaces`), so whoever may
+ * read it there sees it and nobody else does. The files of a message withheld from the reader are
+ * left out.
  *
  * A run is looked up in the listed spaces only, so one of another org or of a space outside the
  * list resolves to nothing and its input refs never widen the result.
@@ -1634,12 +1628,17 @@ async function runFilesFilter(
     .select({
       id: runs.id,
       input: runs.input,
+      message: runs.message,
+      messageAuthored: runs.messageAuthored,
+      contextFiles: runs.contextFiles,
+      ephemeral: packages.ephemeral,
       spaceId: runs.spaceId,
       userId: runs.userId,
       endUserId: runs.endUserId,
       messageSessionId: runs.messageSessionId,
     })
     .from(runs)
+    .leftJoin(packages, eq(packages.id, runs.packageId))
     .where(
       and(
         inArray(runs.id, runIds),
@@ -1659,7 +1658,10 @@ async function runFilesFilter(
       read.map((run) => run.id),
     ),
   )!;
-  const inputIds = read.flatMap((run) => extractFileIds(run.input));
+  const inputIds = read.flatMap((run) => {
+    const readsAgent = run.ephemeral === true || readsAgentContent(permissions.get(run.spaceId)!);
+    return givenFileIds(run, actor, readsAgent);
+  });
   const inputs = await resolveFilesAcrossSpaces(orgId, actor, inputIds, access);
   if (inputs.length === 0) return produced;
   return or(
@@ -1755,6 +1757,7 @@ export async function listFilesForActor(
     eq(files.orgId, orgId),
     inArray(files.spaceId, spaceIds),
     not(ofHiddenMessage(orgId, files, await opts.fileAccess.messageReader?.())),
+    not(sentWithWithheldMessage(actor, grants)),
     actor.type === "end_user"
       ? actorScopeFilter(actor, { userId: files.userId, endUserId: files.endUserId })
       : // Members — the supervision arms, then ownership. Losing a container

@@ -89,9 +89,10 @@ function readLines(ids: string[]) {
       id: transcriptEntries.id,
       at: transcriptEntries.createdAt,
       level: sql<string>`${transcriptEntries.entry} ->> 'level'`.as("level"),
+      // Drizzle writes an alias without its table: `message` would be ambiguous with `runs.message`.
       message: sql<string>`CASE WHEN char_length(${message}) > ${RUN_PROGRESS_MAX_LINE_CHARS}
         THEN left(${message}, ${RUN_PROGRESS_MAX_LINE_CHARS - 1}) || '…' ELSE ${message} END`.as(
-        "message",
+        "line",
       ),
     })
     .from(transcriptEntries)

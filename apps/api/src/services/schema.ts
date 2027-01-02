@@ -11,8 +11,8 @@ import {
 
 // --- AJV runtime validation ---
 //
-// The Ajv2020 instances, their dialect and the compiled-validator cache in
-// front of them all live in `@appstrate/core/schema-validation`, so nothing
+// The Ajv2020 instance, its dialect and the compiled-validator cache in
+// front of it all live in `@appstrate/core/schema-validation`, so nothing
 // here grows a schema registry of its own. `validateAgainstSchema` is
 // re-exported below from the same module, a published core export so
 // out-of-tree consumers apply the same gate. What stays HERE is the three
@@ -37,7 +37,7 @@ export interface CredentialValidationResult {
  * Shared AJV validation path for input/output.
  *
  * Differences between the two kinds, encoded here:
- * - "input":   filters out file fields (already resolved from upload:// URIs before this runs),
+ * - "input":   filters out file fields (`request-files.ts` resolves what they name),
  *              normalizes empty strings for remaining required fields. Accepts undefined input.
  * - "output":  relaxes `additionalProperties: true` (extra fields like state/tokenUsage allowed),
  *              skips normalization, returns errors as pre-formatted strings.
@@ -79,10 +79,10 @@ function runValidate(
   let effectiveData: Record<string, unknown> = data ?? {};
 
   if (kind === "input") {
-    // Exclude file fields from AJV validation. File inputs are resolved from
-    // `upload://upl_xxx` URIs by the input parser BEFORE this runs; the
-    // declared schema still uses `format: uri` + `contentMediaType` which
-    // does not match the `upload:` URI scheme under strict format checks.
+    // Exclude file fields from AJV validation. A launch resolves the files
+    // they name AFTER this runs (`services/request-files.ts`); the declared
+    // schema uses `format: uri` + `contentMediaType` which does not match the
+    // `upload:` URI scheme under strict format checks.
     //
     // The exclusion RELAXES each file property to `{}` instead of deleting the
     // key, and the effective schema is a SPREAD of the author's schema rather
@@ -93,14 +93,13 @@ function runValidate(
     //    `allOf`/`oneOf`, `dependentRequired`, `minProperties`, `$defs`/`$ref`
     //    — so an input the declared schema forbids was accepted;
     //  - deleting the key would break the keywords that reason about the
-    //    property SET. The parser leaves the resolved `appfile://…` value in
-    //    `input` (see `assertInputValid` in `services/input-parser.ts`), so
-    //    under a declared `additionalProperties: false` an undeclared file key
-    //    would now be rejected as an unexpected extra.
+    //    property SET. The file value stays in `input`, so under a declared
+    //    `additionalProperties: false` an undeclared file key would be
+    //    rejected as an unexpected extra.
     //
-    // A required file field is still dropped from `required`, exactly as
-    // before: whether a file was supplied is the upload pipeline's question,
-    // not AJV's.
+    // A required file field is dropped from `required`: a launch that goes on
+    // with a run needs no file, which only the launch can tell
+    // (`resolveParameters`, `services/request-resolution.ts`).
     const relaxedProps: Record<string, JSONSchema7> = {};
     const fileFields = new Set<string>();
     for (const [key, prop] of Object.entries(schema.properties ?? {})) {

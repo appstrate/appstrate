@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import type { AgentDetail, EnrichedRun } from "@appstrate/shared-types";
-import { replayLaunch } from "../lib/run-launch";
+import { replayLaunch, type LaunchContent } from "../lib/run-launch";
 import { turnReplayRefusal } from "../lib/run-turns";
 import { authStore } from "../stores/auth-store";
 import { agentLaunchRefusal } from "./use-agent-readiness";
@@ -42,8 +42,8 @@ export function useRerun(
       ready &&
       can("agents:run"),
     refusal: refusal ? t(refusal) : null,
-    /** `input`: what the reader reviewed; without it, the server replays the run's own. */
-    rerun: (input?: Record<string, unknown>) =>
-      launcher.launch(replayLaunch(run, agent?.home_writable, input), run.spaceId),
+    /** `changed`: what the reader changed of it; the server replays the run's own for the rest. */
+    rerun: (changed?: LaunchContent) =>
+      launcher.launch(replayLaunch(run, agent?.home_writable, changed), run.spaceId),
   };
 }

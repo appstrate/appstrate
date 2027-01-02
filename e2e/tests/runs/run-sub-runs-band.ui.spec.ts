@@ -14,7 +14,7 @@ import {
   toolCallEntry,
   userEntry,
 } from "../../helpers/chat-transcript.ts";
-import { stubRunTree } from "../../helpers/run-tree.ts";
+import { stubRunTree, textMessage } from "../../helpers/run-tree.ts";
 
 const LINES = Array.from({ length: 40 }, (_, i) => `Ligne ${i + 1} du compte rendu.`);
 
@@ -37,9 +37,9 @@ const AGENT = {
   display_name: "Veille concurrentielle",
   home_writable: true,
   dependencies: { skills: [], integrations: [] },
+  message: { required: false, attachments: false },
   input: {
-    schema: { type: "object", properties: { message: { type: "string" } } },
-    message_field: "message",
+    schema: { type: "object", properties: {} },
     values: {},
     locked_fields: [],
     in_force: { values: {}, sources: {} },
@@ -73,7 +73,7 @@ for (const { writes, format } of [
       completed_at: null,
       duration: null,
       can_message: writes,
-      message_field: "message",
+      message: textMessage("Compare les fournisseurs"),
     });
     if (writes) {
       await page.route(/\/api\/packages\/agents\/@acme\/veille(?:\?|$)/, (route) =>

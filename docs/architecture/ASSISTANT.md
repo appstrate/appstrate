@@ -86,6 +86,9 @@ it then sends each write with each kind of credential.
 | Deletion of its runs                                                         | `routes/runs.ts`                                                                      |
 | Text of a skill it declares: draft, version, restore, deletion, home, import | `assertAssistantSkillWrite`, from `assertHomeAuthority`                               |
 
+`routes/schedules.ts` asks the lock of a creation and a change too, before it reads the body: whoever may
+not schedule the assistant is told so, whatever they sent.
+
 A skill is locked for the assistant's owner only, and its text only: rewriting it rewrites the
 instructions. From the moment the assistant declares it, their API keys, CLI and MCP clients no longer
 write it (`403 assistant_dashboard_only`), for every agent that uses it; sharing it stays open to them.
@@ -109,7 +112,8 @@ Outside the rule, on purpose:
 `assertAssistantLaunch` (`launch.ts`): its owner alone, and neither a run nor a conversation
 (`409 assistant_not_launchable_here`): what a page or another agent wrote would then question the
 person's memory and bring the answer back. `search` and `start_run` do not offer it to them. A schedule
-acts for the owner or is refused.
+acts for the owner or is refused. All of it is judged before what is asked: a refused caller is told the
+same thing whatever their message, parameters or files (`assistant-launch-rules.test.ts`).
 
 - **A run or a conversation is known** by its own bearer, or by the origin
   its request carries (`dispatchOrigin`) when it comes back through an integration that points at
@@ -118,13 +122,12 @@ acts for the owner or is refused.
   placement's switch. Launches and schedules are refused, as for any agent.
 - **No remote runner executes it** (`assertNoRemoteAssistant`), its owner's `appstrate run` included,
   with the same 409: it would write the person's memory with nothing on their screen.
-- **It declares `message` and `history`**, the two input fields the Responses API fills
-  (`RESPONSES_API.md`): a client of that format talks to it unmodified, as its owner, and gets the
-  instructions, the memory and the integrations of its own list, as on a schedule. A schedule and a
-  launch give their request in `message` too, which its runs return as their `message_field`. It is
-  talked to in the chat: whatever its manifest names, a run with `of_assistant` takes no message on its
-  page (`takesMessages`, `lib/run-exchange.ts`). Such a run can ask with `ask_user` too, and ends on its
-  question.
+- **It declares a message, required, with attachments, and no parameter** (`createAssistant`). Nothing
+  is written for it outside the chat: a launch, a schedule or a client of the Responses API
+  (`RESPONSES_API.md`) gives it a `message` as to any agent that takes one, each file read under its
+  owner's own rights, and it answers with the instructions, the memory and the integrations of its own
+  list. It is talked to in the chat: a run with `of_assistant` takes no message on its page
+  (`can_message`). Such a run can ask with `ask_user` too, and ends on its question.
 
 ## Memory
 

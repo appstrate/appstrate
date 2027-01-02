@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from "bun:test";
-import { CHAT_MESSAGE_MAX_BYTES } from "../src/chat-message.ts";
+import { AGENT_MESSAGE_MAX_BYTES } from "../src/agent-message.ts";
 import {
   boundTranscriptEntry,
+  fitConversationEntry,
   fitTranscriptEntry,
   isCutPart,
   publicTranscriptEntrySchema,
@@ -466,12 +467,12 @@ describe("boundTranscriptEntry, what a person wrote", () => {
   });
 
   it("keeps a user text of the size a message is accepted at, and cuts one past it", () => {
-    const whole = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES));
+    const whole = userText("u".repeat(AGENT_MESSAGE_MAX_BYTES));
     expect(boundTranscriptEntry(whole, 64 * KIB)).toEqual(whole);
-    const over = userText("u".repeat(CHAT_MESSAGE_MAX_BYTES + 1));
+    const over = userText("u".repeat(AGENT_MESSAGE_MAX_BYTES + 1));
     const cut = contentOf(boundTranscriptEntry(over, 64 * KIB));
-    expect(cut).toEndWith(`…(truncated, ${CHAT_MESSAGE_MAX_BYTES + 1} bytes)`);
-    expect(Buffer.byteLength(cut)).toBeLessThan(CHAT_MESSAGE_MAX_BYTES + 100);
+    expect(cut).toEndWith(`…(truncated, ${AGENT_MESSAGE_MAX_BYTES + 1} bytes)`);
+    expect(Buffer.byteLength(cut)).toBeLessThan(AGENT_MESSAGE_MAX_BYTES + 100);
   });
 
   it("still cuts an assistant text, a tool response and launch instructions at the part budget", () => {
@@ -535,7 +536,7 @@ describe("fitTranscriptEntry", () => {
   it("keeps an entry within the limit whole, whatever the size of its parts", () => {
     for (const entry of [
       response(500 * KIB),
-      user("m".repeat(CHAT_MESSAGE_MAX_BYTES)),
+      user("m".repeat(AGENT_MESSAGE_MAX_BYTES)),
       assistant,
     ]) {
       const fitted = fitTranscriptEntry(entry);
@@ -554,7 +555,7 @@ describe("fitTranscriptEntry", () => {
         { response: "r".repeat(10 * KIB) },
       ],
     });
-    const twoTexts = user("m".repeat(CHAT_MESSAGE_MAX_BYTES), "n".repeat(CHAT_MESSAGE_MAX_BYTES));
+    const twoTexts = user("m".repeat(AGENT_MESSAGE_MAX_BYTES), "n".repeat(AGENT_MESSAGE_MAX_BYTES));
     expect(fitTranscriptEntry(twoTexts).storedBytes).toBeLessThanOrEqual(
       TRANSCRIPT_ENTRY_BYTE_LIMIT,
     );
@@ -587,5 +588,99 @@ describe("fitTranscriptEntry", () => {
     expect(fitted.entry.parts[0]).toMatchObject({
       content: expect.stringContaining("…(truncated, 2000 bytes)"),
     });
+  });
+});
+
+describe("fitConversationEntry", () => {
+  type UserEntry = Extract<TranscriptEntryBody, { role: "user" }>;
+  const user = (...parts: UserEntry["parts"]): UserEntry => ({
+    kind: "message",
+    role: "user",
+    parts,
+  });
+  const text = (content: string) => ({ type: "text" as const, content });
+  const platform = (content: string) => ({
+    type: "platform" as const,
+    now: "2026-12-30T10:00:00.000Z",
+    sections: [
+      { key: "spaces", text: content },
+      { key: "notes", text: "Likes tables." },
+    ],
+  });
+  const jsonBytes = (entry: TranscriptEntryBody) => Buffer.byteLength(JSON.stringify(entry));
+  const long = "s".repeat(600 * KIB);
+  const cut = `${"s".repeat(256 * KIB)}…(truncated, ${600 * KIB} bytes)`;
+
+  it("never cuts what a person wrote, whatever its JSON weighs, beside a platform part it cuts", () => {
+    for (const character of ["\n", '"', "\u0001"]) {
+      const written = text(character.repeat(AGENT_MESSAGE_MAX_BYTES));
+      const alone = user(platform("Yours."), written);
+      const bytes = jsonBytes(alone);
+      expect(bytes).toBeGreaterThan(TRANSCRIPT_ENTRY_BYTE_LIMIT);
+      expect(fitTranscriptEntry(alone).entry).not.toEqual(alone);
+      expect(fitConversationEntry(alone)).toEqual({ entry: alone, bytes, storedBytes: bytes });
+      const told = user(platform(long), written);
+      const fitted = user(platform(cut), written);
+      expect(fitConversationEntry(told)).toEqual({
+        entry: fitted,
+        bytes: jsonBytes(told),
+        storedBytes: jsonBytes(fitted),
+        partBudgetBytes: 256 * KIB,
+      });
+    }
+  });
+
+  it("keeps the parts in their order, and bounds the others as if no text were there", () => {
+    const file = {
+      type: "file" as const,
+      uri: "appfile://file_abc",
+      mime_type: "application/pdf",
+      name: "a.pdf",
+    };
+    const launch = (instructions: string) => ({
+      type: "agent_launch" as const,
+      name: "run",
+      title: "Run",
+      instructions,
+    });
+    const texts = ["\n", "n", '"'].map((character) => text(character.repeat(300 * KIB)));
+    const others = [platform(long), launch(long), file];
+    const { entry, partBudgetBytes } = fitTranscriptEntry(user(...others));
+    const [told, launched] = (entry as UserEntry).parts;
+    expect(partBudgetBytes).toBe(128 * KIB);
+    const fitted = fitConversationEntry(
+      user(texts[0]!, others[0]!, texts[1]!, others[1]!, others[2]!, texts[2]!),
+    );
+    expect(fitted.partBudgetBytes).toBe(partBudgetBytes);
+    expect(fitted.entry).toEqual(user(texts[0]!, told!, texts[1]!, launched!, file, texts[2]!));
+  });
+
+  it("changes nothing on an entry already fitted", () => {
+    const { entry } = fitConversationEntry(user(platform(long), text(long)));
+    expect(fitConversationEntry(entry).entry).toBe(entry);
+  });
+
+  it("fits any other entry of the conversation as one of a run", () => {
+    const step: TranscriptEntryBody = {
+      kind: "step",
+      type: "reprompt",
+      level: "info",
+      data: { reason: "runs_ended", platform: long },
+    };
+    const reply: TranscriptEntryBody = {
+      kind: "message",
+      role: "assistant",
+      parts: [{ type: "text", content: long }],
+    };
+    const result: TranscriptEntryBody = {
+      kind: "message",
+      role: "tool",
+      parts: [{ type: "tool_call_response", id: "c", response: long, is_error: false }],
+    };
+    for (const entry of [step, reply, result]) {
+      const fitted = fitConversationEntry(entry);
+      expect(fitted).toEqual(fitTranscriptEntry(entry));
+      expect(fitted.partBudgetBytes).toBe(256 * KIB);
+    }
   });
 });

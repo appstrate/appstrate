@@ -16,6 +16,7 @@ import {
   spaces,
   transcriptEntries,
 } from "@appstrate/db/schema";
+import { AGENT_MESSAGE_MAX_BYTES } from "@appstrate/core/agent-message";
 import type { AppstrateModule, BeforeUsageParams, UsageRejection } from "@appstrate/core/module";
 import { clearAllCachesLocally } from "@appstrate/core/cache";
 import { RESOURCE_BLOB_MAX_BYTES } from "@appstrate/mcp-transport";
@@ -248,6 +249,29 @@ describe("a message of the chat", () => {
     expect(lastUserText(requests[0]!)).toEndWith(text);
   });
 
+  // JSON escapes each of them: such an entry is over the limit of a transcript entry.
+  it.each([
+    ["line breaks", "\n"],
+    ["quotes", '"'],
+    ["control characters", "\u0001"],
+    ["accented letters", "é"],
+  ])("is stored and read whole at the limit of a message, made of %s", async (_name, character) => {
+    const { requests } = script(() => "Lu.");
+    const id = chat.newId();
+    await chat.say(id, "Bonjour");
+    const repeated = (AGENT_MESSAGE_MAX_BYTES - 2) / Buffer.byteLength(character);
+    const text = `a${character.repeat(repeated)}z`;
+    await chat.say(id, text);
+
+    const stored = (await chat.transcript(id)).findLast(
+      (entry) => entry.kind === "message" && entry.role === "user",
+    ) as { parts: { type: string; content: string }[] };
+    expect(stored.parts.map(({ type, content }) => [type, content === text])).toEqual([
+      ["text", true],
+    ]);
+    expect(lastUserText(requests[1]!).endsWith(text)).toBe(true);
+  });
+
   describe("refused before anything is written", () => {
     const message = (parts: unknown[], id = "msg_1") => ({ id, role: "user", parts });
     const text = { type: "text", text: "Bonjour" };
@@ -260,9 +284,9 @@ describe("a message of the chat", () => {
       ],
       ["a message carrying nothing", { message: message([{ type: "text", text: "" }]) }, "message"],
       [
-        "a message over the size cap",
-        { message: message([{ ...text, text: "a".repeat(300_000) }]) },
-        /message/,
+        "a message of too many parts",
+        { message: message(Array(201).fill(text)) },
+        /message\.parts/,
       ],
       [
         "the browser's own history",
@@ -291,6 +315,23 @@ describe("a message of the chat", () => {
       await expectNothingWritten();
       // The conversation is free, if it was created at all.
       if (await chat.row(id)) expect(await chat.session(id)).toMatchObject({ generating: false });
+    });
+
+    it.each([
+      ["one byte over the limit", ["a".repeat(AGENT_MESSAGE_MAX_BYTES + 1)]],
+      ["over it in bytes, not in letters", [`a${"é".repeat(AGENT_MESSAGE_MAX_BYTES / 2)}`]],
+      ["over it by its parts together", ["a".repeat(AGENT_MESSAGE_MAX_BYTES), "a"]],
+      ["over it, all of it blank", [" ".repeat(AGENT_MESSAGE_MAX_BYTES + 1)]],
+    ])("a text %s", async (_name, texts) => {
+      const id = chat.newId();
+      const parts = texts.map((each) => ({ type: "text", text: each }));
+      expect(await problemOf(await chat.post(id, { message: message(parts) }))).toMatchObject({
+        status: 400,
+        code: "message_too_large",
+        param: "message",
+      });
+      expect(await chat.row(id)).toBeUndefined();
+      await expectNothingWritten();
     });
 
     it("an organization without a model", async () => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "bun:test";
-import { LOST_ANSWER, answerWasLost, storedEntryOfTurn } from "../src/ui/turn-retry.ts";
+import { LOST_ANSWER, answerWasLost, storedEntryOf } from "../src/ui/turn-retry.ts";
 import type { UserPart } from "@appstrate/ui/transcript/rows";
 
 const text = (content: string): UserPart => ({ type: "text", content });
@@ -21,28 +21,54 @@ describe("answerWasLost", () => {
   });
 });
 
-describe("storedEntryOfTurn", () => {
+describe("storedEntryOf", () => {
   const entries = [
     user("1", [text("A")]),
-    { id: "2", kind: "message", role: "assistant", parts: [] },
-    user("3", [text("B"), file("b.pdf")]),
+    { id: "2", kind: "message", role: "assistant", parts: [text("C")] },
+    user("3", [text("B"), file("b.pdf"), file("a_b.pdf")]),
   ];
-
-  it("finds the stored copy of a turn: same text, same files", () => {
-    expect(storedEntryOfTurn(entries, [text("B"), file("b.pdf")], new Set(["1"]))).toBe("3");
+  const said = (words: string, ...names: string[]) => ({
+    text: words,
+    files: names.map((name) => ({ name })),
   });
 
-  it("ignores entries held before the send and entries other sends were accepted as", () => {
-    expect(storedEntryOfTurn(entries, [text("A")], new Set(["1"]))).toBeNull();
-    expect(storedEntryOfTurn(entries, [text("B"), file("b.pdf")], new Set(["3"]))).toBeNull();
+  it("finds the message that says it: same text, same files, as the server names them", () => {
+    expect(storedEntryOf(entries, said("A"), "0")).toBe("1");
+    expect(storedEntryOf(entries, said("B", "b..pdf", "a/b.pdf"), "0")).toBe("3");
   });
 
-  it("does not take another message, nor the same text without its files", () => {
-    expect(storedEntryOfTurn(entries, [text("C")], new Set())).toBeNull();
-    expect(storedEntryOfTurn(entries, [text("B")], new Set(["1"]))).toBeNull();
+  it("ignores those stored before it", () => {
+    expect(storedEntryOf(entries, said("B", "b.pdf", "a_b.pdf"), "2")).toBe("3");
+    expect(storedEntryOf(entries, said("B", "b.pdf", "a_b.pdf"), "3")).toBeNull();
   });
 
-  it("reads past entries that are not user messages", () => {
-    expect(storedEntryOfTurn([null, "x", { kind: "step" }], [text("A")], new Set())).toBeNull();
+  it("does not take another message, nor the same text with other files", () => {
+    expect(storedEntryOf(entries, said("C"), "0")).toBeNull();
+    for (const names of [[], ["b.pdf"], ["b.pdf", "c.pdf"], ["a_b.pdf", "b.pdf"]])
+      expect(storedEntryOf(entries, said("B", ...names), "0")).toBeNull();
+  });
+
+  it("reads the person's own words in an answer, not what a tool responds", () => {
+    const answered = { answers: [{ text: "oui " }, { choices: ["PDF"] }, { text: "en bleu" }] };
+    const tool = (id: string, response: unknown) => ({
+      id,
+      kind: "message",
+      role: "tool",
+      parts: [{ type: "tool_call_response", id: "c1", response }],
+    });
+    const given = { type: "agent_answer" as const, runId: "run_1", agent: "A", questions: [] };
+    const held = [
+      tool("4", { in_message: true }),
+      tool("5", { content: "oui\n\nen bleu" }),
+      tool("6", answered),
+      user("7", [{ ...given, reply: answered }]),
+    ];
+    expect(storedEntryOf(held, said("oui\n\nen bleu"), "0")).toBe("6");
+    expect(storedEntryOf(held, said("oui\n\nen bleu"), "6")).toBe("7");
+    expect(storedEntryOf(held, said(""), "0")).toBeNull();
+  });
+
+  it("reads past entries that are not messages", () => {
+    expect(storedEntryOf([null, "x", { kind: "step" }], said("A"), "0")).toBeNull();
   });
 });

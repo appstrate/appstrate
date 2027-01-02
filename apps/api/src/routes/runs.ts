@@ -48,6 +48,7 @@ import {
   connectionOverridesSchema,
   dependencyOverridesSchema,
   runInputSchema,
+  runMessageSchema,
 } from "../lib/launch-schemas.ts";
 import { requireActiveAgent, requireAgent, requireInlineCompose } from "../middleware/guards.ts";
 import { requirePermission } from "../middleware/require-permission.ts";
@@ -58,10 +59,7 @@ import { requestPayerUserId } from "../services/model-providers/credential-chain
 import { getSpaceScope } from "../lib/scope.ts";
 import { readRunProgress } from "../services/run-progress.ts";
 import { getInlineRunLimits } from "../services/run-limits.ts";
-import {
-  assertContextFilesFieldAvailable,
-  normalizeContextFileUris,
-} from "../services/inline-run.ts";
+import { normalizeContextFileUris } from "../services/inline-run.ts";
 import { agentReadIsSummary, holdsPackageWriteAuthority } from "../lib/package-access.ts";
 import { runInlinePreflight } from "../services/inline-run-preflight.ts";
 import { activeSpacesForAgentVersion } from "../lib/launch-spaces.ts";
@@ -105,7 +103,7 @@ const agentConversationIdSchema = z
  * malformed body becomes `{}` — a 201 for a run executing with parameters nobody
  * asked for. That is the failure `assertFieldsUnlocked` states as a rule
  * (`@appstrate/core/input-resolution`). `POST /runs/remote` and the schedule
- * bodies (`routes/schedules.ts`) are `.strict()` too: the four launch surfaces
+ * bodies (`services/schedule-writes.ts`) are `.strict()` too: the four launch surfaces
  * agree.
  *
  * Deep semantics stay downstream in `launchAgentRun` (does the agent declare
@@ -114,9 +112,10 @@ const agentConversationIdSchema = z
  */
 export const runAgentBodySchema = z
   .object({
+    message: runMessageSchema.optional(),
     input: runInputSchema.optional(),
     /**
-     * Replay a prior run, under its persisted input or the `input` beside it. Emptiness is
+     * Replay a prior run, under its recorded message and input or the ones sent beside. Emptiness is
      * checked in `resolveReplayedRun`, which owns the message naming the field.
      */
     rerun_from: z.string().optional(),
@@ -147,6 +146,7 @@ const inlineRunBodySchema = z
   .object({
     manifest: z.unknown().overwrite(toPgSafe).optional(),
     prompt: z.unknown().overwrite(toPgSafe).optional(),
+    message: runMessageSchema.optional(),
     input: runInputSchema.optional(),
     modelId: z.string().nullable().optional(),
     generation: modelGenerationSettingsSchema.optional(),
@@ -169,18 +169,24 @@ const inlineRunBodySchema = z
   .strict();
 
 /**
- * Body of `POST /runs/{id}/answer`: the reply, the connections to launch with instead, and the agent
- * conversation it is a message of.
+ * Body of `POST /runs/{id}/answer`: the reply, the message that goes with it, the connections to
+ * launch with instead, and the agent conversation it is a message of.
  */
 export const runAnswerBodySchema = questionReplyShape
   .extend({
+    message: runMessageSchema.optional(),
     connection_overrides: connectionOverridesSchema.optional(),
     agent_conversation_id: agentConversationIdSchema.optional(),
   })
   .transform((body, ctx) => {
-    const { connection_overrides, agent_conversation_id: agentConversationId, ...fields } = body;
+    const {
+      message,
+      connection_overrides: connectionOverrides,
+      agent_conversation_id: agentConversationId,
+      ...fields
+    } = body;
     const { data: reply, error } = questionReplySchema.safeParse(fields);
-    if (reply) return { reply, connectionOverrides: connection_overrides, agentConversationId };
+    if (reply) return { reply, message, connectionOverrides, agentConversationId };
     ctx.addIssue({ code: "custom", message: error.issues[0]!.message });
     return z.NEVER;
   });
@@ -595,11 +601,11 @@ export function createRunsRouter() {
   );
 
   // POST /api/runs/inline/validate — dry-run validator for inline manifests.
-  // Runs the full preflight (manifest + input + agent readiness)
-  // WITHOUT inserting a shadow package or firing a pipeline. Lets developers
-  // iterate on a manifest without creating phantom runs or burning credits.
-  // Shares 100% of its validation with POST /api/runs/inline via
-  // runInlinePreflight().
+  // Runs the preflight of POST /api/runs/inline and judges the request too
+  // (parameters, then message), every problem told at once, WITHOUT inserting
+  // a shadow package or firing a pipeline. Lets developers iterate on a
+  // manifest without creating phantom runs or burning credits. What only a
+  // launch reads, such as the files it names, is not judged here.
   //
   // Same rate_per_min cap as /runs/inline, in a bucket of its own.
   router.post(
@@ -615,9 +621,6 @@ export function createRunsRouter() {
 
       const { modelIds, preflight } = await inlineAsked(c, body);
       const { agent, warnings } = await runInlinePreflight({ ...preflight, mode: "accumulate" });
-      // Same reserved-name rule as the run endpoint — a manifest that validates
-      // here must be runnable there.
-      assertContextFilesFieldAvailable(body.manifest, body.input);
       normalizeContextFileUris(body.context_files);
 
       const skillWarnings = await declaredSkillsFillContextWarnings({

@@ -43,8 +43,8 @@ describe("narrowPackages", () => {
 
   it("narrows on the agents made to be talked to, one that does not say being another", () => {
     const agents: CardItem[] = [
-      { id: "@acme/talks", displayName: "Talks", type: "agent", messageField: "request" },
-      { id: "@acme/works", displayName: "Works", type: "agent", messageField: null },
+      { id: "@acme/talks", displayName: "Talks", type: "agent", conversation: true },
+      { id: "@acme/works", displayName: "Works", type: "agent", conversation: false },
       { id: "@acme/bare", displayName: "Bare", type: "agent" },
     ];
     const kept = (interactions: ("conversation" | "other")[]) =>

@@ -2,8 +2,8 @@
 
 /**
  * A file dropped into the chat from « Tous les espaces », where the member acts in several team
- * spaces, is staged in their personal space (« Mon espace »): no space question, and the file
- * is listed there once the turn has materialized it. The model is a local OpenAI-compatible stub.
+ * spaces, is uploaded at once to their personal space (« Mon espace »): no space question, and the
+ * file is listed there once the turn has materialized it. The model is a local OpenAI-compatible stub.
  */
 
 import type { Locator, Page } from "@playwright/test";
@@ -23,19 +23,18 @@ interface SpaceDto {
   access: "member" | "none";
 }
 
-/** A real drop on the thread: a DataTransfer carrying the file, dispatched on the dropzone. */
-async function dropFile(page: Page, dropzone: Locator, name: string): Promise<void> {
+/** Drops a file on the conversation. */
+async function dropFile(page: Page, conversation: Locator, name: string): Promise<void> {
   const transfer = await page.evaluateHandle((fileName) => {
     const data = new DataTransfer();
     data.items.add(new File(["Bonjour"], fileName, { type: "text/plain" }));
     return data;
   }, name);
-  await dropzone.dispatchEvent("dragenter", { dataTransfer: transfer });
-  await dropzone.dispatchEvent("dragover", { dataTransfer: transfer });
-  await dropzone.dispatchEvent("drop", { dataTransfer: transfer });
+  await conversation.dispatchEvent("dragover", { dataTransfer: transfer });
+  await conversation.dispatchEvent("drop", { dataTransfer: transfer });
 }
 
-test("a drop in « Tous les espaces » stages the file in the personal space", async ({
+test("a drop in « Tous les espaces » uploads the file to the personal space", async ({
   browser,
   browserCtx,
   apiClient,
@@ -63,22 +62,26 @@ test("a drop in « Tous les espaces » stages the file in the personal space", a
         const message = page.getByRole("textbox", { name: "Message Appstrate…", exact: true });
         await expect(message).toBeVisible();
         // The attach button is usable at once: no space to choose.
-        await expect(
-          page.getByRole("button", { name: "Joindre des fichiers", exact: true }),
-        ).toBeEnabled();
-
-        await dropFile(page, page.getByTestId("chat-dropzone"), "depose.txt");
-        await expect(page.getByText("depose.txt", { exact: true })).toBeVisible();
+        const attach = page.getByRole("button", { name: "Joindre des fichiers", exact: true });
+        await expect(attach).toBeEnabled();
+        const kept = /Les fichiers sont enregistrés dans « Mon espace »/;
+        await expect(attach).toHaveAccessibleDescription(kept);
+        await attach.hover();
+        // The copy that describes it, then its tooltip, there while it is open.
+        await expect(page.getByText(kept)).toHaveCount(2);
 
         const upload = page.waitForResponse(
           (res) =>
             res.request().method() === "POST" && new URL(res.url()).pathname === "/api/uploads",
         );
-        await message.fill("Voici le fichier.");
-        await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+        await dropFile(page, page.getByTestId("composer-drop-area"), "depose.txt");
+        await expect(page.getByText("depose.txt", { exact: true })).toBeVisible();
         const response = await upload;
         expect(response.ok()).toBe(true);
         expect(await response.request().headerValue("X-Space-Id")).toBe(personal!.id);
+
+        await message.fill("Voici le fichier.");
+        await page.getByRole("button", { name: "Envoyer", exact: true }).click();
         await expect(page.getByText(answer, { exact: true })).toBeVisible();
         await expect(page.getByText("depose.txt", { exact: true })).toBeVisible();
 
@@ -113,8 +116,8 @@ test("a drop under a role preview says why nothing is attached", async ({
     await expect(
       page.getByRole("textbox", { name: "Message Appstrate…", exact: true }),
     ).toBeVisible();
-    await dropFile(page, page.getByTestId("chat-dropzone"), "depose.txt");
-    await expect(page.getByRole("alert").filter({ hasText: /Aperçu d’un rôle/ })).toBeVisible();
+    await dropFile(page, page.getByTestId("composer-drop-area"), "depose.txt");
+    await expect(page.getByRole("status").filter({ hasText: /Aperçu d’un rôle/ })).toBeVisible();
   } finally {
     await context.close();
   }

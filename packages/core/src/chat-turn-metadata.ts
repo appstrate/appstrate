@@ -101,7 +101,7 @@ export function formatTurnBudgetNote(input: { remainingMs: number; stepsUsed: nu
  */
 export const appstrateResumeSchema = z.strictObject({
   /** Absent when the card that resumed could not tell which integration it was for. */
-  packageId: z.string().min(1).optional(),
+  packageId: z.string().min(1).max(255).optional(),
   name: z.string().max(200).optional(),
   /**
    * The `parseIcon` grammar: `lucide:` name, Iconify id (e.g. `logos:google-gmail`), `emoji:` or

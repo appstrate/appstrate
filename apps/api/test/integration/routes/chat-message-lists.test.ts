@@ -236,7 +236,7 @@ describe("the organization's run limit", () => {
         id,
         packageId: AGENT,
         actor: null,
-        input: null,
+        input: {},
         modelId: null,
         inferenceRoute: null,
       });

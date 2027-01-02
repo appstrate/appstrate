@@ -829,7 +829,6 @@ describe("runner preset", () => {
           name: LAUNCH_AGENT_ID,
           version: "1.0.0",
           type: "agent",
-          _meta: { "dev.appstrate/interaction": { message_field: "topic" } },
           input: {
             schema: {
               type: "object",
@@ -1064,12 +1063,12 @@ describe("runner preset", () => {
       const response = await app.request("/api/responses", {
         method: "POST",
         headers: authHeaders(runner, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ model: LAUNCH_AGENT_ID, input: WORDS.topic }),
+        body: JSON.stringify({ model: LAUNCH_AGENT_ID, input: JSON.stringify(WORDS) }),
       });
       expect(response.status, await response.clone().text()).toBe(200);
       const { id } = (await response.json()) as { id: string };
       expect(await inputRead(id)).toBeNull();
-      expect(await inputRead(id, owner)).toEqual({ ...IMPOSED, topic: WORDS.topic });
+      expect(await inputRead(id, owner)).toEqual({ ...IMPOSED, ...WORDS });
     });
 
     it("is nothing for who reads everyone's runs without reading the agent", async () => {

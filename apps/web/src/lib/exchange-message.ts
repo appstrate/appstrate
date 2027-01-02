@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EnrichedRun } from "@appstrate/shared-types";
+import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 
 /**
- * Whether `run` is read as a message: its agent is made to be talked to. The runs an assistant makes
- * without its owner hold what it was asked, and are read as any other.
+ * Whether a message goes on with `run`, as a guess until the API says it (`can_message`): its agent
+ * takes one, or, for one no list already read names, it was given one itself. The runs an assistant
+ * makes without its owner hold what it was asked, and are read as any other.
  */
-export const isTalkedTo = (run: Pick<EnrichedRun, "message_field" | "of_assistant">): boolean =>
-  run.message_field !== null && !run.of_assistant;
+export const isTalkedTo = (
+  run: Pick<EnrichedRun, "of_assistant"> & Partial<Pick<EnrichedRun, "message">>,
+  agent: Pick<AgentListItem, "message"> | undefined,
+): boolean => !run.of_assistant && !!(agent ?? run).message;
 
 /** Whether a message may follow `run`: it ended, and not on a question. */
 export const isAtRest = (run: Pick<EnrichedRun, "status">): boolean =>

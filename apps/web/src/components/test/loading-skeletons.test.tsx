@@ -15,6 +15,7 @@ import {
   CataloguePageSkeleton,
   PackageDetailSkeleton,
   OrganizationShellSkeleton,
+  RunRouteSkeleton,
   ScheduleDetailSkeleton,
   SettingsPageSkeleton,
   SettingsSkeleton,
@@ -25,7 +26,7 @@ import {
 import { render } from "../../test/render.tsx";
 import { ConversationSkeleton } from "@appstrate/module-chat/conversation-skeleton";
 import { Skeleton } from "@appstrate/ui/components/skeleton";
-import { QueryClient } from "@tanstack/react-query";
+import { Route, Routes } from "react-router";
 import { memberSpaceClient, renderInSpace, testSpace } from "../../test/space-context.ts";
 import { agentsKeys } from "../../lib/query-keys.ts";
 import { renderAtAddress } from "../../test/render-at-address.ts";
@@ -281,31 +282,52 @@ describe("loading skeletons", () => {
   it("shares the writer's composer shape, the module's disclaimer once its namespace is loaded", async () => {
     // Loaded here, not assumed absent: another file of the same process may already have loaded it.
     await i18n.loadNamespaces("chat");
-    const qc = new QueryClient();
-    qc.setQueryData(["orgs"], [{ id: "org_writer", permissions: ["chat:write"] }]);
-    try {
-      expect(
-        renderAtAddress(<ChatConversationSkeleton />, {
-          queryClient: qc,
-          orgId: "org_writer",
-          path: "/o/acme/s/all/chat",
-        }),
-      ).toBe(
-        render(
-          <ConversationSkeleton
-            label={i18n.t("common:loading")}
-            placeholder={<Skeleton className="h-4 w-48" />}
-            disclaimer={i18n.t("chat:thread.disclaimer")}
-          />,
-        ),
-      );
-    } finally {
-      qc.clear();
+    const writes = render(
+      <ConversationSkeleton
+        label={i18n.t("common:loading")}
+        placeholder={<Skeleton className="h-4 w-48" />}
+        disclaimer={i18n.t("chat:thread.disclaimer")}
+      />,
+    );
+    // The chat writes wherever it may act, « Tous les espaces » and a space that does not included.
+    const queryClient = memberSpaceClient([
+      testSpace("spc_a", ["chat:read", "chat:write", "mcp:read"]),
+      testSpace("spc_b", ["chat:read"]),
+    ]);
+    for (const space of ["all", "spc_a", "spc_b"]) {
+      const path = `/o/acme/s/${space}/chat`;
+      expect(renderAtAddress(<ChatConversationSkeleton />, { queryClient, path })).toBe(writes);
     }
   });
 
   it("keeps the thread's 42rem column for a stored conversation", () => {
     expect(render(<ChatConversationSkeleton />)).toContain("max-w-2xl");
+  });
+});
+
+describe("run page skeleton", () => {
+  it("holds a place for what a person said, not where the run's agent is listed as taking no message", () => {
+    const WORDS = "w-2/5";
+    const drawn = (run: string, agents: object[]) => {
+      const queryClient = memberSpaceClient([testSpace("spc_a", ["runs:read", "agents:read"])]);
+      queryClient.setQueryData(agentsKeys.list("org_1", "spc_a"), agents);
+      return renderAtAddress(
+        <Routes>
+          <Route
+            path="/o/:org/s/:space/agents/:scope/:name/runs/:runId"
+            element={<RunRouteSkeleton />}
+          />
+        </Routes>,
+        { path: `/o/acme/s/spc_a/agents/${run}`, queryClient },
+      );
+    };
+    const run = "@acme/reporter/runs/run_1";
+    const listed = (message: object | null) => [{ id: "@acme/reporter", message }];
+    expect(drawn(run, listed({ required: true, attachments: false }))).toContain(WORDS);
+    expect(drawn(run, listed(null))).not.toContain(WORDS);
+    expect(drawn(run, [])).toContain(WORDS);
+    // An inline run opens on its prompt.
+    expect(drawn("@inline/r-1/runs/run_1", [])).toContain(WORDS);
   });
 });
 

@@ -2,55 +2,56 @@
 
 import * as React from "react";
 import { useAui, useAuiState, useThreadViewportStore } from "@assistant-ui/react";
-import type { PendingTurn } from "./chat-thread.ts";
-import { focusThreadComposer } from "./composer-focus.ts";
-import { useConversationPath, useDraftKeptWhenGone, type KeptDraft } from "./conversation-path.ts";
-import { textOfMessage } from "./message-queue.ts";
-import { useLatest } from "./use-latest.ts";
+import { isWritten } from "@appstrate/ui/composer/drafts";
+import { isInputMethodKey } from "@appstrate/ui/keyboard";
+import type { PendingTurn, UserThreadMessage } from "./chat-thread.ts";
+import { focusThreadComposer } from "./focus-composer.ts";
+import { useConversationPath, useMessageLeft } from "./conversation-path.ts";
+import { draftOf } from "./message-queue.ts";
+import { useChatHost } from "./runtime-context.ts";
 import { PlaceContext } from "./version-place.ts";
 
-type Aui = ReturnType<typeof useAui>;
+/** The page's draft of the message `turnId` being edited. */
+export const editDraftKey = (turnId: string) => `edit:${turnId}`;
 
-/** Opens the message for editing on its own files, or on `refused`'s text and files: what the server refused. */
-function openEdit(aui: Aui, refused?: PendingTurn) {
-  const composer = aui.composer();
-  if (composer.getState().isEditing) return;
-  const sent = refused?.append;
-  const files = (sent ?? aui.message().getState()).attachments ?? [];
-  composer.beginEdit();
-  // assistant-ui also lifts the agent the message launches as a file: it is in the text
-  // (`directive-send.ts`). The files are put in again, as `getState()` does not list them yet.
-  void composer.clearAttachments();
-  for (const file of files) void composer.addAttachment(file);
-  if (sent) composer.setText(textOfMessage(sent));
-}
-
-export function useMessageEdit(refused: PendingTurn | undefined) {
+/**
+ * The editing of a message: opened on what it says, or on what the server refused of its new version.
+ * assistant-ui holds that it is edited, the page's draft what is written.
+ */
+export function useMessageEdit(said: UserThreadMessage | undefined) {
   const aui = useAui();
+  const { drafts } = useChatHost();
+  const { keepDraft } = useConversationPath();
   const editing = useAuiState((s) => s.composer.isEditing);
-  const refusedEdit = refused?.again ? undefined : refused;
+  const refusedEdit = said?.refused?.again ? undefined : said?.refused;
+  const key = said?.turnId ? editDraftKey(said.turnId) : null;
+  const open = ({ parts }: Pick<PendingTurn, "parts">) => {
+    if (key === null) return;
+    if (!isWritten(drafts.get(key))) drafts.put(key, draftOf(parts));
+    const composer = aui.composer();
+    if (!composer.getState().isEditing) composer.beginEdit();
+  };
+  const openRefused = React.useEffectEvent(open);
   React.useEffect(() => {
-    if (refusedEdit) openEdit(aui, refusedEdit);
-  }, [aui, refusedEdit]);
-  return { editing, refusedEdit, open: () => openEdit(aui) };
+    if (refusedEdit) openRefused(refusedEdit);
+  }, [refusedEdit]);
+  useMessageLeft(() => {
+    if (!editing || key === null) return;
+    keepDraft({ from: key });
+    // assistant-ui keeps an edit past its message: back in the thread, it would still be open.
+    aui.composer().cancel();
+  });
+  return { editing, refusedEdit, open: () => said && open(said) };
 }
 
 /**
  * The place `root` where a message, or an answer, is being changed: shown from its head, left by
- * Escape, by `cancel` or by `leave` as it is sent. `draft` goes to the composer when it is the thread
- * that leaves the message.
+ * Escape, by `cancel` or by `leave` as it is sent.
  */
-export function useEditPlace<E extends HTMLElement>(
-  draft: KeptDraft | null,
-  refused: PendingTurn | undefined,
-  onClosed: () => void,
-) {
+export function useEditPlace(refused: PendingTurn | undefined, onClosed: () => void) {
   const aui = useAui();
   const { dismiss } = useConversationPath();
-  const root = React.useRef<E>(null);
-  const left = React.useRef(false);
-  const getDraft = useLatest(draft);
-  useDraftKeptWhenGone(React.useCallback(() => (left.current ? null : getDraft()), [getDraft]));
+  const root = React.useRef<HTMLDivElement>(null);
 
   // Taller than the message it replaces: seen from its first line, in a thread at its bottom too.
   const { showHead } = React.useContext(PlaceContext);
@@ -71,11 +72,12 @@ export function useEditPlace<E extends HTMLElement>(
     root,
     cancel,
     leave: () => {
-      left.current = true;
       focusThreadComposer(root.current);
+      aui.composer().cancel();
     },
     onKeyDown: (event: React.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isInputMethodKey(event.nativeEvent))
+        return;
       event.preventDefault();
       cancel();
     },

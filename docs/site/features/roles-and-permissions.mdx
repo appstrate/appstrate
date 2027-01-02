@@ -143,6 +143,6 @@ An owner or admin can preview the platform as a lesser role before assigning it.
 - **Schedules.** A schedule that runs as another member needs the organization role `owner` or `admin`, on a user session, and one that runs as an end-user needs an API key or `api-keys:create` (see [Scheduling](/features/scheduling)).
 - **Ownership changes.** Making someone an owner, demoting or removing an owner, and leaving the organization require the dashboard session. API keys, OAuth clients, MCP clients and CLI tokens are refused, even when their user is an owner.
 - **Personal spaces** are private to their owner, whatever the organization role.
-- **Run input.** Without `agents:read`, a person reads of a registered agent's run only the input fields they gave themselves, on a run they launched from the dashboard. A field left at its default value is not one of them. The rest is hidden, and the run's page says that the role does not give access to all of it.
+- **Run input and message.** Without `agents:read`, a person reads of a registered agent's run only the input fields they gave themselves and the [message](/features/agents#message) they wrote (Preview), on a run they launched from the dashboard. A field left at its default value is not one of them. The rest is hidden, and the run's page says that the role does not give access to all of it.
 
 The complete design, including the full permission-by-preset matrix, is in [RBAC_PERMISSIONS_SPEC.md](https://github.com/appstrate/appstrate/blob/main/docs/architecture/RBAC_PERMISSIONS_SPEC.md).

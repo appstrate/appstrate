@@ -18,11 +18,13 @@ import { QuestionFrame } from "@appstrate/ui/transcript/question-frame";
 import type { ToolCallItem } from "@appstrate/ui/transcript/rows";
 import { askedQuestions, type AskedQuestion, type QuestionAnswer } from "@appstrate/core/question";
 import { chatSourceOf, questionIn } from "./chat-thread.ts";
-import { ownWords, useConversationPath, useDraftKeptWhenGone } from "./conversation-path.ts";
+import { useConversationPath, useMessageLeft } from "./conversation-path.ts";
 import { useConversationTurnCan } from "./conversation-scope.ts";
+import { focusThreadComposer } from "./focus-composer.ts";
 import { RefusalAlert } from "./message-error.tsx";
 import { NOTE_TEXT_CLASS } from "./phone-text.ts";
 import { useChatHost } from "./runtime-context.ts";
+import { ownWords } from "./turn-retry.ts";
 import { useLatest } from "./use-latest.ts";
 import { isSettled } from "./use-run-status.ts";
 import { PlaceContext } from "./version-place.ts";
@@ -70,22 +72,24 @@ export function QuestionCard({
   const asked = React.useRef(asks);
   const sent = React.useRef(false);
   const getWords = useLatest(ownWords(drafts));
+  const refused = question?.refused !== undefined;
   React.useEffect(() => {
-    if (asked.current === asks) return;
+    if (asked.current === asks && (asks || !refused)) return;
     asked.current = asks;
     const given = sent.current;
     sent.current = false;
     if (asks || given) return;
     const words = getWords();
-    if (words) keepDraft(words);
+    if (runId) keepDraft({ text: words, runId });
+    setDrafts((held) => held.map((answer) => ({ ...answer, text: "" })));
     const focused = document.activeElement;
     if (focused !== document.body && !card.current?.contains(focused)) return;
     card.current?.focus({ preventScroll: true });
-  }, [asks, getWords, keepDraft]);
-  const getAsks = useLatest(asks);
-  useDraftKeptWhenGone(
-    React.useCallback(() => (getAsks() ? getWords() : null), [getAsks, getWords]),
-  );
+    if (words) focusThreadComposer(card.current);
+  }, [asks, refused, getWords, keepDraft, runId]);
+  useMessageLeft(() => {
+    if (asks && runId) keepDraft({ text: ownWords(drafts), runId });
+  });
 
   // A thread at its bottom shows the question it now ends on from its head.
   const { showHead } = React.useContext(PlaceContext);
@@ -127,6 +131,7 @@ export function QuestionCard({
           answer({ type: "agent_answer", runId, agent: agent ?? "", questions, reply });
           // The control that held the focus is out of use from now on.
           card.current?.focus({ preventScroll: true });
+          focusThreadComposer(card.current);
         }}
         note={
           agent !== undefined && (

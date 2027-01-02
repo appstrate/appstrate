@@ -21,7 +21,6 @@ import {
   PaperclipIcon,
   SparklesIcon,
 } from "lucide-react";
-import { useComposerAttach } from "./composer-attach.ts";
 import {
   useComposerPanel,
   useOffersContextAllSpaces,
@@ -42,6 +41,7 @@ import { setInlineRunModelEnabled, useInlineRunModelEnabled } from "./inline-run
 import { useModelPicker } from "./model-picker.ts";
 import { ModelPanel } from "./model-select.tsx";
 import { useChatHost } from "./runtime-context.ts";
+import { useThreadDraft } from "./thread-draft.ts";
 import {
   SheetMenuLevelRow,
   SheetMenuLinkRow,
@@ -158,7 +158,7 @@ export function LimitLevel({ onPicked }: { onPicked: () => void }) {
 /** Attaching a file: it always goes to the caller's personal space, or the panel says why not. */
 function AttachRows({ onDone }: { onDone: () => void }) {
   const { t } = useChatHost();
-  const { pick, unavailable } = useComposerAttach();
+  const { pick, space } = useThreadDraft().composer;
   return (
     <>
       <SheetMenuRow
@@ -172,7 +172,7 @@ function AttachRows({ onDone }: { onDone: () => void }) {
         <PaperclipIcon />
         {t("composer.attach")}
       </SheetMenuRow>
-      {unavailable && <Hint>{unavailable}</Hint>}
+      {"unavailable" in space && <Hint>{space.unavailable}</Hint>}
     </>
   );
 }

@@ -6,6 +6,7 @@ import { useStore } from "zustand";
 import { NestedRunHostContext } from "@appstrate/ui/transcript/nested-run-host";
 import { isTerminalRunStatus } from "@appstrate/ui/transcript/run-call";
 import { TranscriptTextContext } from "@appstrate/ui/transcript/transcript-text";
+import { useListedAgent } from "../../hooks/use-agent-crumb";
 import type { MessageRun } from "../../hooks/use-run-exchange";
 import { useRunPageLink } from "../../hooks/use-run-page-href";
 import { useNestedRunHost, useTranscriptWords } from "../../hooks/use-run-transcript";
@@ -67,6 +68,7 @@ export function RunThread({
   const opened = turns.find(({ message }) => message.id === selected)?.message ?? last;
   const { spaceId, status, answered } = opened;
   const host = useNestedRunHost(spaceId, undefined);
+  const agent = useListedAgent(last.packageId ?? undefined);
 
   const choose: ChooseVersion = (from, to, step) => {
     const version = runs.find(({ id }) => id === to);
@@ -78,7 +80,7 @@ export function RunThread({
 
   // Where it opens is known with the runs of its exchange.
   if (loading) {
-    const wordless = last.exchange_id === null && !takesWords(last);
+    const wordless = last.exchange_id === null && !takesWords(last, agent);
     return <ThreadSkeleton numbered={!!selected} wordless={wordless} />;
   }
 
@@ -136,6 +138,7 @@ export function RunThread({
                 first={index === 0}
                 current={current}
                 numbered={!!selected}
+                wordless={!takesWords(message, agent)}
                 panel={part}
                 last={message === last}
                 following={

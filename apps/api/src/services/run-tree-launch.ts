@@ -16,6 +16,7 @@ import type { InlineRunBody } from "@appstrate/core/platform-types";
 import { apiAccessValue } from "@appstrate/core/api-access";
 import { API_META_KEY, type ConnectionOverrides } from "@appstrate/core/integration";
 import { canComposeInline, packagePermission } from "@appstrate/core/permissions";
+import type { LaunchMessage } from "@appstrate/core/agent-message";
 import type { QuestionReply } from "@appstrate/core/question";
 import type { StartRunRequest } from "@appstrate/core/start-run-client";
 import { asRecord, isPlainObject } from "@appstrate/core/safe-json";
@@ -40,13 +41,18 @@ import { issuingMessageReader } from "../lib/named-run.ts";
 import { ceilingReach } from "../lib/run-bearer.ts";
 import { agentExecutionBlock } from "../lib/package-access.ts";
 import { continuesRun, type JudgedRun } from "../lib/run-visibility.ts";
-import { connectionOverridesSchema, presentOrUndefined } from "../lib/launch-schemas.ts";
+import {
+  connectionOverridesSchema,
+  presentOrUndefined,
+  runMessageSchema,
+} from "../lib/launch-schemas.ts";
 import { findLiveApiKey } from "./api-keys.ts";
 import { getPlacedPackage } from "./package-catalog.ts";
 import { resolveAgentRunVersion, VERSION_SELECTOR_DRAFT } from "./agent-version-resolver.ts";
 import { askedVersion, continuedManifest, optionsInForce, readAskedRun } from "./asked-run.ts";
-import type { RunInputCaller } from "./input-parser.ts";
+import type { RunInputCaller } from "./request-files.ts";
 import { FILE_CONTENT_GRANT, resolveFilesAcrossSpaces } from "./files.ts";
+import { normalizeContextFileUris } from "./inline-run.ts";
 import { assertAwaits } from "./run-answer.ts";
 import {
   resolveRunContinuation,
@@ -104,6 +110,7 @@ interface LaunchContext {
   caller: RunTreeCaller;
   parent: Awaited<ReturnType<typeof loadParent>>;
   place: ChildPlace;
+  message: LaunchMessage | undefined;
   connectionOverrides: ConnectionOverrides | undefined;
   signal: AbortSignal;
 }
@@ -439,7 +446,10 @@ async function launchChild(
   definition: Parameters<typeof launchRun>[1],
   request: Parameters<typeof launchRun>[2],
 ): Promise<LaunchedChild> {
-  const launched = await launchRun(childDoor(launch, runTree), definition, request);
+  const launched = await launchRun(childDoor(launch, runTree), definition, {
+    message: launch.message,
+    ...request,
+  });
   return { ...launched, spaceId: launch.place.spaceId };
 }
 
@@ -680,8 +690,6 @@ async function launchComposedChild(
       ...asRecord(scope.manifest),
     },
     prompt: request.prompt,
-    ...(request.input ? { input: request.input } : {}),
-    context_files: request.contextFiles,
     connection_overrides: scope.connectionOverrides,
   };
   const definition = await inlineDefinition(
@@ -702,6 +710,7 @@ async function launchComposedChild(
   );
   return launchChild(launch, treeLaunch(launch, request, scope.parentScope), definition, {
     input: request.input,
+    contextFiles: normalizeContextFileUris(request.contextFiles),
     continuation,
     answer,
   });
@@ -765,16 +774,19 @@ export async function launchChildRun(
       retryAfter: rate.retryAfterSeconds,
     });
   }
-  const { connection_overrides: connectionOverrides } = parseBody(
-    z.object({ connection_overrides: connectionOverridesSchema.optional() }),
-    { connection_overrides: request.connectionOverrides },
+  const { message, connection_overrides: connectionOverrides } = parseBody(
+    z.object({
+      message: runMessageSchema.optional(),
+      connection_overrides: connectionOverridesSchema.optional(),
+    }),
+    { message: request.message, connection_overrides: request.connectionOverrides },
   );
   const { spaceId } = parent;
   const place =
     request.spaceId === undefined || request.spaceId === spaceId
       ? { spaceId, held: await runnerPermissions(caller, parent) }
       : await otherSpace(caller, parent, request.spaceId);
-  const launch: LaunchContext = { caller, parent, place, connectionOverrides, signal };
+  const launch: LaunchContext = { caller, parent, place, message, connectionOverrides, signal };
   switch (request.kind) {
     case "agent":
       return launchNamedChild(launch, request);

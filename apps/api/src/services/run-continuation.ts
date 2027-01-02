@@ -21,6 +21,7 @@ import { draftVersionRef, versionRefOf } from "./agent-version-resolver.ts";
 import { isInlineShadowPackageId } from "./inline-shadow-package.ts";
 import { getLatestVersionInfo } from "./package-versions.ts";
 import { askingColumns, assertAwaits, type AnswerDoor } from "./run-answer.ts";
+import { givenFileValues, type GivenToRun } from "./state/run-messages.ts";
 
 /** What of a run says who may continue it. */
 const launcherColumns = {
@@ -42,7 +43,7 @@ export interface ConversationTurn {
   modelId: string | null;
   /** The connection that served it; `null` for a platform key or an alias. */
   modelCredentialId: string | null;
-  /** The values of its input that name a file: by its `appfile://` URI, or sent inline. */
+  /** What names a file it was given (`givenFileValues`): an `appfile://` URI, or one sent inline. */
   fileValues: string[];
 }
 
@@ -167,8 +168,14 @@ async function launchesVersion(
 }
 
 /** {@link ConversationTurn.fileValues}, and not the whole input, of up to 10 MiB, of every turn. */
-const FILE_VALUES = sql<string[]>`COALESCE(jsonb_path_query_array(${runs.input},
-  '$.* ? (@ starts with "appfile://" || @ starts with "data:")'), '[]'::jsonb)`;
+const FILE_VALUES = sql`jsonb_build_object(
+  'input', jsonb_path_query_array(${runs.input},
+    '$.* ? (@ starts with "appfile://" || @ starts with "data:")'),
+  'message', ${runs.message} - 'text',
+  'contextFiles', ${runs.contextFiles}
+)`.mapWith((given: GivenToRun<string[] | null>) =>
+  givenFileValues(given).flatMap((value) => value ?? []),
+);
 
 type Exchange = { id: string; exchangeId: string | null };
 

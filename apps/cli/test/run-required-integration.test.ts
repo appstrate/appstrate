@@ -18,7 +18,7 @@ import {
   unsupportedIntegrations,
 } from "../src/commands/run/required-integrations.ts";
 import { formatError } from "../src/lib/ui.ts";
-import { agentBundle, runLocalBundle } from "./helpers/local-run.ts";
+import { agentBundle, geminiAt, registeredRun, runLocalBundle } from "./helpers/local-run.ts";
 
 const DOCS = "@acme/docs";
 const NOT_STARTED = `Required integration '${DOCS}' failed to start`;
@@ -143,17 +143,7 @@ describe("appstrate run --local — an integration the run cannot use", () => {
         if (pathname === "/api/models") return Response.json({ object: "list", data: [PRESET] });
         if (pathname === "/api/runs/remote") {
           registered += 1;
-          const run = `${origin}/api/runs/run_1`;
-          return Response.json({
-            id: "run_1",
-            url: `${run}/events`,
-            finalize_url: `${run}/events/finalize`,
-            mcp_url: `${run}/mcp`,
-            heartbeat_url: `${run}/events/heartbeat`,
-            secret: "run-secret",
-            expiresAt: new Date(Date.now() + 60_000).toISOString(),
-            warnings,
-          });
+          return Response.json({ ...registeredRun(origin), warnings });
         }
         if (pathname.startsWith("/api/llm-proxy/")) {
           asked += 1;
@@ -164,7 +154,6 @@ describe("appstrate run --local — an integration the run cannot use", () => {
             { status: 400 },
           );
         }
-        // The model of a run that brings its own key: Gemini, whose SDK reads its address in the env.
         if (pathname.endsWith(":streamGenerateContent")) {
           asked += 1;
           const { systemInstruction } = (await req.json()) as {
@@ -297,12 +286,11 @@ describe("appstrate run --local — an integration the run cannot use", () => {
     { name: "an api_call", tool: "api_call", integration: API_ONLY, reason: "not_active" },
   ] as const) {
     it(`runs without ${name} under --integrations none, and tells the agent alone`, async () => {
-      const key = ["--model-source", "env", "--llm-api-key", "test-key"];
-      const gemini = ["--model-api", "google-generative-ai", "--model", "gemini-test"];
+      const gemini = geminiAt(instance.url.origin);
       const { printed } = await run(
         docsAgent({ tools: [tool], required: true }, integration),
-        ["--integrations", "none", ...key, ...gemini],
-        { GOOGLE_GEMINI_BASE_URL: instance.url.origin },
+        ["--integrations", "none", ...gemini.args],
+        gemini.env,
       );
 
       expect(asked).toBeGreaterThan(0);

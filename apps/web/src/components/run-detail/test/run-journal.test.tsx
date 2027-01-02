@@ -45,7 +45,7 @@ const entries: PublicTranscriptEntry[] = [
 
 /** The Journal of `run`, mounted over its transcript. */
 const opened = (transcript: unknown[], over: Partial<EnrichedRun> = {}) =>
-  view([message(1, null, { message_field: null, input: null, ...over })], {
+  view([message(1, null, { message: null, ...over })], {
     transcripts: { run_1: transcript },
   });
 
@@ -153,7 +153,7 @@ describe("a run with external tools", () => {
     entry("3", "user", text("## Launch")),
     called,
   ];
-  const TASK = { message_field: null, input: null } as const;
+  const TASK = { message: null } as const;
   /** Run 2, which brings a result to run 1 and calls a tool, then what continues it. */
   const shownWith = (over: Partial<EnrichedRun> = {}, next?: Partial<EnrichedRun>) =>
     view(

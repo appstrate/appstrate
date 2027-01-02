@@ -9,6 +9,7 @@
 
 import type { ApiClient } from "./api-client.ts";
 import type { APIRequestContext } from "@playwright/test";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import type { SpaceRolePreset } from "@appstrate/core/permissions";
 import { createOrgOnlyClient } from "./api-client.ts";
 import { E2E_BASE_URL } from "./base-url.ts";
@@ -230,8 +231,13 @@ export async function createAgentWithInputSchema(
   {
     displayName = `Test Agent ${name}`,
     required,
-    messageField,
-  }: { displayName?: string; required?: string[]; messageField?: string } = {},
+    message,
+  }: {
+    displayName?: string;
+    required?: string[];
+    /** It takes a message, so declared. */
+    message?: Partial<AgentMessageDeclaration>;
+  } = {},
 ): Promise<{ id: string }> {
   const manifest = {
     schema_version: "0.1",
@@ -240,9 +246,7 @@ export async function createAgentWithInputSchema(
     version: "0.1.0",
     type: "agent",
     description: `E2E test agent ${name}`,
-    ...(messageField && {
-      _meta: { "dev.appstrate/interaction": { message_field: messageField } },
-    }),
+    ...(message && { _meta: { "dev.appstrate/interaction": { message } } }),
     input: {
       schema: {
         type: "object",

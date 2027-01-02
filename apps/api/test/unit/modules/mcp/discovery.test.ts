@@ -33,12 +33,14 @@ const ELSEWHERE: SkillEntry = {
   uri: "skill://spc_2/acme/other/other/SKILL.md",
 };
 
+const MESSAGE = { required: true, attachments: false };
 const AGENTS = [
   {
     id: "@acme/invoice-sorter",
     display_name: "Invoice sorter",
     description: "Sorts invoices.",
     published: true,
+    message: MESSAGE,
   },
   { id: "@acme/draft-only", display_name: "", description: "Not yet published.", published: false },
 ];
@@ -89,6 +91,7 @@ function makeTools(
         description: "Sorts invoices.",
         version: "1.2.0",
         definition: "published",
+        message: MESSAGE,
         input: { schema: { type: "object", properties: { month: { type: "string" } } } },
         active: agentActive,
         prompt: "the agent's own prompt, which a launch does not need",
@@ -187,12 +190,14 @@ describe("search over agents and skills", () => {
           display_name: "@acme/draft-only",
           description: "Not yet published.",
           published: false,
+          message: null,
         },
         {
           id: "@acme/invoice-sorter",
           display_name: "Invoice sorter",
           description: "Sorts invoices.",
           published: true,
+          message: MESSAGE,
         },
       ],
     });
@@ -331,6 +336,7 @@ describe("describe of an agent or a skill", () => {
       kind: "agent",
       id: "@acme/invoice-sorter",
       definition: "published",
+      message: MESSAGE,
       input: { schema: { type: "object", properties: { month: { type: "string" } } } },
     });
     expect(agent.prompt).toBeUndefined();

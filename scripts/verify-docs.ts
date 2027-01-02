@@ -313,8 +313,6 @@ export const NOT_ON_ERRORS_PAGE = new Set<string>([
   // Carried by the server-rendered sign-in page to itself, never by a response.
   "login_link_expired",
   // Refusals the chat's own tools answer its model (`apps/api/src/services/chat-messages/run-tools.ts`).
-  "agent_has_no_message_input",
-  "agent_requires_other_input",
   "ambiguous_agent_name",
   "ambiguous_run_to_answer",
   "attached_file_not_sent",

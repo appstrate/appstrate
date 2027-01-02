@@ -22,14 +22,16 @@ import {
   formatInputValue,
   hasInputFields,
   initialInputValues,
+  inputChanges,
   inputValuesPatch,
+  filePlaces,
+  fileValues,
   launchInput,
-  firstMessageFields,
-  messageFields,
-  messageValues,
+  launchTakes,
+  messageInputValues,
+  messageParameters,
   toggleInputLock,
   changedInputValues,
-  storedInputValues,
   subsetWrapper,
 } from "../agent-input";
 
@@ -63,12 +65,6 @@ describe("subsetWrapper", () => {
     });
     expect(subset!.file_constraints).toEqual({ query: { accept: ".pdf" } });
     expect(subset!.property_order).toEqual(["query", "tone"]);
-  });
-
-  it("names the message field where it is kept", () => {
-    const wrapper = { ...WRAPPER, message_field: "query" };
-    expect(subsetWrapper(wrapper, ["query"])!.message_field).toBe("query");
-    expect(subsetWrapper(wrapper, ["tone"])!).not.toHaveProperty("message_field");
   });
 
   it("drops `required` entries the subset does not contain", () => {
@@ -144,29 +140,6 @@ describe("initialInputValues", () => {
       query: "hello",
     });
     expect(seeded).toEqual({ query: "hello" });
-  });
-});
-
-describe("storedInputValues", () => {
-  // The run-with-options modal seeds from this ONCE and then lets the user
-  // re-pin the version. Anything seeded here rides out as caller input — the
-  // top precedence layer — so it must not carry a fact that belongs to the
-  // version the modal happened to open on.
-  it("omits the author default, leaving it to the selected version's schema", () => {
-    // `folder` has `default: "inbox"` in WRAPPER and no stored value.
-    expect(storedInputValues(settings({ values: { limit: 10 } }))).toEqual({ limit: 10 });
-  });
-
-  it("keeps the stored value, which is version-independent", () => {
-    expect(storedInputValues(settings({ values: { folder: "archive" } }))).toEqual({
-      folder: "archive",
-    });
-  });
-
-  it("drops a stored value the caller is no longer allowed to set", () => {
-    expect(
-      storedInputValues(settings({ values: { folder: "archive" }, locked_fields: ["folder"] })),
-    ).toEqual({});
   });
 });
 
@@ -319,28 +292,34 @@ describe("launchInput", () => {
   });
 });
 
-describe("messageValues", () => {
+const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
+
+describe("messageInputValues", () => {
   it("fills a required field as the person does, over what its form fills in", () => {
-    const input = {
-      ...WRAPPER,
-      values: {},
-      locked_fields: [],
-      in_force: { values: {}, sources: {} },
-    };
-    const content = { message: "", files: [], filled: { query: "a", folder: "b" } };
-    expect(
-      messageValues(
-        input,
-        { text: "message", asked: ["query"] },
-        { ...content, settings: { query: "c" } },
-      ),
-    ).toEqual({ query: "c" });
+    const input = { ...WRAPPER, ...settings(), in_force: { values: {}, sources: {} } };
+    const filled = { query: "a", folder: "b" };
+    const parameters = { input, asked: ["query"] };
+    expect(messageInputValues(parameters, { filled, settings: {} })).toEqual({ query: "a" });
+    expect(messageInputValues(parameters, { filled, settings: { query: "c" } })).toEqual({
+      query: "c",
+    });
   });
 });
 
-describe("firstMessageFields", () => {
-  const PDF = { type: "string", format: "uri", contentMediaType: "application/pdf" } as const;
-  const fieldsOf = (
+describe("fileValues", () => {
+  it("gives a field its file, and one that takes several their list, be it of one", () => {
+    const properties = { releve: PDF, pieces: { type: "array", items: PDF } } as const;
+    const fields = { releve: ["upload://upl_mars"], pieces: ["upload://upl_a"] };
+    expect(fileValues({ schema: { type: "object", properties } }, fields)).toEqual({
+      releve: "upload://upl_mars",
+      pieces: ["upload://upl_a"],
+    });
+    expect(fileValues({ schema: { type: "object", properties } }, {})).toEqual({});
+  });
+});
+
+describe("messageParameters", () => {
+  const parametersOf = (
     piece: object,
     { required = ["piece"], locked = [], values = {}, sources = {} }: Record<string, unknown> = {},
   ) => {
@@ -353,15 +332,25 @@ describe("firstMessageFields", () => {
       locked_fields: locked,
       values,
       in_force: { values, sources },
-    } as unknown as Parameters<typeof firstMessageFields>[0];
-    return { first: firstMessageFields(input, "message"), next: messageFields(input, "message") };
+    } as unknown as Parameters<typeof messageParameters>[0];
+    return { first: messageParameters(input, false), next: messageParameters(input, true) };
   };
+  /** Whether the box asks for the file. */
+  const asksFor = (parameters: ReturnType<typeof messageParameters>) =>
+    filePlaces({ message: null, parameters }).some((place) => place.id && place.required);
 
   it("requires the file no message gave yet, which the next ones do not", () => {
-    const { first, next } = fieldsOf({});
-    expect(first.requiredFiles).toEqual(["piece"]);
-    expect(next.requiredFiles).toEqual([]);
-    expect(next).toEqual({ ...first, requiredFiles: [] });
+    const { first, next } = parametersOf({});
+    expect([first, next].map(asksFor)).toEqual([true, false]);
+    const { schema } = first.form;
+    expect(schema.required).toEqual(["piece"]);
+    const form = { ...first.form, schema: { ...schema, required: [] } };
+    expect(next).toEqual({ ...first, form });
+  });
+
+  it("asks for a parameter called `message` like any other", () => {
+    expect(parametersOf({}, { required: [] }).first.settings).toEqual(["message"]);
+    expect(parametersOf({}, { required: ["message"] }).first.asked).toEqual(["message"]);
   });
 
   it.each<[string, object, Record<string, unknown>]>([
@@ -371,13 +360,61 @@ describe("firstMessageFields", () => {
     ["is given by a level", {}, { values: { piece: "file://a" }, sources: { piece: "space" } }],
     ["is given a value the reader is not shown", {}, { sources: { piece: "organization" } }],
   ])("requires no file that %s", (_why, piece, over) => {
-    expect(fieldsOf(piece, over).first.requiredFiles).toEqual([]);
+    expect(asksFor(parametersOf(piece, over).first)).toBe(false);
   });
 
   it("requires the one whose default is empty, a list included", () => {
-    expect(fieldsOf({ default: "" }).first.requiredFiles).toEqual(["piece"]);
+    expect(asksFor(parametersOf({ default: "" }).first)).toBe(true);
     const several = { type: "array", items: PDF, format: undefined, default: [] };
-    expect(fieldsOf(several).first.requiredFiles).toEqual(["piece"]);
+    expect(asksFor(parametersOf(several).first)).toBe(true);
+  });
+});
+
+describe("filePlaces", () => {
+  /** Those of a launch that continues no run. */
+  const placesOf = ({
+    attachments = false,
+    ...input
+  }: { attachments?: boolean } & Partial<Parameters<typeof launchTakes>[0]["input"]>) => {
+    const properties = { query: { type: "string" }, piece: { ...PDF, title: "Pièce" } } as const;
+    const schema = { type: "object", properties, required: ["piece"] } as const;
+    const detail = { schema, ...settings(), in_force: { values: {}, sources: {} }, ...input };
+    const message = { required: false, attachments };
+    return filePlaces(launchTakes({ message, input: detail } as never, false));
+  };
+  const PIECE = {
+    ...{ id: "piece", label: "Pièce", required: true, inSettings: false },
+    limits: { accept: "application/pdf,.pdf" },
+  };
+
+  it("are the message when it takes files, and each file field by its name", () => {
+    expect(placesOf({})).toEqual([PIECE]);
+    expect(placesOf({ attachments: true })).toEqual([
+      { id: null, limits: { multiple: true } },
+      PIECE,
+    ]);
+    expect(placesOf({ locked_fields: ["piece"] })).toEqual([]);
+  });
+
+  it("say what its field says of a file: its description, its formats, its size, how many", () => {
+    const pieces = { type: "array", items: PDF, description: "Signées", minItems: 2, maxItems: 3 };
+    const [place] = placesOf({
+      schema: { type: "object", properties: { pieces } } as never,
+      file_constraints: { pieces: { accept: ".pdf", max_size: 5 } },
+    });
+    expect(place).toEqual({
+      ...{ id: "pieces", label: "pieces", description: "Signées" },
+      limits: { multiple: true, accept: ".pdf", maxSize: 5, minFiles: 2, maxFiles: 3 },
+      ...{ required: false, inSettings: false },
+    });
+  });
+
+  it.each([
+    ["shown to its reader", { piece: "appfile://file_1" }],
+    ["not shown to them", {}],
+  ])("say that the settings give a field its file, %s, which asks for none then", (_, values) => {
+    const in_force = { values, sources: { piece: "space" } } as never;
+    expect(placesOf({ in_force })).toEqual([{ ...PIECE, required: false, inSettings: true }]);
   });
 });
 
@@ -415,6 +452,17 @@ describe("toggleInputLock", () => {
     expect(toggleInputLock(own, "city", true, { saved: {}, inherited }).values).toEqual({
       city: "Paris",
     });
+  });
+});
+
+describe("inputChanges", () => {
+  it("gives a changed or added field its value, a removed one none, and leaves out an unchanged one", () => {
+    expect(
+      inputChanges(
+        { city: "Lyon", tone: "Formel", tags: ["a"] },
+        { tone: "Direct", tags: ["a"], lang: "fr" },
+      ),
+    ).toStrictEqual({ city: undefined, tone: "Direct", lang: "fr" });
   });
 });
 

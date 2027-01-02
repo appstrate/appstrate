@@ -1,66 +1,85 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EnrichedRun } from "@appstrate/shared-types";
+import type { AgentListItem, EnrichedRun } from "@appstrate/shared-types";
+import type { RecordedMessageFile } from "@appstrate/core/agent-message";
 import type { QuestionOutcome } from "@appstrate/core/question";
-import { isFileUri, strippedDataUriName } from "@appstrate/core/file-uri";
+import { extractFileIds, strippedDataUriName } from "@appstrate/core/file-uri";
 import { asRecord } from "@appstrate/core/safe-json";
 import { agentAnswerText, type UserPart } from "@appstrate/ui/transcript/rows";
 
-export type RunSaid = {
+export interface RunSaid {
   /** The person's words; `null` for none. */
   text: string | null;
   /** They were kept until the end of their retention, and no longer are. */
   expired: boolean;
-  /** The names of the files sent inside the input itself, which are not stored: there is none to open. */
-  inlineFileNames: string[];
-};
-
-const listed = (value: unknown): unknown[] => (Array.isArray(value) ? value : [value]);
-
-const inlineFileName = (value: unknown) =>
-  typeof value === "string" ? strippedDataUriName(value) : null;
-
-/** A value as a person reads it: a list of plain values one per line, any other structure as JSON. */
-function valueText(value: unknown): string | null {
-  const items = listed(value ?? "").filter((item) => !isFileUri(item) && !inlineFileName(item));
-  const text = items.some((item) => typeof item === "object")
-    ? JSON.stringify(value, null, 2)
-    : items.join("\n");
-  return text.trim() ? text : null;
+  /** What came with them, as the run recorded it. */
+  files: readonly RecordedMessageFile[];
 }
 
-/** Whether a launch of `run` is told something: its agent names a field for it, or it is a prompt. */
-export const takesWords = (run: Pick<EnrichedRun, "message_field" | "package_ephemeral">) =>
-  run.message_field !== null || run.package_ephemeral;
+/** The files of one field of a run's input, or those it was given for context. */
+export interface FieldFiles {
+  field: string;
+  ids: string[];
+  /** The names of those sent inside the input itself, which are not stored: there is none to open. */
+  inlineNames: string[];
+}
+
+function fieldFiles(run: Pick<EnrichedRun, "input" | "context_files">): FieldFiles[] {
+  const input = asRecord(run.input);
+  // A parameter may bear that name too.
+  const context_files = [input.context_files, run.context_files].flat();
+  return Object.entries({ ...input, context_files }).flatMap(([field, value]) => {
+    const ids = extractFileIds(value);
+    const inlineNames = [value]
+      .flat()
+      .flatMap((item) => (typeof item === "string" && strippedDataUriName(item)) || []);
+    if (ids.length + inlineNames.length === 0) return [];
+    return [{ field, ids, inlineNames }];
+  });
+}
+
+/** What a row of the exchange leaves out, unlike a run read by itself. */
+type Unread = Partial<Pick<EnrichedRun, "message" | "message_withheld">>;
 
 /**
- * What a person said to launch `run`, its detail (`GET /api/runs/{id}`): an inline run's prompt, or
- * the value of its message field, when the reader is served it. `null` when they said nothing, as to
- * a task agent: its input is values (`PersonSide`).
+ * Whether the person's side of `run` is to say something, before it is read: as its row tells, else as
+ * its agent takes a message, when a list already read knows it. An inline run opens on its prompt.
+ */
+export function takesWords(
+  run: Pick<EnrichedRun, "package_ephemeral"> & Unread,
+  agent: Pick<AgentListItem, "message"> | undefined,
+): boolean {
+  if (run.package_ephemeral || run.message_withheld) return true;
+  return run.message === undefined ? agent?.message !== null : run.message !== null;
+}
+
+/**
+ * What a person said to launch `run`, its detail (`GET /api/runs/{id}`): its message, else an inline
+ * run's prompt. `null` when they said nothing: its input is parameters.
  */
 export function runSaid(run: EnrichedRun): RunSaid | null {
-  if (!takesWords(run)) return null;
-  const input = asRecord(run.input);
-  const inlineFileNames = Object.values(input)
-    .flatMap(listed)
-    .flatMap((value) => inlineFileName(value) ?? []);
-  if (run.package_ephemeral) {
-    const text = run.inline_prompt || null;
-    return { text, expired: !text, inlineFileNames };
+  if (run.message) {
+    const { text, files } = run.message;
+    return { text: text.trim() ? text : null, expired: false, files };
   }
-  return { text: valueText(input[run.message_field!]), expired: false, inlineFileNames };
+  if (!run.package_ephemeral) return null;
+  const text = run.inline_prompt || null;
+  return { text, expired: !text, files: [] };
 }
 
 /**
- * What opens `run` on the person's side: the `reply` it opens on, and what else they `said`. A chat
- * message says it in its transcript.
+ * What opens `run` on the person's side: the `reply` it opens on, what they `said`, and the files they
+ * gave apart from its message (`fields`), which a run launched with parameters alone leaves among
+ * them. A chat message says it in its transcript.
  */
 export function runOpening(run: EnrichedRun, answer: QuestionOutcome | undefined) {
   // Its message is what was said.
   const reply = answer && !("in_message" in answer) ? answer : undefined;
+  if (run.message_session_id !== null) return { reply, said: null, fields: [] };
   // An inline run that answers keeps the prompt of the one that asked, which nobody said again.
-  const silent = run.message_session_id !== null || (reply && run.package_ephemeral);
-  return { reply, said: silent ? null : runSaid(run) };
+  const said = reply && !run.message ? null : runSaid(run);
+  const written = said || run.previous_response_id !== null || run.agent_conversation_id;
+  return { reply, said, fields: written && !reply ? fieldFiles(run) : [] };
 }
 
 /** What a copy of the person's side holds, as in the chat; `sent`: the parts of a chat message. */

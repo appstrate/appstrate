@@ -27,8 +27,8 @@ export interface CardItem {
   icon?: ReactNode;
   /** An agent's chosen icon and colour. */
   identity?: { icon?: string | null; color?: string | null };
-  /** The field that holds what a person says to an agent, `null` when it names none; undefined where the list does not carry it (the catalogue). */
-  messageField?: string | null;
+  /** An agent made to be talked to; undefined where the list does not say it (the catalogue). */
+  conversation?: boolean;
   /** The integrations an agent uses that take a connection, drawn as a stack of their logos. */
   integrations?: AgentListIntegration[];
   /** The agent's required integrations not active in the space, which refuse its launch (single-space index only). */
@@ -38,6 +38,9 @@ export interface CardItem {
   /** One muted line under the description. */
   meta?: ReactNode;
 }
+
+export const isConversationAgent = (agent: Pick<AgentListItem, "message">): boolean =>
+  !!agent.message;
 
 export function agentCardItem(agent: AgentListItem): CardItem {
   return {
@@ -52,7 +55,7 @@ export function agentCardItem(agent: AgentListItem): CardItem {
     keywords: agent.keywords,
     unreadCount: agent.unread_count,
     identity: { icon: agent.icon, color: agent.color },
-    messageField: agent.message_field,
+    conversation: isConversationAgent(agent),
     // Only those the reader connects: an unauthenticated one (the platform's own tools) asks
     // nothing of them, and would sit on every agent's stack.
     integrations: agent.integrations.filter((integration) => integration.authenticated),

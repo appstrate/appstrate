@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@appstrate/ui/components/button";
 import { DialogFooter } from "@appstrate/ui/components/dialog";
 import { FieldError } from "@appstrate/ui/components/field";
+import { isInputMethodKey } from "@appstrate/ui/keyboard";
 import { Modal } from "./modal";
 
 /**
@@ -54,7 +55,7 @@ interface FormBodyProps {
   /** Left of Cancel, for an action that belongs to the form (a connection test). */
   secondaryActions?: ReactNode;
   /** The form attributes a caller needs; a `className` replaces the default `flex flex-col gap-4`. */
-  formProps?: Pick<ComponentProps<"form">, "noValidate" | "onChange" | "className"> & {
+  formProps?: Pick<ComponentProps<"form">, "noValidate" | "onChange" | "onBlur" | "className"> & {
     "data-testid"?: string;
   };
   children: ReactNode;
@@ -96,8 +97,7 @@ export function FormBody({
   const submitOnKey = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.defaultPrevented)
       return;
-    // The key that confirms an IME composition is the IME's (Safari: 229).
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (isInputMethodKey(event.nativeEvent)) return;
     // React also brings up the keys of a dialog opened from a field.
     if (!event.currentTarget.contains(event.target as Node)) return;
     event.preventDefault();

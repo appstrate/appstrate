@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
+import { toast } from "sonner";
 import { Download, Package, GitBranchPlus, GitFork, Trash2 } from "lucide-react";
 import type { PackageType } from "@appstrate/core/validation";
 import type { AgentDetail, OrgPackageItemDetail } from "@appstrate/shared-types";
@@ -51,6 +52,8 @@ export interface PackageActionsProps {
   onDownload?: (version: string, spaceId?: string) => void;
   /** An agent's export with its dependencies (.afps-bundle), from `spaceId`. */
   onDownloadBundle?: (version: string | undefined, spaceId?: string) => void;
+  /** The version exported needs a message, which another platform may not ask for: said as it leaves. */
+  messageRequired?: boolean;
   onCreateVersion?: () => void;
   /** Why « Créer une version » is held back, already translated; `undefined` when it is not. */
   createVersionBlockedReason?: string;
@@ -70,6 +73,7 @@ export function usePackageActions({
   downloadVersion,
   onDownload,
   onDownloadBundle,
+  messageRequired,
   onCreateVersion,
   createVersionBlockedReason,
 }: PackageActionsProps) {
@@ -139,6 +143,9 @@ export function usePackageActions({
     ),
   );
   const forkEntry = deedEntry(fork.deed);
+  const warnOfMessage = () => {
+    if (messageRequired) toast.warning(t("version.messageRequired"));
+  };
 
   const entries: PackageMenuEntry[] = [
     {
@@ -172,7 +179,10 @@ export function usePackageActions({
       icon: Download,
       label: t("btn.download", { ns: "common" }),
       hidden: !canExport || isAssistant,
-      onSelect: () => onDownload?.(downloadVersion!, exportFrom),
+      onSelect: () => {
+        onDownload?.(downloadVersion!, exportFrom);
+        warnOfMessage();
+      },
     },
     {
       id: "bundle",
@@ -181,7 +191,10 @@ export function usePackageActions({
       label: t("bundle.download"),
       reason: published ? undefined : t("bundle.requiresVersion"),
       hidden: type !== "agent" || !onDownloadBundle || !bundleReaders.offered || isAssistant,
-      onSelect: () => onDownloadBundle?.(downloadVersion, bundleReaders.anyOf),
+      onSelect: () => {
+        onDownloadBundle?.(downloadVersion, bundleReaders.anyOf);
+        warnOfMessage();
+      },
     },
     {
       id: "delete",

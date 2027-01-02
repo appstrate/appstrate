@@ -20,7 +20,7 @@ import {
   spaces,
 } from "@appstrate/db/schema";
 import { PLATFORM_INTEGRATION_ID } from "@appstrate/core/integration";
-import { validateManifest } from "@appstrate/core/validation";
+import { AGENT_INTERACTION_META_KEY, validateManifest } from "@appstrate/core/validation";
 import { dispatchEnv } from "../../../src/lib/internal-dispatch.ts";
 import {
   ensureAssistant,
@@ -70,6 +70,7 @@ import {
   seedSchedule,
   seedSpace,
   seedSpacePackage,
+  seedUpload,
 } from "../../helpers/seed.ts";
 
 const app = getTestApp();
@@ -150,6 +151,16 @@ describe("the creation of an assistant", () => {
     expect(manifest.integrations_configuration[PLATFORM_INTEGRATION_ID]!.tools.toSorted()).toEqual(
       Object.keys(shipped.tools_policy).sort(),
     );
+  });
+
+  it("takes a message, files included, and no parameter", async () => {
+    await assistantOf(ctx);
+    const manifest = (await savedAgents())[0]!.draftManifest;
+    expect(manifest).toMatchObject({
+      _meta: { [AGENT_INTERACTION_META_KEY]: { message: { required: true, attachments: true } } },
+    });
+    expect(manifest).not.toHaveProperty("input");
+    expect(validateManifest(manifest).errors).toEqual([]);
   });
 
   it("is created in an organization that took a scope of the platform's before it was reserved", async () => {
@@ -572,7 +583,7 @@ describe("what it remembers", () => {
       orgId: ctx.orgId,
       spaceId: scope.spaceId,
       userId: ctx.user.id,
-      input: { message: "Sum up my day" },
+      message: { text: "Sum up my day" },
     });
     const sent: string[] = [];
     const restore = scriptModel(async (body) => {
@@ -599,11 +610,16 @@ describe("what it remembers", () => {
 });
 
 describe("the launch of an assistant", () => {
-  const launch = (packageId: string, headers: Record<string, string>, query = "") =>
+  const launch = (
+    packageId: string,
+    headers: Record<string, string>,
+    query = "",
+    body: object = { message: { text: "Sum up my day" } },
+  ) =>
     app.request(`/api/agents/${packageId}/run${query}`, {
       method: "POST",
       headers: { ...headers, ...json },
-      body: JSON.stringify({ input: { message: "Sum up my day" } }),
+      body: JSON.stringify(body),
     });
 
   it("runs as saved, no version ever published, for its owner who writes no agent", async () => {
@@ -620,6 +636,67 @@ describe("the launch of an assistant", () => {
     const [run] = await db.select().from(runs);
     // Kept on the row: its runs stay private once the assistant is gone.
     expect(run).toMatchObject({ packageId, ofAssistant: true, userId: operator.user.id });
+  });
+
+  describe("by a message", () => {
+    scriptedRuns();
+    const uploadOf = async (who: TestContext, name: string) => {
+      const { spaceId } = (await assistantOf(who)).scope;
+      return seedUpload({ ...who, defaultSpaceId: spaceId }, { name, text: "Kiwi" });
+    };
+
+    it("takes a file of its owner's personal space, and gives it to the model", async () => {
+      await defaultModel.setDefault(ctx.orgId, await seedScriptedModel(ctx.orgId));
+      const sent: string[] = [];
+      scriptModel(async (body) => {
+        sent.push(body);
+        return "Read.";
+      });
+      const { packageId, scope } = await assistantOf(ctx);
+      const headers = { ...authHeaders(ctx), "X-Space-Id": scope.spaceId };
+      const files = [await uploadOf(ctx, "notes.txt")];
+      const res = await launch(packageId, headers, "", { message: { text: "Read it", files } });
+      expect(res.status, await res.clone().text()).toBe(201);
+      const run = await runEnded(((await res.json()) as { id: string }).id);
+      expect(run).toMatchObject({
+        status: "success",
+        ofAssistant: true,
+        input: null,
+        message: { text: "Read it", files: [{ name: "notes.txt", mime_type: "text/plain" }] },
+      });
+      expect(sent[0]).toContain("Read it");
+      expect(sent[0]).toContain("notes.txt");
+      const { uri } = run.message!.files[0]!;
+      const again = await launch(packageId, headers, "", { message: { files: [uri] } });
+      expect(again.status, await again.clone().text()).toBe(201);
+      await waitForRunPipelineSettled();
+
+      // The same file, sent by a colleague to an assistant of their own.
+      const colleague = await memberContext(ctx, "owner");
+      const theirs = await assistantOf(colleague);
+      const stolen = await launch(
+        theirs.packageId,
+        { ...authHeaders(colleague), "X-Space-Id": theirs.scope.spaceId },
+        "",
+        { message: { text: "Read it", files: [uri] } },
+      );
+      expect(await refusal(stolen)).toBe("404 not_found");
+    });
+
+    it("is refused without one, or with an upload that is not its owner's", async () => {
+      await seedDefaultOrgModel(ctx);
+      const { packageId, scope } = await assistantOf(ctx);
+      const headers = { ...authHeaders(ctx), "X-Space-Id": scope.spaceId };
+      const upload = await uploadOf(await memberContext(ctx, "member"), "theirs.txt");
+      for (const [body, told] of [
+        [{}, "400 message_required"],
+        [{ message: { text: " " } }, "400 message_required"],
+        [{ message: { text: "Read it", files: [upload] } }, "404 not_found"],
+      ] as const) {
+        expect(await refusal(await launch(packageId, headers, "", body))).toBe(told);
+      }
+      expect(await db.$count(runs)).toBe(0);
+    });
   });
 
   describe("the proposal of settings, an assistant's tool", () => {
@@ -651,7 +728,7 @@ describe("the launch of an assistant", () => {
         orgId: ctx.orgId,
         spaceId: scope.spaceId,
         userId: operator.user.id,
-        input: { message: "Notify me once the invoice is paid" },
+        message: { text: "Notify me once the invoice is paid" },
       });
       await triggerScheduledRun(schedule.id);
       const [run] = await db.select().from(runs);
@@ -666,9 +743,9 @@ describe("the launch of an assistant", () => {
     });
 
     /** Launches it as saved, to its end; the run tells nothing missing. */
-    async function ended(packageId: string, spaceId: string) {
+    async function ended(packageId: string, spaceId: string, body?: object) {
       const headers = { ...authHeaders(ctx), "X-Space-Id": spaceId };
-      const res = await launch(packageId, headers, "?version=draft");
+      const res = await launch(packageId, headers, "?version=draft", body);
       expect(res.status, await res.clone().text()).toBe(201);
       const run = await runEnded(((await res.json()) as { id: string }).id);
       expect({ status: run.status, error: run.error }).toEqual({ status: "success", error: null });
@@ -696,7 +773,7 @@ describe("the launch of an assistant", () => {
           createdBy: ctx.user.id,
           tools,
         });
-        const { offered, ofAssistant } = await ended(id, ctx.defaultSpaceId);
+        const { offered, ofAssistant } = await ended(id, ctx.defaultSpaceId, {});
         expect(offered).not.toContain("propose_settings");
         expect(offered.includes("note")).toBe(name !== "alone");
         expect(ofAssistant).toBe(false);
@@ -759,7 +836,7 @@ describe("the launch of an assistant", () => {
           "X-Space-Id": scope.spaceId,
           ...json,
         },
-        body: JSON.stringify({ input: { message: "Sum up my day" } }),
+        body: JSON.stringify({ message: { text: "Sum up my day" } }),
       },
       dispatchEnv({ origin: { runId: "run_calling", toolCallId: null } }),
     );

@@ -3,12 +3,13 @@
 /** The manifest gate of a package write, whichever door it comes through. */
 
 import type { Context } from "hono";
+import { findUnknownInteractionMembers } from "@appstrate/core/agent-message";
 import { validateManifest, type ManifestIssue, type PackageType } from "@appstrate/core/validation";
 import type { AppEnv } from "../types/index.ts";
 import { validationFailed, type ValidationFieldError } from "../lib/errors.ts";
 import { parsePathMessages } from "../lib/field-errors.ts";
 import { assertPackageDependenciesAccessible } from "../lib/package-access.ts";
-import { assertManifestConforms } from "./package-items/config.ts";
+import { assertManifestConforms, assertNoManifestViolations } from "./package-items/config.ts";
 import { validateAgentIntegrationSelections } from "./integration-scope-validation.ts";
 
 /**
@@ -60,6 +61,17 @@ export async function assertAgentIntegrationScopesValid(
   if (scopeErrors.length > 0) {
     throw validationFailed(scopeErrors);
   }
+}
+
+/**
+ * The members of an agent's interaction extension that this write brings and Appstrate does not
+ * know. One `previous` already held, with the same value, is nobody's mistake to correct here.
+ */
+function findIntroducedInteractionMembers(manifest: unknown, previous: unknown) {
+  const held = findUnknownInteractionMembers(previous);
+  return findUnknownInteractionMembers(manifest).filter(
+    (member) => !held.some((kept) => Bun.deepEquals(kept, member)),
+  );
 }
 
 /**
@@ -124,6 +136,9 @@ export async function validateManifestForRoute(
   if (direction === "author") {
     // A `"stored"` manifest meets the same policy at its write, via `assertArchiveContentConforms`.
     assertManifestConforms(expectedType, validated);
+    if (expectedType === "agent") {
+      assertNoManifestViolations(findIntroducedInteractionMembers(validated, opts.previous));
+    }
     await assertPackageDependenciesAccessible(c, validated, opts.previous);
   }
   await assertAgentIntegrationScopesValid(validated, c, opts.requireCallableTools);

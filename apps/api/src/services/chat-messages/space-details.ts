@@ -10,6 +10,7 @@
  */
 
 import type { AppstrateMcpClient } from "@appstrate/mcp-transport";
+import type { AgentMessageDeclaration } from "@appstrate/core/agent-message";
 import { flattenName } from "@appstrate/core/mcp-spaces";
 import { getMeResultSchema } from "@appstrate/core/me-context";
 import { logger } from "../../lib/logger.ts";
@@ -71,7 +72,7 @@ interface AgentEntry {
   published: boolean;
   homeWritable: boolean;
   takesInput: boolean;
-  messageField: string | null;
+  message: AgentMessageDeclaration | null;
   inactiveRequired: string[];
 }
 
@@ -181,7 +182,7 @@ function parseDetail(space: DetailSpace, result: unknown): SpaceDetail | undefin
         published: entry.published,
         homeWritable: entry.home_writable,
         takesInput: entry.takes_input,
-        messageField: entry.message_field,
+        message: entry.message,
         inactiveRequired: entry.inactive_required_integrations,
       }))
     : null;
@@ -358,6 +359,11 @@ function integrationLines(details: readonly SpaceDetail[], level: Level): string
   });
 }
 
+function messageTaken({ required, attachments }: AgentMessageDeclaration): string {
+  const how = [...(required ? ["required"] : []), ...(attachments ? ["with files too"] : [])];
+  return `a message${how.length ? ` (${how.join(", ")})` : ""}`;
+}
+
 /** The agents the details list whole, one line each, sorted by id. */
 function agentLines(details: readonly SpaceDetail[], level: Level): string[] {
   const byId = new Map<
@@ -390,12 +396,12 @@ function agentLines(details: readonly SpaceDetail[], level: Level): string[] {
       level === "full" && agent.description.trim()
         ? JSON.stringify(flattenName(agent.description, DESCRIPTION_MAX_CHARS))
         : "";
-    const input = agent.messageField
-      ? `; takes input, what the user says to it in \`${agent.messageField}\``
-      : agent.takesInput
-        ? "; takes input"
-        : "";
-    return `- ${head(id, agent.name)} — in ${where.join(", ")}${input}${description ? `. ${description}` : ""}`;
+    const takes = [
+      ...(agent.message ? [messageTaken(agent.message)] : []),
+      ...(agent.takesInput ? ["input"] : []),
+    ];
+    const taken = takes.length ? `; takes ${takes.join(" and ")}` : "";
+    return `- ${head(id, agent.name)} — in ${where.join(", ")}${taken}${description ? `. ${description}` : ""}`;
   });
 }
 

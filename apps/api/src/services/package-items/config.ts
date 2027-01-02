@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { findUndeclaredMessageField, type PackageType } from "@appstrate/core/validation";
+import { findInvalidInteractionMeta } from "@appstrate/core/agent-message";
+import type { PackageType } from "@appstrate/core/validation";
 import {
   checkSkillMarkdown,
   decodeSkillMarkdown,
@@ -71,7 +72,7 @@ export const CONFIG_BY_TYPE: Record<PackageType, PackageTypeConfig> = {
     type: "agent",
     storageFolder: "agents",
     labelSingular: "Agent",
-    checkManifest: findUndeclaredMessageField,
+    checkManifest: findInvalidInteractionMeta,
     manifestIsStoredFile: false,
   },
   skill: {

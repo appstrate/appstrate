@@ -209,7 +209,7 @@ export function partitionInputFields(
   return partition;
 }
 
-// ─── A message to an agent ───────────────────────────────────────────────────
+// ─── What a launch still needs ───────────────────────────────────────────────
 
 /** An agent's input as `GET /api/packages/agents/{scope}/{name}` serves it to a launcher. */
 export type AgentLaunchInput = SchemaWrapper &
@@ -218,53 +218,40 @@ export type AgentLaunchInput = SchemaWrapper &
     in_force: { values: Record<string, unknown>; sources: Record<string, unknown> };
   };
 
-type MessageInput = Partial<SchemaWrapper> & Pick<AgentInputSettings, "locked_fields">;
-
-/** The field a text sent to the agent goes to: the one its input names, if declared, open and not a file. */
-export function textField({
-  schema,
-  message_field: field,
-  locked_fields,
-}: MessageInput): string | undefined {
-  if (field === undefined || locked_fields.includes(field)) return undefined;
-  const property = schema?.properties?.[field];
-  return property && !isFileField(property) ? field : undefined;
-}
-
-/**
- * {@link textField}, when it takes the text as it is. A caller that reads the JSON a text holds can
- * fill an object or a list; the launch makes of a text neither of these nor `null`.
- */
-export function rawTextField(input: MessageInput): string | undefined {
-  const field = textField(input);
-  if (field === undefined) return undefined;
-  const types = [input.schema!.properties[field]!.type].flat();
-  const takesNoText = types.every((type) => ["object", "array", "null"].includes(type!));
-  return takesNoText ? undefined : field;
-}
-
 /**
  * The required fields a launch with `values` would be refused for missing, `""` and `null` being no
- * value: `open`, which the caller can fill, and `locked`, which no launch can. A file field is
- * neither, the launch not requiring one and a conversation giving back those of its earlier messages,
- * nor is a field whose value the reader is not shown.
+ * value: `open`, which the caller can fill, and `locked`, which no launch can. A file field needs one
+ * file, a list included, unless the launch continues a run: that conversation gives back the files of
+ * its earlier requests. A field whose value the reader is not shown is not missing.
  */
 export function missingRequiredFields(
   input: AgentLaunchInput,
-  values: Record<string, unknown> = {},
+  { continuesRun, values = {} }: { continuesRun: boolean; values?: Record<string, unknown> },
 ): { open: string[]; locked: string[] } {
   const { schema, locked_fields, in_force } = input;
   const given: Record<string, unknown> = {
     ...resolvedInputDefaults(input, { values: in_force.values, locked_fields }),
     ...values,
   };
+  const noFile = continuesRun ? [] : missingFileFields(schema, given);
   const missing = (schema.required ?? []).filter((field) => {
-    if (isFileField(schema.properties?.[field])) return false;
     if (field in in_force.sources && !(field in in_force.values)) return false;
-    return (given[field] ?? "") === "";
+    return isFileField(schema.properties?.[field]) ? noFile.includes(field) : isEmpty(given[field]);
   });
   return {
     open: missing.filter((field) => !locked_fields.includes(field)),
     locked: missing.filter((field) => locked_fields.includes(field)),
   };
 }
+
+/** Of a run that continues none, whose `input` is resolved. */
+export function missingFileFields(
+  schema: JSONSchemaObject,
+  input: Record<string, unknown>,
+): string[] {
+  return (schema.required ?? []).filter(
+    (field) => isFileField(schema.properties?.[field]) && [input[field]].flat().every(isEmpty),
+  );
+}
+
+const isEmpty = (value: unknown): boolean => (value ?? "") === "";

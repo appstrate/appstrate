@@ -35,7 +35,8 @@ import { getErrorMessage } from "@appstrate/core/errors";
 import type { ConnectionOverrides } from "@appstrate/core/integration";
 import { publicTranscriptEntrySchema, type TranscriptEntryBody } from "@appstrate/core/transcript";
 import { transcriptEntryEvent } from "@appstrate/afps-runtime/events";
-import { retryAfterMs } from "../../lib/api.ts";
+import { problemFields, retryAfterMs } from "../../lib/api.ts";
+import type { Attachment } from "./attachments.ts";
 import { createConsoleSink } from "./sink.ts";
 import {
   announceLaunch,
@@ -65,6 +66,8 @@ const FINAL_DRAIN_ATTEMPTS = 5;
 const DEFAULT_RATE_LIMIT_WAIT_MS = 10_000;
 /** Longest wait of the final drain: a `Retry-After` is the platform's, and the CLI must exit. */
 const DEFAULT_MAX_DRAIN_WAIT_MS = 60_000;
+/** Attempts at each request of an upload, all but the first after the wait the platform asks for. */
+const UPLOAD_ATTEMPTS = 5;
 /** Entries asked per transcript page; a full page is followed at once by the next. */
 const TRANSCRIPT_PAGE_LIMIT = 200;
 /** The run ended `input_required`: neither done nor failed, it waits for an answer. */
@@ -163,6 +166,10 @@ export interface RunRemoteOptions {
   /** Optional `?version=` override forwarded to the trigger endpoint. */
   spec?: string | undefined;
 
+  /** What is said to the agent, sent as it was written. */
+  message?: string | undefined;
+  /** Files sent with the message, or as the message: uploaded first, in this order. */
+  attachments?: readonly Attachment[];
   /** Run input — forwarded to the trigger body. */
   input: Record<string, unknown>;
   /** Model id override (or `null` to clear). */
@@ -260,8 +267,14 @@ export async function runRemote(
     ((path, contents) =>
       import("node:fs/promises").then((m) => m.writeFile(path, contents, "utf8")));
 
-  // ─── 1. Trigger the run ────────────────────────────────────────────
-  const { runId, warnings } = await triggerRun(opts, { fetchImpl, requestTimeoutMs });
+  // ─── 1. Upload the files, trigger the run ──────────────────────────
+  const files: string[] = [];
+  const uploadDeps = { fetchImpl, requestTimeoutMs, writeStderr };
+  for (const attachment of opts.attachments ?? []) {
+    files.push(await uploadAttachment(opts, attachment, signal, uploadDeps));
+    signal.throwIfAborted();
+  }
+  const { runId, warnings } = await triggerRun(opts, files, { fetchImpl, requestTimeoutMs });
 
   // Same helper as the local path, so both modes print the same preamble.
   announceLaunch({
@@ -560,16 +573,74 @@ function apiUrl(opts: RunRemoteOptions, path: string): URL {
   return new URL(path, opts.instance);
 }
 
-/** A 409 `missing_integration_connection` as one indented line per item. */
+/** A 409 `missing_integration_connection` as one indented line per item; else the platform's reason. */
 function refusalHint(body: unknown): string | undefined {
   const lines = connectionRefusalLines(body);
   return lines
     ? `the launch was refused:${lines.map((line) => `\n  ${line}`).join("")}`
-    : undefined;
+    : problemFields(body).detail;
+}
+
+/**
+ * Uploads one file and returns its address. The bytes go where the platform says, which may be a
+ * storage host: under the headers it gives, without the caller's credentials.
+ */
+async function uploadAttachment(
+  opts: RunRemoteOptions,
+  { path, name, size, mime, content }: Attachment,
+  signal: AbortSignal,
+  deps: HttpDeps & { writeStderr: (chunk: string) => void },
+): Promise<string> {
+  const failure = `Upload of ${path} failed`;
+  /** A request that is only delayed is sent again: a 429 does not spend the single-use `url`. */
+  const accepted = async (send: () => Promise<Response>): Promise<Response> => {
+    for (let attempt = 1; ; attempt++) {
+      const res = await send();
+      if (res.ok) return res;
+      const wait = res.status === 429 ? retryAfterMs(res) : undefined;
+      if (wait === undefined || attempt >= UPLOAD_ATTEMPTS) {
+        const body = await safeReadBody(res);
+        throw new RemoteRunError(`${failure}: ${res.status} ${res.statusText}`, {
+          status: res.status,
+          body,
+          hint: problemFields(body).detail,
+        });
+      }
+      if (!opts.json) {
+        deps.writeStderr(
+          `warn: upload of ${path} delayed by the platform (will retry in ${Math.ceil(wait / 1000)}s)\n`,
+        );
+      }
+      await sleepAbortable(wait, signal).catch(() => {});
+      signal.throwIfAborted();
+    }
+  };
+  try {
+    const upload = await accepted(() =>
+      timeoutFetch(deps, apiUrl(opts, "/api/uploads").toString(), {
+        method: "POST",
+        headers: platformHeaders(opts, { "Content-Type": "application/json" }),
+        body: JSON.stringify({ name, size, mime }),
+        signal,
+      }),
+    );
+    const { uri, url, method, headers } = (await upload.json()) as {
+      uri: string;
+      url: string;
+      method: string;
+      headers: Record<string, string>;
+    };
+    await accepted(() => deps.fetchImpl(url, { method, headers, body: content, signal }));
+    return uri;
+  } catch (err) {
+    if (err instanceof RemoteRunError || signal.aborted) throw err;
+    throw new Error(failure, { cause: err });
+  }
 }
 
 async function triggerRun(
   opts: RunRemoteOptions,
+  files: readonly string[],
   deps: HttpDeps,
 ): Promise<{ runId: string; warnings: LaunchItem[] }> {
   // Don't encode scope/name. They're already validated by `package-spec.ts`
@@ -583,6 +654,9 @@ async function triggerRun(
   const body: Record<string, unknown> = {
     input: opts.input,
   };
+  if (opts.message !== undefined || files.length > 0) {
+    body.message = { text: opts.message, ...(files.length > 0 ? { files } : {}) };
+  }
   if (opts.modelId != null) body.modelId = opts.modelId;
   if (opts.connectionOverrides) body.connection_overrides = opts.connectionOverrides;
 
@@ -749,8 +823,9 @@ async function cancelRun(opts: RunRemoteOptions, runId: string, deps: HttpDeps):
 async function timeoutFetch(deps: HttpDeps, input: string, init: RequestInit): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), deps.requestTimeoutMs);
+  const signal = init.signal ? AbortSignal.any([ctrl.signal, init.signal]) : ctrl.signal;
   try {
-    return await deps.fetchImpl(input, { ...init, signal: ctrl.signal });
+    return await deps.fetchImpl(input, { ...init, signal });
   } finally {
     clearTimeout(timer);
   }

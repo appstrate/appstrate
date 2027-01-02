@@ -7,6 +7,7 @@
  * files the run was itself given: nothing else keeps the name of one deleted since.
  */
 
+import { inlineCode } from "./inline-code.ts";
 import type { PromptViewUpload } from "./prompt-renderer.ts";
 
 /** A file of an earlier run of the conversation this one does without. */
@@ -34,14 +35,23 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function fileLine({ name, type, size, path, unreadable, givenBack }: PromptViewUpload): string {
+function givenHow({ givenBack, origin }: PromptViewUpload): string {
+  if (givenBack) return GIVEN_BACK;
+  if (!origin) return "";
+  return origin.kind === "message"
+    ? ", sent with the message"
+    : `, given for ${inlineCode(origin.name)}`;
+}
+
+function fileLine(upload: PromptViewUpload): string {
+  const { name, type, size, path, unreadable } = upload;
   const where = unreadable ? "no tool reads it without a sandbox" : `→ \`${path}\``;
-  return `- **${name}** (${type || "unknown"}, ${formatFileSize(size)}) ${where}${givenBack ? GIVEN_BACK : ""}`;
+  return `- **${name}** (${type || "unknown"}, ${formatFileSize(size)}) ${where}${givenHow(upload)}`;
 }
 
 /**
  * Null when there is no file to speak of. `readTool` is named to a run that reads its files by URI,
- * having no workspace to hold them. Neutral on where a file comes from: it may be another run's
+ * having no workspace to hold them. Neutral on who gives a file: it may be another run's
  * deliverable as well as a person's upload.
  */
 export function filesPart(
@@ -76,11 +86,18 @@ export function filesPart(
 
 const FILE_LINE = /^- \*\*(.+)\*\* \(/;
 
+/**
+ * Taken off before the file's name is read, since a field's name may hold `** (` too. Its code span
+ * ends on the fence it opens on, longer than any run of backticks inside.
+ */
+const GIVEN_FOR = /, given for (`+)(?:(?!\1).)+\1$/;
+
 /** The names of the files a run was itself given, in order, from the texts of its task message. */
 export function readGivenFileNames(texts: readonly string[]): string[] {
   const part = texts.find((text) => text.startsWith(HEADING));
   return (part?.split("\n") ?? []).flatMap((line) => {
-    const name = line.endsWith(GIVEN_BACK) ? undefined : FILE_LINE.exec(line)?.[1];
+    if (line.endsWith(GIVEN_BACK)) return [];
+    const name = FILE_LINE.exec(line.replace(GIVEN_FOR, ""))?.[1];
     return name === undefined ? [] : [name];
   });
 }

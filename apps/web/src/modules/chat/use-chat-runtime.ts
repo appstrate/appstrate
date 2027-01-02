@@ -9,6 +9,7 @@ import { useViewAsHeader } from "../../stores/view-as-store";
 import { useStudioSpace, useCurrentOrgId } from "../../hooks/use-scope";
 import { ALL_SPACES } from "../../lib/addresses";
 import { useSpaces } from "../../hooks/use-spaces";
+import { useWords } from "../../hooks/use-words";
 import { actingSpaces, grantedInSomeActingSpace } from "../../lib/space-lists";
 import { chatTransport } from "./chat-transport";
 
@@ -67,11 +68,7 @@ export function useChatTransport() {
 
 /** The `chat` namespace's `t`, in the shape the module takes. */
 export function useChatTranslate() {
-  const { t } = useTranslation("chat");
-  return useCallback(
-    (key: string, params?: Record<string, string | number>) => t(key, params ?? {}),
-    [t],
-  );
+  return useWords("chat").t;
 }
 
 /**
