@@ -108,9 +108,9 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
   const going = async () =>
     (await seedTurn(ctx, agent, { ...turn(), status: "running", previous: previous() })).id;
   const headers = () => ({ ...authHeaders(ctx), "X-Space-Id": scope.spaceId });
-  const cancel = async (id: string) => {
+  const cancel = async (id: string, statuses = [200]) => {
     const res = await app.request(`/api/runs/${id}/cancel`, { method: "POST", headers: headers() });
-    expect(res.status, await res.clone().text()).toBe(200);
+    expect(statuses, await res.clone().text()).toContain(res.status);
   };
   const rename = async (id: string) => {
     const res = await app.request(`/api/orgs/${ctx.orgId}/chat/sessions/${id}`, {
@@ -226,7 +226,8 @@ describeRequiresPostgres("an agent conversation, written by two at once", () => 
     const run = await going();
     await conversationOn(run);
     const held = await holding(lockConversation);
-    const ending = quiet(cancel(run));
+    // Ended, then deleted before it is read again for the answer: not found.
+    const ending = quiet(cancel(run, [200, 404]));
     await waitsOn(held.pid);
     const deleting = quiet<unknown>(remove());
     await waiting(2);
